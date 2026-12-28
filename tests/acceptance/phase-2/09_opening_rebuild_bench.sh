@@ -12,7 +12,7 @@ print(f"ok: {d['meshes']} meshes / {d['openings']} openings in {ms:.1f} ms")
 PY
 inc=$(cargo run -q --release -p cadcraft-cli -- run --metric \
   --cmd 'arch.sample {"walls":300,"openings":150}' \
-  --cmd 'arch.opening.move {"opening":"o10","offset":1.0}' --cmd 'build3d {}' 2>/dev/null | tail -n 1) || { echo "FAIL: incremental bench failed"; exit 1; }
+  --cmd 'arch.opening.move {"id":"o10","offset":1.0}' --cmd 'build3d {}' 2>/dev/null | tail -n 1) || { echo "FAIL: incremental bench failed"; exit 1; }
 python3 - "$inc" <<'PY' || exit 1
 import json,sys
 d=json.loads(sys.argv[1])

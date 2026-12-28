@@ -3,7 +3,7 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p7lib.inc')).read())
 WIN = 'window {"wall":"%s","offset":%s,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}'
 def front(extra):
-    _, rows, _, _ = run(HOUSE + extra + ROOF + ['elevation {"side":"south","insert":[0,-20]}', 'arch.inspect {"views":true}'])
+    _, rows, _, _ = run(HOUSE + extra + ROOF + ['elevation {"side":"south","at":[0,-20]}', 'arch.inspect {"views":true}'])
     return lines_of(views_of(rows)[0])
 key = lambda L: sorted((l['kind'], l['id'], round(l['a'][0], 6), round(l['a'][1], 6), round(l['b'][0], 6), round(l['b'][1], 6)) for l in L)
 base = front([])

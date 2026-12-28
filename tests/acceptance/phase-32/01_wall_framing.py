@@ -90,7 +90,7 @@ if back['memberList'] != f['memberList'] or back['wallFraming']:
 print("ok: wall.framing and opening.framing change what they name and read it back; null takes it back")
 
 # 3. What does not fit, what has no studs, what is refused.
-tight, rr = framing_of(HOUSE + [cmd("wall.edit", {"id": "w3", "type": "Glass"}), cmd('wall.cast', {"walls": ["w1"], "style": "smooth"}), ON,
+tight, rr = framing_of(HOUSE + [cmd("wall.edit", {"id": "w3", "type": "Glass"}), cmd('wall.cast', {"ids": ["w1"], "style": "smooth"}), ON,
                                cmd('opening.framing', {"ids": ["o1"], "headerSize": "38x900"}), LIST], "a house with a glass and a cast wall")
 if {(w['id'], w['reason']) for w in tight['notFramed']} != {("w3", "glass"), ('w1', 'cast')} or pieces(tight, 'w3/') or pieces(tight, 'w1/'):
     fail(f"glass and cast walls have no studs and are named: {tight['notFramed']}")
@@ -123,7 +123,7 @@ if [m['size'] for m in pieces(f3, 'w0/header@o0')] != ['2x8'] * 2 or [m for m in
 print("ok: both storeys keep their walls, a low wall is named, a low house has real headers")
 
 # 4. A gable, and the pieces in glTF and IFC. A finished house has none of them.
-GABLE = [cmd('roomdetect', {}), cmd('roofauto', {"style": "gable", "pitchRise": 6, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]})]
+GABLE = [cmd('roomdetect', {}), cmd('roofauto', {"style": "gable", "pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})]
 with tempfile.TemporaryDirectory() as tmp:
     gltf, ifc = os.path.join(tmp, 'frame.glb'), os.path.join(tmp, 'frame.ifc')
     g, rr = framing_of(HOUSE + GABLE + [cmd('framing', {"show": "house"}), LIST, cmd('export', {"path": gltf}), cmd('export', {"path": ifc})], "a gabled house")

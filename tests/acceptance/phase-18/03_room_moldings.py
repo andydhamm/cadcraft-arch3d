@@ -78,7 +78,7 @@ near(molding_of(insp, 'r0', 'chair').get('length'), 14.0 - tw - tww, 1e-6, "the 
 print("ok: a window (sill 0.9) cuts the chair rail by 1.26 and leaves the base and the crown")
 
 # 3. A casing on the right face only.
-CASED = [MOLD_ROOM[0], cmd('door', {"wall": "w0", "offset": 2.05, "width": 0.9, "casing": 0.05}), 'roomdetect {}']
+CASED = [MOLD_ROOM[0], cmd('door', {"wall": "w0", "offset": 2.05, "width": 0.9, "casingWidth": 0.05}), 'roomdetect {}']
 rr = run_ok(CASED + [MOLDINGS_ALL, INSPECT18], "a door with a 0.05 casing")
 insp = inspected(rr)
 d = door_id(insp)
@@ -88,7 +88,7 @@ near(molding_of(insp, 'r0', 'base').get('length'), 14.0 - 0.96, 1e-6, "the base 
 print("ok: trimWidth left 0.96 / right 1.06 with a casing; the base uses the left")
 
 # 4. Clearing and undo.
-rr = run_ok(MOLD_ROOM + [MOLDINGS_ALL, cmd('room.moldings', {"room": "r0", "moldings": []}), INSPECT18, PROBES, 'undo {}', INSPECT18, PROBES],
+rr = run_ok(MOLD_ROOM + [MOLDINGS_ALL, cmd('room.moldings', {"id": "r0", "moldings": []}), INSPECT18, PROBES, 'undo {}', INSPECT18, PROBES],
             "clear and undo")
 if molding_rows(inspected(rr, 0), 'r0'):
     fail("an empty list clears the room's moldings")

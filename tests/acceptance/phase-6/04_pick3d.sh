@@ -13,7 +13,7 @@ import json,sys
 rows=[json.loads(l) for l in sys.argv[1].splitlines() if l.strip().startswith('{')]
 assert len(rows)==4, len(rows)
 ins,centre,wall,sky=rows
-door=[o for o in ins["openings"] if o["host"]=="w0"][0]
+door=[o for o in ins["openings"] if o["wall"]=="w0"][0]
 walls={w["id"]:w for w in ins["walls"]}
 for r in (centre,wall,sky): assert r.get("ok") is True, r
 h=centre["hit"]

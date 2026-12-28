@@ -393,7 +393,7 @@ fn viewsheet_takes_the_id_an_elevation_command_replies() {
     )
     .unwrap();
 
-    let elev = s.execute("elevation", &json!({"side": "south", "insert": [0, -20]})).unwrap();
+    let elev = s.execute("elevation", &json!({"side": "south", "at": [0, -20]})).unwrap();
     let view_id = elev["view"].as_str().unwrap();
 
     let res = s.execute(

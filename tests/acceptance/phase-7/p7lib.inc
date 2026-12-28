@@ -10,7 +10,7 @@ HOUSE = [
 # Rooms and the 6/12 gable roof with a 0.5 m overhang, gable ends on the south (front) and north walls.
 ROOF = [
     'roomdetect {}',
-    'roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}',
+    'roofauto {"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}',
 ]
 TOL = 1e-4
 

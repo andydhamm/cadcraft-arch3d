@@ -17,7 +17,7 @@ SPLIT = cmd('wall.split', {"id": "w0", "height": 1.07, "lower": "interior"})
 rr = run_ok([G, INSPECT18, probe_cmd(P0), SPLIT, INSPECT18, probe_cmd(P1), cmd('wall.split', {"id": "w0", "height": None}), INSPECT18, probe_cmd([[2, 1, 1.5]])],
             "a glass wall, split, unsplit")
 w = by_id(walls_rows(inspected(rr, 0)), 'w0', 'walls')
-if str(w.get('kind', '')).lower() != 'glass' or w.get('glass') is not True:
+if str(w.get('type', '')).lower() != 'glass' or w.get('glass') is not True:
     fail(f"the wall's type is Glass and its row says glass true: {w}")
 near(w.get('thickness'), 0.01, 1e-9, "a glass wall is 10 mm thick")
 near(num(w.get('top'), 'top') - num(w.get('bottom'), 'bottom'), 2.0, 1e-9, "a glass wall is 2.0 m high by default")

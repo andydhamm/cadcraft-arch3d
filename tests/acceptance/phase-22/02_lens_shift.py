@@ -19,7 +19,7 @@ cmds, keys = [], []
 for mode, extra in MODES:
     for tag, lens, row in CASES:
         o = os.path.join(tmp, mode + '-' + tag + '.png')
-        k = dict(calibrate=calib(OBJS), sun={'azimuth': 180, 'elevation': 10}, sky=False, toneMap='none', samples=[[0.0, 10.0, 1.5]])
+        k = dict(calibrate=calib(OBJS), sun={'azimuth': 180, 'elevation': 10}, sky=False, toneMap='none', samplePoints=[[0.0, 10.0, 1.5]])
         k.update(lens)
         k.update(extra)
         cmds.append(render_cmd(o, CAM, SIZE, **k))
@@ -30,7 +30,7 @@ if len(rs) != len(keys):
 poles = {}
 for r, (mode, tag, want_row, o) in zip(rs, keys):
     what = mode + ' ' + tag
-    near(lens_of(r, what).get('shift'), 0.0 if tag == 's0' else 0.25, 1e-9, what + ': look.lens.shift')
+    near(lens_of(r, what).get('shift'), 0.0 if tag == 's0' else 0.25, 1e-9, what + ': look.shift')
     w, h, vals = png_lumas(o)
     m = mask(vals, vals[5 * w + w // 2 + 60])
     ys = [y + 0.5 for y in range(h) for x in range(w // 2 - 20, w // 2 + 20) if m[y * w + x] > 0.5]

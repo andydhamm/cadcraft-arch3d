@@ -5,14 +5,14 @@
 # showcase_cmds, export_glb, luma_sd ...).
 #
 # What the checks drive (metres, degrees; `fov` is the vertical field of view as before):
-#   look keys (look, camera save / camera.update, and for one call on render and pick3d):
+#   look keys (look, camera / camera.edit, and for one call on render and pick3d):
 #     technique: photoreal (new) | projection: rectilinear | panini | compression: 0..1 (default 0.7) |
 #     shift: -1..1 (fraction of the frame height; +0.25 moves the horizon 25 % of the height DOWN the image) |
 #     aperture: null | f-number 0.5..64 | focus: null | metres (0, 10000] | {pick: [x, y]} (a pixel of `size`; resolved
 #     to the distance along the view axis and echoed as a number) |
 #     film: null | photoreal | {bloom 0..1, bloomThreshold > 0, vignette 0..1, whiteBalance null | 1500..15000,
 #     contrast 0.5..2, saturation 0..2, lift -0.5..0.5} | sun: {..., disc: 0..10 (angular diameter)}
-#     echo: look.lens {projection, compression, shift, aperture, focus}, look.film {...}, look.sun.disc
+#     echo: look {projection, compression, shift, aperture, focus}, look.film {...}, look.sun.disc
 #     Panini keeps the horizontal field of view; the thin lens is a 36 mm wide sensor: f = 0.018 / tan(hfov / 2),
 #     aperture diameter f / N, focus measured along the view axis. Vignette v multiplies by 1 - v (d / d_corner)^2.
 #     Grade: (x - 0.18) contrast + 0.18, saturation about luminance, + lift. whiteBalance K divides by the fixture colour
@@ -34,7 +34,7 @@
 #     computeAdapter {name, type}. noise = the 95th percentile over hit pixels of
 #     sqrt(variance of the mean) / max(L, 0.05 x the frame's mean L).
 #   denoiser.info {} -> {available, reason?, models: [{name: base | small, file, bytes, sha256, tensors, encConv0: [o, i, h, w]}]}
-#   render.ladder {camera: name, out: dir, size?, spp?, seed?, noiseTarget?, timeBudget?}
+#   render.ladder {camera: name, path: dir, size?, spp?, seed?, noiseTarget?, timeBudget?}
 #     -> {rungs: [{rung, name, out, photo, look, stop, denoiser, seed, ...}], sheet, size}; files out/rung-<n>.png and
 #     out/ladder.png: 8 w wide, h + 24 high, a 24 px label band (background 24, 24, 24) on top, rung n at x = n w.
 #   Rungs (cumulative): 0 today (lens neutral) | 1 lens (the camera's) | 2 edges | 3 materials full + variation |
@@ -169,7 +169,7 @@ def percentile(vals, q):
 
 def uniform_env(tmp):
     # a visible 360 environment of radiance 1.0 that lights the scene
-    return cmd('backdrop', {'kind': 'hdri', 'file': write_rgbe(os.path.join(tmp, 'uniform.hdr'), 32, 16, lambda x, y: (1.0, 1.0, 1.0))})
+    return cmd('backdrop', {'kind': 'hdri', 'path': write_rgbe(os.path.join(tmp, 'uniform.hdr'), 32, 16, lambda x, y: (1.0, 1.0, 1.0))})
 
 
 def photo_of(r, what):
@@ -180,9 +180,9 @@ def photo_of(r, what):
 
 
 def lens_of(r, what):
-    l = look_of(r, what).get('lens')
-    if not isinstance(l, dict):
-        fail(what + ': look.lens is missing: ' + json.dumps(r.get('look'))[:400])
+    l = look_of(r, what)
+    if any(k not in l for k in ('projection', 'compression', 'shift', 'aperture', 'focus')):
+        fail(what + ': the look has no lens: ' + json.dumps(r.get('look'))[:400])
     return l
 
 

@@ -33,10 +33,10 @@ rows = decks_of(insp)
 if len(rows) != 1 or rows[0].get('id') != D:
     fail(f"arch.inspect decks has the one deck {D}: {[r.get('id') for r in rows]}")
 d = rows[0]
-for key in ('level', 'top', 'boardDirection', 'ledger', 'joists', 'rims', 'beams', 'posts', 'postGrades'):
+for key in ('level', 'height', 'topZ', 'boardDirection', 'ledger', 'joists', 'rims', 'beams', 'posts', 'postGrades'):
     if key not in d:
         fail(f"the decks row has no '{key}': {sorted(d)}")
-near(d['top'], 0.9, 1e-9, "the deck's top")
+near(d['topZ'], 0.9, 1e-9, "the deck's top")
 if not isinstance(d['ledger'], dict) or d['ledger'].get('wall') != 'w2':
     fail(f"the ledger sits on the north wall w2: {d['ledger']!r}")
 xs = lines_x(d['joists'], 'joists')
@@ -72,7 +72,7 @@ print(f"ok: deck {D}: ledger on w2, 9 joists at x 2.4..5.6 from y 8.138 to 11.06
 # (b) The board direction turns the texture (and nothing else).
 ga, gb = os.path.join(tmp, 'a.glb'), os.path.join(tmp, 'b.glb')
 run_ok(HOUSE + [NORTH_DECK, cmd('export', {"path": ga})], "the deck's GLB")
-rr = run_ok(HOUSE + [NORTH_DECK, cmd('deck.edit', {"id": D, "boards": 90}), INSPECT17, cmd('export', {"path": gb})], "boards 90")
+rr = run_ok(HOUSE + [NORTH_DECK, cmd('deck.edit', {"id": D, "boardDirection": 90}), INSPECT17, cmd('export', {"path": gb})], "boards 90")
 d2 = decks_of(inspected(rr))[0]
 near(d2.get('boardDirection'), 90.0, 1e-9, "boardDirection after deck.edit boards 90")
 if json.dumps(d2.get('joists')) != json.dumps(d['joists']) or json.dumps(d2.get('posts')) != json.dumps(d['posts']):

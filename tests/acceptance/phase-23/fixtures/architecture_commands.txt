@@ -86,7 +86,6 @@ sheet.delete
 sheet.edit
 sheet.list
 sheet.open
-sheetset
 site
 soffit
 soffit.delete

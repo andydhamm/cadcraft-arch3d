@@ -1,6 +1,7 @@
 //! `wall.edit`: change the thickness, height, type or side of walls already drawn. Also what every
 //! change to walls brings with it: rooms, automatic roofs and what stands against the walls follow.
 
+use super::level_ref::level_named;
 use std::collections::HashSet;
 
 use cadcraft_arch::opening::{check_height, validate_niche_depth, validate_placement};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::delete::{outside_walls, with_ceilings};
 use super::roofauto::refresh_auto_roofs_on;
-use super::wall::{MIN_INSIDE_RADIUS, resolve_level};
+use super::wall::MIN_INSIDE_RADIUS;
 use super::wall_split::wall_type_default;
 use super::{DEFAULT_EXT_THICKNESS, DEFAULT_INT_THICKNESS, MIN_WALL_THICKNESS, wall_layers};
 use crate::cmd::{CommandSpec, bad};
@@ -24,10 +25,7 @@ const CMD: &str = "wall.edit";
 const AGAINST: f64 = 0.01;
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new(CMD, "Edit Wall", run_wall_edit).menu(&["Architecture", "Walls", "Edit Wall"]).params(
-        "{id?: \"w0\" | ids?: [\"w0\", ...], thickness?, height?, type?, exterior?: bool, toCeiling?: bool, topLevel?: level | null} \
-             (default: the selected walls)",
-    )]
+    vec![CommandSpec::new(CMD, "Edit Wall", run_wall_edit).menu(&["Architecture", "Walls", "Edit Wall"])]
 }
 
 /// Change the walls with `f`, in one undo step, or leave the drawing as it was when `f` refuses.
@@ -62,7 +60,7 @@ fn named(s: &Session, p: &Value) -> Result<Vec<ArchId>> {
         text.parse().map_err(|_| bad(CMD, format!("unknown wall {v}: give a label such as \"w0\"")))
     };
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let mut ids: Vec<ArchId> = match (given("ids"), given("id").or_else(|| given("wall"))) {
+    let mut ids: Vec<ArchId> = match (given("ids"), given("id")) {
         (Some(Value::Array(list)), None) => list.iter().map(read).collect::<Result<_>>()?,
         (None, Some(one)) => vec![read(one)?],
         (None, None) => s.selection().into_iter().filter_map(arch_object).filter(|o| o.kind == "wall").map(|o| o.id).collect(),
@@ -125,9 +123,8 @@ impl Edit {
             None => None,
             Some(Value::Null) => Some(None),
             Some(v) => {
-                let name = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-                let level = resolve_level(&m.levels, &name).and_then(|i| m.levels.get(i));
-                Some(Some(level.cloned().ok_or_else(|| bad(CMD, format!("unknown level `{name}`")))?))
+                let level = m.level(level_named(CMD, "topLevel", m, v)?);
+                Some(Some(level.cloned().ok_or_else(|| bad(CMD, "the drawing has no level yet"))?))
             }
         };
         let e =
@@ -336,7 +333,7 @@ mod tests {
         run(&mut s, "wall", json!({ "points": [[5, 0], [5, 8]], "thickness": 0.1 }));
         run(&mut s, "door", json!({ "wall": "w4", "offset": 4.0, "width": 0.9, "height": 2.1 }));
         run(&mut s, "roomdetect", json!({}));
-        run(&mut s, "room", json!({ "id": "r0", "name": "Study" }));
+        run(&mut s, "room.edit", json!({ "id": "r0", "name": "Study" }));
         run(&mut s, "roofauto", json!({}));
         s
     }
@@ -452,12 +449,12 @@ mod tests {
     fn dragging_a_wall_takes_its_rooms_and_roof_along() {
         let mut s = house();
         let was = arch(&s);
-        run(&mut s, "arch.wall.move", json!({ "wall": "w4", "distance": 1.0 }));
+        run(&mut s, "arch.wall.move", json!({ "id": "w4", "distance": 1.0 }));
         let now = arch(&s);
         let mut change: Vec<f64> = now.rooms.iter().zip(&was.rooms).map(|(a, b)| a.interior_area - b.interior_area).collect();
         change.sort_by(f64::total_cmp);
         assert!((change[0] + 7.8).abs() < 1e-6 && (change[1] - 7.8).abs() < 1e-6, "{change:?}");
-        run(&mut s, "arch.wall.move", json!({ "wall": "w1", "distance": 1.0 }));
+        run(&mut s, "arch.wall.move", json!({ "id": "w1", "distance": 1.0 }));
         let area = |m: &ArchModel| m.roofs[0].planes.iter().map(|p| p.projected_area).sum::<f64>();
         assert!((area(&arch(&s)) - area(&was)).abs() > 5.0, "the roof stayed");
         assert_eq!(arch(&s).rooms[0].name, "Study");

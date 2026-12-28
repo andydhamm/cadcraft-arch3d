@@ -75,7 +75,7 @@ print("ok (a): two closed tray outlines on A-CLNG (0.7..5.35 x 3.65..7.3 and 1.3
       "and 2.85, NW's 2.40 outside the trays; none of it in Floor Plan")
 
 # (b) a pitched tray.
-rr = run_ok(HOUSE + [GABLE, cmd('tray', {"room": NW, "inset": 0.6, "depth": 0.3, "sides": 45}), RCP], "a pitched tray")
+rr = run_ok(HOUSE + [GABLE, cmd('tray', {"room": NW, "inset": 0.6, "depth": 0.3, "sideAngle": 45}), RCP], "a pitched tray")
 plan = pv_plan(rr)
 outl, top = pv_lines(plan, 'trayOutline'), pv_lines(plan, 'trayTop')
 for ls, box, what in ((outl, (0.7, 3.65, 5.35, 7.3), 'outline'), (top, (1.0, 3.95, 5.05, 7.0), 'top ring')):
@@ -89,7 +89,7 @@ if [l.get('text') for l in pv_labels(plan, 'trayHeight')] != ["2.70"]:
 print("ok (b): a pitched tray draws its outline and its top ring 1.0..5.05 x 3.95..7.0, labelled 2.70")
 
 # (c) a vault.
-rr = run_ok(HOUSE + [GABLE, cmd('room', {"id": NW, "flatCeiling": False}), RCP], "a vaulted NW room")
+rr = run_ok(HOUSE + [GABLE, cmd('room.edit', {"id": NW, "flatCeiling": False}), RCP], "a vaulted NW room")
 plan, insp = pv_plan(rr), inspected(rr)
 vl = pv_lines(plan, 'vaultLine')
 nwh = room_row(insp, NW).get('handle')
@@ -106,7 +106,7 @@ for k, rid in R.items():
 print("ok (c): the vaulted room has its ridge as a 5.85 m vault line and reads 6/12")
 
 # (d) a suspended stack.
-rr = run_ok(HOUSE + [cmd('room', {"id": R['NE'], "ceilingStack": PV_SUSPENDED}), RCP], "a suspended ceiling in NE")
+rr = run_ok(HOUSE + [cmd('room.edit', {"id": R['NE'], "ceilingStack": PV_SUSPENDED}), RCP], "a suspended ceiling in NE")
 plan, insp = pv_plan(rr), inspected(rr)
 ne = room_row(insp, R['NE'])
 lab = [l.get('text') for l in pv_labels(plan, 'roomCeiling') if l.get('handle') == ne.get('handle')]

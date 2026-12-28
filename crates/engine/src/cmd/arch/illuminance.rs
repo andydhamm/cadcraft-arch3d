@@ -35,7 +35,7 @@ fn parse_xyz_array(value: &Value, key: &str, required: bool, cmd: &str) -> Resul
 
 fn run(session: &mut Session, params: &Value) -> Result<Value> {
     let doc = session.doc()?;
-    let point = parse_xyz_array(params, "point", true, "illuminance")?;
+    let point = parse_xyz_array(params, "at", true, "illuminance")?;
     let normal = match params.get("normal") {
         Some(v) if !v.is_null() => {
             let v = parse_xyz_array(params, "normal", true, "illuminance")?;
@@ -150,12 +150,7 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
 
 /// Command specs for direct illuminance at a point.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("illuminance", "Illuminance", run)
-            .menu(&["Architecture", "Electrical and Lighting", "Illuminance"])
-            .params("{point: [x,y,z], normal?: [x,y,z], method?: \"direct\" | \"path\", path: spp? 1..=65536, bounces? 0..=32, seed? 0..=4294967295, sun?: false | \"default\" | {on?, intensity?, shadows?, angle? | date, time | azimuth, elevation}, sky?}")
-            .noundo(),
-    ]
+    vec![CommandSpec::new("illuminance", "Illuminance", run).menu(&["Architecture", "Electrical and Lighting", "Illuminance"]).noundo()]
 }
 
 #[cfg(test)]
@@ -197,7 +192,7 @@ mod tests {
     #[test]
     fn illuminance_reports_lux_per_light() {
         let mut s = fresh_session();
-        let result = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+        let result = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0]})).unwrap();
         let lux = result["lux"].as_f64().unwrap();
         assert!((lux - 165.0).abs() < 1.65, "lux={lux}");
         let contribs = result["contributions"].as_array().unwrap();
@@ -224,13 +219,13 @@ mod tests {
     fn direct_includes_the_sun_with_shadow_ray() {
         let mut s = column_session();
         let overhead = json!({"azimuth": 0, "elevation": 90});
-        let open = s.execute("illuminance", &json!({"point": [5.0, 5.0, 0.0], "sun": overhead, "sky": false})).unwrap();
+        let open = s.execute("illuminance", &json!({"at": [5.0, 5.0, 0.0], "sun": overhead, "sky": false})).unwrap();
         assert!((open["sun"].as_f64().unwrap() - 100_000.0).abs() < 1.0, "{open}");
         assert!((open["lux"].as_f64().unwrap() - 100_000.0).abs() < 1.0);
         // Under the column the sun is blocked, unless cast shadows are off.
-        let under = json!({"point": [0.1, 0.0, 0.0], "sun": overhead});
+        let under = json!({"at": [0.1, 0.0, 0.0], "sun": overhead});
         assert_eq!(s.execute("illuminance", &under).unwrap()["sun"].as_f64(), Some(0.0));
-        let lit = s.execute("illuminance", &json!({"point": [0.1, 0.0, 0.0], "sun": {"azimuth": 0, "elevation": 90, "shadows": false}})).unwrap();
+        let lit = s.execute("illuminance", &json!({"at": [0.1, 0.0, 0.0], "sun": {"azimuth": 0, "elevation": 90, "shadows": false}})).unwrap();
         assert!((lit["sun"].as_f64().unwrap() - 100_000.0).abs() < 1.0, "{lit}");
     }
 
@@ -238,7 +233,7 @@ mod tests {
     fn intensity_scales_absent_sun_is_night() {
         let mut s = column_session();
         let at = |s: &mut Session, sun: Option<Value>| {
-            let mut p = json!({"point": [5.0, 5.0, 0.0]});
+            let mut p = json!({"at": [5.0, 5.0, 0.0]});
             if let Some(v) = sun {
                 p["sun"] = v;
             }
@@ -252,15 +247,15 @@ mod tests {
         assert_eq!((off["sun"].as_f64(), off["lux"].as_f64()), (Some(0.0), Some(0.0)));
         let night = at(&mut s, None);
         assert_eq!((night["sun"].as_f64(), night["lux"].as_f64()), (Some(0.0), Some(0.0)));
-        assert!(s.execute("illuminance", &json!({"point": [5.0, 5.0, 0.0], "sun": {"azimuth": 0, "elevation": 91}})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [5.0, 5.0, 0.0], "sun": {"azimuth": 0, "elevation": 91}})).is_err());
     }
 
     #[test]
     fn illuminance_refuses_a_bad_point() {
         let mut s = fresh_session();
         assert!(s.execute("illuminance", &json!({})).is_err());
-        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0, f64::NAN]})).is_err());
-        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [1.0, 1.0, f64::NAN]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [1.0, 1.0]})).is_err());
     }
 
     /// The direct reply always names the sun and the moon (0 when they are off or absent, which is
@@ -268,7 +263,7 @@ mod tests {
     #[test]
     fn the_direct_reply_always_names_the_sun_and_the_moon() {
         let mut s = fresh_session();
-        let r = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+        let r = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0]})).unwrap();
         for key in ["lux", "sun", "moon", "lights", "direct", "contributions"] {
             assert!(r.get(key).is_some(), "{key} is missing: {r}");
         }
@@ -285,7 +280,7 @@ mod tests {
         let mut s = column_session();
         let sun = json!({"azimuth": 0, "elevation": 90});
         let at = |s: &mut Session, normal: Vec<serde_json::Value>| {
-            s.execute("illuminance", &json!({"point": [5.0, 5.0, 0.0], "sun": sun, "normal": normal})).unwrap()
+            s.execute("illuminance", &json!({"at": [5.0, 5.0, 0.0], "sun": sun, "normal": normal})).unwrap()
         };
         let up = at(&mut s, vec![json!(0.0), json!(0.0), json!(1.0)]);
         assert!((up["sun"].as_f64().unwrap() - 100_000.0).abs() < 1.0, "{up}");
@@ -303,22 +298,21 @@ mod tests {
     #[test]
     fn the_direct_method_ignores_the_path_tracers_own_keys() {
         let mut s = fresh_session();
-        let plain = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
-        let with = s
-            .execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "spp": 4096, "bounces": 12, "seed": 7, "denoise": false, "rt": true}))
-            .unwrap();
+        let plain = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0]})).unwrap();
+        let with =
+            s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "spp": 4096, "bounces": 12, "seed": 7, "denoise": false, "rt": true})).unwrap();
         assert_eq!(with["direct"].as_bool(), Some(true), "{with}");
         assert!((with["lux"].as_f64().unwrap() - plain["lux"].as_f64().unwrap()).abs() < 1e-12, "{with} vs {plain}");
         assert_eq!(with["contributions"], plain["contributions"], "{with}");
         // An out-of-range one of those keys is refused for the direct method too.
-        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "bounces": 33})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "bounces": 33})).is_err());
     }
 
     #[test]
     fn illuminance_without_lights_is_zero() {
         let mut s = Session::empty();
         s.new_drawing(false);
-        let result = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+        let result = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0]})).unwrap();
         assert_eq!(result["lux"].as_f64(), Some(0.0));
         assert_eq!(result["lights"].as_u64(), Some(0));
         assert!(result["contributions"].as_array().unwrap().is_empty());
@@ -327,7 +321,7 @@ mod tests {
     #[test]
     fn illuminance_refuses_a_zero_length_normal() {
         let mut s = fresh_session();
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 0.0]})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 0.0]})).unwrap_err();
         assert!(err.to_string().contains("normal"), "error={err}");
     }
 
@@ -335,19 +329,19 @@ mod tests {
     fn illuminance_refuses_a_bad_normal() {
         let mut s = fresh_session();
         // NaN in normal
-        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [f64::NAN, 0.0, 1.0]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [f64::NAN, 0.0, 1.0]})).is_err());
         // Wrong length
-        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [1.0, 0.0]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [1.0, 0.0]})).is_err());
         // Non-numeric component
-        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": ["a", 0.0, 1.0]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": ["a", 0.0, 1.0]})).is_err());
         // Infinity in normal
-        assert!(s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [f64::INFINITY, 0.0, 1.0]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [f64::INFINITY, 0.0, 1.0]})).is_err());
     }
 
     #[test]
     fn illuminance_null_normal_uses_default() {
         let mut s = fresh_session();
-        let result = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": null})).unwrap();
+        let result = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": null})).unwrap();
         let lux = result["lux"].as_f64().unwrap();
         assert!(lux > 0.0, "null normal should use [0,0,1] default and give positive lux, got {lux}");
     }
@@ -367,7 +361,7 @@ mod tests {
 
         // Point (2, 1.5, 0) is within the 60° cone of lf0 (1,1) and lf2 (3,1)
         // but outside the cone of lf1 (1,3) and lf3 (3,3) (cone radius at floor ~1.39m)
-        let result = s.execute("illuminance", &json!({"point": [2.0, 1.5, 0.0]})).unwrap();
+        let result = s.execute("illuminance", &json!({"at": [2.0, 1.5, 0.0]})).unwrap();
         let contribs = result["contributions"].as_array().unwrap();
         // All four lights are reported, but only the two that are on contribute
         assert_eq!(contribs.len(), 4);
@@ -384,11 +378,11 @@ mod tests {
     fn illuminance_normal_direction_matters() {
         let mut s = fresh_session();
         // Normal pointing up (toward the ceiling lights)
-        let up = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 1.0]})).unwrap();
+        let up = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 1.0]})).unwrap();
         let lux_up = up["lux"].as_f64().unwrap();
 
         // Normal pointing down (away from the lights)
-        let down = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, -1.0]})).unwrap();
+        let down = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, -1.0]})).unwrap();
         let lux_down = down["lux"].as_f64().unwrap();
 
         // Lights are above, so the upward normal should receive more light
@@ -398,7 +392,7 @@ mod tests {
     #[test]
     fn illuminance_huge_finite_coordinates() {
         let mut s = fresh_session();
-        let result = s.execute("illuminance", &json!({"point": [1e300, 1e300, 1e300]})).unwrap();
+        let result = s.execute("illuminance", &json!({"at": [1e300, 1e300, 1e300]})).unwrap();
         let lux = result["lux"].as_f64().unwrap();
         assert!(lux.is_finite(), "lux at huge finite point must be finite, got {lux}");
         // Very far away from all lights, so illuminance is essentially zero
@@ -408,19 +402,19 @@ mod tests {
     #[test]
     fn illuminance_refuses_infinite_point() {
         let mut s = fresh_session();
-        assert!(s.execute("illuminance", &json!({"point": [f64::INFINITY, 0.0, 0.0]})).is_err());
-        assert!(s.execute("illuminance", &json!({"point": [0.0, f64::NEG_INFINITY, 0.0]})).is_err());
-        assert!(s.execute("illuminance", &json!({"point": [0.0, 0.0, f64::INFINITY]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [f64::INFINITY, 0.0, 0.0]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [0.0, f64::NEG_INFINITY, 0.0]})).is_err());
+        assert!(s.execute("illuminance", &json!({"at": [0.0, 0.0, f64::INFINITY]})).is_err());
     }
 
     #[test]
     fn illuminance_non_unit_normal_works() {
         let mut s = fresh_session();
         // Non-unit normal (twice as long as unit)
-        let result = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 2.0]})).unwrap();
+        let result = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 2.0]})).unwrap();
         let lux = result["lux"].as_f64().unwrap();
         // Should give the same result as a unit normal (the calculation normalizes)
-        let unit = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 1.0]})).unwrap();
+        let unit = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "normal": [0.0, 0.0, 1.0]})).unwrap();
         let lux_unit = unit["lux"].as_f64().unwrap();
         assert!((lux - lux_unit).abs() < lux_unit * 0.01, "non-unit normal lux={lux} vs unit lux={lux_unit}");
     }
@@ -431,7 +425,7 @@ mod tests {
     fn illuminance_moon_lights_the_night_not_the_day() {
         let mut s = column_session();
         let at =
-            |s: &mut Session, sun: Value, sky: Value| s.execute("illuminance", &json!({ "point": [5.0, 5.0, 0.0], "sun": sun, "sky": sky })).unwrap();
+            |s: &mut Session, sun: Value, sky: Value| s.execute("illuminance", &json!({ "at": [5.0, 5.0, 0.0], "sun": sun, "sky": sky })).unwrap();
         let night = at(&mut s, json!({ "azimuth": 0, "elevation": -20, "shadows": false }), json!(true));
         let moon = night["moon"].as_f64().unwrap_or(f64::NAN);
         assert!(moon.is_finite() && moon >= 0.0, "the moon is never negative: {night}");
@@ -449,7 +443,7 @@ mod tests {
     #[test]
     fn illuminance_path_needs_the_renderer() {
         let mut s = fresh_session();
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path"})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path"})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
     }
 
@@ -458,48 +452,47 @@ mod tests {
         let mut s = fresh_session();
 
         // Invalid method name
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "foo"})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "foo"})).unwrap_err();
         assert!(err.to_string().contains("`method` must be"), "error={err}");
 
         // Path with valid params → renderer error (not a parse error)
         let err = s
-            .execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "spp": 512, "bounces": 4, "seed": 1, "sun": false}))
+            .execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "spp": 512, "bounces": 4, "seed": 1, "sun": false}))
             .unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
 
         // Path with bad spp
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "spp": 0})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "spp": 0})).unwrap_err();
         assert!(err.to_string().contains("`spp` must be"), "error={err}");
 
         // Path with bad bounces
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "bounces": 33})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "bounces": 33})).unwrap_err();
         assert!(err.to_string().contains("`bounces` must be"), "error={err}");
 
         // Path with bad seed
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "seed": 4294967296u64})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "seed": 4294967296u64})).unwrap_err();
         assert!(err.to_string().contains("`seed` must be"), "error={err}");
 
         // Path with sun object but no site → sun parse error before renderer check
-        let err = s
-            .execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "sun": {"date": "2026-06-21", "time": "12:00"}}))
-            .unwrap_err();
+        let err =
+            s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "sun": {"date": "2026-06-21", "time": "12:00"}})).unwrap_err();
         assert!(err.to_string().contains("sun needs a site location"), "error={err}");
     }
 
     #[test]
     fn illuminance_path_boundary_values() {
         let mut s = fresh_session();
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "spp": 1})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "spp": 1})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "spp": 65536})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "spp": 65536})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "bounces": 0})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "bounces": 0})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "bounces": 32})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "bounces": 32})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "seed": 0})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "seed": 0})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "path", "seed": 4294967295u32})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "seed": 4294967295u32})).unwrap_err();
         assert!(err.to_string().contains("path-traced illuminance needs the 3D renderer"), "error={err}");
     }
 
@@ -515,7 +508,7 @@ mod tests {
             (json!({"seed": 4294967296u64}), "seed"),
         ];
         for (v, key) in cases {
-            let mut p = json!({"point": [1.0, 1.0, 0.0]});
+            let mut p = json!({"at": [1.0, 1.0, 0.0]});
             let merged = v.as_object().cloned().unwrap_or_default();
             p.as_object_mut().map(|m| m.extend(merged));
             let err = s.execute("illuminance", &p).unwrap_err().to_string();
@@ -526,11 +519,11 @@ mod tests {
     #[test]
     fn illuminance_method_case_sensitive() {
         let mut s = fresh_session();
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "Direct"})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "Direct"})).unwrap_err();
         assert!(err.to_string().contains("`method` must be"), "error={err}");
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": "PATH"})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "PATH"})).unwrap_err();
         assert!(err.to_string().contains("`method` must be"), "error={err}");
-        let err = s.execute("illuminance", &json!({"point": [1.0, 1.0, 0.0], "method": " direct "})).unwrap_err();
+        let err = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": " direct "})).unwrap_err();
         assert!(err.to_string().contains("`method` must be"), "error={err}");
     }
 }

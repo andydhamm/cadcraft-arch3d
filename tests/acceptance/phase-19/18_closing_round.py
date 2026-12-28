@@ -55,9 +55,9 @@ SET = [cmd('level', {"above": 0}),
        cmd('wall', {"points": [[0, 0], [8, 0], [8, 5], [0, 5], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": True,
                     "level": 1}),
        cmd('roomdetect', {"level": 1}),
-       cmd('camera', {"save": "cut", "kind": "overview", "level": 1, "cutaway": True}),
-       cmd('camera', {"save": "plain", "kind": "overview", "level": 1}),
-       cmd('camera', {"save": "ground", "kind": "overview", "level": 0, "cutaway": True}),
+       cmd('camera', {"name": "cut", "kind": "overview", "level": 1, "cutaway": True}),
+       cmd('camera', {"name": "plain", "kind": "overview", "level": 1}),
+       cmd('camera', {"name": "ground", "kind": "overview", "level": 0, "cutaway": True}),
        cmd('arch.inspect', {"walls": True, "rooms": True, "levels": True, "cameras": True})]
 rows = run_ok(SET + [pick(c, p) for c in ('cut', 'plain', 'ground') for p in PIX]
               + [pick('cut', CENTRE), pick('plain', CENTRE, cutaway=True)], "(1) the two-level model")
@@ -183,7 +183,7 @@ def sky(x, y, sun):
 sunny = write_rgbe(os.path.join(tmp, 'sunny.hdr'), W, H, lambda x, y: sky(x, y, True))
 clear = write_rgbe(os.path.join(tmp, 'clear.hdr'), W, H, lambda x, y: sky(x, y, False))
 dxf = os.path.join(tmp, 'sky.dxf')
-rows = run_ok([TERRAIN, cmd('backdrop', {"kind": "hdri", "file": clear}), cmd('backdrop', {"kind": "hdri", "file": sunny})],
+rows = run_ok([TERRAIN, cmd('backdrop', {"kind": "hdri", "path": clear}), cmd('backdrop', {"kind": "hdri", "path": sunny})],
               "(2) the two written skies as HDR backdrops", save=dxf)
 bd = backdrops(rows)
 if len(bd) != 2 or not all(isinstance(b, dict) and b.get('kind') == 'hdri' for b in bd) or bd[1].get('image') != 'sunny':

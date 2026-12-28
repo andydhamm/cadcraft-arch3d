@@ -293,7 +293,7 @@ fn write_house_commands(path: &std::path::Path) {
         path,
         r#"[
   {"cmd": "wall", "params": {"points": [[0,0],[10,0],[10,8],[0,8],[0,0]], "thickness": 0.2, "exterior": true}},
-  {"cmd": "elevation", "params": {"side": "south", "name": "South", "insert": [0, 25], "scale": 50}},
+  {"cmd": "elevation", "params": {"side": "south", "name": "South", "at": [0, 25], "scale": 50}},
   {"cmd": "door", "params": {"wall": "w0", "offset": 3.0, "width": 0.9}},
   {"cmd": "window", "params": {"wall": "w0", "offset": 6.0, "width": 1.0, "height": 1.5}},
   {"cmd": "window", "params": {"wall": "w0", "offset": 8.0, "width": 1.0, "height": 1.5}}
@@ -426,7 +426,7 @@ fn run_reading_command_between_build_steps_regenerates() {
         &cmds,
         r#"[
   {"cmd": "wall", "params": {"points": [[0,0],[10,0],[10,8],[0,8],[0,0]], "thickness": 0.2, "exterior": true}},
-  {"cmd": "elevation", "params": {"side": "south", "name": "South", "insert": [0, 25], "scale": 50}},
+  {"cmd": "elevation", "params": {"side": "south", "name": "South", "at": [0, 25], "scale": 50}},
   {"cmd": "door", "params": {"wall": "w0", "offset": 3.0, "width": 0.9}},
   {"cmd": "arch.inspect", "params": {"views": true}},
   {"cmd": "window", "params": {"wall": "w0", "offset": 6.0, "width": 1.0, "height": 1.5}},

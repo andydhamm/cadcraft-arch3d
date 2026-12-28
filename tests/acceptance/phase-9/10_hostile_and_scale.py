@@ -28,9 +28,10 @@ refused([cmd('terrain', {"boundary": SITE, "csvText": "1,2,nan\n"})], 'NaN in CS
 refused([cmd('terrain.modify', {"hill": {"center": [1, 1], "height": 1, "radius": 2}})], 'modifier without a terrain', none)
 one = lambda r: isinstance(r.get('terrain'), dict) and not (r['terrain'].get('modifiers') or [])
 for bad in ({"hill": {"center": [1, 1], "height": 1, "radius": 0}}, {"hill": {"center": [1, 1], "height": 1e9, "radius": 2}},
-            {"flat": {"polygon": [[0, 0], [1, 1]], "elevation": 1}}, {"path": {"kind": "runway", "polyline": [[0, 0], [5, 0]], "width": 3}},
-            {"path": {"kind": "road", "polyline": [[0, 0], [5, 0]], "width": -3}}, {"delete": "tm9"}, {"flat": {}, "hill": {}}):
+            {"flat": {"polygon": [[0, 0], [1, 1]], "elevation": 1}}, {"path": {"kind": "runway", "points": [[0, 0], [5, 0]], "width": 3}},
+            {"path": {"kind": "road", "points": [[0, 0], [5, 0]], "width": -3}}, {"flat": {}, "hill": {}}):
     refused([terrain_cmd(), cmd('terrain.modify', bad)], f"terrain.modify {json.dumps(bad)[:60]}", one)
+refused([terrain_cmd(), cmd('terrain.modify.delete', {"id": "tm9"})], 'an unknown modifier to delete', one)
 for bad in ({"species": "Nonesuch", "at": [0, 0]}, {"species": "Red Oak", "at": [0, 0], "age": -1},
             {"species": "Red Oak", "at": [0, 0], "plantedHeight": 99}, {"species": "Red Oak"}):
     refused([cmd('plant', bad)], f"plant {json.dumps(bad)}", none)
@@ -51,7 +52,7 @@ for trial in range(6):
         elif k in ('hill', 'valley'):
             cmds.append(cmd('terrain.modify', {k: {"center": c, ("height" if k == 'hill' else "depth"): rnd.uniform(0.1, 4), "radius": rnd.uniform(0.5, 12)}}))
         else:
-            cmds.append(cmd('terrain.modify', {"path": {"kind": "road", "polyline": [c, [c[0] + rnd.uniform(-20, 20), c[1] + rnd.uniform(-20, 20)]], "width": rnd.uniform(0.5, 6)}}))
+            cmds.append(cmd('terrain.modify', {"path": {"kind": "road", "points": [c, [c[0] + rnd.uniform(-20, 20), c[1] + rnd.uniform(-20, 20)]], "width": rnd.uniform(0.5, 6)}}))
     cmds += ['terrain.contours {}', 'terrain.volumes {}', cmd('terrain.query', {"points": [[20, 15]]}), 'build3d {}']
     rc, rr, so, se = run(cmds, expect_ok=False)
     if not any(isinstance(r, dict) and 'elevations' in r for r in rr):

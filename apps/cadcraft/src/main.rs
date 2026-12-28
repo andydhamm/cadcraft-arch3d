@@ -1183,7 +1183,7 @@ mod tests {
         let mut s = Session::new();
         s.execute("wall", &serde_json::json!({"points": [[0, 0], [4, 0], [4, 3], [0, 3]], "closed": true, "thickness": 0.2})).expect("walls");
         let out = std::env::temp_dir().join(format!("cadcraft-app-render-{}.png", std::process::id()));
-        let r = s.execute("render", &serde_json::json!({"out": out.to_string_lossy(), "size": [32, 24], "final": "path", "spp": 1}));
+        let r = s.execute("render", &serde_json::json!({"path": out.to_string_lossy(), "size": [32, 24], "final": "path", "spp": 1}));
         let _ = std::fs::remove_file(&out);
         match r {
             Ok(v) => assert_eq!(v["finalMode"], "path", "{v}"),

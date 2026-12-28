@@ -985,12 +985,12 @@ impl Pane3d {
         if name == OVERVIEW_NAME {
             if let Some((before, at)) = self.before_overview.clone() {
                 // The remembered camera is only worth asking for while the drawing still holds it: a
-                // `camera {"use": ..}` for a deleted camera is refused and would leave the pane on
+                // `camera.use {"name": ..}` for a deleted camera is refused and would leave the pane on
                 // the overview, so a camera that is gone takes the automatic-fit path instead.
                 let remembered = before.filter(|n| self.saved_cameras.iter().any(|s| s == n));
                 if at == pose && self.full.is_none() {
                     match remembered {
-                        Some(prev) => return Some(("camera", serde_json::json!({ "use": prev }))),
+                        Some(prev) => return Some(("camera.use", serde_json::json!({ "name": prev }))),
                         None => {
                             self.loaded_camera = None;
                             self.before_overview = None;
@@ -1005,7 +1005,7 @@ impl Pane3d {
                                 .saved_cameras
                                 .iter()
                                 .any(|s| s == OVERVIEW_NAME)
-                                .then(|| ("camera", serde_json::json!({ "delete": OVERVIEW_NAME })));
+                                .then(|| ("camera.delete", serde_json::json!({ "name": OVERVIEW_NAME })));
                         }
                     }
                 }
@@ -1546,7 +1546,7 @@ impl Pane3d {
 
 fn look_edit(pane: &Pane3d, key: &str, value: serde_json::Value) -> (&'static str, serde_json::Value) {
     if let Some(name) = pane.loaded_camera.as_ref().map(|cam| cam.name.clone()) {
-        ("camera.update", serde_json::json!({ "name": name, key: value }))
+        ("camera.edit", serde_json::json!({ "name": name, key: value }))
     } else {
         ("look", serde_json::json!({ key: value }))
     }
@@ -1588,7 +1588,7 @@ fn camera_picker(ui: &mut egui::Ui, pane: &mut Pane3d) {
                 .show_ui(ui, |ui| {
                     for name in &pane.saved_cameras {
                         if ui.selectable_value(&mut selected, name.clone(), name.clone()).clicked() && selected != current {
-                            pane.look_cmds.push(("camera", serde_json::json!({ "use": selected })));
+                            pane.look_cmds.push(("camera.use", serde_json::json!({ "name": selected })));
                         }
                     }
                 })
@@ -1619,12 +1619,12 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     pane.note_control(crate::i18n::t("Floor overview"), &overview);
     if overview.clicked() {
         let level = pane.plan_level.unwrap_or(0) as i64;
-        // An earlier click already made the camera: `camera {save}` refuses a name the drawing
+        // An earlier click already made the camera: `camera {name}` refuses a name the drawing
         // holds, so the button switches to the overview it made instead of failing on a second click.
         let cmd = if pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME) {
-            ("camera", serde_json::json!({ "use": OVERVIEW_NAME }))
+            ("camera.use", serde_json::json!({ "name": OVERVIEW_NAME }))
         } else {
-            ("camera", serde_json::json!({ "save": OVERVIEW_NAME, "kind": "overview", "level": level, "lowerLevels": true, "cutaway": true }))
+            ("camera", serde_json::json!({ "name": OVERVIEW_NAME, "kind": "overview", "level": level, "lowerLevels": true, "cutaway": true }))
         };
         pane.look_cmds.push(cmd);
     }
@@ -3777,9 +3777,9 @@ mod tests {
         assert!(pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch)));
         assert!(pane.has_content);
         let overview =
-            ("camera", serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }));
+            ("camera", serde_json::json!({ "name": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }));
         assert_eq!(overview.1["kind"], "overview");
-        assert_eq!(overview.1["save"], "Floor overview");
+        assert_eq!(overview.1["name"], "Floor overview");
     }
 
     #[test]
@@ -5943,11 +5943,11 @@ mod tests {
     #[test]
     fn look_row_edits_the_active_camera_when_there_is_one() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({"save": "a", "azimuth": 20})).expect("save camera");
+        session.execute("camera", &serde_json::json!({"name": "a", "azimuth": 20})).expect("save camera");
         let mut pane = Pane3d::new();
         pane.loaded_camera = session.doc().expect("doc").arch.camera_by_name("a").cloned();
         let cmd = look_edit(&pane, "cutaway", serde_json::json!(true));
-        assert_eq!(cmd, ("camera.update", serde_json::json!({"name": "a", "cutaway": true})));
+        assert_eq!(cmd, ("camera.edit", serde_json::json!({"name": "a", "cutaway": true})));
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         let camera = session.doc().expect("doc").arch.camera_by_name("a").expect("saved camera");
@@ -5988,11 +5988,11 @@ mod tests {
         assert_eq!(look.technique, cadcraft_doc::arch::Technique::Photoreal);
         assert_eq!(look.lens.projection, cadcraft_doc::arch::LensProjection::Panini);
         assert_eq!((look.lens.compression, look.lens.shift), (0.4, -0.25));
-        // A loaded camera takes the same edits through camera.update.
-        session.execute("camera", &serde_json::json!({"save": "p", "azimuth": 20})).expect("save camera");
+        // A loaded camera takes the same edits through camera.edit.
+        session.execute("camera", &serde_json::json!({"name": "p", "azimuth": 20})).expect("save camera");
         pane.loaded_camera = session.doc().expect("doc").arch.camera_by_name("p").cloned();
         let cmd = look_edit(&pane, "technique", serde_json::json!("photoreal"));
-        assert_eq!(cmd, ("camera.update", serde_json::json!({"name": "p", "technique": "photoreal"})));
+        assert_eq!(cmd, ("camera.edit", serde_json::json!({"name": "p", "technique": "photoreal"})));
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(&mut pane, &mut session), 1);
     }
@@ -6132,17 +6132,17 @@ mod tests {
     #[test]
     fn look_row_reset_camera_and_floor_overview() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({"save": "a", "azimuth": 20})).expect("save camera");
+        session.execute("camera", &serde_json::json!({"name": "a", "azimuth": 20})).expect("save camera");
         let mut pane = Pane3d::new();
         pane.loaded_camera = session.doc().expect("doc").arch.camera_by_name("a").cloned();
-        assert_eq!(look_edit(&pane, "cutaway", serde_json::json!(true)).0, "camera.update");
-        assert!(session.execute("camera.orbit", &serde_json::json!({"name": "a", "azimuth": 40})).is_ok());
+        assert_eq!(look_edit(&pane, "cutaway", serde_json::json!(true)).0, "camera.edit");
+        assert!(session.execute("camera.orbit", &serde_json::json!({"name": "a", "azimuthBy": 40})).is_ok());
         let reset = ("camera.reset", serde_json::json!({"name": "a"}));
         assert_eq!(reset, ("camera.reset", serde_json::json!({"name": "a"})));
         assert!(session.execute("camera.reset", &reset.1).is_ok());
         let overview =
-            ("camera", serde_json::json!({"save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true}));
-        assert_eq!(overview.1["save"], "Floor overview");
+            ("camera", serde_json::json!({"name": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true}));
+        assert_eq!(overview.1["name"], "Floor overview");
     }
 
     /// Sync the pane to the session's drawing.
@@ -6152,13 +6152,13 @@ mod tests {
     }
 
     /// Queue Floor overview as the button does, run it and let the pane load it. The button saves
-    /// the camera the first time and switches to it afterwards: `camera {save: ..}` is refused for
-    /// a name the drawing already holds, so a repeated click queues `camera {use: ..}`.
+    /// the camera the first time and switches to it afterwards: `camera {name: ..}` is refused for
+    /// a name the drawing already holds, so a repeated click queues `camera.use`.
     fn click_floor_overview(pane: &mut Pane3d, session: &mut Session) {
         let cmd = if pane.saved_cameras.iter().any(|s| s == OVERVIEW_NAME) {
-            ("camera", serde_json::json!({ "use": OVERVIEW_NAME }))
+            ("camera.use", serde_json::json!({ "name": OVERVIEW_NAME }))
         } else {
-            ("camera", serde_json::json!({ "save": OVERVIEW_NAME, "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }))
+            ("camera", serde_json::json!({ "name": OVERVIEW_NAME, "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }))
         };
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(pane, session), 1);
@@ -6166,7 +6166,7 @@ mod tests {
     }
 
     /// A second click on the button, with the overview camera already in the drawing, switches to it
-    /// (`camera {"use": …}`) rather than trying to save a name the drawing already holds.
+    /// (`camera.use {"name": …}`) rather than trying to save a name the drawing already holds.
     #[test]
     fn floor_overview_button_reuses_the_camera_it_already_made() {
         let mut arch = house();
@@ -6190,7 +6190,7 @@ mod tests {
         h.run();
         assert_eq!(
             h.state().look_cmds.last().map(|(id, params)| (*id, params.clone())),
-            Some(("camera", serde_json::json!({ "use": "Floor overview" }))),
+            Some(("camera.use", serde_json::json!({ "name": "Floor overview" }))),
             "the second click switches to the overview: {:?}",
             h.state().look_cmds
         );
@@ -6211,7 +6211,7 @@ mod tests {
         h.run();
         let (id, params) = h.state().look_cmds.last().expect("the click queues one command");
         assert_eq!(*id, "camera");
-        assert_eq!(params["save"], "Floor overview");
+        assert_eq!(params["name"], "Floor overview");
         assert_eq!(params["kind"], "overview");
         assert_eq!(params["level"], 0, "no plan level, so level 0");
         assert_eq!(params["lowerLevels"], true);
@@ -6221,7 +6221,7 @@ mod tests {
     #[test]
     fn reset_after_floor_overview_returns_to_the_previous_camera() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({"save": "front", "azimuth": 20, "elevation": 15, "distance": 12})).expect("save");
+        session.execute("camera", &serde_json::json!({"name": "front", "azimuth": 20, "elevation": 15, "distance": 12})).expect("save");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
@@ -6231,7 +6231,7 @@ mod tests {
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);
-        let cams = session.execute("arch.inspect", &serde_json::json!({"what": "cameras"})).expect("inspect");
+        let cams = session.execute("arch.inspect", &serde_json::json!({"cameras": true})).expect("inspect");
         assert_eq!(cams["activeCamera"], "front");
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
     }
@@ -6253,18 +6253,18 @@ mod tests {
     }
 
     /// The remembered camera was deleted from the drawing after the overview was loaded: the reset
-    /// must not queue `camera {"use": <gone>}` (which the engine refuses, leaving the picture on the
+    /// must not queue `camera.use {"name": <gone>}` (which the engine refuses, leaving the picture on the
     /// overview), it refits instead.
     #[test]
     fn reset_after_floor_overview_refits_when_the_previous_camera_was_deleted() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "name": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
         click_floor_overview(&mut pane, &mut session);
         assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
 
-        session.execute("camera", &serde_json::json!({ "delete": "front" })).expect("delete the remembered camera");
+        session.execute("camera.delete", &serde_json::json!({ "name": "front" })).expect("delete the remembered camera");
         sync_to(&mut pane, &session);
         assert!(!pane.saved_cameras.iter().any(|s| s == "front"), "the pane no longer lists it");
 
@@ -6275,7 +6275,7 @@ mod tests {
         assert!(pane.loaded_camera.is_none(), "the pane is back on the automatic fit");
         assert!(pane.auto_fit(), "and auto-fit is on again");
         assert_eq!(
-            session.execute("arch.inspect", &serde_json::json!({ "what": "cameras" })).expect("inspect")["activeCamera"],
+            session.execute("arch.inspect", &serde_json::json!({ "cameras": true })).expect("inspect")["activeCamera"],
             serde_json::Value::Null
         );
     }
@@ -6285,7 +6285,7 @@ mod tests {
     #[test]
     fn reset_after_floor_overview_with_a_zoomed_view_resets_the_overview_itself() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "name": "front", "azimuth": 20, "distance": 12 })).expect("save front");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
         click_floor_overview(&mut pane, &mut session);
@@ -6297,7 +6297,7 @@ mod tests {
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("Floor overview"));
-        assert_eq!(session.execute("arch.inspect", &serde_json::json!({ "what": "cameras" })).expect("inspect")["activeCamera"], "Floor overview");
+        assert_eq!(session.execute("arch.inspect", &serde_json::json!({ "cameras": true })).expect("inspect")["activeCamera"], "Floor overview");
     }
 
     /// Walking into the walk-through camera leaves the orbit pose untouched, so the pose check alone
@@ -6305,7 +6305,7 @@ mod tests {
     #[test]
     fn reset_after_floor_overview_from_a_walkthrough_resets_the_overview_itself() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "name": "front", "azimuth": 20, "distance": 12 })).expect("save front");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
         click_floor_overview(&mut pane, &mut session);
@@ -6325,18 +6325,18 @@ mod tests {
     #[test]
     fn a_second_floor_overview_returns_to_the_camera_shown_before_it() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
-        session.execute("camera", &serde_json::json!({ "save": "side", "azimuth": 200, "distance": 14 })).expect("save side");
+        session.execute("camera", &serde_json::json!({ "name": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "name": "side", "azimuth": 200, "distance": 14 })).expect("save side");
         // Saving makes a camera active, so "side" is what the pane loads last; make "front" the
         // camera the picture shows before the overview is clicked.
-        session.execute("camera", &serde_json::json!({ "use": "front" })).expect("front shown");
+        session.execute("camera.use", &serde_json::json!({ "name": "front" })).expect("front shown");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"), "the camera shown before the overview");
         click_floor_overview(&mut pane, &mut session);
         assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
 
-        session.execute("camera", &serde_json::json!({ "use": "side" })).expect("visit side");
+        session.execute("camera.use", &serde_json::json!({ "name": "side" })).expect("visit side");
         sync_to(&mut pane, &session);
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("side"));
         assert!(pane.before_overview.is_none(), "a camera of its own leaves no overview memory");
@@ -6344,7 +6344,7 @@ mod tests {
         click_floor_overview(&mut pane, &mut session);
         assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("side".to_owned()));
         let cmd = pane.reset_camera_command().expect("reset queues a command");
-        assert_eq!(cmd, ("camera", serde_json::json!({ "use": "side" })));
+        assert_eq!(cmd, ("camera.use", serde_json::json!({ "name": "side" })));
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);
@@ -6352,24 +6352,24 @@ mod tests {
     }
 
     /// The camera the overview remembered was deleted from the drawing in the meantime: the second
-    /// overview must not queue `camera {"use": <gone>}` (which the engine refuses, leaving the
+    /// overview must not queue `camera.use {"name": <gone>}` (which the engine refuses, leaving the
     /// picture on the overview); Reset camera goes back to the automatic fit instead.
     #[test]
     fn floor_overview_after_the_remembered_camera_was_deleted_refits() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "name": "front", "azimuth": 20, "distance": 12 })).expect("save front");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
         click_floor_overview(&mut pane, &mut session);
         assert_eq!(pane.before_overview.as_ref().and_then(|(n, _)| n.clone()), Some("front".to_owned()));
 
-        session.execute("camera", &serde_json::json!({ "delete": "front" })).expect("delete the remembered camera");
+        session.execute("camera.delete", &serde_json::json!({ "name": "front" })).expect("delete the remembered camera");
         sync_to(&mut pane, &session);
         assert!(!pane.saved_cameras.iter().any(|s| s == "front"), "the pane no longer lists it");
 
         click_floor_overview(&mut pane, &mut session);
         let cmd = pane.reset_camera_command().expect("reset queues a command");
-        assert_eq!(cmd.1.get("use"), None, "a deleted camera is never asked for: {cmd:?}");
+        assert_ne!(cmd.0, "camera.use", "a deleted camera is never asked for: {cmd:?}");
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);
@@ -6382,7 +6382,7 @@ mod tests {
     #[test]
     fn reset_after_floor_overview_restores_the_remembered_cameras_pose() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "name": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
         let mut pane = Pane3d::new();
         sync_to(&mut pane, &session);
         click_floor_overview(&mut pane, &mut session);
@@ -6457,12 +6457,12 @@ mod tests {
         let mut pane = Pane3d::new();
         pane.plan_level = Some(2);
         let overview_cmd =
-            ("camera", serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": 2, "lowerLevels": true, "cutaway": true }));
+            ("camera", serde_json::json!({ "name": "Floor overview", "kind": "overview", "level": 2, "lowerLevels": true, "cutaway": true }));
         assert_eq!(overview_cmd.1["level"], 2, "plan level 2 is used");
         // With no plan level, 0 is used.
         pane.plan_level = None;
         let overview_cmd2 =
-            ("camera", serde_json::json!({ "save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }));
+            ("camera", serde_json::json!({ "name": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true }));
         assert_eq!(overview_cmd2.1["level"], 0, "no plan level defaults to 0");
     }
 
@@ -6601,14 +6601,14 @@ mod tests {
         let ev = |pane: &mut Pane3d| pane.lighting().look.exposure;
         let (mut pane, mut session) = look_pane(&[
             ("look", serde_json::json!({"exposure": {"ev100": 5}})),
-            ("camera", serde_json::json!({"save": "a", "azimuth": 30, "exposure": {"ev100": 2}})),
+            ("camera", serde_json::json!({"name": "a", "azimuth": 30, "exposure": {"ev100": 2}})),
         ]);
         assert_eq!(ev(&mut pane), ExposureSetting::Manual { ev100: 2.0 });
-        session.execute("camera.update", &serde_json::json!({"name": "a", "exposure": {"ev100": 7}})).expect("update");
+        session.execute("camera.edit", &serde_json::json!({"name": "a", "exposure": {"ev100": 7}})).expect("update");
         resync(&mut pane, &session);
         assert_eq!(ev(&mut pane), ExposureSetting::Manual { ev100: 7.0 });
-        // `camera.update` saves, so a reset returns to the updated look, not the first one.
-        session.execute("camera.orbit", &serde_json::json!({"name": "a", "azimuth": 10})).expect("orbit");
+        // `camera.edit` saves, so a reset returns to the updated look, not the first one.
+        session.execute("camera.orbit", &serde_json::json!({"name": "a", "azimuthBy": 10})).expect("orbit");
         session.execute("camera.reset", &serde_json::json!({"name": "a"})).expect("reset");
         resync(&mut pane, &session);
         assert_eq!(ev(&mut pane), ExposureSetting::Manual { ev100: 7.0 });
@@ -6707,8 +6707,8 @@ mod tests {
     #[test]
     fn pane_look_light_set_switches_the_scene_lights() {
         let (mut pane, mut session) = house_pane();
-        session.execute("lightfixture", &serde_json::json!({"at": [2.0, 2.0], "shape": "recessed-can", "kind": "point"})).expect("light fixture 1");
-        session.execute("lightfixture", &serde_json::json!({"at": [8.0, 2.0], "shape": "recessed-can", "kind": "point"})).expect("light fixture 2");
+        session.execute("lightfixture", &serde_json::json!({"at": [2.0, 2.0], "kind": "point"})).expect("light fixture 1");
+        session.execute("lightfixture", &serde_json::json!({"at": [8.0, 2.0], "kind": "point"})).expect("light fixture 2");
         session.execute("lightset", &serde_json::json!({"name": "Off", "lights": {"lf0": {"on": false}, "lf1": {"on": false}}})).expect("lightset");
         session.execute("look", &serde_json::json!({"lightSet": "Off"})).expect("look uses off set");
         resync(&mut pane, &session);
@@ -6740,7 +6740,7 @@ mod tests {
     #[test]
     fn pane_look_technique_sets_the_style_once_per_camera() {
         let (mut pane, mut session) = house_pane();
-        session.execute("camera", &serde_json::json!({"save": "c", "azimuth": 10, "technique": "clay"})).expect("save clay camera");
+        session.execute("camera", &serde_json::json!({"name": "c", "azimuth": 10, "technique": "clay"})).expect("save clay camera");
         resync(&mut pane, &session);
         assert_eq!(pane.style, Style3d::Clay, "camera technique loads once");
 
@@ -6748,11 +6748,11 @@ mod tests {
         pane.sync(session.state().expect("state").doc.arch_revision, Some(&session.state().expect("state").doc.arch));
         assert_eq!(pane.style, Style3d::Shaded, "same camera keeps user style");
 
-        session.execute("camera", &serde_json::json!({"save": "t", "azimuth": 20, "technique": "technical"})).expect("save technical camera");
+        session.execute("camera", &serde_json::json!({"name": "t", "azimuth": 20, "technique": "technical"})).expect("save technical camera");
         resync(&mut pane, &session);
         assert_eq!(pane.style, Style3d::Technical, "new camera loads its own technique");
 
-        session.execute("camera", &serde_json::json!({"save": "p", "azimuth": 30, "technique": "path"})).expect("save path camera");
+        session.execute("camera", &serde_json::json!({"name": "p", "azimuth": 30, "technique": "path"})).expect("save path camera");
         resync(&mut pane, &session);
         assert_eq!(pane.style, Style3d::Technical, "path keeps the current style");
         let mode = lock_final(&pane.finalize).mode;
@@ -6818,7 +6818,7 @@ mod tests {
     fn pane_look_camera_without_look_uses_global() {
         let mut session = house_session();
         session.execute("look", &serde_json::json!({"exposure": {"ev100": 5}})).expect("global look");
-        session.execute("camera", &serde_json::json!({"save": "a", "azimuth": 30})).expect("camera without look");
+        session.execute("camera", &serde_json::json!({"name": "a", "azimuth": 30})).expect("camera without look");
         let st = session.state().expect("state");
         let mut pane = Pane3d::new();
         pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
@@ -7080,8 +7080,8 @@ mod tests {
     fn reset_camera_goes_back_after_a_look_from_a_side() {
         let mut session = cadcraft_engine::Session::new();
         session.doc_mut().expect("a drawing").arch = house();
-        session.execute("camera", &json!({ "save": "a", "kind": "orbit", "azimuth": 35, "elevation": 30, "distance": 25 })).expect("saved");
-        session.execute("camera", &json!({ "use": "a" })).expect("in use");
+        session.execute("camera", &json!({ "name": "a", "kind": "orbit", "azimuth": 35, "elevation": 30, "distance": 25 })).expect("saved");
+        session.execute("camera.use", &json!({ "name": "a" })).expect("in use");
         let mut h = narrow_harness(480.0);
         let sync = |pane: &mut Pane3d, s: &cadcraft_engine::Session| pane.load_active_camera(&s.doc().expect("a drawing").arch);
         sync(h.state_mut(), &session);
@@ -7641,7 +7641,7 @@ mod tests {
     }
 
     /// The picker lists *every* saved camera (not just the first two) and preserves the stored
-    /// order, and selecting a non-current entry queues `camera {"use": name}`.
+    /// order, and selecting a non-current entry queues `camera.use {"name": name}`.
     #[test]
     fn camera_picker_lists_every_saved_camera_in_stored_order() {
         let mut arch = house();
@@ -7669,7 +7669,7 @@ mod tests {
         // No active camera: the current is the first saved ("alpha"); picking "beta" queues it.
         h.get_by_label("beta").click();
         h.run();
-        assert_eq!(h.state().look_cmds, vec![("camera", json!({ "use": "beta" }))], "selecting a non-current entry queues use:beta");
+        assert_eq!(h.state().look_cmds, vec![("camera.use", json!({ "name": "beta" }))], "selecting a non-current entry queues use:beta");
     }
 
     /// The two-row rule (check 06) must hold even when the camera names are long, so the picker
@@ -7713,7 +7713,7 @@ mod tests {
         assert!(h.state().control_rows() <= 2, "long camera names must not add a third control row: {}", h.state().control_rows());
         h.get_by_label(&long).click();
         h.run();
-        assert_eq!(h.state().look_cmds, vec![("camera", json!({ "use": long.as_str() }))], "a long-name pick queues the full name");
+        assert_eq!(h.state().look_cmds, vec![("camera.use", json!({ "name": long.as_str() }))], "a long-name pick queues the full name");
     }
 
     /// The picker is a *read-only* view of the cached cameras: it never reorders or edits
@@ -7749,7 +7749,7 @@ mod tests {
         h.run();
         assert_eq!(h.state().saved_cameras, saved_before, "the picker must not reorder or change saved cameras");
         assert_eq!(h.state().loaded_camera, loaded_before, "the picker must not change loaded_camera without a sync");
-        assert_eq!(h.state().look_cmds, vec![("camera", json!({ "use": "Two" }))], "the only effect is a queued camera command");
+        assert_eq!(h.state().look_cmds, vec![("camera.use", json!({ "name": "Two" }))], "the only effect is a queued camera command");
     }
 
     /// A pane drawn at 800x600 points above the floor, and a session with `library.place` armed.
@@ -7984,7 +7984,7 @@ mod tests {
         h.run();
         assert_eq!(
             h.state().look_cmds.last().map(|(id, params)| (*id, params.clone())),
-            Some(("camera", serde_json::json!({ "use": "Isometric" }))),
+            Some(("camera.use", serde_json::json!({ "name": "Isometric" }))),
             "camera use command queued"
         );
     }
@@ -8253,7 +8253,7 @@ mod tests {
 
     /// Selecting the already-active camera in the picker is a no-op: no command is
     /// queued. Clicking what is already current must be a clean no-op, not a redundant
-    /// (and potentially stale) `camera {"use": …}` round trip.
+    /// (and potentially stale) `camera.use {"name": …}` round trip.
     #[test]
     fn selecting_the_current_camera_queues_no_command() {
         let mut arch = house();
@@ -8313,7 +8313,7 @@ mod tests {
     }
 
     /// A saved camera with a very long name is listed and selectable. The combo
-    /// truncates the display text visually, but the `camera {"use": …}` command that
+    /// truncates the display text visually, but the `camera.use {"name": …}` command that
     /// is executed must carry the full, untruncated name — display truncation must
     /// not leak into the command.
     #[test]
@@ -8347,15 +8347,15 @@ mod tests {
         let cmds = &h.state().look_cmds;
         assert!(!cmds.is_empty(), "selecting a non-current camera must queue a command");
         let (id, params) = &cmds[cmds.len() - 1];
-        assert_eq!(*id, "camera", "the command must be `camera`");
-        assert_eq!(params["use"].as_str(), Some(long_name.as_str()), "the command must carry the full untruncated name: {p:?}", p = params["use"],);
+        assert_eq!(*id, "camera.use", "the command must be `camera.use`");
+        assert_eq!(params["name"].as_str(), Some(long_name.as_str()), "the command must carry the full untruncated name: {p:?}", p = params["name"],);
     }
 
     /// When the drawing has saved cameras but no active camera
     /// (`active_camera = None`), the picker still draws and defaults to the first
     /// saved camera as the current selection. Selecting that default must be a
     /// no-op (no command); selecting a different camera must queue
-    /// `camera {"use": name}`.
+    /// `camera.use {"name": name}`.
     #[test]
     fn camera_picker_no_active_camera_defaults_to_first() {
         let mut arch = house();
@@ -8397,8 +8397,8 @@ mod tests {
         let cmds = &h.state().look_cmds;
         assert!(!cmds.is_empty(), "selecting a non-default camera must queue a command");
         let (id, params) = &cmds[cmds.len() - 1];
-        assert_eq!(*id, "camera", "the command must be `camera`");
-        assert_eq!(params["use"].as_str(), Some("Second"), "the command must carry the selected name",);
+        assert_eq!(*id, "camera.use", "the command must be `camera.use`");
+        assert_eq!(params["name"].as_str(), Some("Second"), "the command must carry the selected name",);
     }
 
     /// The picker stays visible and functional when the scene has no content
@@ -8431,7 +8431,7 @@ mod tests {
     }
 
     /// A camera name carrying Unicode and hyphens is carried through to the
-    /// `camera {"use": name}` command unmodified: display truncation must not
+    /// `camera.use {"name": name}` command unmodified: display truncation must not
     /// leak into the command.
     #[test]
     fn camera_picker_unicode_and_hyphen_name_carries_exact_name() {
@@ -8464,8 +8464,8 @@ mod tests {
         let cmds = &h.state().look_cmds;
         assert!(!cmds.is_empty(), "selecting the fancy-named camera must queue a command");
         let (id, params) = &cmds[cmds.len() - 1];
-        assert_eq!(*id, "camera");
-        assert_eq!(params["use"].as_str(), Some(fancy.as_str()), "the command must carry the exact name: {:?}", params["use"]);
+        assert_eq!(*id, "camera.use");
+        assert_eq!(params["name"].as_str(), Some(fancy.as_str()), "the command must carry the exact name: {:?}", params["name"]);
     }
 
     /// When the active camera is the *last* saved one (not the first — the picker's
@@ -8523,7 +8523,7 @@ mod tests {
     #[test]
     fn reset_after_floor_overview_restores_the_remembered_cameras_target_and_fov() {
         let mut session = house_session();
-        session.execute("camera", &serde_json::json!({ "save": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
+        session.execute("camera", &serde_json::json!({ "name": "front", "azimuth": 20, "elevation": 15, "distance": 12 })).expect("save front");
         {
             let doc = session.doc_mut().expect("doc");
             let cam = doc.arch.cameras.iter_mut().find(|c| c.name == "front").expect("front");
@@ -8536,7 +8536,7 @@ mod tests {
         click_floor_overview(&mut pane, &mut session);
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some(OVERVIEW_NAME));
         let cmd = pane.reset_camera_command().expect("reset queues a command");
-        assert_eq!(cmd, ("camera", serde_json::json!({ "use": "front" })));
+        assert_eq!(cmd, ("camera.use", serde_json::json!({ "name": "front" })));
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);

@@ -3,7 +3,7 @@
 # a wall item clicked 0.2 m from a wall face ends with its back on that face, at its catalog elevation; a ceiling item in
 # a 2.4 m room has its top at 2.4. A furnishing is a probeable solid on its category's layer; size, elevation and rotation
 # edit in place; move, multiple copy at an interval, rotate and mirror work on its handle as on other objects, and
-# furnishing.centre centres it in its room. Each is one undo step.
+# furnishing.center centres it in its room. Each is one undo step.
 # needs: p14-doc-furnishing, p14-io-gltf-read, p14-io-library-files, p14-cmd-library, p14-apps-library-hooks, p14-arch-place, p14-cmd-place, p14-arch3d-furnishing, p14-io-glb-furnishing, p14-cmd-furnishing-transform, p14-inspect, p14-arch-furnishing-plan
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p14lib.inc')).read())
@@ -93,10 +93,10 @@ if fs['f1'].get('mirrored') is not True:
     fail(f"mirror did not mark f1 mirrored: {fs['f1']}")
 print("ok: edits in place; move, copy x3 at 0.6 m, rotate and mirror on a furnishing handle")
 
-rc, rr, so, se = run(TWO + PLACE + [cmd('furnishing.centre', {"id": "f1", "on": "room"}), INSPECT14, 'undo {}', INSPECT14])
+rc, rr, so, se = run(TWO + PLACE + [cmd('furnishing.center', {"id": "f1", "on": "room"}), INSPECT14, 'undo {}', INSPECT14])
 a, b = furnishings_of(inspected(rr, -2)), furnishings_of(inspected(rr, -1))
 fa = {f['id']: f for f in a}['f1']; fb = {f['id']: f for f in b}['f1']
 near(fa['at'][0], 2.0, 1e-6, "centred x"); near(fa['at'][1], 2.0, 1e-6, "centred y")
 near(fb['at'][0], 1.0, 1e-6, "undo restores x")
-print("ok: furnishing.centre centres in the room; undo restores")
+print("ok: furnishing.center centres in the room; undo restores")
 print("PASS 04")

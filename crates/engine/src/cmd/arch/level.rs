@@ -1,5 +1,6 @@
 //! LEVEL command: add a level above/below another, or edit a level's heights.
-use crate::cmd::{CommandSpec, Session, bad};
+use super::level_ref::level_named;
+use crate::cmd::{CommandSpec, Session, bad, run_within};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::{Level, LevelKind};
 use serde_json::{Value, json};
@@ -17,28 +18,6 @@ fn kind_key(k: LevelKind) -> &'static str {
         LevelKind::Floor => "floor",
         LevelKind::Landing => "landing",
     }
-}
-
-/// Find a level by name (string) or index (number). Returns the position in the levels vec.
-fn find_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &Value) -> Result<usize, crate::EngineError> {
-    if let Some(n) = ref_val.as_str() {
-        if let Some(i) = n.parse::<u64>().ok() {
-            if i < arch.levels.len() as u64 {
-                return Ok(i as usize);
-            }
-        }
-        if let Some((i, _)) = arch.levels.iter().enumerate().find(|(_, l)| l.name.eq_ignore_ascii_case(n)) {
-            return Ok(i);
-        }
-        return Err(crate::EngineError::Other(format!("level: unknown level '{n}'")));
-    }
-    if let Some(i) = ref_val.as_u64() {
-        if i < arch.levels.len() as u64 {
-            return Ok(i as usize);
-        }
-        return Err(crate::EngineError::Other(format!("level: unknown level index {i}")));
-    }
-    Err(crate::EngineError::Other("level: invalid level reference".into()))
 }
 
 /// True if `name` is an auto-generated level name (`Level <n>`, case-insensitive).
@@ -140,16 +119,15 @@ fn guard_level_ceiling(arch: &cadcraft_doc::arch::ArchModel, idx: usize, new_cei
 ///
 /// JSON: `{above: "Level 1" | index}` — add a level above.
 /// `{below: "Level 1" | index}` — add a level below (renumbers walls).
-/// `{index: n, ceiling?, structure?}` or `{name: "Level 1", ceiling?, structure?}` — edit.
-pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
+/// `{name: "Level 1", ceilingHeight?, structureThickness?}` — edit it; `level.edit` takes an index too.
+fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
     let above = p.get("above");
     let below = p.get("below");
-    let index = p.get("index");
     let name = p.get("name");
     let elevation = p.get("elevation");
 
-    if above.is_none() && below.is_none() && index.is_none() && name.is_none() && elevation.is_none() {
-        return Err(crate::EngineError::Other("level: specify above, below, index, name or elevation".into()));
+    if above.is_none() && below.is_none() && name.is_none() && elevation.is_none() {
+        return Err(crate::EngineError::Other("level: specify above, below, name or elevation".into()));
     }
 
     ensure_ground(s);
@@ -162,11 +140,11 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         if let Some(name_val) = name.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
             validate_duplicate_name(&arch.levels, name_val, None)?;
         }
-        if let Some(v) = p.get("ceiling") {
-            parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+        if let Some(v) = p.get("ceilingHeight") {
+            parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
         }
-        if let Some(v) = p.get("structure") {
-            parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+        if let Some(v) = p.get("structureThickness") {
+            parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
         }
         let kind = p.get("kind").map(parse_level_kind).transpose()?.unwrap_or_default();
         let mut new_level = Level {
@@ -181,11 +159,11 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
             kind,
             ..Default::default()
         };
-        if let Some(v) = p.get("ceiling") {
-            new_level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+        if let Some(v) = p.get("ceilingHeight") {
+            new_level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
         }
-        if let Some(v) = p.get("structure") {
-            new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+        if let Some(v) = p.get("structureThickness") {
+            new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
         }
         let reply = level_reply(&new_level);
         let mut doc = s.doc_mut()?;
@@ -200,18 +178,18 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         }
         let doc = s.doc()?;
         let arch = &doc.arch;
-        let i = find_level(arch, above_ref)?;
+        let i = level_named("level", "above", arch, above_ref)? as usize;
         let base = &arch.levels[i];
         let new_elev = base.elevation + base.floor_to_floor();
         let name_val = name.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
         if let Some(name_val) = name_val {
             validate_duplicate_name(&arch.levels, name_val, None)?;
         }
-        if let Some(v) = p.get("ceiling") {
-            parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+        if let Some(v) = p.get("ceilingHeight") {
+            parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
         }
-        if let Some(v) = p.get("structure") {
-            parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+        if let Some(v) = p.get("structureThickness") {
+            parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
         }
         let kind = p.get("kind").map(parse_level_kind).transpose()?.unwrap_or_default();
         let mut new_level = Level {
@@ -221,11 +199,11 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
             kind,
             ..Default::default()
         };
-        if let Some(v) = p.get("ceiling") {
-            new_level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+        if let Some(v) = p.get("ceilingHeight") {
+            new_level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
         }
-        if let Some(v) = p.get("structure") {
-            new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+        if let Some(v) = p.get("structureThickness") {
+            new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
         }
         let reply = level_reply(&new_level);
         let mut doc = s.doc_mut()?;
@@ -240,18 +218,18 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         }
         let doc = s.doc()?;
         let arch = &doc.arch;
-        let i = find_level(arch, below_ref)?;
+        let i = level_named("level", "below", arch, below_ref)? as usize;
         let base = &arch.levels[i];
         let new_elev = base.elevation - base.floor_to_floor();
         let name_val = name.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
         if let Some(name_val) = name_val {
             validate_duplicate_name(&arch.levels, name_val, None)?;
         }
-        if let Some(v) = p.get("ceiling") {
-            parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+        if let Some(v) = p.get("ceilingHeight") {
+            parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
         }
-        if let Some(v) = p.get("structure") {
-            parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+        if let Some(v) = p.get("structureThickness") {
+            parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
         }
         let kind = p.get("kind").map(parse_level_kind).transpose()?.unwrap_or_default();
         let mut new_level = Level {
@@ -263,11 +241,11 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
             kind,
             ..Default::default()
         };
-        if let Some(v) = p.get("ceiling") {
-            new_level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+        if let Some(v) = p.get("ceilingHeight") {
+            new_level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
         }
-        if let Some(v) = p.get("structure") {
-            new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+        if let Some(v) = p.get("structureThickness") {
+            new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
         }
         let mut doc = s.doc_mut()?;
         let arch = &mut doc.arch;
@@ -281,26 +259,17 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
 
     let doc = s.doc()?;
     let arch = &doc.arch;
-    let target_index = if let Some(n) = name {
-        find_level(arch, n)?
-    } else if let Some(i) = index.and_then(Value::as_u64) {
-        if i < arch.levels.len() as u64 {
-            i as usize
-        } else {
-            return Err(crate::EngineError::Other(format!("level: unknown level index {i}")));
-        }
-    } else {
-        return Err(crate::EngineError::Other("level: no level specified".into()));
-    };
+    let Some(target) = name else { return Err(crate::EngineError::Other("level: no level specified".into())) };
+    let target_index = level_named("level", "name", arch, target)? as usize;
 
     if let Some(name_val) = name.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
         validate_duplicate_name(&arch.levels, name_val, Some(target_index))?;
     }
-    if let Some(v) = p.get("ceiling") {
-        parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+    if let Some(v) = p.get("ceilingHeight") {
+        parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
     }
-    if let Some(v) = p.get("structure") {
-        parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+    if let Some(v) = p.get("structureThickness") {
+        parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
     }
     if let Some(v) = p.get("elevation") {
         let _ = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `elevation` must be a finite number"))?;
@@ -309,8 +278,8 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         parse_level_kind(v)?;
     }
 
-    if let Some(v) = p.get("ceiling") {
-        guard_level_ceiling(arch, target_index, parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?)?;
+    if let Some(v) = p.get("ceilingHeight") {
+        guard_level_ceiling(arch, target_index, parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?)?;
     }
     let mut doc = s.doc_mut()?;
     let level = &mut doc.arch.levels[target_index];
@@ -320,11 +289,11 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
     if let Some(v) = p.get("elevation") {
         level.elevation = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `elevation` must be a finite number"))?;
     }
-    if let Some(v) = p.get("ceiling") {
-        level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: ceiling must be between 1.8 and 6 m")?;
+    if let Some(v) = p.get("ceilingHeight") {
+        level.ceiling_height = parse_finite_range(v, 1.8, 6.0, "level: `ceilingHeight` must be between 1.8 and 6 m")?;
     }
-    if let Some(v) = p.get("structure") {
-        level.structure = parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
+    if let Some(v) = p.get("structureThickness") {
+        level.structure = parse_finite_range(v, 0.05, 1.5, "level: `structureThickness` must be between 0.05 and 1.5 m")?;
     }
     if let Some(v) = p.get("kind") {
         level.kind = parse_level_kind(v)?;
@@ -514,18 +483,13 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("level", "Level", run_level)
             .menu(&["Architecture", "Rooms and Levels", "Level"])
-            .params("{above?: name|index, below?: name|index, index?: n, name?: s, elevation?: m, ceiling?: f, structure?: f, kind?: floor|landing}")
             .interactive(|_| Ok(Box::new(LevelM::default()))),
-        CommandSpec::new("level.edit", "Edit Level", run_level_edit)
-            .menu(&["Architecture", "Rooms and Levels", "Edit Level"])
-            .params("{level: name|index, elevation?, ceiling?, structure?, name?, kind?}"),
+        CommandSpec::new("level.edit", "Edit Level", run_level_edit).menu(&["Architecture", "Rooms and Levels", "Edit Level"]),
         CommandSpec::new("level.delete", "Delete Level", run_level_delete)
             .menu(&["Architecture", "Rooms and Levels", "Delete Level"])
-            .params("{level?: name|index (default: the shown level)} (deletes the level and everything on it)")
             .interactive(|_| Ok(Box::new(DeleteLevelM::default()))),
         CommandSpec::new("level.show", "Show Level", run_level_show)
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])
-            .params("{level: name|index|\"all\", keepView?: bool (default false: the plan view of that level becomes active)}")
             .interactive(|_| Ok(Box::new(ShowLevelM))),
         CommandSpec::new("level.up", "Up One Level", |s, _| step_level(s, true)).menu(&["Architecture", "Rooms and Levels", "Up One Level"]),
         CommandSpec::new("level.down", "Down One Level", |s, _| step_level(s, false)).menu(&["Architecture", "Rooms and Levels", "Down One Level"]),
@@ -546,7 +510,7 @@ pub fn next_level(arch: &cadcraft_doc::arch::ArchModel, up: bool) -> Option<u32>
 
 fn step_level(s: &mut Session, up: bool) -> Result<Value, EngineError> {
     match next_level(&s.doc()?.arch, up) {
-        Some(level) => run_level_show(s, &json!({ "level": level })),
+        Some(level) => run_within(s, "level.show", &json!({ "level": level })),
         None => {
             s.echo(if up { "This is the top level." } else { "This is the bottom level." }.to_string());
             Ok(json!({ "level": s.doc()?.arch.plan_level }))
@@ -560,7 +524,7 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
 
     let doc = s.doc()?;
     let arch = &doc.arch;
-    let idx = find_level(arch, level_ref)?;
+    let idx = level_named("level.edit", "level", arch, level_ref)? as usize;
 
     let new_name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
     if let Some(name_val) = new_name {
@@ -571,23 +535,23 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
     if let Some(v) = p.get("elevation") {
         let _ = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `elevation` must be a finite number"))?;
     }
-    if let Some(v) = p.get("ceiling") {
-        let c = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: ceiling must be between 1.8 and 6 m"))?;
+    if let Some(v) = p.get("ceilingHeight") {
+        let c = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `ceilingHeight` must be between 1.8 and 6 m"))?;
         if !(1.8..=6.0).contains(&c) {
-            return Err(bad("level", "level: ceiling must be between 1.8 and 6 m"));
+            return Err(bad("level", "level: `ceilingHeight` must be between 1.8 and 6 m"));
         }
     }
-    if let Some(v) = p.get("structure") {
-        let s = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: structure must be between 0.05 and 1.5 m"))?;
+    if let Some(v) = p.get("structureThickness") {
+        let s = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `structureThickness` must be between 0.05 and 1.5 m"))?;
         if !(0.05..=1.5).contains(&s) {
-            return Err(bad("level", "level: structure must be between 0.05 and 1.5 m"));
+            return Err(bad("level", "level: `structureThickness` must be between 0.05 and 1.5 m"));
         }
     }
     if let Some(v) = p.get("kind") {
         parse_level_kind(v)?;
     }
 
-    if let Some(c) = p.get("ceiling").and_then(Value::as_f64) {
+    if let Some(c) = p.get("ceilingHeight").and_then(Value::as_f64) {
         guard_level_ceiling(arch, idx, c)?;
         let mut after = arch.clone();
         after.levels[idx].ceiling_height = c;
@@ -601,17 +565,17 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
     if let Some(v) = p.get("elevation") {
         level.elevation = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `elevation` must be a finite number"))?;
     }
-    if let Some(v) = p.get("ceiling") {
-        let c = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: ceiling must be between 1.8 and 6 m"))?;
+    if let Some(v) = p.get("ceilingHeight") {
+        let c = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `ceilingHeight` must be between 1.8 and 6 m"))?;
         if !(1.8..=6.0).contains(&c) {
-            return Err(bad("level", "level: ceiling must be between 1.8 and 6 m"));
+            return Err(bad("level", "level: `ceilingHeight` must be between 1.8 and 6 m"));
         }
         level.ceiling_height = c;
     }
-    if let Some(v) = p.get("structure") {
-        let s = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: structure must be between 0.05 and 1.5 m"))?;
+    if let Some(v) = p.get("structureThickness") {
+        let s = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("level", "level: `structureThickness` must be between 0.05 and 1.5 m"))?;
         if !(0.05..=1.5).contains(&s) {
-            return Err(bad("level", "level: structure must be between 0.05 and 1.5 m"));
+            return Err(bad("level", "level: `structureThickness` must be between 0.05 and 1.5 m"));
         }
         level.structure = s;
     }
@@ -635,7 +599,7 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "level.delete";
     let arch = &s.doc()?.arch;
     let at = match p.get("level").filter(|v| !v.is_null()) {
-        Some(v) => find_level(arch, v)?,
+        Some(v) => level_named(CMD, "level", arch, v)? as usize,
         None => level_to_delete(arch).ok_or_else(|| bad(CMD, "`level` is required: the plan shows every level"))?,
     };
     let level = arch.levels.get(at).cloned().ok_or_else(|| bad(CMD, "there is no level to delete"))?;
@@ -647,13 +611,13 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let schedules: Vec<_> = arch.schedules.iter().filter(|c| on(c.level)).map(|c| cadcraft_doc::arch::schedule_label(c.id)).collect();
     // These own more than their record: dimensions, a table, the open tab.
     if dims {
-        super::autodim::run_dimauto(s, &json!({ "level": level.index, "on": false }))?;
+        run_within(s, "dimauto", &json!({ "level": level.index, "on": false }))?;
     }
     for name in views {
-        super::planview::run_delete(s, &json!({ "name": name }))?;
+        run_within(s, "planview.delete", &json!({ "name": name }))?;
     }
     for id in schedules {
-        super::schedule::run_schedule_delete(s, &json!({ "id": id }))?;
+        run_within(s, "schedule.delete", &json!({ "id": id }))?;
     }
     let gone = super::delete::with_ceilings(s, |d| {
         let gone = d.arch.remove_level(level.index);
@@ -662,7 +626,7 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         gone
     })?;
     if let Some(now) = shown {
-        run_level_show(s, &json!({ "level": now }))?;
+        run_within(s, "level.show", &json!({ "level": now }))?;
     }
     s.set_selection(Vec::new());
     let gone = gone.unwrap_or_default();
@@ -724,34 +688,13 @@ impl Interactive for DeleteLevelM {
 }
 
 fn resolve_level_show(arch: &cadcraft_doc::arch::ArchModel, value: &Value) -> Result<Option<usize>, crate::EngineError> {
-    match value {
-        Value::String(n) if n.eq_ignore_ascii_case("all") => Ok(None),
-        Value::String(n) => {
-            if let Ok(i) = n.parse::<u64>() {
-                if i < arch.levels.len() as u64 {
-                    return Ok(Some(i as usize));
-                }
-                return Err(crate::EngineError::Other(format!("level.show: no level index {i}")));
-            }
-            arch.levels
-                .iter()
-                .position(|l| l.name.eq_ignore_ascii_case(n))
-                .ok_or_else(|| crate::EngineError::Other(format!("level.show: no level named '{n}'")))
-                .map(Some)
-        }
-        Value::Number(n) => {
-            let i = n.as_u64().ok_or_else(|| crate::EngineError::Other("level.show: level index must be a whole number".to_string()))?;
-            if i < arch.levels.len() as u64 {
-                Ok(Some(i as usize))
-            } else {
-                Err(crate::EngineError::Other(format!("level.show: no level index {i}")))
-            }
-        }
-        _ => Err(crate::EngineError::Other("level.show: `level` must be a name, index or \"all\"".into())),
+    if value.as_str().is_some_and(|n| n.trim().eq_ignore_ascii_case("all")) {
+        return Ok(None);
     }
+    Ok(Some(level_named("level.show", "level", arch, value)? as usize))
 }
 
-pub fn run_level_show(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
+fn run_level_show(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
     let level = p.get("level").ok_or_else(|| crate::EngineError::Other("level.show: `level` is required".to_string()))?;
     let doc = s.doc_mut()?;
     let index = resolve_level_show(&doc.arch, level)?;
@@ -922,7 +865,7 @@ mod tests {
             let doc = s.doc_mut().unwrap();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"name": "Level 1", "ceiling": -1.0}));
+        let result = s.execute("level", &json!({"name": "Level 1", "ceilingHeight": -1.0}));
         assert!(result.is_err());
     }
 
@@ -966,7 +909,7 @@ mod tests {
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
         // Add a basement below Level 1
-        s.execute("level", &json!({"name": "Basement", "below": "Level 1", "ceiling": 2.4, "structure": 0.3})).unwrap();
+        s.execute("level", &json!({"name": "Basement", "below": "Level 1", "ceilingHeight": 2.4, "structureThickness": 0.3})).unwrap();
         // Add a level above Level 1
         s.execute("level", &json!({"above": "Level 1"})).unwrap();
 
@@ -1076,8 +1019,8 @@ mod tests {
         {
             let doc = s.doc_mut().unwrap();
             doc.arch.levels.clear();
-            doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
-            doc.arch.levels.push(Level { name: "Level 2".into(), elevation: 2.7, ..Default::default() });
+            doc.arch.levels.push(Level { index: 0, name: "Level 1".into(), ..Default::default() });
+            doc.arch.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ..Default::default() });
         }
         // "1" as a string: try index 1 first (Level 2), not name "1"
         s.execute("level", &json!({"above": "1"})).unwrap();
@@ -1094,11 +1037,12 @@ mod tests {
         {
             let doc = s.doc_mut().unwrap();
             doc.arch.levels.clear();
-            doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
-            doc.arch.levels.push(Level { name: "Level 2".into(), elevation: 2.7, ..Default::default() });
+            doc.arch.levels.push(Level { index: 0, name: "Level 1".into(), ..Default::default() });
+            doc.arch.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ..Default::default() });
         }
-        // Both index 0 and name "Level 2" — name should win
-        s.execute("level", &json!({"index": 0, "name": "Level 2", "ceiling": 3.0})).unwrap();
+        // `level` says which level, by name as well as by index; `name` is the new name.
+        assert!(s.execute("level.edit", &json!({"level": 0, "name": "Level 2", "ceilingHeight": 3.0})).is_err(), "the name is taken");
+        s.execute("level.edit", &json!({"level": "Level 2", "ceilingHeight": 3.0})).unwrap();
         let doc = s.doc().unwrap();
         let arch = &doc.arch;
         // Level 2 (index 1) should have ceiling 3.0, Level 1 should be unchanged
@@ -1116,7 +1060,7 @@ mod tests {
         }
         let mut map = serde_json::Map::new();
         map.insert("name".to_string(), Value::from("Level 1"));
-        map.insert("ceiling".to_string(), Value::from(f64::NAN));
+        map.insert("ceilingHeight".to_string(), Value::from(f64::NAN));
         let result = s.execute("level", &Value::Object(map));
         assert!(result.is_err());
     }
@@ -1160,7 +1104,7 @@ mod tests {
         }
         let mut map = serde_json::Map::new();
         map.insert("name".to_string(), Value::from("Level 1"));
-        map.insert("structure".to_string(), Value::from(f64::NAN));
+        map.insert("structureThickness".to_string(), Value::from(f64::NAN));
         let result = s.execute("level", &Value::Object(map));
         assert!(result.is_err());
     }
@@ -1173,7 +1117,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"name": "Level 1", "structure": 0.0}));
+        let result = s.execute("level", &json!({"name": "Level 1", "structureThickness": 0.0}));
         assert!(result.is_err());
     }
 
@@ -1185,7 +1129,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let _ = s.execute("level", &json!({"below": "Level 1", "ceiling": 2.0, "structure": 0.2})).unwrap();
+        let _ = s.execute("level", &json!({"below": "Level 1", "ceilingHeight": 2.0, "structureThickness": 0.2})).unwrap();
         let doc = s.doc().unwrap();
         let arch = &doc.arch;
         assert_eq!(arch.levels.len(), 2);
@@ -1208,7 +1152,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"index": 99, "ceiling": 3.0}));
+        let result = s.execute("level.edit", &json!({"level": 99, "ceilingHeight": 3.0}));
         assert!(result.is_err());
     }
 
@@ -1220,7 +1164,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"name": "Level 99", "ceiling": 3.0}));
+        let result = s.execute("level", &json!({"name": "Level 99", "ceilingHeight": 3.0}));
         assert!(result.is_err());
     }
 
@@ -1268,7 +1212,7 @@ mod tests {
         }
         let mut map = serde_json::Map::new();
         map.insert("name".to_string(), Value::from("Level 1"));
-        map.insert("ceiling".to_string(), Value::from(f64::INFINITY));
+        map.insert("ceilingHeight".to_string(), Value::from(f64::INFINITY));
         let result = s.execute("level", &Value::Object(map));
         assert!(result.is_err());
     }
@@ -1283,7 +1227,7 @@ mod tests {
         }
         let mut map = serde_json::Map::new();
         map.insert("name".to_string(), Value::from("Level 1"));
-        map.insert("structure".to_string(), Value::from(f64::INFINITY));
+        map.insert("structureThickness".to_string(), Value::from(f64::INFINITY));
         let result = s.execute("level", &Value::Object(map));
         assert!(result.is_err());
     }
@@ -1494,9 +1438,9 @@ mod tests {
 
         for params in [
             json!({"level":9,"elevation":1.0}),
-            json!({"level":0,"ceiling":-2.0}),
-            json!({"level":0,"ceiling":7.0}),
-            json!({"level":0,"structure":0.0}),
+            json!({"level":0,"ceilingHeight":-2.0}),
+            json!({"level":0,"ceilingHeight":7.0}),
+            json!({"level":0,"structureThickness":0.0}),
             json!({"level":0,"kind":"attic"}),
             json!({"level":0,"elevation":"1.5"}),
         ] {
@@ -1618,7 +1562,7 @@ mod tests {
             doc.arch.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ..Default::default() });
         }
 
-        let result = s.execute("level", &json!({"name":"Entry","elevation":1.35,"ceiling":2.2,"structure":0.2})).unwrap();
+        let result = s.execute("level", &json!({"name":"Entry","elevation":1.35,"ceilingHeight":2.2,"structureThickness":0.2})).unwrap();
         assert_eq!(result["index"], 1);
         assert_eq!(result["name"], "Entry");
         assert_eq!(result["elevation"], 1.35);
@@ -1632,8 +1576,9 @@ mod tests {
         assert!((arch.levels[1].structure - 0.2).abs() < 1e-9);
     }
 
+    /// `level` makes one; which level to change goes in `level.edit`.
     #[test]
-    fn level_free_elevation_with_index_is_ignored() {
+    fn level_free_elevation_refuses_an_index() {
         let mut s = setup_session();
         {
             let doc = s.doc_mut().unwrap();
@@ -1641,7 +1586,10 @@ mod tests {
             doc.arch.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ..Default::default() });
         }
 
-        let result = s.execute("level", &json!({"index":0,"elevation":1.5})).unwrap();
+        let e = s.execute("level", &json!({"index":0,"elevation":1.5})).unwrap_err().to_string();
+        assert!(e.contains("`index`") && e.contains("level.edit"), "{e}");
+        assert_eq!(s.doc().unwrap().arch.levels.len(), 1);
+        let result = s.execute("level", &json!({"elevation":1.5})).unwrap();
         assert_eq!(result["index"], 1);
         assert_eq!(result["elevation"], 1.5);
 
@@ -1659,14 +1607,10 @@ mod tests {
     /// 2.5 m along y = 0.1.
     fn gabled_house() -> Session {
         let mut s = Session::new();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.4})).ok();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.4})).ok();
         s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true})).unwrap();
-        s.execute("room", &json!({"points": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]]})).unwrap();
-        s.execute(
-            "roofauto",
-            &json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]}),
-        )
-        .unwrap();
+        s.execute("room", &json!({"polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]]})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})).unwrap();
         s
     }
 
@@ -1677,20 +1621,20 @@ mod tests {
     #[test]
     fn level_edit_refuses_a_ceiling_above_the_roof() {
         let mut s = gabled_house();
-        let e = s.execute("level.edit", &json!({"level": 0, "ceiling": 2.6})).unwrap_err().to_string();
+        let e = s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap_err().to_string();
         assert!(e.contains("room r") && e.contains("roof underside"), "{e}");
         assert!((ground_ceiling(&s) - 2.4).abs() < 1e-12);
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.45})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.45})).unwrap();
         assert!((ground_ceiling(&s) - 2.45).abs() < 1e-12);
     }
 
     #[test]
     fn level_command_edit_refuses_a_ceiling_above_the_roof() {
         let mut s = gabled_house();
-        let e = s.execute("level", &json!({"index": 0, "ceiling": 2.6})).unwrap_err().to_string();
+        let e = s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap_err().to_string();
         assert!(e.contains("room r") && e.contains("roof underside"), "{e}");
         assert!((ground_ceiling(&s) - 2.4).abs() < 1e-12);
-        let e = s.execute("level", &json!({"name": "Level 1", "ceiling": 2.6})).unwrap_err().to_string();
+        let e = s.execute("level", &json!({"name": "Level 1", "ceilingHeight": 2.6})).unwrap_err().to_string();
         assert!(e.contains("roof underside"), "{e}");
         assert!((ground_ceiling(&s) - 2.4).abs() < 1e-12);
     }
@@ -1700,9 +1644,9 @@ mod tests {
     fn level_ceiling_guard_skips_rooms_with_own_height() {
         let mut s = gabled_house();
         // Give room r0 its own ceiling height (2.45), so the level guard skips it.
-        s.execute("room", &json!({"id": "r0", "ceiling": 2.45})).unwrap();
+        s.execute("room.edit", &json!({"id": "r0", "ceilingHeight": 2.45})).unwrap();
         // Now raise the level ceiling to 2.6; it should be accepted because r0 has its own height.
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.6})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap();
         assert!((ground_ceiling(&s) - 2.6).abs() < 1e-12);
     }
 
@@ -1710,9 +1654,9 @@ mod tests {
     #[test]
     fn level_ceiling_guard_with_no_rooms() {
         let mut s = Session::new();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.4})).ok();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.4})).ok();
         // No rooms on the level; raising the ceiling should be accepted.
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 3.0})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 3.0})).unwrap();
         let doc = s.doc().unwrap();
         assert!((doc.arch.levels[0].ceiling_height - 3.0).abs() < 1e-12);
     }
@@ -1722,19 +1666,19 @@ mod tests {
     fn level_ceiling_at_underside_is_accepted() {
         let mut s = gabled_house();
         // The underside at y = 0.1 is 2.5 m. Raise the level ceiling to exactly 2.5.
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.5})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.5})).unwrap();
         assert!((ground_ceiling(&s) - 2.5).abs() < 1e-12);
     }
 
     #[test]
     fn level_ceiling_lowering_is_never_refused() {
         let mut s = gabled_house();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.2})).unwrap();
-        s.execute("level", &json!({"index": 0, "ceiling": 2.2})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.2})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.2})).unwrap();
         assert!((ground_ceiling(&s) - 2.2).abs() < 1e-12);
         // A vaulted room is never refused either.
-        s.execute("room", &json!({"id": "r0", "flatCeiling": false})).unwrap();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 3.0})).unwrap();
+        s.execute("room.edit", &json!({"id": "r0", "flatCeiling": false})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 3.0})).unwrap();
         assert!((ground_ceiling(&s) - 3.0).abs() < 1e-12);
     }
 
@@ -1792,10 +1736,10 @@ mod tests {
     fn level_show_invalid_level_errors() {
         let mut s = session_with_house();
         let err = s.execute("level.show", &json!({ "level": "NonExistent" })).unwrap_err();
-        assert!(err.to_string().contains("no level named"));
+        assert!(err.to_string().contains("unknown level \"NonExistent\""));
 
         let err = s.execute("level.show", &json!({ "level": 99 })).unwrap_err();
-        assert!(err.to_string().contains("no level index"));
+        assert!(err.to_string().contains("unknown level 99"));
     }
 
     #[test]
@@ -2049,9 +1993,9 @@ mod delete_tests {
     fn cameras_in_rooms_follow_their_floor() {
         let mut s = tower();
         for (name, z) in [("low", 1.6), ("mid", 4.3), ("top", 7.0)] {
-            run(&mut s, "camera", json!({ "save": name, "kind": "full", "eye": [5, 4], "eyeHeight": z, "target": [5, 7, z] }));
+            run(&mut s, "camera", json!({ "name": name, "kind": "full", "eye": [5, 4], "eyeHeight": z, "target": [5, 7, z] }));
         }
-        run(&mut s, "camera", json!({ "save": "out", "kind": "full", "eye": [50, 4], "eyeHeight": 7.0, "target": [5, 4, 3] }));
+        run(&mut s, "camera", json!({ "name": "out", "kind": "full", "eye": [50, 4], "eyeHeight": 7.0, "target": [5, 4, 3] }));
         run(&mut s, "level.delete", json!({ "level": 1 }));
         let heights: Vec<_> = arch(&s).cameras.iter().map(|c| (c.name.clone(), (c.eye_height.unwrap() * 10.0).round())).collect();
         assert_eq!(heights, [("low".to_string(), 16.0), ("top".to_string(), 43.0), ("out".to_string(), 70.0)]);

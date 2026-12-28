@@ -5,6 +5,7 @@
 //! is centred there, on the side of the wall the click is nearer to) and one Enter; the click
 //! finishes through the JSON form.
 
+use super::level_ref::given_level;
 use super::paint::with_materials;
 use serde_json::{Value, json};
 
@@ -53,10 +54,10 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     }
     let offset: f64 = if let Some(v) = p.get("offset").filter(|v| !v.is_null()) {
         v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad(CMD, "`offset` must be a finite number"))?
-    } else if let Some(pt) = point_param(p, "point") {
+    } else if let Some(pt) = point_param(p, "at") {
         project_to_wall(&d.arch, host, pt).ok_or_else(|| bad(CMD, "point does not project onto the wall"))?
     } else {
-        return Err(bad(CMD, "`offset` (number) or `point` ([x,y]) is required"));
+        return Err(bad(CMD, "`offset` (number) or `at` ([x,y]) is required"));
     };
 
     let width = size_param(CMD, p, "width", false)?.unwrap_or(0.6);
@@ -65,12 +66,12 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let depth = size_param(CMD, p, "depth", false)?.unwrap_or(0.1);
 
     let wall = d.arch.wall(host).ok_or_else(|| bad(CMD, format!("no wall {host}")))?;
-    let face = match p.get("face").filter(|v| !v.is_null()) {
+    let face = match p.get("side").filter(|v| !v.is_null()) {
         None => room_side(&d.arch, wall),
         Some(v) => match v.as_str().map(|f| f.trim().to_ascii_lowercase()).as_deref() {
             Some("left") => Side::Left,
             Some("right") => Side::Right,
-            _ => return Err(bad(CMD, "`face` must be \"left\" or \"right\"")),
+            _ => return Err(bad(CMD, "`side` must be \"left\" or \"right\"")),
         },
     };
     let material = match p.get("material").filter(|v| !v.is_null()) {
@@ -82,8 +83,8 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         }
     };
 
-    if let Some(lv) = str_param(p, "level") {
-        let level = d.arch.levels.iter().find(|l| l.name == lv).ok_or_else(|| bad(CMD, format!("unknown level `{lv}`")))?;
+    if let Some(level) = given_level(CMD, "level", &d.arch, p)?.and_then(|i| d.arch.level(i)) {
+        let lv = &level.name;
         if !wall.spans_level(level, &d.arch.levels) {
             return Err(bad(CMD, format!("wall {host} does not span level `{lv}`")));
         }
@@ -127,7 +128,7 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         "openings": [{
             "id": opening_label(id),
             "handle": handle_json(opening_handle(id)),
-            "host": wall_label(host),
+            "wall": wall_label(host),
             "offset": offset,
             "width": placed_width,
             "resized": resized,
@@ -136,7 +137,7 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     }))
 }
 
-/// Add `depth`, `face` and `material` to the `openings` rows already in `out`. Read-only.
+/// Add `depth`, `side` and `material` to the `openings` rows already in `out`. Read-only.
 pub(crate) fn inspect_niche_rows(model: &ArchModel, out: &mut serde_json::Map<String, Value>) {
     let Some(Value::Array(rows)) = out.get_mut("openings") else {
         return;
@@ -154,7 +155,7 @@ pub(crate) fn inspect_niche_rows(model: &ArchModel, out: &mut serde_json::Map<St
         let face = o.face.map(|f| if f == Side::Left { "left" } else { "right" });
         if let Value::Object(m) = row {
             m.insert("depth".to_string(), json!(o.depth));
-            m.insert("face".to_string(), json!(face));
+            m.insert("side".to_string(), json!(face));
             m.insert("material".to_string(), json!(o.material));
         }
     }
@@ -249,7 +250,7 @@ impl NicheM {
             }
         }
         if let Some(side) = side {
-            m.insert("face".into(), json!(if side == Side::Left { "left" } else { "right" }));
+            m.insert("side".into(), json!(if side == Side::Left { "left" } else { "right" }));
         }
         Value::Object(m)
     }
@@ -364,7 +365,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("niche", "Niche", |s, p| with_materials("niche", s, p, run_niche))
             .menu(&["Architecture", "Walls", "Niche"])
-            .params("{wall:\"w2\", offset?|point?, width?: 0.6, height?: 0.9, sill?: 1.0, depth?: 0.1, face?: left|right, material?, level?}")
             .interactive(|_| Ok(Box::new(NicheM::default()))),
     ]
 }
@@ -388,7 +388,7 @@ mod tests {
         let mut s = walled();
         let r = s.execute("niche", &json!({"wall": "w0", "offset": 5.0})).expect("niche");
         let one = &r["openings"][0];
-        assert_eq!((one["id"].as_str(), one["host"].as_str()), (Some("o0"), Some("w0")));
+        assert_eq!((one["id"].as_str(), one["wall"].as_str()), (Some("o0"), Some("w0")));
         assert_eq!((one["offset"].as_f64(), one["width"].as_f64(), one["resized"].as_bool()), (Some(5.0), Some(0.6), Some(false)));
         assert!(one["handle"].is_string() && r["revision"].is_u64());
         let o = opening(&s, 0);
@@ -415,7 +415,7 @@ mod tests {
         // An explicit face wins; a lone wall has no room, so left.
         let mut s = walled();
         s.execute("niche", &json!({"wall": "w0", "offset": 2.0})).expect("niche");
-        s.execute("niche", &json!({"wall": "w0", "offset": 5.0, "face": "right"})).expect("niche");
+        s.execute("niche", &json!({"wall": "w0", "offset": 5.0, "side": "right"})).expect("niche");
         assert_eq!((opening(&s, 0).face, opening(&s, 1).face), (Some(Side::Left), Some(Side::Right)));
     }
 
@@ -426,7 +426,7 @@ mod tests {
         for p in [
             json!({"wall": "w0", "offset": 5.0, "depth": 0.2}),
             json!({"wall": "w0", "offset": 5.0, "depth": 0.0}),
-            json!({"wall": "w0", "offset": 5.0, "face": "up"}),
+            json!({"wall": "w0", "offset": 5.0, "side": "up"}),
             json!({"wall": "w0", "offset": 5.0, "material": ""}),
             json!({"wall": "w0", "offset": 5.0, "width": -1.0}),
             json!({"wall": "w9", "offset": 5.0}),
@@ -453,7 +453,7 @@ mod tests {
     fn door_style_shower_defaults() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]], "type": "glass"})).expect("wall");
-        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "style": "Shower", "casing": 0.05})).expect("shower");
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "style": "Shower", "casingWidth": 0.05})).expect("shower");
         let o = opening(&s, 0);
         assert_eq!((o.style.as_str(), o.width, o.height, o.sill), ("shower", 0.7, 1.9, 0.0));
         assert_eq!((o.frame_width, o.frame_depth, o.casing_width, o.rough_width, o.rough_height), (0.0, 0.0, 0.0, 0.7, 1.9));
@@ -464,13 +464,16 @@ mod tests {
     #[test]
     fn inspect_opening_rows_depth_face_material() {
         let mut s = walled();
-        s.execute("niche", &json!({"wall": "w0", "offset": 2.0, "face": "right", "material": "colour:#c04020"})).expect("niche");
+        s.execute("niche", &json!({"wall": "w0", "offset": 2.0, "side": "right", "material": "colour:#c04020"})).expect("niche");
         s.execute("door", &json!({"wall": "w0", "offset": 6.0})).expect("door");
         let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
         let rows = v["openings"].as_array().expect("rows");
-        assert_eq!((rows[0]["kind"].as_str(), rows[0]["depth"].as_f64(), rows[0]["face"].as_str()), (Some("niche"), Some(0.1), Some("right")));
+        assert_eq!((rows[0]["kind"].as_str(), rows[0]["depth"].as_f64(), rows[0]["side"].as_str()), (Some("niche"), Some(0.1), Some("right")));
         assert_eq!(rows[0]["material"].as_str(), Some("colour:#c04020"));
-        assert_eq!((rows[1]["depth"].as_f64(), rows[1]["face"].is_null(), rows[1]["material"].is_null()), (Some(0.0), true, true));
+        assert_eq!(
+            (rows[1]["depth"].as_f64(), rows[1]["side"].is_null() && rows[1].get("side").is_some(), rows[1]["material"].is_null()),
+            (Some(0.0), true, true)
+        );
     }
 
     #[test]
@@ -519,7 +522,7 @@ mod tests {
     #[test]
     fn niche_accepts_point_projection() {
         let mut s = walled();
-        let r = s.execute("niche", &json!({"wall": "w0", "point": [5.0, 0.0]}));
+        let r = s.execute("niche", &json!({"wall": "w0", "at": [5.0, 0.0]}));
         assert!(r.is_ok(), "point projection should work: {:?}", r.err());
         let one = &r.unwrap()["openings"][0];
         assert!((one["offset"].as_f64().unwrap() - 5.0).abs() < 1e-9);
@@ -528,7 +531,7 @@ mod tests {
     #[test]
     fn niche_point_off_wall_rejected() {
         let mut s = walled();
-        let r = s.execute("niche", &json!({"wall": "w0", "point": [20.0, 5.0]}));
+        let r = s.execute("niche", &json!({"wall": "w0", "at": [20.0, 5.0]}));
         assert!(r.is_err(), "point far off wall should be rejected");
     }
 

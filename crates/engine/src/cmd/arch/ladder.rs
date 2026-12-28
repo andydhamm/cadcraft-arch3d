@@ -22,7 +22,7 @@ const TEXT_H: f64 = 14.0;
 const MAX_SHEET_PIXELS: u64 = 400_000_000;
 
 /// The `render` params for rung `n`: the camera, size (when given), seed (default 0), the rung,
-/// its output file under `out`, and the pass-through `spp`, `noiseTarget` and `timeBudget`.
+/// its output file under `path`, and the pass-through `spp`, `noiseTarget` and `timeBudget`.
 pub(crate) fn rung_params(base: &Value, n: u8, out: &Path) -> Value {
     let mut m = serde_json::Map::new();
     for k in ["camera", "size"] {
@@ -32,7 +32,7 @@ pub(crate) fn rung_params(base: &Value, n: u8, out: &Path) -> Value {
     }
     m.insert("seed".to_string(), base.get("seed").cloned().unwrap_or(json!(0)));
     m.insert("rung".to_string(), json!(n));
-    m.insert("out".to_string(), json!(out.join(format!("rung-{n}.png")).to_string_lossy()));
+    m.insert("path".to_string(), json!(out.join(format!("rung-{n}.png")).to_string_lossy()));
     for k in ["spp", "noiseTarget", "timeBudget"] {
         if let Some(v) = base.get(k) {
             m.insert(k.to_string(), v.clone());
@@ -144,7 +144,7 @@ fn run_ladder(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         return Err(bad("render.ladder", "`camera` must name a saved camera"));
     }
     let out =
-        params.get("out").and_then(Value::as_str).filter(|o| !o.is_empty()).ok_or_else(|| bad("render.ladder", "`out` must be a folder path"))?;
+        params.get("path").and_then(Value::as_str).filter(|o| !o.is_empty()).ok_or_else(|| bad("render.ladder", "`path` must be a folder path"))?;
     let doc = s.doc()?;
     if doc.arch.camera_by_name(camera).is_none() {
         return Err(bad("render.ladder", format!("no camera named `{camera}`")));
@@ -200,12 +200,7 @@ fn run_ladder(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("render.ladder", "Realism Ladder", run_ladder)
-            .menu(&["Architecture", "Render", "Realism Ladder"])
-            .params("{camera: name, out: folder, size?: [w,h], spp?, seed?, noiseTarget?, timeBudget?}")
-            .noundo(),
-    ]
+    vec![CommandSpec::new("render.ladder", "Realism Ladder", run_ladder).menu(&["Architecture", "Render", "Realism Ladder"]).noundo()]
 }
 
 #[cfg(test)]
@@ -233,7 +228,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = Session::new();
         let out = json!(dir.to_string_lossy());
-        for p in [json!({"out": out}), json!({"camera": "nope", "out": out}), json!({"camera": "nope"}), json!({"camera": 3, "out": 4})] {
+        for p in [json!({"path": out}), json!({"camera": "nope", "path": out}), json!({"camera": "nope"}), json!({"camera": 3, "path": 4})] {
             assert!(s.execute("render.ladder", &p).is_err(), "{p}");
         }
         assert!(!dir.exists());
@@ -241,7 +236,7 @@ mod tests {
 
     #[test]
     fn rung_params_carry_camera_seed_and_rung() {
-        let base = json!({"camera": "front", "out": "ignored", "size": [64, 48], "spp": 4, "noiseTarget": 0.05, "timeBudget": 9, "seed": 7});
+        let base = json!({"camera": "front", "path": "ignored", "size": [64, 48], "spp": 4, "noiseTarget": 0.05, "timeBudget": 9, "seed": 7});
         let p = rung_params(&base, 5, Path::new("/tmp/x"));
         assert_eq!(p["camera"], "front");
         assert_eq!(p["rung"], 5);
@@ -250,7 +245,7 @@ mod tests {
         assert_eq!(p["spp"], 4);
         assert_eq!(p["noiseTarget"], 0.05);
         assert_eq!(p["timeBudget"], 9);
-        assert_eq!(p["out"], "/tmp/x/rung-5.png");
+        assert_eq!(p["path"], "/tmp/x/rung-5.png");
         let q = rung_params(&json!({"camera": "a"}), 0, Path::new("o"));
         assert_eq!(q["seed"], 0);
         assert!(q.get("spp").is_none() && q.get("size").is_none());
@@ -303,7 +298,7 @@ mod tests {
     fn ladder_rung_reply_carries_the_look() {
         let mut s = Session::new();
         // Save a camera
-        s.execute("camera", &json!({"save": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+        s.execute("camera", &json!({"name": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
         let doc = s.doc().unwrap();
 
         let base = json!({"camera": "c", "seed": 5});
@@ -317,7 +312,7 @@ mod tests {
 
             assert!(reply.get("look").is_some(), "rung {n} missing look");
             assert!(reply["look"].get("film").is_some(), "rung {n} missing film");
-            assert!(reply["look"].get("lens").is_some(), "rung {n} missing lens");
+            assert!(reply["look"].get("projection").is_some(), "rung {n} missing the lens");
         }
     }
 
@@ -325,7 +320,7 @@ mod tests {
     fn ladder_rung_look_has_the_film_from_rung_five() {
         let mut s = Session::new();
         // Save a camera
-        s.execute("camera", &json!({"save": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+        s.execute("camera", &json!({"name": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
         let doc = s.doc().unwrap();
 
         let base = json!({"camera": "c", "seed": 5});
@@ -392,9 +387,9 @@ mod tests {
 
     #[test]
     fn rung_params_replaces_out() {
-        let base = json!({"camera": "front", "out": "original.png"});
+        let base = json!({"camera": "front", "path": "original.png"});
         let p = rung_params(&base, 3, Path::new("/tmp/x"));
-        assert_eq!(p["out"], "/tmp/x/rung-3.png");
+        assert_eq!(p["path"], "/tmp/x/rung-3.png");
     }
 
     #[test]
@@ -428,7 +423,7 @@ mod tests {
     #[test]
     fn ladder_rung_reply_includes_lens_in_look() {
         let mut s = Session::new();
-        s.execute("camera", &json!({"save": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+        s.execute("camera", &json!({"name": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
         let doc = s.doc().unwrap();
 
         let base = json!({"camera": "c", "seed": 5});
@@ -440,7 +435,7 @@ mod tests {
             let mut reply = json!({});
             finish_reply(&mut reply, &req);
 
-            assert!(reply["look"].get("lens").is_some(), "rung {n} missing lens");
+            assert!(reply["look"].get("projection").is_some(), "rung {n} missing the lens");
         }
     }
 }

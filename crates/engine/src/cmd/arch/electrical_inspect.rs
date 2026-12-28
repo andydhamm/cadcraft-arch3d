@@ -36,6 +36,7 @@ pub(crate) fn inspect_electrical(model: &ArchModel, p: &Value, out: &mut Map<Str
                     "offset": d.offset,
                     "at": place.as_ref().map_or(Value::Null, |pl| json!([pl.at.x, pl.at.y])),
                     "z": place.as_ref().map_or(Value::Null, |pl| json!(pl.z)),
+                    "height": d.height,
                     "level": d.level,
                     "room": electrical::device_room(model, d).map_or(Value::Null, |r| Value::String(room_label(r))),
                     "style": match d.style {
@@ -177,7 +178,7 @@ mod tests {
         assert!(rows[0]["maxGap"].as_f64().unwrap() <= 1.8 + 1e-6);
         assert!(!rows[0]["counter"].is_null());
         assert_eq!(rows[0]["counter"]["maxSpacing"], 0.0);
-        s.execute("room", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
         s.execute("outlets.auto", &json!({ "room": "r0" })).unwrap();
         let r = inspect(&mut s, json!({ "electrical": true }));
         let counter = &r["outletGaps"][0]["counter"];

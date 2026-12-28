@@ -9,8 +9,8 @@ import atexit, shutil
 atexit.register(lambda: [shutil.copy(f, os.environ['CHECK_ARTIFACTS_DIR']) for f in (pdf, pngp)
                          if os.environ.get('CHECK_ARTIFACTS_DIR') and os.path.isfile(f)])  # kept by the gate
 _, rows, _, _ = run(HOUSE + ROOF + [
-    'elevation {"side":"south","insert":[0,-20]}', 'elevation {"side":"east","insert":[16,-20]}',
-    'elevation {"side":"north","insert":[0,-32]}', 'elevation {"side":"west","insert":[16,-32]}',
+    'elevation {"side":"south","at":[0,-20]}', 'elevation {"side":"east","at":[16,-20]}',
+    'elevation {"side":"north","at":[0,-32]}', 'elevation {"side":"west","at":[16,-32]}',
     'viewsheet {"name":"Elevations","views":["v0","v1","v2","v3"],"paper":"ARCH D"}',
     'exportpdf ' + json.dumps({"layout": "Elevations", "path": pdf}),
     'plot ' + json.dumps({"layout": "Elevations", "output": "png", "resolution": 50, "path": pngp}),

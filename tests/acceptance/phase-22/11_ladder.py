@@ -1,4 +1,4 @@
-# The realism ladder: render.ladder {camera, out} writes one PNG per rung (same camera, same seed) and one contact sheet
+# The realism ladder: render.ladder {camera, path} writes one PNG per rung (same camera, same seed) and one contact sheet
 # with the rung names. Rung 0 is pixel-identical to a plain path-traced final of that camera; each rung's reply shows
 # the settings it added; the sheet is the eight images side by side under a label band.
 # needs: p22-doc-look, p22-arch3d-lens, p22-r3d-types, p22-r3d-kernel-hooks, p22-r3d-material-map, p22-engine-look-keys, p22-engine-render-params, p22-cli-hook, p22-r3d-lens-path, p22-r3d-edges, p22-r3d-bsdf-ext, p22-r3d-variation, p22-r3d-sun-disc, p22-r3d-clamp, p22-r3d-film, p22-r3d-adaptive, p22-r3d-roughness-guide, p22-r3d-unet-gpu, p22-engine-ladder
@@ -16,12 +16,12 @@ plain_dir, lens_dir = os.path.join(tmp, 'plain'), os.path.join(tmp, 'lens')
 q = {'size': list(SIZE), 'spp': 8, 'seed': 5, 'timeBudget': 30}
 ref, ref2 = os.path.join(tmp, 'ref.png'), os.path.join(tmp, 'ref2.png')
 rc, rows, so, se = run(SET + [
-    cmd('camera', dict(POSE, save='plain', technique='path')),
-    cmd('camera', dict(POSE, save='wide', technique='photoreal', projection='panini', shift=0.1)),
+    cmd('camera', dict(POSE, name='plain', technique='path')),
+    cmd('camera', dict(POSE, name='wide', technique='photoreal', projection='panini', shift=0.1)),
     render_cmd(ref, 'plain', SIZE, final='path', spp=8, seed=5),
     render_cmd(ref2, 'wide', SIZE, final='path', technique='path', projection='rectilinear', shift=0, aperture=None, film=None, spp=8, seed=5),
-    cmd('render.ladder', dict(q, camera='plain', out=plain_dir)),
-    cmd('render.ladder', dict(q, camera='wide', out=lens_dir))], expect_ok=False, timeout=6000)
+    cmd('render.ladder', dict(q, camera='plain', path=plain_dir)),
+    cmd('render.ladder', dict(q, camera='wide', path=lens_dir))], expect_ok=False, timeout=6000)
 if rc != 0 or errors(se):
     fail('render.ladder is refused or failed: %s' % (errors(se)[:4] or se[-600:]))
 ladders = [r for r in rows if isinstance(r, dict) and isinstance(r.get('rungs'), list)]
@@ -36,8 +36,8 @@ def check_ladder(rep, d, what):
     files = []
     for i, r in enumerate(rungs):
         f = os.path.join(d, 'rung-%d.png' % i)
-        if not os.path.exists(f) or os.path.abspath(str(r.get('out'))) != os.path.abspath(f):
-            fail('%s: rung %d is written to %s (reply says %r)' % (what, i, f, r.get('out')))
+        if not os.path.exists(f) or os.path.abspath(str(r.get('path'))) != os.path.abspath(f):
+            fail('%s: rung %d is written to %s (reply says %r)' % (what, i, f, r.get('path')))
         w, h, px = img(f)
         if (w, h) != SIZE or len(set(px)) < 8:
             fail('%s: rung %d is a %dx%d image with %d colours' % (what, i, w, h, len(set(px))))

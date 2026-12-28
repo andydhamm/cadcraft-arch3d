@@ -39,7 +39,7 @@ print('ok: (a) neutral film is the film-off image, (f) the raster ignores the fi
 # (b) bloom: an emitter 20 display units bright, 0.4 m across at 5 m (6.6 px radius), on black.
 CAM = level_cam([0.0, 0.0, 0.0], 90, 0, 40)
 EM = calib([obj('sphere', [0.0, 5.0, 0.0], 0.4, color=[0, 0, 0], emission=20.0)])
-b = pt(spp=64, bounces=0, sun={'on': False}, exposure=1.0)
+b = pt(spp=64, bounces=0, sun={'on': False}, exposureFactor=1.0)
 b0, b1 = shot(CAM, S, calibrate=EM, **b), shot(CAM, S, calibrate=EM, film={'bloom': 0.3}, **b)
 l0, l1 = shot(CAM, S, calibrate=EM, film={'lift': 0.05}, **b), None
 rendered([b0[2], b1[2], l0[2]], 'the bloom renders')
@@ -74,7 +74,7 @@ if not (0.99 <= ratio(80, 60) <= 1.001 and 0.89 <= ratio(0, 60) <= 0.92 and 0.84
 # (d) white balance and saturation: a card lit by one 3000 K light.
 KC = {'kind': 'full', 'eye': [0.0, -3.0, 0.0], 'target': [0.0, 0.0, 0.0], 'fov': 30}
 card = lambda col: calib([obj('box', [0, 0, 0], [2.0, 0.02, 2.0], color=col, roughness=1.0)], [{'at': [0.0, -2.0, 0.5], 'candela': 500, 'kelvin': 3000}])
-k = pt(spp=16, bounces=0, sun={'on': False}, exposure=0.005)
+k = pt(spp=16, bounces=0, sun={'on': False}, exposureFactor=0.005)
 w0, w1 = shot(KC, S, calibrate=card([1, 1, 1]), **k), shot(KC, S, calibrate=card([1, 1, 1]), film={'whiteBalance': 3000}, **k)
 s1 = shot(KC, S, calibrate=card([0.8, 0.2, 0.2]), film={'saturation': 0}, **k)
 rendered([w0[2], w1[2], s1[2]], 'the white-balance renders')
@@ -92,10 +92,10 @@ if max(cs) - min(cs) > 0.01 * max(cs) or max(cs) <= 0:
 L = 0.5 / math.pi * 100000.0
 GC = down_cam(3.0, 1.5, 0.8, 30)
 g = dict(final='path', spp=16, bounces=0, seed=0, denoise=False, ground=True, albedo=0.5, sun={'azimuth': 0, 'elevation': 90}, sky=False, toneMap='none')
-m0 = shot(GC, (64, 48), exposure=0.18 / L, **g)
-m1 = shot(GC, (64, 48), exposure=0.18 / L, film='photoreal', **g)
-m2 = shot(GC, (64, 48), exposure=0.18 / L, film={'contrast': 1.5}, **g)
-m3 = shot(GC, (64, 48), exposure=0.36 / L, film={'contrast': 1.5}, **g)
+m0 = shot(GC, (64, 48), exposureFactor=0.18 / L, **g)
+m1 = shot(GC, (64, 48), exposureFactor=0.18 / L, film='photoreal', **g)
+m2 = shot(GC, (64, 48), exposureFactor=0.18 / L, film={'contrast': 1.5}, **g)
+m3 = shot(GC, (64, 48), exposureFactor=0.36 / L, film={'contrast': 1.5}, **g)
 rendered([COLUMN] + [x[2] for x in (m0, m1, m2, m3)], 'the mid-grey renders')
 cv = lambda p: pfm_lumas(p)[2][24 * 64 + 32]
 print('mid grey: %.4f film off, %.4f Photoreal film, contrast 1.5: %.4f at 0.18 and %.4f at 0.36' % (cv(m0[0]), cv(m1[0]), cv(m2[0]), cv(m3[0])))

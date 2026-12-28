@@ -279,7 +279,7 @@ fn material_changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
     let old = item.material.clone().unwrap_or_default();
     let mut m = json!({});
     if !st.colour.eq_ignore_ascii_case(&format!("#{:02x}{:02x}{:02x}", old.colour[0], old.colour[1], old.colour[2])) {
-        m["colour"] = json!(st.colour.trim());
+        m["color"] = json!(st.colour.trim());
     }
     for (key, new, was) in
         [("roughness", st.roughness, old.roughness), ("metalness", st.metalness, old.metalness), ("transparency", st.transparency, old.transparency)]

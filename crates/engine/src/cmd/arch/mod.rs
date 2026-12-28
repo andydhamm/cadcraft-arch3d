@@ -54,6 +54,7 @@ mod inspect_detail;
 mod inspect_detail_tests;
 pub mod ladder;
 pub mod level;
+pub(crate) mod level_ref;
 pub mod library;
 pub mod library_icon;
 pub(crate) mod library_place;
@@ -72,6 +73,7 @@ pub mod opening;
 pub mod opening_edit;
 pub mod outlets_auto;
 pub mod paint;
+pub(crate) mod params;
 pub mod pick;
 pub mod plan_inspect;
 pub mod plant;
@@ -250,7 +252,7 @@ mod room_id_tests {
     #[test]
     fn every_command_reads_a_room_the_same_way() {
         let commands: [(&str, &str, Value); 4] = [
-            ("room", "id", json!({"name": "Den"})),
+            ("room.edit", "id", json!({"name": "Den"})),
             ("tray", "room", json!({"inset": 0.3, "depth": 0.1})),
             ("outlets.auto", "room", json!({"dryRun": true})),
             ("lightfixture", "room", json!({"rows": 1, "cols": 1})),

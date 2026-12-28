@@ -20,8 +20,8 @@ SET = HOUSE + [SH_WINDOWS[0],
                cmd('library.place', {"item": "light-ceiling", "at": [3.0, 5.5]}),
                cmd('elevation', {"side": "south", "dimensions": False}),                 # v0
                cmd('schedule', {"kind": "window"}),                                        # sc0
-               cmd('sheetset', {"project": "Phase 21 House", "date": "2026-11-09"}),
-               cmd('sheet', {"name": "Plans", "number": "A-101", "title": "Floor Plan", "size": "ARCH D",
+               cmd('project.info', {"name": "Phase 21 House", "date": "2026-11-09"}),
+               cmd('sheet', {"name": "Plans", "number": "A-101", "title": "Floor Plan", "paper": "ARCH D",
                              "views": [{"view": "Floor Plan", "level": 0, "scale": "1:50", "at": [300, 330]}]}),
                cmd('sheet', {"name": "Ceiling", "number": "A-102", "title": "Reflected Ceiling Plan",
                              "views": [{"view": "Reflected Ceiling", "level": 0, "scale": "1:50", "at": [300, 330]}]}),
@@ -32,15 +32,15 @@ PLOTS = [cmd('plot', {"layout": "Plans", "output": "svg", "path": P['plans.svg']
          cmd('plot', {"layout": "Ceiling", "output": "svg", "path": P['ceiling.svg']}),
          cmd('plot', {"layout": "Elevations", "output": "svg", "path": P['elev.svg']}),
          cmd('plot', {"sheets": "all", "path": P['set.pdf']})]
-rr = sh_run_ok(SET + PLOTS + [INSPECT21, cmd('sheetset', {"project": "Renamed House"}), INSPECT21,
+rr = sh_run_ok(SET + PLOTS + [INSPECT21, cmd('project.info', {"name": "Renamed House"}), INSPECT21,
                               cmd('sheet.edit', {"name": "Elevations", "order": 0}),
                               cmd('plot', {"sheets": "all", "path": P['set2.pdf']})], "the sheets", save=P['set.dxf'])
 made_ = [r for r in rr if isinstance(r, dict) and 'sheet' in r and 'views' in r]
 if [r.get('layout') for r in made_[:3]] != ['Plans', 'Ceiling', 'Elevations']:
     fail(f"each sheet reply names its layout: {[r.get('layout') for r in made_]}")
 for r in made_[:3]:
-    if r.get('paper') is None or abs(r['paper'][0] - 914.4) > 0.5 or abs(r['paper'][1] - 609.6) > 0.5:
-        fail(f"sheet {r.get('sheet')} is ARCH D landscape (914.4 x 609.6 mm): {r.get('paper')}")
+    if r.get('paperSize') is None or abs(r['paperSize'][0] - 914.4) > 0.5 or abs(r['paperSize'][1] - 609.6) > 0.5:
+        fail(f"sheet {r.get('sheet')} is ARCH D landscape (914.4 x 609.6 mm): {r.get('paperSize')}")
     for sv in r.get('views') or []:
         if not sv.get('viewport') or abs(num(sv.get('scale'), 'scale') - 50) > 1e-9:
             fail(f"sheet {r.get('sheet')}: every view gets a viewport at 1:50: {sv}")
@@ -87,7 +87,7 @@ for s in sheets:
         fail(f"sheet {s.get('name')}'s title block: want {want}, got {tb}")
 for s in sh_list(inspected(rr, 1), 'sheets'):
     if (s.get('titleBlock') or {}).get('project') != "Renamed House":
-        fail(f"sheetset project reaches every title block: {s.get('name')} {s.get('titleBlock')}")
+        fail(f"project.info name reaches every title block: {s.get('name')} {s.get('titleBlock')}")
 att = sh_dxf_attribs(P['set.dxf'])
 for tag, vals in (('SHEETNO', {"A-101", "A-102", "A-201"}), ('PROJECT', {"Renamed House"}), ('SCALE', {"1:50"})):
     got = [v for t, v in att if t.upper() == tag]

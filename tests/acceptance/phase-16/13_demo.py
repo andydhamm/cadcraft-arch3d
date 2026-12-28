@@ -21,10 +21,10 @@ except ValueError as e:
 if not isinstance(steps, list) or not steps or not all(
         isinstance(st, dict) and isinstance(st.get('cmd'), str) and isinstance(st.get('params', {}), dict) for st in steps):
     fail("phase-16-demo.json is a non-empty JSON array of {\"cmd\", \"params\"} steps")
-CAMS = [st['params']['save'] for st in steps
-        if st['cmd'] == 'camera' and isinstance(st.get('params'), dict) and isinstance(st['params'].get('save'), str)]
+CAMS = [st['params']['name'] for st in steps
+        if st['cmd'] == 'camera' and isinstance(st.get('params'), dict) and isinstance(st['params'].get('name'), str)]
 if len(CAMS) < 2:
-    fail(f"the demo saves two cameras (camera {{save: name, ...}}): {CAMS}")
+    fail(f"the demo saves two cameras (camera {{name: name, ...}}): {CAMS}")
 tmp = tempfile.mkdtemp()
 
 
@@ -68,8 +68,8 @@ fg = [f for f in fds if on_level(f.get('level'), ground)]
 if len(fds) != 2 or len(fb) != 1 or len(fg) != 1 or fb[0].get('basement') is not True:
     fail(f"two foundations, the Basement's (basement true) and {ground.get('name')}'s: {json.dumps(fds)[:400]}")
 bw = [w for w in objects_named(insp, 'walls', 'walls') if w.get('level') == base.get('index') and w.get('exterior')]
-if not bw or any(w.get('kind') != 'Concrete 0.2' for w in bw):
-    fail(f"every Basement exterior wall is Concrete 0.2: {[(w.get('id'), w.get('kind')) for w in bw]}")
+if not bw or any(w.get('type') != 'Concrete 0.2' for w in bw):
+    fail(f"every Basement exterior wall is Concrete 0.2: {[(w.get('id'), w.get('type')) for w in bw]}")
 print(f"ok: {len(vaults)} vaulted room(s), {len(trays)} tray(s), a soffit over {len(soffits[0]['over'])} cabinets at 2.134, "
       f"a three-layer stack at 2.1713, foundations on the Basement ({len(bw)} Concrete 0.2 walls) and {ground.get('name')}")
 
@@ -83,7 +83,7 @@ for t in trays:
 shots = [os.path.join(tmp, f'demo-camera-{k}.png') for k in range(2)]
 plan = os.path.join(tmp, 'demo-plan-level-1.png')
 rr = replay(q + [cmd('build3d', {})] +
-            [cmd('render', {"out": s, "size": [800, 600], "camera": c}) for s, c in zip(shots, CAMS)] +
+            [cmd('render', {"path": s, "size": [800, 600], "camera": c}) for s, c in zip(shots, CAMS)] +
             [cmd('export', {"path": plan, "level": 0})], "ceilings, parts, renders and the plan")
 zs = []
 for k in range(len(q)):

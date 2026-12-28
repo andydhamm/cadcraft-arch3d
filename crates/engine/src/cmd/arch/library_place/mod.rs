@@ -6,6 +6,7 @@ pub(crate) mod hardware;
 pub(crate) mod light;
 
 use cadcraft_arch::library::ItemRecord;
+use cadcraft_doc::arch::ArchModel;
 use serde_json::Value;
 
 use crate::{Result, Session};
@@ -19,4 +20,10 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
         return Ok(Some(v));
     }
     light::place(s, item, p)
+}
+
+/// The level `p` gives, else the one the plan shows.
+fn level_or_shown(arch: &ArchModel, p: &Value) -> Result<u32> {
+    let shown = || arch.plan_level.or_else(|| arch.levels.first().map(|l| l.index)).unwrap_or(0);
+    Ok(super::level_ref::given_level("library.place", "level", arch, p)?.unwrap_or_else(shown))
 }

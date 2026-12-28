@@ -61,7 +61,7 @@ fn section_07_replays_clean() {
     for (i, step) in steps.iter().enumerate() {
         if let Some(run) = step.get("run").and_then(|r| r.as_str()) {
             let is_setup = step.get("setup").and_then(|s| s.as_bool()).unwrap_or(false);
-            if run == "camera" && !is_setup {
+            if run.split('.').next() == Some("camera") && !is_setup {
                 panic!("step {} has a non-setup camera run", i);
             }
         }
@@ -121,7 +121,7 @@ fn section_07_no_non_setup_camera_run() {
 
     for (i, step) in steps.iter().enumerate() {
         if let Some(run) = step.get("run").and_then(|r| r.as_str()) {
-            if run == "camera" {
+            if run.split('.').next() == Some("camera") {
                 let is_setup = step.get("setup").and_then(|s| s.as_bool()).unwrap_or(false);
                 assert!(is_setup, "step {} has a non-setup camera run", i);
             }

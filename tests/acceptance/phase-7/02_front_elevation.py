@@ -4,7 +4,7 @@
 # rectangle; placed with its lower-left at `insert`; an overall width and height dimension.
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p7lib.inc')).read())
-_, rows, _, _ = run(HOUSE + ROOF + ['elevation {"side":"south","insert":[0,-20]}', 'arch.inspect {"views":true}'])
+_, rows, _, _ = run(HOUSE + ROOF + ['elevation {"side":"south","at":[0,-20]}', 'arch.inspect {"views":true}'])
 made = reply_with(rows, 'view', what='elevation reply')
 if made.get('view') != 'v0' or made.get('handle') != 'a0030000':
     fail(f"elevation must reply with the new view's id v0: {made}")
@@ -41,7 +41,7 @@ if not any(l['kind'] == 'opening' and l['id'] == 'o0' for l in L):
     fail("no line belongs to the door o0")
 if any(l['kind'] == 'opening' and l['id'] != 'o0' for l in L):
     fail("a line names an opening that does not exist")
-ins_pt = pt(v.get('insert'), 'insert')
+ins_pt = pt(v.get('at'), 'at')
 b = [num(q, 'bounds') for q in v.get('bounds') or []]
 want_b = [ins_pt[0], ins_pt[1], ins_pt[0] + e[2] - e[0], ins_pt[1] + e[3] - e[1]]
 if len(b) != 4 or any(abs(p - q) > 1e-6 for p, q in zip(b, want_b)):

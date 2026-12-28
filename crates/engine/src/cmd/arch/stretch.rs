@@ -16,12 +16,8 @@ use crate::{EngineError, Result, Session};
 /// Command specs for the arch wall stretch module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("arch.wall.stretch", "Stretch Wall", run_stretch)
-            .menu(&["Architecture", "Walls", "Stretch Wall"])
-            .params("{wall: \"w1\", end: \"start\"|\"end\", to: [x,y]}"),
-        CommandSpec::new("arch.wall.move", "Move Wall", run_move)
-            .menu(&["Architecture", "Walls", "Move Wall"])
-            .params("{wall: \"w1\", distance: metres along the wall's left normal}"),
+        CommandSpec::new("arch.wall.stretch", "Stretch Wall", run_stretch).menu(&["Architecture", "Walls", "Stretch Wall"]),
+        CommandSpec::new("arch.wall.move", "Move Wall", run_move).menu(&["Architecture", "Walls", "Move Wall"]),
     ]
 }
 
@@ -120,9 +116,9 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
 
 /// Run the `arch.wall.move` command: move a wall parallel to itself, its joined neighbours
 /// following, in one undo step.
-pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
+fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "arch.wall.move";
-    let wall_str = str_param(p, "wall").or_else(|| str_param(p, "id")).ok_or_else(|| bad(CMD, "`wall` (e.g. \"w1\") is required"))?;
+    let wall_str = str_param(p, "id").ok_or_else(|| bad(CMD, "`id` (e.g. \"w1\") is required"))?;
     let id: ArchId = wall_str.parse().map_err(|_| bad(CMD, format!("invalid wall id `{wall_str}`")))?;
     let distance = f64_req(CMD, p, "distance")?;
     if !on_move_step(distance) {
@@ -181,12 +177,12 @@ pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Run the `arch.wall.stretch` command from JSON parameters.
-pub(crate) fn run_stretch(s: &mut Session, p: &Value) -> Result<Value> {
-    // `wall` (or `id`) names the wall to stretch.
-    let wall_str = str_param(p, "wall").or_else(|| str_param(p, "id"));
+fn run_stretch(s: &mut Session, p: &Value) -> Result<Value> {
+    // `id` names the wall to stretch.
+    let wall_str = str_param(p, "id");
     let wall_str = match wall_str {
         Some(s) => s,
-        None => return Err(bad("arch.wall.stretch", "`wall` (e.g. \"w1\") is required")),
+        None => return Err(bad("arch.wall.stretch", "`id` (e.g. \"w1\") is required")),
     };
     let id: ArchId = match wall_str.parse() {
         Ok(v) => v,
@@ -267,7 +263,7 @@ mod tests {
     #[test]
     fn arch_wall_stretch_moves_the_neighbour() {
         let mut s = make_l3();
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [12.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
         let val = res.unwrap();
         let moved: Vec<String> = val["moved"]
@@ -292,15 +288,15 @@ mod tests {
         let mut s = make_l3();
 
         // Unknown wall id.
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w99", "end": "end", "to": [1.0, 1.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w99", "end": "end", "to": [1.0, 1.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "unknown id should be BadParams: {:?}", r);
 
-        // Missing `wall` param.
+        // Missing `id`.
         let r = s.execute("arch.wall.stretch", &json!({"end": "end", "to": [1.0, 1.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "missing wall should be BadParams: {:?}", r);
 
         // Invalid `end` value.
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "middle", "to": [1.0, 1.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "middle", "to": [1.0, 1.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "bad end should be BadParams: {:?}", r);
     }
 
@@ -311,7 +307,7 @@ mod tests {
 
         // Drag w0's end to (10,10): w1.start is at (10,0) and also moves to (10,10),
         // collapsing w1 (start == end).
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [10.0, 10.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [10.0, 10.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "collapsing a neighbour should be BadParams: {:?}", r);
 
         // No undo step should have been pushed for the refused drag.
@@ -326,7 +322,7 @@ mod tests {
     #[test]
     fn arch_wall_stretch_rejects_degenerate_drag() {
         let mut s = make_l3();
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [0.0, 0.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [0.0, 0.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "degenerate drag should be BadParams: {:?}", r);
 
         // Model unchanged: w0.end is still (10, 0).
@@ -350,7 +346,7 @@ mod tests {
 
         // Stretch w0's start from (0, 0) to (-1000, 0): window's offset should
         // grow by 1000 while its world start stays at (2000, 0).
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [-1000.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [-1000.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -371,7 +367,7 @@ mod tests {
 
         // Stretch start to (2500, 0): the window (world 2000) would land at
         // offset -500, before the wall start.
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [2500.0, 0.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [2500.0, 0.0]}));
         let err = r.expect_err("stretch that leaves the window off the wall should fail");
         assert!(err.to_string().contains("o0") && err.to_string().contains("w0"), "error should name the opening and wall, got: {}", err);
 
@@ -395,7 +391,7 @@ mod tests {
         // Door's world start is (10, 15). Stretch w1's end (10, 10) along w1 to
         // (10, 12); w2's start follows to (10, 12) and the door must keep its
         // world position.
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w1", "end": "end", "to": [10.0, 12.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w1", "end": "end", "to": [10.0, 12.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -411,7 +407,7 @@ mod tests {
         let mut s = make_long_wall_with_window();
 
         // Stretching the end grip must keep existing offsets (unshifted wall).
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [6000.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [6000.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -429,7 +425,7 @@ mod tests {
         s.execute("door", &json!({"wall": "w0", "offset": 50.0, "width": 1.0, "height": 2.1})).expect("door");
         s.execute("window", &json!({"wall": "w0", "offset": 80.0, "width": 2.0, "height": 1.5, "sill": 0.9})).expect("window 2");
 
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [-5.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [-5.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -449,7 +445,7 @@ mod tests {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall command");
 
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [f64::NAN, 0.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [f64::NAN, 0.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "NaN in to should be BadParams: {:?}", r);
     }
 
@@ -459,7 +455,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [1e9, 0.0]]})).expect("wall command");
         s.execute("window", &json!({"wall": "w0", "offset": 5e8, "width": 900.0, "height": 2.0, "sill": 0.6})).expect("window");
 
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [-1e8, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [-1e8, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -476,7 +472,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [0.0, 10.0]]})).expect("wall command");
         s.execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 2.0, "height": 1.5, "sill": 0.9})).expect("window");
 
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [0.0, -2.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [0.0, -2.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -493,7 +489,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall command");
         s.execute("window", &json!({"wall": "w0", "offset": 1.0, "width": 1.0, "height": 1.5, "sill": 0.9})).expect("window");
 
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [1.5, 0.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [1.5, 0.0]}));
         let err = r.expect_err("stretch that pushes window off the wall should fail");
         assert!(err.to_string().contains("o0") && err.to_string().contains("w0"), "error should name the opening and wall, got: {}", err);
 
@@ -512,7 +508,7 @@ mod tests {
         s.execute("door", &json!({"wall": "w0", "offset": 0.8, "width": 1.0, "height": 2.1})).expect("door at start");
 
         // Stretch start to (-1, 0): the door stays centred and moves with the wall.
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "start", "to": [-1.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [-1.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -528,7 +524,7 @@ mod tests {
         s.execute("door", &json!({"wall": "w0", "offset": 8.8, "width": 1.0, "height": 2.1})).expect("door at end");
 
         // Stretch end to (12, 0): door offset should stay 8.8
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [12.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -546,7 +542,7 @@ mod tests {
         s.execute("door", &json!({"wall": "w1", "offset": 5.0, "width": 1.0, "height": 2.1})).expect("door on w1");
 
         // Stretch w0's end to (12, 0): w1 is not affected (it's not connected to w0's end)
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [12.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -560,7 +556,7 @@ mod tests {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall command");
 
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [15.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [15.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -575,7 +571,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]]})).expect("wall command");
 
         // Stretch w0's end to (12, 0): w1's start should move to (12, 0)
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [12.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -594,7 +590,7 @@ mod tests {
         // at offset 0.8 on the start segment, and the stretch keeps it on the new wall axis.
         s.execute("door", &json!({"wall": "w1", "offset": 0.8, "width": 1.0, "height": 2.1})).expect("door on w1");
 
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [12.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -620,7 +616,7 @@ mod tests {
 
         // Stretch w0's end to (10, 2): w1's start moves to (10, 2), w1 stays vertical,
         // door's world position should stay at (10, 5) with offset adjusted to 3.
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [10.0, 2.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [10.0, 2.0]}));
         assert!(matches!(res, Ok(_)), "stretch should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -648,7 +644,7 @@ mod tests {
     fn wall_move_stretches_both_neighbours_in_one_undo_step() {
         let mut s = make_u(10.0);
         let undo_before = s.state().expect("state").undo.len();
-        let r = s.execute("arch.wall.move", &json!({"wall": "w1", "distance": 1.0})).expect("move");
+        let r = s.execute("arch.wall.move", &json!({"id": "w1", "distance": 1.0})).expect("move");
         assert_eq!(s.state().expect("state").undo.len(), undo_before + 1, "one undo step");
         let moved: Vec<&str> = r["moved"].as_array().expect("moved").iter().filter_map(Value::as_str).collect();
         for id in ["w0", "w1", "w2"] {
@@ -671,7 +667,7 @@ mod tests {
         let mut s = make_u(10.0);
         s.execute("door", &json!({"wall": "w2", "offset": 5.0, "width": 1.0, "height": 2.1})).expect("door on w2");
         s.execute("window", &json!({"wall": "w1", "offset": 5.0, "width": 1.0, "height": 1.5, "sill": 0.9})).expect("window on w1");
-        s.execute("arch.wall.move", &json!({"wall": "w1", "distance": 1.0})).expect("move");
+        s.execute("arch.wall.move", &json!({"id": "w1", "distance": 1.0})).expect("move");
 
         let d = s.doc().expect("doc");
         let w1 = d.arch.wall(ArchId(1)).expect("w1");
@@ -692,7 +688,7 @@ mod tests {
         let mut s = make_u(0.5);
         let undo_before = s.state().expect("state").undo.len();
         let rev = s.doc().expect("doc").arch_revision;
-        let err = s.execute("arch.wall.move", &json!({"wall": "w1", "distance": 0.5})).expect_err("collapse refused");
+        let err = s.execute("arch.wall.move", &json!({"id": "w1", "distance": 0.5})).expect_err("collapse refused");
         assert!(err.to_string().contains("The wall next to it would become too short."), "{err}");
         assert_eq!(s.state().expect("state").undo.len(), undo_before, "no undo step");
         assert_eq!(s.doc().expect("doc").arch_revision, rev);
@@ -705,17 +701,17 @@ mod tests {
         let undo_before = s.state().expect("state").undo.len();
         let cases = [
             json!({}),
-            json!({"wall": "w1"}),
+            json!({"id": "w1"}),
             json!({"distance": 1.0}),
-            json!({"wall": "w1", "distance": null}),
-            json!({"wall": "w1", "distance": "1"}),
-            json!({"wall": "w1", "distance": [1.0]}),
-            json!({"wall": "w1", "distance": 0.03}),
-            json!({"wall": "w99", "distance": 1.0}),
-            json!({"wall": "", "distance": 1.0}),
-            json!({"wall": 7, "distance": 1.0}),
-            json!({"wall": "w1", "distance": 1e300}),
-            json!({"wall": "w1", "distance": -1e308}),
+            json!({"id": "w1", "distance": null}),
+            json!({"id": "w1", "distance": "1"}),
+            json!({"id": "w1", "distance": [1.0]}),
+            json!({"id": "w1", "distance": 0.03}),
+            json!({"id": "w99", "distance": 1.0}),
+            json!({"id": "", "distance": 1.0}),
+            json!({"id": 7, "distance": 1.0}),
+            json!({"id": "w1", "distance": 1e300}),
+            json!({"id": "w1", "distance": -1e308}),
         ];
         for c in cases {
             let r = s.execute("arch.wall.move", &c);
@@ -725,13 +721,13 @@ mod tests {
         assert!((pt(&s, 1, true) - Vec2::ZERO).len() < 1e-9);
     }
 
-    /// The `id` parameter is an accepted alias for `wall` and must name the same wall.
+    /// The `id` parameter names the stretched wall.
     #[test]
     fn arch_wall_stretch_accepts_id_param() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]})).expect("wall command");
 
-        // `id` (not `wall`) names the stretched wall.
+        // `id` names the stretched wall.
         let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "id param should be accepted: {:?}", res);
 
@@ -761,7 +757,7 @@ mod tests {
 
         // "END", "End" and "end" all mean End::End.
         for e in ["END", "End", "end"] {
-            let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": e, "to": [12.0, 0.0]}));
+            let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": e, "to": [12.0, 0.0]}));
             assert!(matches!(r, Ok(_)), "end={e} should be accepted: {:?}", r);
         }
 
@@ -779,7 +775,7 @@ mod tests {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall command");
 
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [5.0, 5.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [5.0, 5.0]}));
         assert!(matches!(res, Ok(_)), "perpendicular stretch should succeed: {:?}", res);
 
         let d = s.doc_mut().expect("doc_mut should succeed");
@@ -796,7 +792,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall command");
 
         // w0.end is (10, 0); dragging it to (10, 0) must succeed and change nothing.
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [10.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [10.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "stretch onto the current end should succeed: {:?}", res);
 
         let d = s.doc_mut().expect("doc_mut should succeed");
@@ -813,7 +809,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]})).expect("wall command");
         let rev_before = s.doc().expect("doc").arch_revision;
 
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [12.0, 0.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         let reply = res.expect("stretch should succeed: {res:?}");
 
         assert!(reply["revision"].as_i64().is_some(), "reply must carry an integer `revision`: {:?}", reply);
@@ -829,7 +825,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]})).expect("wall command");
 
         // Forward: w0's end moves to (12, 0); w1's start follows.
-        let r1 = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [12.0, 0.0]}));
+        let r1 = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(r1, Ok(_)), "forward stretch should succeed: {:?}", r1);
 
         let d = s.doc_mut().expect("doc_mut should succeed");
@@ -842,7 +838,7 @@ mod tests {
         );
 
         // Back: w0's end returns to (10, 0); w1's start follows back.
-        let r2 = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [10.0, 0.0]}));
+        let r2 = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [10.0, 0.0]}));
         assert!(matches!(r2, Ok(_)), "back stretch should succeed: {:?}", r2);
 
         let d2 = s.doc_mut().expect("doc_mut should succeed");
@@ -860,7 +856,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall command");
         let undo_before = s.state().expect("should have state").undo.len();
 
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [f64::NAN, 0.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [f64::NAN, 0.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "NaN in to (end) should be BadParams: {:?}", r);
 
         // Model unchanged: w0.end still (10, 0); no new undo step.
@@ -878,7 +874,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall command");
         let undo_before = s.state().expect("should have state").undo.len();
 
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [f64::INFINITY, 0.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [f64::INFINITY, 0.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "Inf in to should be BadParams: {:?}", r);
 
         let d = s.doc_mut().expect("doc_mut should succeed");
@@ -887,7 +883,7 @@ mod tests {
         assert_eq!(s.state().expect("should have state").undo.len(), undo_before, "no new undo step for the refused stretch");
     }
 
-    /// A blank/empty `wall` id is refused (hostile input) and leaves both the model and
+    /// A blank/empty `id` is refused (hostile input) and leaves both the model and
     /// the undo history untouched.
     #[test]
     fn arch_wall_stretch_blank_wall_id_is_an_error() {
@@ -896,10 +892,10 @@ mod tests {
         let undo_before = s.state().expect("should have state").undo.len();
 
         // Empty id -> parse fails -> BadParams.
-        let r = s.execute("arch.wall.stretch", &json!({"wall": "", "end": "end", "to": [12.0, 0.0]}));
+        let r = s.execute("arch.wall.stretch", &json!({"id": "", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "empty wall should be BadParams: {:?}", r);
         // Whitespace-only id -> trim to empty -> parse fails -> BadParams.
-        let r2 = s.execute("arch.wall.stretch", &json!({"wall": "   ", "end": "end", "to": [12.0, 0.0]}));
+        let r2 = s.execute("arch.wall.stretch", &json!({"id": "   ", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(r2, Err(EngineError::BadParams { .. })), "blank wall should be BadParams: {:?}", r2);
 
         // Model and undo history untouched by the refused stretches.
@@ -923,7 +919,7 @@ mod tests {
 
         // Rotate the end to (0, 10): the wall becomes (0, 0)-(0, 10). The offset must
         // stay 5 and the opening's world point must land on the rotated axis at (0, 5).
-        let res = s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [0.0, 10.0]}));
+        let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [0.0, 10.0]}));
         assert!(matches!(res, Ok(_)), "end-rotation should succeed: {:?}", res);
 
         let d = s.doc().expect("doc");
@@ -947,7 +943,7 @@ mod tests {
     fn wall_move_end_wall_moves_its_single_neighbour() {
         let mut s = make_u(10.0);
         // w0 = (0,10)-(0,0), w1 = (0,0)-(10,0), w2 = (10,0)-(10,10).
-        let r = s.execute("arch.wall.move", &json!({"wall": "w0", "distance": 1.0}));
+        let r = s.execute("arch.wall.move", &json!({"id": "w0", "distance": 1.0}));
         let res = r.expect("move w0 should succeed: {:?}");
         let moved: Vec<&str> = res["moved"].as_array().expect("moved should be an array").iter().filter_map(Value::as_str).collect();
         assert_eq!(moved, vec!["w0", "w1"], "only w0 and its neighbour w1 move");
@@ -972,7 +968,7 @@ mod tests {
     fn wall_move_isolated_wall_names_only_itself() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
-        let res = s.execute("arch.wall.move", &json!({"wall": "w0", "distance": 1.0}));
+        let res = s.execute("arch.wall.move", &json!({"id": "w0", "distance": 1.0}));
         assert!(matches!(res, Ok(_)), "moving an isolated wall should succeed: {:?}", res);
         let res = res.expect("move should be Ok");
         let moved: Vec<&str> = res["moved"].as_array().expect("moved should be an array").iter().filter_map(Value::as_str).collect();

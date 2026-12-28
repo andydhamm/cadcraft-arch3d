@@ -14,7 +14,7 @@ UP = {"kind": "full", "eye": [2.0, -10.0, 1.2], "target": [2.0, -9.9, 30.0], "fo
 
 def still(cmds, cam, name, final=None):
     out = os.path.join(tmp, name)
-    p = {"out": out, "size": [W, H], "style": "shaded", "ground": False, "camera": cam}
+    p = {"path": out, "size": [W, H], "style": "shaded", "ground": False, "camera": cam}
     if final:
         p["final"] = final
         if final == 'path':
@@ -31,7 +31,7 @@ def close(got, want, tol, what):
         fail(f"{what}: pixel {got}, expected {tuple(round(v) for v in want)} ± {tol}")
 
 
-COL = cmd('backdrop', {"kind": "colour", "colour": "#204060"})
+COL = cmd('backdrop', {"kind": "color", "color": "#204060"})
 for final in (None, 'raster', 'path'):
     px, out = still(ROOM + [COL], LEVEL, f'colour-{final}.png', final)
     close(px(0, 0), (0x20, 0x40, 0x60), 2, f"colour backdrop, top-left ({final or 'view'})")
@@ -40,7 +40,7 @@ artifact(out, 'backdrop-colour-path.png')
 print("ok: a colour backdrop in the 3D view, the raster Finalize and the path tracer")
 
 top, bottom = (0x30, 0x50, 0xa0), (0xe0, 0xd0, 0xb0)
-px, out = still(ROOM + [cmd('backdrop', {"kind": "gradient", "top": "#3050a0", "bottom": "#e0d0b0"})], UP, 'gradient.png')
+px, out = still(ROOM + [cmd('backdrop', {"kind": "gradient", "topColor": "#3050a0", "bottomColor": "#e0d0b0"})], UP, 'gradient.png')
 for y in (0, H // 4, H // 2, H - 1):
     t = y / (H - 1)
     close(px(5, y), [a + (b - a) * t for a, b in zip(top, bottom)], 4, f"gradient row {y}")
@@ -63,7 +63,7 @@ dxf = os.path.join(tmp, 'b.dxf')
 run(ROOM + [COL], save=dxf)
 rc, rr, so, se = run([cmd('backdrop', {})], file=dxf)
 b = reply_with(rr, 'backdrop', -1, 'backdrop {}')['backdrop']
-if not isinstance(b, dict) or b.get('kind') != 'colour' or b.get('colour') != '#204060':
+if not isinstance(b, dict) or b.get('kind') != 'color' or b.get('color') != '#204060':
     fail(f"the backdrop after a DXF round trip: {b}")
 rc, rr, so, se = run(ROOM + [COL, cmd('backdrop', {"kind": "none"}), cmd('backdrop', {})])
 if reply_with(rr, 'backdrop', -1)['backdrop'] is not None:

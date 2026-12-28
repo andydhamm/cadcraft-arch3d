@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 W='wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}'
-RA='roofauto {"pitchRise":6,"pitchRun":12,"walls":[{"wall":"w1","directive":"gable"},{"wall":"w3","directive":"gable"}]}'
+RA='roofauto {"pitch":6,"walls":[{"wall":"w1","roof":"gable"},{"wall":"w3","roof":"gable"}]}'
 out=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$W" --cmd "$RA" --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: gable demo crashed"; exit 1; }
 python3 - "$out" <<'PY' || exit 1
 import json,sys

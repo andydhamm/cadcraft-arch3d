@@ -15,7 +15,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')
 
 ISLAND = cmd('cabinet', {"kind": "base", "at": [2.0, 2.0], "rotation": 0, "widths": [0.9, 0.9]})
 SINK = cmd('library.place', {"item": "own:sink-kitchen", "at": [2.0, 2.3]})
-DETACH = cmd('countertop.detach', {"run": "cb1"})
+DETACH = cmd('countertop.detach', {"cabinet": "cb1"})
 tmp = tempfile.mkdtemp()
 
 # 1. The automatic counter, then the detached one.
@@ -79,7 +79,7 @@ nohit(g[1], "beyond the moved edge at y 2.95")
 print("ok: +0.3 x 1.8 = 1.665; the overhang probes")
 
 # 4. From scratch; delete and undo.
-NEW = cmd('countertop', {"polygon": [[5, 0.5], [5.6, 0.5], [5.6, 1.5], [5, 1.5]], "elevation": 0.914, "thickness": 0.03})
+NEW = cmd('countertop', {"polygon": [[5, 0.5], [5.6, 0.5], [5.6, 1.5], [5, 1.5]], "top": 0.914, "thickness": 0.03})
 rr = run_ok(KITCHEN + [NEW, INSPECT18, probe_cmd([[5.3, 1.0, 0.9], [5.3, 1.0, 0.88]])], "a countertop from scratch")
 rep = reply_with(rr, 'countertop', -1, 'countertop')
 near(rep.get('area'), 0.6, 1e-9, "the drawn countertop's area")

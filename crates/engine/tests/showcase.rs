@@ -727,7 +727,7 @@ fn the_showcase_has_windows_on_every_side() {
             continue;
         }
         window_count += 1;
-        let Some(wall) = wall_by_id.get(&strd(opening, "host", "")).copied() else {
+        let Some(wall) = wall_by_id.get(&strd(opening, "wall", "")).copied() else {
             continue;
         };
         let start = wall.get("start").and_then(|v| v.as_array()).unwrap();
@@ -785,7 +785,7 @@ fn the_showcase_foyer_opens_over_the_landing() {
     let mut session = Session::new();
     session.new_drawing(true);
     replay(&script, &mut session);
-    let reply = session.execute("arch.inspect", &serde_json::json!({"rooms": true, "levels": true, "stairs": true, "aboveGradeArea": true})).unwrap();
+    let reply = session.execute("arch.inspect", &serde_json::json!({"rooms": true, "levels": true, "stairs": true})).unwrap();
     let levels: Vec<Value> = reply.get("levels").and_then(|v| v.as_array()).unwrap().iter().cloned().collect();
     let rooms: Vec<Value> = reply.get("rooms").and_then(|v| v.as_array()).unwrap().iter().cloned().collect();
     let landing = levels.iter().find(|l| strd(l, "kind", "") == "landing").unwrap();
@@ -922,7 +922,7 @@ fn the_showcase_has_its_phase17_details() {
         })
         .count();
     assert!(grille_count >= 3, "expected at least three grilles with across * down > 1, found {}", grille_count);
-    assert!(openings.iter().any(|o| strd(o, "top", "") == "round"), "expected a round-topped opening");
+    assert!(openings.iter().any(|o| strd(o, "topShape", "") == "round"), "expected a round-topped opening");
 
     let decks: Vec<Value> = reply.get("decks").and_then(|v| v.as_array()).unwrap().iter().cloned().collect();
     let deck = decks.iter().find(|d| strd(d, "name", "") == "Rear deck").expect("Rear deck not found");
@@ -1187,7 +1187,7 @@ fn the_showcase_cabinets_stand_in_the_kitchen() {
         let half = num(c, "depth") / 2.0;
         let (cx, cy) = (x - turn.sin() * half, y + turn.cos() * half);
         let lv = level_name(c);
-        rooms.iter().find(|r| strd(r, "level", "") == lv && strd(r, "type", "") != "openBelow" && in_room(r, cx, cy))
+        rooms.iter().find(|r| strd(r, "levelName", "") == lv && strd(r, "type", "") != "openBelow" && in_room(r, cx, cy))
     };
     let (mut base, mut wall, mut island) = (0, 0, 0);
     for c in &cabs {
@@ -1277,10 +1277,10 @@ fn the_showcase_has_its_phase16_ceilings_and_foundation() {
         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default();
     assert_eq!(over, ["cb6", "cb7"], "the soffit is over the kitchen's wall cabinets");
-    assert!((num(&soffits[0], "bottom") - 3.634).abs() < 1e-3, "soffit bottom {}", num(&soffits[0], "bottom"));
+    assert!((num(&soffits[0], "bottomZ") - 3.634).abs() < 1e-3, "soffit bottom {}", num(&soffits[0], "bottomZ"));
     let foundations = house_rows("foundations");
     assert_eq!(foundations.len(), 1, "one foundation");
-    assert_eq!(strd(&foundations[0], "type", ""), "stem");
+    assert_eq!(strd(&foundations[0], "kind", ""), "stem");
 
     assert_eq!(probe_part(p, 5), "soffit", "(11.4, 15.75, 3.7) is in the soffit");
     for i in 6..10 {
@@ -1429,7 +1429,7 @@ fn the_showcase_windows_have_grilles_and_round_top() {
         .count();
     assert!(grille_count >= 3, "only {} windows have grilles with across*down > 1", grille_count);
 
-    let round_count = windows.iter().filter(|w| strd(w, "top", "") == "round").count();
+    let round_count = windows.iter().filter(|w| strd(w, "topShape", "") == "round").count();
     assert_eq!(round_count, 1, "expected exactly one round-topped window, found {}", round_count);
 }
 
@@ -1496,7 +1496,7 @@ fn the_showcase_has_phase16_ceilings_and_foundation() {
     assert_eq!(foundations.len(), 1, "one foundation");
 
     let foundation = &foundations[0];
-    assert_eq!(strd(foundation, "type", ""), "stem", "foundation type");
+    assert_eq!(strd(foundation, "kind", ""), "stem", "foundation kind");
 }
 
 /// The showcase house has the kitchen cabinets of its drawing set.
@@ -1630,7 +1630,7 @@ fn the_kitchen_cameras_are_not_blocked() {
     for name in ["bilevel.json", "phase-22-showcase.json"] {
         let text = std::fs::read_to_string(script_path().with_file_name(name)).expect("script");
         let steps: Vec<ScriptStep> = serde_json::from_str(&text).expect("steps");
-        for step in steps.iter().filter(|s| s.cmd == "camera" && strd(&s.params, "save", "").starts_with("Kitchen")) {
+        for step in steps.iter().filter(|s| s.cmd == "camera" && strd(&s.params, "name", "").starts_with("Kitchen")) {
             cameras += 1;
             let eye = v3(&step.params["eye"]);
             let ahead = sub(v3(&step.params["target"]), eye);

@@ -12,7 +12,7 @@ bench = [r for r in rr if isinstance(r, dict) and isinstance(r.get('bench'), dic
 if not bench:
     fail(f"arch.sample {{house: true}} names its bench edit: {json.dumps(rr)[:400]}")
 b = bench[-1]['bench']
-st = lambda to: cmd('arch.wall.stretch', {"wall": b['wall'], "end": b['end'], "to": to})
+st = lambda to: cmd('arch.wall.stretch', {"id": b['wall'], "end": b['end'], "to": to})
 INC = cmd('build3d', {"incremental": True})
 session = [SAMPLE, cmd('build3d', {}), INC]
 for k in range(5):

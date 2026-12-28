@@ -25,7 +25,7 @@
     {"key": "Enter", "say": "Press **Enter** again to build the foundation."},
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "len": 1}},
-    {"expect": {"at": "/reply/foundations/0/type", "equals": "stem"}},
+    {"expect": {"at": "/reply/foundations/0/kind", "equals": "stem"}},
     {"expect": {"at": "/reply/foundations/0/walls", "len": 4}},
     {"see": "fd0"},
     {"shot": "stem-foundation", "caption": "The stem foundation under the four walls, drawn in the plan and the 3D view."},
@@ -55,7 +55,7 @@
     {"key": "Enter", "say": "Press **Enter** to apply the change."},
     {"run": "arch.inspect", "params": {"foundations": true}},
     {"expect": {"at": "/reply/foundations", "len": 1}},
-    {"expect": {"at": "/reply/foundations/0/type", "equals": "slab"}},
+    {"expect": {"at": "/reply/foundations/0/kind", "equals": "slab"}},
     {"expect": {"at": "/reply/foundations/0/walls", "len": 4}},
     {"see": "fd0"},
     {"shot": "slab-foundation", "caption": "The same foundation changed from a stem wall to a slab with a thickened edge."}

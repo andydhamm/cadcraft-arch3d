@@ -2923,7 +2923,7 @@ fn section_08_rules_catch_each_regression() {
 
     // A roof placed in setup does the reader's job.
     let mut s = steps.clone();
-    s.insert(4, json!({"run": "roofauto", "params": {"pitchRise": 6}, "setup": true}));
+    s.insert(4, json!({"run": "roofauto", "params": {"pitch": 6}, "setup": true}));
     caught("a roof placed in setup", with_steps_08(&section, s), "setup runs roofauto");
 
     // The same through a control step that types the command.
@@ -3766,8 +3766,8 @@ fn library_read_is_not_a_gap() {
     };
     assert_eq!(with(json!({"run": "library", "params": {}})), Vec::<String>::new());
     assert_eq!(with(json!({"run": "library", "params": {"q": "oak"}})), Vec::<String>::new());
-    assert_eq!(with(json!({"run": "library.item", "params": {"id": "material-oak"}})), Vec::<String>::new());
-    assert_eq!(with(json!({"control": "library.item", "params": {"id": "x"}})), Vec::<String>::new());
+    assert_eq!(with(json!({"run": "library.item", "params": {"item": "material-oak"}})), Vec::<String>::new());
+    assert_eq!(with(json!({"control": "library.item", "params": {"item": "x"}})), Vec::<String>::new());
     assert!(!with(json!({"run": "library", "params": {"for": "wall"}})).is_empty(), "a library call with `for` still needs a gap");
 }
 
@@ -3784,7 +3784,7 @@ fn is_probe_for_library_commands_with_various_param_shapes() {
     assert!(!is_probe(&json!({"run": "library", "params": {"for": null}}), "run"));
     assert!(!is_probe(&json!({"run": "library", "params": {"for": 7}}), "run"));
     assert!(is_probe(&json!({"run": "library.item"}), "run"));
-    assert!(is_probe(&json!({"run": "library.item", "params": {"id": "x"}}), "run"));
+    assert!(is_probe(&json!({"run": "library.item", "params": {"item": "x"}}), "run"));
     assert!(is_probe(&json!({"control": "library"}), "control"));
     assert!(is_probe(&json!({"control": "library.item"}), "control"));
     assert!(!is_probe(&json!({"run": "library.search"}), "run"));

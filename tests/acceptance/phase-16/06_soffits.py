@@ -86,8 +86,8 @@ if not isinstance(over, list) or sorted(map(str, over)) != sorted(map(str, ids))
 print(f"ok: over {ids}: x 8.1..9.3, y 7.595..7.9, bottom 2.134")
 
 # 4. A roof with its own soffit: the probe and the part counts keep the two apart.
-ROOF = cmd('roofauto', {"pitchRise": 6, "pitchRun": 12, "soffit": True,
-                        "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]})
+ROOF = cmd('roofauto', {"pitch": 6, "soffit": True,
+                        "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})
 rr = run_ok(HOUSE + [ROOF, cmd('build3d', {}), SF, cmd('build3d', {})], "the gable with a roof soffit, then an interior soffit")
 if parts_of(rr, 0).get('soffit') is not None or parts_of(rr, 1).get('soffit') != 1:
     fail(f"parts.soffit counts interior soffits only: {parts_of(rr, 0).get('soffit')} with the roof's soffit alone, "

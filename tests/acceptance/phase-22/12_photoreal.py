@@ -17,7 +17,7 @@ POSE = {'kind': 'full', 'eye': [-6, -6], 'eyeHeight': 1.6, 'target': [4, 2.5, 1.
 dxf = os.path.join(tmp, 'photo.dxf')
 a, b = os.path.join(tmp, 'a.png'), os.path.join(tmp, 'b.png')
 rc, rows, so, se = run(SET + ['look {}',
-                              cmd('camera', dict(POSE, save='hero', technique='photoreal', projection='panini', compression=0.5, shift=0.1,
+                              cmd('camera', dict(POSE, name='hero', technique='photoreal', projection='panini', compression=0.5, shift=0.1,
                                                  aperture=8, focus=9.0, film={'vignette': 0.3})),
                               render_cmd(a, 'hero', SIZE, spp=8, seed=1, timeBudget=30),
                               render_cmd(b, 'hero', SIZE, spp=8, seed=1, timeBudget=30, bounces=2, denoise='filter', edges=False),
@@ -25,7 +25,7 @@ rc, rows, so, se = run(SET + ['look {}',
 if rc != 0 or errors(se):
     fail('the Photoreal renders are refused or failed: %s' % (errors(se)[:4] or se[-600:]))
 lk = [r['look'] for r in rows if isinstance(r, dict) and isinstance(r.get('look'), dict) and 'samples' not in r][0]
-lens0, film0 = lk.get('lens') or {}, lk.get('film') or {}
+lens0, film0 = {k: lk.get(k, 'missing') for k in ('projection', 'compression', 'shift', 'aperture', 'focus')}, lk.get('film') or {}
 if lens0 != {'projection': 'rectilinear', 'compression': 0.7, 'shift': 0.0, 'aperture': None, 'focus': None}:
     fail('(b) look {} reports the neutral lens: %r' % lens0)
 if film0 != {'bloom': 0.0, 'bloomThreshold': 1.0, 'vignette': 0.0, 'whiteBalance': None, 'contrast': 1.0, 'saturation': 1.0, 'lift': 0.0}:
@@ -52,7 +52,7 @@ near(p.get('noiseTarget'), 0.02, 1e-9, '(a) photo.noiseTarget')
 near(p.get('timeBudget'), 30.0, 1e-9, '(a) the given time budget')
 fm = r['look'].get('film') or {}
 near(fm.get('vignette'), 0.3, 1e-9, '(a) the camera own film wins over the preset film')
-ln = r['look'].get('lens') or {}
+ln = r['look']
 if ln.get('projection') != 'panini' or abs(float(ln.get('compression', 0)) - 0.5) > 1e-9 or abs(float(ln.get('aperture') or 0) - 8) > 1e-9:
     fail('(a) the camera lens is used: %r' % ln)
 if r.get('stop') not in ('samples', 'noise target', 'time budget') or r.get('denoiser') != 'learned':
@@ -69,7 +69,7 @@ hero = [c for c in cams if c.get('name') == 'hero']
 if not hero or not isinstance(hero[0].get('look'), dict):
     fail('(b) the camera hero and its look survive the save: %r' % cams)
 hl = hero[0]['look']
-if hl.get('technique') != 'photoreal' or (hl.get('lens') or {}).get('projection') != 'panini' or abs(float((hl.get('lens') or {}).get('focus') or 0) - 9.0) > 1e-9 or abs(float((hl.get('film') or {}).get('vignette') or 0) - 0.3) > 1e-9:
+if hl.get('technique') != 'photoreal' or hl.get('projection') != 'panini' or abs(float(hl.get('focus') or 0) - 9.0) > 1e-9 or abs(float((hl.get('film') or {}).get('vignette') or 0) - 0.3) > 1e-9:
     fail('(b) technique, lens and film round-trip through the DXF: %r' % hl)
 print('ok: (a) the Photoreal preset, (b) defaults and round trip')
 

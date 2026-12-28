@@ -26,7 +26,7 @@ left = one_railing(insp, 'stairLeft', 's0', "the left side railing")
 right = one_railing(insp, 'stairRight', 's0', "the right side railing")
 one_railing(insp, 'well', 's0', "the well guard")
 XS = [2.0, 3.27, 4.54, 5.81]
-same_points(left.get('path'), [[2, 1.5], [5.81, 1.5]], 1e-6, "the left railing's path (the flight's left edge, first riser to top riser)")
+same_points(left.get('points'), [[2, 1.5], [5.81, 1.5]], 1e-6, "the left railing's path (the flight's left edge, first riser to top riser)")
 same_points(left.get('posts'), [[x, 1.455] for x in XS], 1e-3, "the left railing's posts (inset 0.045 into the flight)")
 same_points(right.get('posts'), [[x, 0.545] for x in XS], 1e-3, "the right railing's posts")
 for r, name in ((left, 'left'), (right, 'right')):
@@ -40,7 +40,7 @@ expect_hits(rr, [(P[0], 'railing'), (P[1], None), (P[2], 'post'), (P[3], 'post')
 print(f"ok: {left['id']} (stairLeft) and {right['id']} (stairRight) follow s0: posts at x 2.0, 3.27, 4.54, 5.81; the rails slope with the flight")
 
 # (b) Against a wall: one side; stair.edit turns sides on and off; a drawn railing survives.
-DRAWN = cmd('railing', {"path": [[12, 0], [14, 0]]})
+DRAWN = cmd('railing', {"points": [[12, 0], [14, 0]]})
 rr = run_ok(HOUSE2 + [stair_cmd(start=[2, 0.6]), DRAWN, INSPECT17, cmd('stair.edit', {"id": "s0", "railRight": "on"}), INSPECT17,
                       cmd('stair.edit', {"id": "s0", "railLeft": "off"}), INSPECT17], "a stair against the south wall")
 for k, want in enumerate((['stairLeft'], ['stairLeft', 'stairRight'], ['stairRight'])):
@@ -57,7 +57,7 @@ rr = run_ok(HOUSE + [NORTH_DECK, INSPECT17, probe_cmd([[5.955, 11.055, 0.75], [5
 insp = inspected(rr)
 D = deck_room(insp)['id']
 dk = one_railing(insp, 'deck', D, "the deck railing")
-same_points(dk.get('path'), [[6, 8.145], [6, 11.1], [2, 11.1], [2, 8.145]], 1e-6, "the deck railing's path (free edges, ends 0.045 off the wall)")
+same_points(dk.get('points'), [[6, 8.145], [6, 11.1], [2, 11.1], [2, 8.145]], 1e-6, "the deck railing's path (free edges, ends 0.045 off the wall)")
 same_points(dk.get('posts'), [[5.955, 8.145], [5.955, 9.6], [5.955, 11.055], [4.651667, 11.055], [3.348333, 11.055], [2.045, 11.055],
                               [2.045, 9.6], [2.045, 8.145]], 1e-3, "the deck railing's posts")
 if dk.get('auto') is not True or dk.get('level') != 0:
@@ -67,13 +67,13 @@ expect_hits(rr, [([5.955, 11.055, 0.75], 'post'), ([5.955, 11.055, 1.70], 'post'
 rr = run_ok(HOUSE + [NORTH_DECK, cmd('deck.edit', {"id": D, "rails": ["auto", "auto", "off", "auto"]}), INSPECT17,
                      cmd('deck.edit', {"id": D, "rails": "off"}), INSPECT17], "deck.edit rails")
 two = railings_by_host(inspected(rr, 0), 'deck')
-if len(two) != 2 or not all(isinstance(r.get('path'), list) and len(r['path']) == 2 and isinstance(r['path'][0], list)
-                            and len(r['path'][0]) >= 2 for r in two):
-    fail(f"edge 2 off splits the deck railing in two (two 2-point paths): {[r.get('path') for r in two]}")
-two.sort(key=lambda r: -num(r['path'][0][0], 'path x'))
+if len(two) != 2 or not all(isinstance(r.get('points'), list) and len(r['points']) == 2 and isinstance(r['points'][0], list)
+                            and len(r['points'][0]) >= 2 for r in two):
+    fail(f"edge 2 off splits the deck railing in two (two 2-point paths): {[r.get('points') for r in two]}")
+two.sort(key=lambda r: -num(r['points'][0][0], 'path x'))
 # The end at the house wall is pulled 0.045 back; the end at the switched-off free edge stays on the corner.
-same_points(two[0]['path'], [[6, 8.145], [6, 11.1]], 1e-6, "edge 2 off: the east railing (edge 1)")
-same_points(two[1]['path'], [[2, 11.1], [2, 8.145]], 1e-6, "edge 2 off: the west railing (edge 3)")
+same_points(two[0]['points'], [[6, 8.145], [6, 11.1]], 1e-6, "edge 2 off: the east railing (edge 1)")
+same_points(two[1]['points'], [[2, 11.1], [2, 8.145]], 1e-6, "edge 2 off: the west railing (edge 3)")
 if railings_by_host(inspected(rr, 1), 'deck'):
     fail(f"rails off removes every deck railing: {[(r.get('id'), r.get('host')) for r in railings_of(inspected(rr, 1))]}")
 print(f"ok: deck {D}: one railing on the three free edges with 8 posts reaching the rims; edge 2 off splits it; rails off removes it")
@@ -81,9 +81,9 @@ print(f"ok: deck {D}: one railing on the three free edges with 8 posts reaching 
 # (d) A free-standing deck: one closed railing.
 rr = run_ok([free_deck(12), INSPECT17], "a free-standing deck")
 fd = railings_by_host(inspected(rr), 'deck')
-if len(fd) != 1 or len(fd[0].get('path') or []) != 5:
-    fail(f"a deck touching no wall gets one closed railing (5 path points, first = last): {[r.get('path') for r in fd]}")
-same_points([fd[0]['path'][-1]], [fd[0]['path'][0][:2]], 1e-9, "the closed railing's last point equals its first")
+if len(fd) != 1 or len(fd[0].get('points') or []) != 5:
+    fail(f"a deck touching no wall gets one closed railing (5 path points, first = last): {[r.get('points') for r in fd]}")
+same_points([fd[0]['points'][-1]], [fd[0]['points'][0][:2]], 1e-9, "the closed railing's last point equals its first")
 if len(fd[0].get('posts') or []) != 10:
     fail(f"the closed railing has 10 posts (4 corners + 2 + 1 + 2 + 1): {len(fd[0].get('posts') or [])}")
 print("ok: a free-standing deck: one closed railing, 10 posts")

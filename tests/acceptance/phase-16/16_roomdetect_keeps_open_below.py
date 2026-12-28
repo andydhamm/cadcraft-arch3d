@@ -62,14 +62,14 @@ level2(inspected(rr, 1), "after roomdetect {level: 1}", 1, 73.138)
 level2(inspected(rr, 2), "after roomdetect {}", 1, 73.138)
 print("ok: the well's Open Below room survives roomdetect (on its level and on all) and stays a hole of Level 2's room (73.138 m²)")
 
-rr = run_ok(BASE + [cmd('room', {"points": DRAWN, "type": "openBelow", "level": 1}), INSPECT], "an Open Below room drawn on Level 2")
+rr = run_ok(BASE + [cmd('room', {"polygon": DRAWN, "type": "openBelow", "level": 1}), INSPECT], "an Open Below room drawn on Level 2")
 insp = inspected(rr)
 drawn = [r for r in objects_named(insp, 'rooms', 'rooms') if r.get('type') == 'openBelow' and holds(r.get('polygon') or [], 7, 6)]
 if len(drawn) != 1:
     fail(f"the drawn Open Below room at x 6..8, y 5..7: {[(r.get('id'), r.get('type'), r.get('level')) for r in objects_named(insp, 'rooms', 'rooms')]}")
 D = drawn[0]['id']
 level2(insp, "after drawing an Open Below room", 2, 73.138 - 4.0, D)
-rr = run_ok(BASE + [cmd('room', {"points": DRAWN, "type": "openBelow", "level": 1}), cmd('roomdetect', {"level": 1}), INSPECT],
+rr = run_ok(BASE + [cmd('room', {"polygon": DRAWN, "type": "openBelow", "level": 1}), cmd('roomdetect', {"level": 1}), INSPECT],
             "the drawn Open Below room, then roomdetect {level: 1}")
 level2(inspected(rr), "after roomdetect with a drawn Open Below room", 2, 73.138 - 4.0, D)
 print(f"ok: a drawn Open Below room ({D}) is a second hole (69.138 m²) and survives roomdetect")

@@ -74,11 +74,11 @@ fn every_mesh_of_the_showcase_houses_names_its_own_object() {
     run(&mut s, "roomdetect", json!({}));
     run(&mut s, "door", json!({"wall": "w0", "offset": 5.75, "width": 1.05, "height": 2.15, "hardware": "hardware:door-passage-lever"}));
     run(&mut s, "window", json!({"wall": "w0", "offset": 2.3, "width": 2.1, "height": 1.45, "sill": 0.85}));
-    run(&mut s, "roofauto", json!({"style": "gable", "pitchRise": 8, "pitchRun": 12, "overhang": 0.55, "gableTrim": "truss", "rafterTails": 0.6}));
+    run(&mut s, "roofauto", json!({"style": "gable", "pitch": 8, "overhang": 0.55, "gableTrim": "truss", "rafterTailSpacing": 0.6}));
     run(&mut s, "dormer", json!({"at": [5.75, 1.1], "kind": "shed", "width": 3.6, "wallHeight": 1.0, "pitch": 3}));
     run(&mut s, "wall.trim", json!({"style": "craftsman", "baseHeight": 0.75}));
     run(&mut s, "opening.trim", json!({"style": "craftsman", "sides": "outside"}));
-    run(&mut s, "deck", json!({"points": [[0.2, -2.6], [11.3, -2.6], [11.3, -0.125], [0.2, -0.125], [0.2, -2.6]], "height": 0.15, "name": "Porch"}));
+    run(&mut s, "deck", json!({"polygon": [[0.2, -2.6], [11.3, -2.6], [11.3, -0.125], [0.2, -0.125], [0.2, -2.6]], "height": 0.15, "name": "Porch"}));
     for x in [0.65, 4.35] {
         run(
             &mut s,
@@ -88,7 +88,7 @@ fn every_mesh_of_the_showcase_houses_names_its_own_object() {
     }
     run(&mut s, "beam", json!({"from": [0.65, -2.25], "to": [4.35, -2.25], "width": 0.2, "depth": 0.28, "bottom": 2.33}));
     run(&mut s, "terrain", json!({"boundary": [[-30, -30], [42, -30], [42, 34], [-30, 34]], "elevation": -0.02}));
-    run(&mut s, "terrain.modify", json!({"path": {"kind": "sidewalk", "polyline": [[5.75, -3], [5.75, -12]], "width": 1.2}}));
+    run(&mut s, "terrain.modify", json!({"path": {"kind": "sidewalk", "points": [[5.75, -3], [5.75, -12]], "width": 1.2}}));
     run(&mut s, "plant", json!({"species": "Sugar Maple", "at": [-8, -8]}));
     kinds.extend(owners(&s, "a craftsman house"));
     for kind in [
@@ -118,7 +118,7 @@ fn a_click_on_the_ground_is_the_ground_and_a_click_on_a_path_the_path() {
     let mut s = session();
     run(&mut s, "wall", json!({"points": [[0, 0], [10, 0]], "thickness": 0.2, "height": 2.7}));
     run(&mut s, "terrain", json!({"boundary": [[-30, -30], [30, -30], [30, 30], [-30, 30]]}));
-    run(&mut s, "terrain.modify", json!({"path": {"kind": "sidewalk", "polyline": [[5, -12], [5, -18]], "width": 2}}));
+    run(&mut s, "terrain.modify", json!({"path": {"kind": "sidewalk", "points": [[5, -12], [5, -18]], "width": 2}}));
     let mut look_at = |at: [f64; 2]| {
         let camera = json!({"kind": "full", "eye": [at[0], at[1] - 5.0, 5], "target": [at[0], at[1], 0]});
         run(&mut s, "pick3d", json!({"camera": camera, "size": [100, 100], "pixel": [50, 50]}))["hit"].clone()

@@ -11,7 +11,7 @@ use super::render::render_hooks;
 
 /// The `denoiser.info` command spec.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("denoiser.info", "Denoiser Info", run).params("{}").noundo()]
+    vec![CommandSpec::new("denoiser.info", "Denoiser Info", run).noundo()]
 }
 
 fn run(_session: &mut Session, _params: &Value) -> Result<Value, EngineError> {

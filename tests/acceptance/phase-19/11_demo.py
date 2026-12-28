@@ -59,7 +59,7 @@ d = [tg[0] - eye3[0], tg[1] - eye3[1]]
 n = math.hypot(*d) or 1.0
 FAR = [eye3[0] + 2000 * d[0] / n, eye3[1] + 2000 * d[1] / n, eye3[2]]
 o = {k: os.path.join(tmp, f'{k}.png') for k in ('dusk', 'dark', 'noon-hdri', 'overview')}
-rows = run_ok([render_cmd(o['dusk'], 'dusk', (320, 240), samples=[FAR]),
+rows = run_ok([render_cmd(o['dusk'], 'dusk', (320, 240), samplePoints=[FAR]),
                render_cmd(o['dark'], 'dusk', (320, 240), lightSet="Day"),
                render_cmd(o['noon-hdri'], 'noon-hdri', (160, 120), spp=8),
                render_cmd(o['overview'], 'overview', (320, 240)),

@@ -42,16 +42,16 @@ fn house() -> (Session, Vec<String>) {
         ("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1 })),
         ("window", json!({ "wall": "w1", "offset": 3.0, "width": 1.2, "height": 1.2, "style": "single-hung" })),
         ("garagedoor", json!({ "wall": "w2", "offset": 3.0, "width": 2.4, "height": 2.1 })),
-        ("room", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "name": "Den" })),
-        ("deck", json!({ "points": [[12, 0], [16, 0], [16, 4], [12, 4], [12, 0]], "height": 0.5 })),
+        ("room", json!({ "polygon": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "name": "Den" })),
+        ("deck", json!({ "polygon": [[12, 0], [16, 0], [16, 4], [12, 4], [12, 0]], "height": 0.5 })),
         ("roofauto", json!({})),
-        ("stair", json!({ "start": [2, 2], "direction": 0, "width": 1.0, "rise": 2.7 })),
-        ("railing", json!({ "path": [[1, 1], [4, 1]] })),
-        ("foundation", json!({ "type": "stem" })),
+        ("stair", json!({ "start": [2, 2], "direction": 0, "width": 1.0, "totalRise": 2.7 })),
+        ("railing", json!({ "points": [[1, 1], [4, 1]] })),
+        ("foundation", json!({ "kind": "stem" })),
         ("cabinet", json!({ "kind": "base", "wall": "w0", "offset": 5.0 })),
         ("fixture", json!({ "kind": "sink", "wall": "w0", "offset": 7.0 })),
-        ("countertop", json!({ "polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "elevation": 0.9, "thickness": 0.04 })),
-        ("backsplash", json!({ "run": "cb0" })),
+        ("countertop", json!({ "polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "top": 0.9, "thickness": 0.04 })),
+        ("backsplash", json!({ "counter": "cb0" })),
         ("outlet", json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left" })),
         ("lightfixture", json!({ "at": [5, 4] })),
         ("tray", json!({ "room": "r0", "inset": 0.3, "depth": 0.2 })),
@@ -146,24 +146,28 @@ fn editing_an_arch_field_in_properties_runs_the_kind_edit_command() {
 #[test]
 fn a_stairs_shape_turn_and_split_are_edited_in_properties() {
     let mut app = CadApp::new(Session::default(), Services::default());
-    app.run("stair", json!({ "start": [2, 2], "direction": 0, "rise": 2.7 })).unwrap();
+    app.run("stair", json!({ "start": [2, 2], "direction": 0, "totalRise": 2.7 })).unwrap();
     let stair = |app: &CadApp| describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(0))).unwrap();
     let value = |app: &CadApp, key: &str| stair(app).fields.iter().find(|f| f.key == key).map(|f| f.value.clone());
-    assert_eq!((value(&app, "shape"), value(&app, "turn"), value(&app, "split")), (Some(json!("straight")), None, None));
-    for (key, given) in [("shape", json!("u")), ("turn", json!("right")), ("split", json!(6.0))] {
+    assert_eq!((value(&app, "shape"), value(&app, "turn"), value(&app, "risersToLanding")), (Some(json!("straight")), None, None));
+    for (key, given) in [("shape", json!("u")), ("turn", json!("right")), ("risersToLanding", json!(6.0))] {
         let (cmd, params) = edit_call(&stair(&app), key, given).expect("the row is editable");
         assert_eq!(cmd, "stair.edit");
         app.run(cmd, params).unwrap();
-        assert_eq!(value(&app, "split"), Some(if key == "split" { json!(6) } else { json!(8) }), "the row shows the split in use");
+        assert_eq!(
+            value(&app, "risersToLanding"),
+            Some(if key == "risersToLanding" { json!(6) } else { json!(8) }),
+            "the row shows the split in use"
+        );
     }
     assert_eq!((value(&app, "shape"), value(&app, "turn")), (Some(json!("u")), Some(json!("right"))));
-    for (key, given) in [("width", json!(1.2)), ("tread", json!(0.3)), ("risers", json!(18.0))] {
+    for (key, given) in [("width", json!(1.2)), ("treadDepth", json!(0.3)), ("risers", json!(18.0))] {
         let (cmd, params) = edit_call(&stair(&app), key, given.clone()).expect("the row is editable");
         app.run(cmd, params).unwrap();
         assert_eq!(value(&app, key).and_then(|v| v.as_f64()), given.as_f64(), "{key}");
     }
     // A curved stair has one flight, so no shape to choose.
-    app.run("stair", json!({ "start": [2, 9], "direction": 0, "rise": 2.7, "arc": { "radius": 3.0 } })).unwrap();
+    app.run("stair", json!({ "start": [2, 9], "direction": 0, "totalRise": 2.7, "arc": { "radius": 3.0 } })).unwrap();
     let curved = describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(1))).unwrap();
     assert!(curved.fields.iter().all(|f| f.key != "shape"));
 }
@@ -180,7 +184,7 @@ fn wall_properties_show_gable_end() {
     assert_eq!(gable.value, Value::String("auto".to_string()));
     let (cmd, params) = edit_call(&wall, "gable", json!(true)).expect("gable field is editable");
     assert_eq!(cmd, "wall.gable");
-    assert_eq!(params, json!({ "wall": wall.id, "gable": true }));
+    assert_eq!(params, json!({ "id": wall.id, "gable": true }));
 }
 
 #[test]
@@ -206,7 +210,7 @@ fn arch_properties_use_the_drawing_units() {
 fn wall_properties_gable_reflects_gable_directive() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
-    s.execute("wall.gable", &json!({ "wall": "w0", "gable": true })).unwrap();
+    s.execute("wall.gable", &json!({ "id": "w0", "gable": true })).unwrap();
     let d = s.doc().unwrap();
     let wall = describe(&d.arch, arch_handle(ArchId(0))).unwrap();
     let gable = wall.fields.iter().find(|f| f.key == "gable").expect("wall has Gable End property");
@@ -217,7 +221,7 @@ fn wall_properties_gable_reflects_gable_directive() {
 fn wall_properties_gable_reflects_hip_directive() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
-    s.execute("wall.gable", &json!({ "wall": "w0", "gable": false })).unwrap();
+    s.execute("wall.gable", &json!({ "id": "w0", "gable": false })).unwrap();
     let d = s.doc().unwrap();
     let wall = describe(&d.arch, arch_handle(ArchId(0))).unwrap();
     let gable = wall.fields.iter().find(|f| f.key == "gable").expect("wall has Gable End property");
@@ -231,7 +235,7 @@ fn editing_gable_in_properties_runs_wall_gable() {
     let obj = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
     let (cmd, params) = edit_call(&obj, "gable", json!(true)).expect("gable is editable");
     assert_eq!(cmd, "wall.gable");
-    assert_eq!(params, json!({ "wall": obj.id, "gable": true }));
+    assert_eq!(params, json!({ "id": obj.id, "gable": true }));
     app.run(cmd, params).unwrap();
     assert!(app.session.doc().unwrap().arch.walls[0].roof_directive == RoofDirective::Gable);
 }
@@ -240,7 +244,7 @@ fn editing_gable_in_properties_runs_wall_gable() {
 fn a_selected_foundation_shows_kind_and_depth_fields() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("foundation", &json!({ "type": "stem", "footingDepth": 1.2 })).unwrap();
+    s.execute("foundation", &json!({ "kind": "stem", "footingDepth": 1.2 })).unwrap();
 
     let d = s.doc().unwrap();
     let foundation_handle = foundation_handle(d.arch.foundations[0].id);
@@ -248,7 +252,7 @@ fn a_selected_foundation_shows_kind_and_depth_fields() {
 
     assert_eq!(obj.title, "Foundation");
 
-    let kind_field = obj.fields.iter().find(|f| f.key == "type").expect("foundation has kind field");
+    let kind_field = obj.fields.iter().find(|f| f.key == "kind").expect("foundation has kind field");
     assert_eq!(kind_field.label, "Kind");
     assert_eq!(kind_field.command, Some("foundation.edit"));
 
@@ -261,7 +265,7 @@ fn a_selected_foundation_shows_kind_and_depth_fields() {
 fn a_selected_room_shows_name_and_floor_finish_fields() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Test Room" })).unwrap();
+    s.execute("room", &json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Test Room" })).unwrap();
 
     let d = s.doc().unwrap();
     let room_handle = room_handle(d.arch.rooms[0].id);
@@ -272,7 +276,7 @@ fn a_selected_room_shows_name_and_floor_finish_fields() {
     let name_field = obj.fields.iter().find(|f| f.key == "name").expect("room has name field");
     assert_eq!(name_field.label, "Name");
     assert_eq!(name_field.value, json!("Test Room"));
-    assert_eq!(name_field.command, Some("room"));
+    assert_eq!(name_field.command, Some("room.edit"));
 
     let finish_field = obj.fields.iter().find(|f| f.key == "floorFinish").expect("room has floor finish field");
     assert_eq!(finish_field.label, "Floor finish");
@@ -284,14 +288,14 @@ fn a_selected_room_shows_name_and_floor_finish_fields() {
 fn editing_the_room_name_field_renames_the_room() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old Name" })).unwrap();
+    app.run("room", json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old Name" })).unwrap();
 
     let d = app.session.doc().unwrap();
     let room_handle = room_handle(d.arch.rooms[0].id);
     let obj = describe(&d.arch, room_handle).unwrap();
 
     let (cmd, params) = edit_call(&obj, "name", json!("New Name")).expect("name is editable");
-    assert_eq!(cmd, "room");
+    assert_eq!(cmd, "room.edit");
     assert_eq!(params, json!({ "id": obj.id, "name": "New Name" }));
 
     app.run(cmd, params).unwrap();
@@ -304,7 +308,7 @@ fn editing_the_room_name_field_renames_the_room() {
 fn the_floor_finish_field_lists_library_materials() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
+    s.execute("room", &json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
 
     let d = s.doc().unwrap();
     let room_handle = room_handle(d.arch.rooms[0].id);
@@ -324,7 +328,7 @@ fn the_floor_finish_field_lists_library_materials() {
 fn picking_a_floor_finish_sets_the_room_floor() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
+    app.run("room", json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
 
     let d = app.session.doc().unwrap();
     let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
@@ -341,7 +345,7 @@ fn picking_a_floor_finish_sets_the_room_floor() {
 fn editing_the_floor_finish_can_be_undone() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
+    app.run("room", json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
 
     let d = app.session.doc().unwrap();
     let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
@@ -359,7 +363,7 @@ fn editing_the_floor_finish_can_be_undone() {
 fn a_room_with_no_floor_finish_shows_empty_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
+    s.execute("room", &json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
 
     let d = s.doc().unwrap();
     let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
@@ -372,15 +376,15 @@ fn a_room_with_no_floor_finish_shows_empty_display() {
 fn editing_a_foundation_kind_and_depth_runs_foundation_edit() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    app.run("foundation", json!({ "type": "stem", "footingDepth": 1.2 })).unwrap();
+    app.run("foundation", json!({ "kind": "stem", "footingDepth": 1.2 })).unwrap();
 
     let d = app.session.doc().unwrap();
     let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
 
-    let (cmd, params) = edit_call(&obj, "type", json!("slab")).expect("kind is editable");
+    let (cmd, params) = edit_call(&obj, "kind", json!("slab")).expect("kind is editable");
     assert_eq!(cmd, "foundation.edit");
     assert_eq!(params["id"], obj.id);
-    assert_eq!(params["type"], "slab");
+    assert_eq!(params["kind"], "slab");
 
     let (cmd, params) = edit_call(&obj, "footingDepth", json!(1.5)).expect("depth is editable");
     assert_eq!(cmd, "foundation.edit");
@@ -392,7 +396,7 @@ fn editing_a_foundation_kind_and_depth_runs_foundation_edit() {
 fn a_foundation_with_null_depth_shows_empty_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("foundation", &json!({ "type": "stem", "footingDepth": 1.2 })).unwrap();
+    s.execute("foundation", &json!({ "kind": "stem", "footingDepth": 1.2 })).unwrap();
 
     let d = s.doc().unwrap();
     let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
@@ -511,7 +515,7 @@ fn hardware_group_is_hidden_on_a_sliding_door() {
 fn a_room_with_an_empty_name_shows_empty_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "" })).unwrap();
+    s.execute("room", &json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "" })).unwrap();
 
     let d = s.doc().unwrap();
     let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
@@ -524,7 +528,7 @@ fn a_room_with_an_empty_name_shows_empty_display() {
 fn editing_a_room_name_to_a_long_string_works() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old" })).unwrap();
+    app.run("room", json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old" })).unwrap();
 
     let d = app.session.doc().unwrap();
     let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
@@ -541,7 +545,7 @@ fn editing_a_room_name_to_a_long_string_works() {
 fn a_foundation_with_a_huge_depth_shows_the_correct_display() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("foundation", &json!({ "type": "stem", "footingDepth": 5.0 })).unwrap();
+    s.execute("foundation", &json!({ "kind": "stem", "footingDepth": 5.0 })).unwrap();
 
     let d = s.doc().unwrap();
     let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
@@ -554,7 +558,7 @@ fn a_foundation_with_a_huge_depth_shows_the_correct_display() {
 fn editing_a_room_name_to_empty_string_clears_the_name() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    app.run("room", json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old Name" })).unwrap();
+    app.run("room", json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Old Name" })).unwrap();
 
     let d = app.session.doc().unwrap();
     let obj = describe(&d.arch, room_handle(d.arch.rooms[0].id)).unwrap();
@@ -570,7 +574,7 @@ fn editing_a_room_name_to_empty_string_clears_the_name() {
 fn the_floor_finish_display_shows_the_finish_name() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).unwrap();
-    s.execute("room", &json!({ "points": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
+    s.execute("room", &json!({ "polygon": [[1, 1], [9, 1], [9, 9], [1, 9], [1, 1]], "name": "Room" })).unwrap();
 
     let floor = Finish::ALL.iter().copied().find(|f| f.for_floors()).unwrap();
     s.execute("material", &json!({ "rooms": ["r0"], "finish": floor.name() })).unwrap();
@@ -591,15 +595,15 @@ fn an_automatic_roof_is_edited_in_properties() {
     app.run("roofauto", json!({ "style": "flat" })).unwrap();
     let roof = |app: &CadApp| describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(0))).unwrap();
     let keys = |o: &ArchObject| o.fields.iter().filter(|f| f.command.is_some()).map(|f| f.key).collect::<Vec<_>>();
-    assert!(["style", "lowWall", "fall", "parapet", "pitchRise", "overhang"].iter().all(|k| keys(&roof(&app)).contains(k)));
+    assert!(["style", "lowWall", "fall", "parapetHeight", "pitch", "overhang"].iter().all(|k| keys(&roof(&app)).contains(k)));
     let (cmd, params) = edit_call(&roof(&app), "style", json!("mansard")).unwrap();
     assert_eq!((cmd, &params), ("roof.edit", &json!({ "id": "r0", "style": "mansard" })));
     app.run(cmd, params).unwrap();
     let now = keys(&roof(&app));
-    assert!(now.contains(&"upperRise") && now.contains(&"breakHeight") && !now.contains(&"parapet"), "{now:?}");
-    app.run("roofplane", json!({ "points": [[20, 0], [24, 0], [24, 3], [20, 3]], "base": [20, 0, 24, 0] })).unwrap();
+    assert!(now.contains(&"upperPitch") && now.contains(&"breakHeight") && !now.contains(&"parapetHeight"), "{now:?}");
+    app.run("roofplane", json!({ "polygon": [[20, 0], [24, 0], [24, 3], [20, 3]], "baseEdge": [20, 0, 24, 0] })).unwrap();
     let drawn = describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(1))).unwrap();
-    assert_eq!(keys(&drawn), ["returns", "rafterTails", "gableTrim", "gutters", "fascia", "soffit"]);
+    assert_eq!(keys(&drawn), ["returnLength", "rafterTailSpacing", "gableTrim", "gutters", "fascia", "soffit"]);
     assert!(drawn.fields.iter().any(|f| f.key == "thickness"));
     let (cmd, params) = edit_call(&drawn, "gutters", json!(true)).unwrap();
     app.run(cmd, params).unwrap();
@@ -610,7 +614,7 @@ fn an_automatic_roof_is_edited_in_properties() {
 fn a_dormer_and_a_skylight_show_the_sizes_they_have() {
     let mut app = CadApp::new(Session::default(), Services::default());
     app.run("wall", json!({ "points": [[0, 0], [12, 0], [12, 8], [0, 8]], "closed": true, "exterior": true })).unwrap();
-    app.run("roofauto", json!({ "style": "gable", "pitchRise": 9 })).unwrap();
+    app.run("roofauto", json!({ "style": "gable", "pitch": 9 })).unwrap();
     app.run("dormer", json!({ "at": [4, 0.8], "kind": "shed" })).unwrap();
     app.run("skylight", json!({ "at": [8, 2] })).unwrap();
     let show = |app: &CadApp, id: u32| describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::dormer_handle(ArchId(id))).unwrap();

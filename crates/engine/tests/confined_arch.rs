@@ -98,7 +98,7 @@ fn hdr() -> Vec<u8> {
 #[test]
 fn backdrop_reads_its_hdr_file_inside_the_roots_only() {
     let f = Folders::new("backdrop");
-    f.reads(&mut session(), "backdrop", "sky.hdr", &hdr(), |p| json!({"kind": "hdri", "file": p}));
+    f.reads(&mut session(), "backdrop", "sky.hdr", &hdr(), |p| json!({"kind": "hdri", "path": p}));
 }
 
 /// `look` takes no file: a backdrop or a path among its keys is refused as unknown.
@@ -110,7 +110,7 @@ fn look_runs_and_takes_no_file() {
     for key in ["backdrop", "file", "out"] {
         let mut params = serde_json::Map::new();
         params.insert(key.to_string(), json!(f.path("outside/x")));
-        assert!(f.run(&mut s, "look", &Value::Object(params)).unwrap_err().contains("unknown key"), "{key}");
+        assert!(f.run(&mut s, "look", &Value::Object(params)).unwrap_err().contains("is not a parameter"), "{key}");
     }
 }
 
@@ -131,7 +131,7 @@ fn plant_species_reads_its_file_inside_the_roots_only() {
     let f = Folders::new("species");
     let species = json!([{"name": "Test Shrub", "form": "shrub", "crown": "sphere", "matureHeight": 2.0,
         "matureSpread": 1.5, "plantedHeight": 0.5, "yearsToMature": 5.0}]);
-    f.reads(&mut session(), "plant.species", "species.json", species.to_string().as_bytes(), |p| json!({"file": p}));
+    f.reads(&mut session(), "plant.species", "species.json", species.to_string().as_bytes(), |p| json!({"path": p}));
 }
 
 const IES: &str = "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 3 1 1 2 0 0 0\n1 1 10\n0 45 90\n0\n100 80 0\n";
@@ -154,7 +154,7 @@ fn light_fixtures_read_ies_files_inside_the_roots_only() {
 #[test]
 fn illuminance_runs_confined() {
     let f = Folders::new("illuminance");
-    f.run(&mut session(), "illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+    f.run(&mut session(), "illuminance", &json!({"at": [1.0, 1.0, 0.0]})).unwrap();
 }
 
 /// `library` only searches what the server already has; adding a folder stays refused.
@@ -164,7 +164,7 @@ fn library_searches_confined_but_adds_no_folder() {
     let mut s = session();
     f.run(&mut s, "library", &json!({"text": "chair"})).unwrap();
     for (command, params) in
-        [("library.install", json!({"from": f.path("read")})), ("library.local", json!({"path": f.path("read"), "licence": "CC0-1.0"}))]
+        [("library.install", json!({"path": f.path("read")})), ("library.local", json!({"path": f.path("read"), "license": "CC0-1.0"}))]
     {
         assert!(f.run(&mut s, command, &params).unwrap_err().contains("automation command refused"), "{command}");
     }
@@ -204,21 +204,21 @@ fn render_writes_inside_the_write_root_only() {
     std::fs::write(f.base.join("outside/a.png"), b"kept").unwrap();
     let inside = f.path("write/a.png");
     for path in f.escapes("write", "a.png") {
-        f.rejected(&mut s, "render", &json!({"out": path}));
-        f.rejected(&mut s, "render", &json!({"out": inside, "pfm": path}));
+        f.rejected(&mut s, "render", &json!({"path": path}));
+        f.rejected(&mut s, "render", &json!({"path": inside, "pfm": path}));
         f.rejected(&mut s, "render", &json!({"pfm": path}));
     }
     // The read root grants no writes.
-    f.rejected(&mut s, "render", &json!({"out": f.path("read/a.png")}));
+    f.rejected(&mut s, "render", &json!({"path": f.path("read/a.png")}));
     // A snapshot's name is made from `out`, and may itself be a link leading out.
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(f.base.join("outside/a.png"), f.base.join("write/a-spp1.png")).unwrap();
-        f.rejected(&mut s, "render", &json!({"out": inside, "snapshots": [1]}));
+        f.rejected(&mut s, "render", &json!({"path": inside, "snapshots": [1]}));
     }
     assert_eq!(std::fs::read(f.base.join("outside/a.png")).unwrap(), b"kept");
     nothing_outside(&f, &["a.png"]);
-    f.run(&mut s, "render", &json!({"out": inside})).unwrap();
+    f.run(&mut s, "render", &json!({"path": inside})).unwrap();
     f.run(&mut s, "render", &json!({})).unwrap();
 }
 
@@ -226,9 +226,9 @@ fn render_writes_inside_the_write_root_only() {
 fn render_ladder_writes_inside_the_write_root_only() {
     let f = Folders::new("ladder");
     let mut s = renderer();
-    s.execute("camera", &json!({"save": "front", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+    s.execute("camera", &json!({"name": "front", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
     for folder in f.escapes("write", "rungs") {
-        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "out": folder}));
+        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "path": folder}));
     }
     nothing_outside(&f, &[]);
     // Any one of its files may be a link leading out, and then none is written.
@@ -238,11 +238,11 @@ fn render_ladder_writes_inside_the_write_root_only() {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(f.base.join("outside").join(name), b"kept").unwrap();
         std::os::unix::fs::symlink(f.base.join("outside").join(name), folder.join(name)).unwrap();
-        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "out": folder.to_string_lossy()}));
+        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "path": folder.to_string_lossy()}));
         assert_eq!(std::fs::read(f.base.join("outside").join(name)).unwrap(), b"kept");
         assert!(!folder.join("rung-0.png").exists(), "{name}");
     }
-    f.run(&mut s, "render.ladder", &json!({"camera": "front", "out": f.path("write/ok")})).unwrap();
+    f.run(&mut s, "render.ladder", &json!({"camera": "front", "path": f.path("write/ok")})).unwrap();
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn sunstudy_writes_inside_the_write_root_only() {
     let f = Folders::new("sunstudy");
     let mut s = renderer();
     s.execute("site", &json!({"latitude": 51.05, "trueNorth": 0})).unwrap();
-    let study = |out: &str| json!({"date": "2026-06-21", "from": "12:00", "to": "13:00", "step": "1h", "out": out});
+    let study = |out: &str| json!({"date": "2026-06-21", "from": "12:00", "to": "13:00", "step": "1h", "path": out});
     for prefix in f.escapes("write", "day") {
         f.rejected(&mut s, "sunstudy", &study(&prefix));
     }
