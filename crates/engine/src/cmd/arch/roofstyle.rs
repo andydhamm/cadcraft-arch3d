@@ -347,7 +347,7 @@ fn edit_by_hand(s: &mut Session, p: &Value, mut roof: Roof) -> Result<Value> {
     if let Some(k) = others.next() {
         return Err(bad(
             cmd,
-            format!("this roof was drawn or edited by hand, so `{k}` is not for the whole of it: change its planes with Roof Plane"),
+            format!("this roof was drawn or edited by hand, so `{k}` is not for the whole of it: change its planes with `roofplane.edit`"),
         ));
     }
     roof.trim = trim_params(cmd, p, &roof.trim)?;
@@ -700,7 +700,7 @@ mod tests {
         let held = s.doc().unwrap().arch.clone();
         for bad in [json!({"id": "r0", "pitch": 6}), json!({"id": "r0", "style": "hip"}), json!({"id": "r0", "gutters": "yes"})] {
             let e = s.execute("roof.edit", &bad).unwrap_err().to_string();
-            assert!(bad.get("gutters").is_some() || e.contains("Roof Plane"), "{e}");
+            assert!(bad.get("gutters").is_some() || e.contains("`roofplane.edit`"), "{e}");
             assert_eq!(s.doc().unwrap().arch, held);
         }
         // Drawn with them in one go.
