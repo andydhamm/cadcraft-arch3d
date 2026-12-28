@@ -9,13 +9,15 @@ use cadcraft_arch3d::light::{scene_lights_with, set_lights};
 use cadcraft_arch3d::pick::Bvh;
 use cadcraft_arch3d::view_filter::ViewFilter;
 use cadcraft_engine::doc::arch::{ExposureSetting, LightSet, Look};
-use cadcraft_engine::{FinalMode, IlluminanceRequest, PathParams, RenderHooks, RenderRequest, RenderStats, SunChoice, set_render_hooks};
+use cadcraft_engine::{
+    FinalMode, IlluminanceRequest, PathParams, PictureError, PictureStep, RenderHooks, RenderRequest, RenderStats, SunChoice, set_render_hooks,
+};
 use cadcraft_geom::Vec3;
 use cadcraft_render3d::adapter::AdapterChoice;
 use cadcraft_render3d::camera::{Camera, Orbit};
 use cadcraft_render3d::exposure::{ev100_scale, scale_ev100, tone_code, tone_name};
 use cadcraft_render3d::faults::{Watch, lost};
-use cadcraft_render3d::final_render::render_final_with;
+use cadcraft_render3d::final_render::render_final_watched;
 use cadcraft_render3d::light::Light;
 use cadcraft_render3d::lights::DEFAULT_EXPOSURE;
 use cadcraft_render3d::look::lighting_for;
@@ -379,7 +381,7 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
     let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref())?;
     let device = state.off.device().clone();
     let watch = Watch::on(&device);
-    let done = still(state, req, style);
+    let done = still(state, req, style, None);
     let fault = watch.end().map(|f| f.explain(guard.as_ref().and_then(|s| s.scene.as_ref()).map(|(_, _, s)| s)));
     match fault.or_else(|| lost(&device)) {
         // What the renderer holds may be half made.
@@ -391,7 +393,51 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
     }
 }
 
-fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, String> {
+/// What a picture in the making reports to.
+type Watcher<'w> = &'w mut dyn FnMut(PictureStep) -> bool;
+
+/// How often a picture in the making is shown.
+const SHOW_EVERY: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// Render `req` as `render` does and report to `watch` ([`cadcraft_engine::PictureFn`]). It has a renderer of its own,
+/// gone when it is done, so commands that render meanwhile do not wait for it.
+pub fn picture(req: &RenderRequest, watch: &mut dyn FnMut(PictureStep) -> bool) -> Result<(), PictureError> {
+    let failed = PictureError::Failed;
+    let style = parse_style(&req.style).ok_or_else(|| failed(format!("`{}` is not one of {STYLE_NAMES}", req.style)))?;
+    let compute = if req.final_render && req.final_mode == FinalMode::Path {
+        let card = request_compute(adapter_choice(), req.path.rt).map_err(|e| failed(gpu(e)))?;
+        // The processor can do it too, in hours; only somebody who chose it means that.
+        let card = card.filter(|c| c.info.adapter_type != "Cpu" || adapter_choice() != AdapterChoice::Auto);
+        Some(Some(card.ok_or(PictureError::NoCard)?))
+    } else {
+        None
+    };
+    let mut stopped = !watch(PictureStep::Progress(0.0));
+    let mut guard = None;
+    if stopped {
+        return Err(PictureError::Cancelled);
+    }
+    let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref()).map_err(failed)?;
+    (state.compute, state.rt_asked) = (compute, req.path.rt);
+    let device = state.off.device().clone();
+    let faults = Watch::on(&device);
+    let mut each = |step: PictureStep| {
+        let on = watch(step);
+        stopped |= !on;
+        on
+    };
+    let done = still(state, req, style, Some(&mut each));
+    let fault = faults.end().map(|f| f.explain(guard.as_ref().and_then(|s| s.scene.as_ref()).map(|(_, _, s)| s)));
+    if stopped {
+        return Err(PictureError::Cancelled);
+    }
+    match fault.or_else(|| lost(&device)) {
+        Some(why) => Err(PictureError::Failed(why)),
+        None => done.map(|_| ()).map_err(PictureError::Failed),
+    }
+}
+
+fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option<Watcher>) -> Result<Value, String> {
     let revision = req.drawing.arch_revision;
     let want_path = req.final_render && req.final_mode == FinalMode::Path;
     let compute = if want_path { compute_of(state, req.path.rt)? } else { None };
@@ -486,8 +532,19 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         let on_cpu = compute.as_ref().is_some_and(|c| c.info.adapter_type == "Cpu");
         opts.spp = still_spp(req, on_cpu);
         let cache_ref = pcache.as_ref().and_then(|(c, _)| c.as_ref());
+        let (mut last, wanted) = (std::time::Instant::now(), opts.spp);
+        let mut each = |r: &FinalRender| {
+            let Some(watch) = watch.as_mut() else { return true };
+            let on = r.path_stats().is_none_or(|s| watch(PictureStep::Samples(s.spp_done, wanted)));
+            if !on || last.elapsed() < SHOW_EVERY {
+                return on;
+            }
+            last = std::time::Instant::now();
+            r.preview().is_none_or(|(w, h, rgba)| watch(PictureStep::Image(w, h, &rgba)))
+        };
         let (png, stats, fallback) =
-            render_final_with(off, compute.as_ref(), scene, key, &camera, &lighting, req.ground, req.size, true, &opts, cache_ref).map_err(gpu)?;
+            render_final_watched(off, compute.as_ref(), scene, key, &camera, &lighting, req.ground, req.size, true, &opts, cache_ref, &mut each)
+                .map_err(gpu)?;
         if let (Some(c), Some((Some(handle), CacheOutcome::Miss)), false) = (&compute, &*pcache, *cache_saved) {
             if let Some(dir) = cache::cache_dir() {
                 *cache_saved = cache::save(c, handle, &dir).is_ok();
@@ -550,6 +607,10 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         let (drawn, shadowed) = frame.as_ref().map_or((0, 0), |f| (f.lights, f.shadowed));
         (rgba, off.size(), drawn, shadowed, None)
     };
+
+    if let Some(watch) = watch.as_mut() {
+        watch(PictureStep::Image(size.0, size.1, &rgba));
+    }
 
     let png = match (&req.out, png) {
         (None, _) => None,
@@ -776,6 +837,45 @@ mod tests {
     use cadcraft_engine::doc::Drawing;
     use cadcraft_engine::doc::arch::{ArchId, LightFixture, Wall};
     use cadcraft_geom::Vec2;
+
+    /// The picture of the window is the picture `render` writes, and it can be stopped.
+    #[test]
+    fn a_picture_is_what_render_makes() {
+        let d = room();
+        let ask = |camera: Value| cadcraft_engine::picture_request(&d, &camera).unwrap_or_else(|e| panic!("{e}"));
+        let view = json!({"kind": "full", "eye": [0.5, 0.5, 1.5], "target": [3, 3, 1]});
+        for params in
+            [json!({"camera": view, "size": [48, 32], "final": "path", "spp": 4}), json!({"camera": view, "size": [48, 32], "final": "raster"})]
+        {
+            let mut last = None;
+            let mut told = 0;
+            let made = picture(&ask(params.clone()), &mut |step| {
+                told += 1;
+                if let PictureStep::Image(w, h, rgba) = step {
+                    last = Some((w, h, rgba.to_vec()));
+                }
+                true
+            });
+            assert_eq!(made, Ok(()));
+            assert!(told > 1);
+            let out = std::env::temp_dir().join(format!("cadcraft-picture-{}.png", std::process::id()));
+            let mut request = ask(params);
+            request.out = Some(out.clone());
+            render_one(&request).unwrap_or_else(|e| panic!("{e}"));
+            let written = png_rgba(&std::fs::read(&out).unwrap_or_default()).unwrap_or_default();
+            let _ = std::fs::remove_file(out);
+            let (w, h, rgba) = last.unwrap_or_default();
+            assert_eq!((w, h), (48, 32));
+            assert!(rgba.len() == 48 * 32 * 4 && rgba == written, "the pixels differ");
+        }
+        let request = ask(json!({"camera": view, "size": [48, 32], "final": "path", "spp": 4000}));
+        let mut calls = 0;
+        let stopped = picture(&request, &mut |step| {
+            calls += u32::from(matches!(step, PictureStep::Samples(..)));
+            calls < 2
+        });
+        assert_eq!((stopped, calls), (Err(PictureError::Cancelled), 2));
+    }
 
     #[test]
     fn replies_report_exposure_mode_ev100_tone_map() {

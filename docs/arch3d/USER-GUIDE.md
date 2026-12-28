@@ -757,6 +757,37 @@ The `render` command (CLI flags or the engine JSON) accepts these Finalize param
 The reply keys are `final`, `spp`, `bounces`, `seed`, `denoised`, `rt`, `pipeline_cache`, `radiance`,
 `path_traces`, and `snapshots`.
 
+### The picture of a camera
+
+A saved camera can keep the size and quality of its picture. When the active camera has them, the 3D view shows the button
+**Render This Picture**. It makes the picture in exactly that size and quality, whatever the size of the window. The 3D view shows
+the whole picture while it gets finer, and you can go on working in the rest of the window. **Cancel** stops it, **Back to the 3D
+View** puts it away while it goes on, and **Save PNG** writes it in its full size when it is done. The sample plans have such
+cameras.
+
+- The picture shows what the saved camera sees, not a view you have turned by hand, and the plan as it was when you pressed the
+  button.
+- If the plan has models that are not downloaded yet, you are asked first: the picture would show simple shapes in their place.
+- It needs a graphics card that can trace light. Without one, the program says so and offers a simple picture of the same size.
+- In the browser version it cannot be made.
+
+To give a camera of your own these settings, open **More** in the 3D view. Under **Picture of This Camera** set width, height,
+samples, bounces and denoiser, and press **Save with Camera**. More samples make a cleaner picture and take longer.
+
+As commands, `camera` and `camera.edit` take the settings under the names `render` has for them. `render` with that camera then
+uses them, and any value given to `render` itself wins:
+
+```text
+camera.edit {"name": "Main", "size": [1600, 900], "spp": 256, "bounces": 6, "denoise": "learned"}
+render {"path": "main.png", "camera": "Main"}
+render {"path": "quick.png", "camera": "Main", "spp": 16}
+render {"path": "view.png", "camera": "Main", "final": false}
+camera.edit {"name": "Main", "size": null, "spp": null, "bounces": null, "denoise": null}
+```
+
+The third line is a quick look, the fourth the picture the 3D view shows, and the last one takes the settings away. A drawing with
+such a camera opens in older versions too; they leave the settings out.
+
 ### Large scenes
 
 Copies of one library item share its triangles on the graphics card, in the 3D view and in the path tracer, however each

@@ -37,5 +37,5 @@
   {"cmd": "furnishing.edit", "params": {"id": "f324", "light": {"lumens": 1, "kelvin": 2800}}},
   {"cmd": "furnishing.edit", "params": {"id": "f325", "light": {"lumens": 1, "kelvin": 2800}}},
   {"cmd": "sunangle", "params": {"name": "Picture", "azimuth": 235, "elevation": 36}},
-  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [-5.6, -13.4, 1.7], "target": [8.6, 0.6, 2.9], "fov": 50, "sun": {"angle": "Picture"}, "exposure": {"ev100": 13.45}, "film": {"saturation": 0.92}}}
+  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [-5.6, -13.4, 1.7], "target": [8.6, 0.6, 2.9], "fov": 50, "sun": {"angle": "Picture"}, "exposure": {"ev100": 13.45}, "film": {"saturation": 0.92}, "size": [1600, 900], "spp": 128, "bounces": 6, "denoise": "learned"}}
 ]

@@ -173,6 +173,7 @@ impl eframe::App for App {
         self.persist_workspace(None);
         self.cad.cancel_screenshots();
         self.cad.catalogs.end_download();
+        self.cad.picture.end();
         self.cad.shutdown_autosave();
         // The host's last step, once: on macOS Cmd+Q ends the process here, after this, so the
         // Nightly session record is finished by this hook and never by the code after `run_native`.
@@ -276,6 +277,7 @@ fn services() -> Services {
         // Set in `main` once the Nightly session record exists.
         at_exit: None,
         packs: Some(std::sync::Arc::new(cadcraft_packs::HttpsTransport::new())),
+        picture: Some(cadcraft_render_host::picture),
     }
 }
 

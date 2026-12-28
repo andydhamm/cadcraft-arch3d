@@ -239,7 +239,7 @@ fn look_at_drawings(app: &mut CadApp) {
 
 /// Open the question about the active drawing's missing catalogs. `wanted`: a person asked for it, so a "do not ask
 /// again" does not count. Whether there is anything to ask.
-fn ask(app: &mut CadApp, wanted: bool) -> bool {
+pub(crate) fn ask(app: &mut CadApp, wanted: bool) -> bool {
     let Ok(st) = app.session.state() else { return false };
     let which = if wanted { PackStatus::is_missing } else { PackStatus::is_needed };
     let missing: Vec<PackStatus> = pack_status(&st.doc.arch, &app.session.library).into_iter().filter(which).collect();

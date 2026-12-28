@@ -406,6 +406,24 @@ mod tests {
         }
     }
 
+    /// The camera of each plan holds the settings its picture was made with, as the table of the README gives them.
+    #[test]
+    fn the_cameras_hold_the_picture_settings_of_the_readme() {
+        let readme = include_str!("../../../docs/arch3d/samples/README.md");
+        for plan in &PLANS {
+            let files = plan.parts.iter().map(|p| format!("`{p}.json`")).collect::<Vec<_>>().join(", ");
+            let row = readme.lines().map(|l| l.split('|').map(str::trim).collect::<Vec<_>>()).find(|r| r.len() > 7 && r[2] == files);
+            let row = row.unwrap_or_else(|| panic!("{files} is not in the table"));
+            let steps = steps(plan).expect("the scripts are fine");
+            let cameras: Vec<&Value> = steps.iter().filter(|(cmd, _)| cmd == "camera").map(|(_, p)| p).collect();
+            assert_eq!(cameras.len(), 1, "{}", plan.id);
+            let c = cameras[0];
+            assert_eq!(row[3], format!("{} x {}", c["size"][0], c["size"][1]), "{}", plan.id);
+            assert_eq!([row[4], row[5]], [c["spp"].to_string(), c["bounces"].to_string()], "{}", plan.id);
+            assert_eq!(Some(row[6]), c["denoise"].as_str(), "{}", plan.id);
+        }
+    }
+
     /// A click on a card builds the plan beside the window, and a stopped one never opens.
     #[test]
     fn a_plan_is_built_beside_the_window_and_can_be_stopped() {

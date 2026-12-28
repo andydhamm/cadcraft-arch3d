@@ -2401,3 +2401,33 @@
 	The same house at the blue hour, lit from inside	Той самий дім у блакитну годину, освітлений зсередини
 	One room with cabinets, an island and a dining corner	Одна кімната із шафами, островом і обіднім куточком
 	Kitchen	Кухня
+# The picture of a camera
+	Render This Picture	Створити це зображення
+	Show the Picture	Показати зображення
+	This picture cannot be made in the browser. Open the plan in the CADCraft program on your computer.	Це зображення не можна створити в браузері. Відкрийте план у програмі CADCraft на своєму комп'ютері.
+	This version of CADCraft cannot make pictures.	Ця версія CADCraft не може створювати зображення.
+	Some things in this plan are not downloaded yet	Деякі речі в цьому плані ще не завантажено
+	The picture will show simple shapes in their place.	На зображенні на їхньому місці будуть прості фігури.
+	Download First	Спочатку завантажити
+	Render Anyway	Однаково створити
+	There is no picture	Зображення немає
+	A simple picture has the same size and view, but plainer light and shadows. It takes a few seconds.	Просте зображення має той самий розмір і вигляд, але простіші світло й тіні. Це займе кілька секунд.
+	Make a Simple Picture	Створити просте зображення
+	Saved as {name}	Збережено як {name}
+	The picture was not saved: {reason}	Зображення не збережено: {reason}
+	This computer has no graphics card that can make this picture. A newer graphics card, or a newer driver for the one you have, may help.	На цьому комп'ютері немає відеокарти, яка може створити це зображення. Може допомогти новіша відеокарта або новіший драйвер для вашої.
+	Picture of {camera}, {w} x {h}	Зображення камери {camera}, {w} x {h}
+	Save PNG	Зберегти PNG
+	{done} of {count} samples	{done} з {count} вибірок
+	Getting ready	Підготовка
+	Back to the 3D View	Назад до 3D-вигляду
+	The picture so far	Поточне зображення
+	No denoiser	Без усунення шуму
+	Filter denoiser	Усунення шуму фільтром
+	Learned denoiser	Навчене усунення шуму
+	Picture of This Camera	Зображення цієї камери
+	Save a camera first. It keeps the size and quality of its picture.	Спочатку збережіть камеру. Вона зберігає розмір і якість свого зображення.
+	Samples	Вибірки
+	Bounces	Відбиття світла
+	Save with Camera {name}	Зберегти з камерою {name}
+	Remove from Camera	Видалити з камери

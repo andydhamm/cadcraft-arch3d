@@ -459,6 +459,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ),
         ("camera", json!({"name": "Side", "kind": "orbit", "azimuth": 30, "elevation": 10, "distance": 20, "target": [0, 0, 1]})),
         ("camera", json!({"name": "Side", "kind": "overview", "level": 0})),
+        ("camera", json!({"name": "Fine", "azimuth": 30, "size": [160, 90], "spp": 4, "bounces": 1, "denoise": "filter"})),
+        ("camera.edit", json!({"name": "Front", "size": [160, 90], "spp": 4, "bounces": 1, "denoise": false})),
         ("camera.list", json!({})),
         ("camera.use", json!({"name": "Front"})),
         ("camera.delete", json!({"name": "Front"})),

@@ -38,5 +38,5 @@
   {"cmd": "furnishing.edit", "params": {"id": "f325", "light": {"lumens": 1320, "kelvin": 2800}}},
   {"cmd": "library.place", "params": {"item": "arch3d-samples:fire-pit-flames", "at": [-2.9, -7], "elevation": 0.331, "rotation": 30, "size": [0.476, 0.469, 0.42]}},
   {"cmd": "furnishing.edit", "params": {"id": "f1277", "light": {"lumens": 900, "kelvin": 2050}}},
-  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [-5.6, -13.4, 1.7], "target": [8.6, 0.6, 2.9], "fov": 50, "sun": false, "exposure": {"ev100": 4.5}}}
+  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [-5.6, -13.4, 1.7], "target": [8.6, 0.6, 2.9], "fov": 50, "sun": false, "exposure": {"ev100": 4.5}, "size": [1600, 900], "spp": 128, "bounces": 6, "denoise": "learned"}}
 ]

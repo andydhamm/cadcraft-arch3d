@@ -36,23 +36,26 @@ This makes the picture above. It needs a graphics card that the path tracer can 
 cargo run --release -p cadcraft-cli -- run --metric \
   --cmd-file docs/arch3d/samples/craftsman/house.json \
   --cmd-file docs/arch3d/samples/craftsman/dusk.json \
-  --cmd 'render {"path": "craftsman-dusk.png", "camera": "Main", "size": [1600, 900], "final": "path", "spp": 384, "bounces": 6, "denoise": "learned"}'
+  --cmd 'render {"path": "craftsman-dusk.png", "camera": "Main"}'
 ```
 
-The sun, the exposure, the film and the lens are in the plan's camera `Main`. The other pictures differ in the files
-and in `spp`, the samples for each pixel:
+In the program, open the plan and press **Render This Picture** in the 3D view. That makes the same picture, whatever the size
+of the window; **Save PNG** writes it in its full size.
 
-| Picture | Files | `spp` | GeForce RTX 5080 | GeForce RTX 5070 |
-|---|---|---|---|---|
-| Craftsman house at dusk | `craftsman/house.json`, `craftsman/dusk.json` | 384 | 80 s | 155 s |
-| Craftsman house by day | `craftsman/house.json`, `craftsman/day.json` | 256 | 50 s | 91 s |
-| Modern house by day | `modern/house.json`, `modern/day.json` | 128 | 41 s | 65 s |
-| Modern house at dusk | `modern/house.json`, `modern/dusk.json` | 128 | 33 s | 71 s |
-| Kitchen | `kitchen/kitchen.json` | 512 | 164 s | 282 s |
+The camera `Main` of each plan holds the view, the sun, the exposure, the film and the settings below. Values given to
+`render` win over the camera's. The other pictures differ only in the files:
+
+| Picture | Files | `size` | `spp` | `bounces` | `denoise` | GeForce RTX 5080 | GeForce RTX 5070 |
+|---|---|---|---|---|---|---|---|
+| Craftsman house at dusk | `craftsman/house.json`, `craftsman/dusk.json` | 1600 x 900 | 384 | 6 | learned | 80 s | 155 s |
+| Craftsman house by day | `craftsman/house.json`, `craftsman/day.json` | 1600 x 900 | 256 | 6 | learned | 50 s | 91 s |
+| Modern house by day | `modern/house.json`, `modern/day.json` | 1600 x 900 | 128 | 6 | learned | 41 s | 65 s |
+| Modern house at dusk | `modern/house.json`, `modern/dusk.json` | 1600 x 900 | 128 | 6 | learned | 33 s | 71 s |
+| Kitchen | `kitchen/kitchen.json` | 1600 x 900 | 512 | 6 | learned | 164 s | 282 s |
 
 The times run from the start of the program to the finished picture. A render took up to 3.5 GB of the card's memory and
-up to 7 GB of the computer's. For a quick look, set `spp` to 16, or leave out `final`, `spp`, `bounces` and `denoise`
-for the raster view.
+up to 7 GB of the computer's. For a quick look, give
+`"spp": 16`, or `"final": false` for the picture the 3D view shows.
 
 To open a house in the window instead, use the sample plans of the start page, or add `--save craftsman.dxf` in place of
 the `render` command.

@@ -20,5 +20,5 @@
   {"cmd": "lightfixture", "params": {"at": [8.9, 2.2], "type": "LED panel 600", "width": 1.2, "length": 1.2, "kelvin": 3500, "lumens": 160000}},
   {"cmd": "lightfixture", "params": {"at": [9.2, 6.4], "type": "LED panel 600", "width": 1.2, "length": 1.2, "kelvin": 3500, "lumens": 160000}},
   {"cmd": "sunangle", "params": {"name": "Picture", "azimuth": 157, "elevation": 24}},
-  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [17.2, -10.5, 1.9], "target": [5.6, 0.2, 2.5], "fov": 50, "sun": {"angle": "Picture"}, "exposure": {"ev100": 13.65}, "film": {"saturation": 0.92}}}
+  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [17.2, -10.5, 1.9], "target": [5.6, 0.2, 2.5], "fov": 50, "sun": {"angle": "Picture"}, "exposure": {"ev100": 13.65}, "film": {"saturation": 0.92}, "size": [1600, 900], "spp": 256, "bounces": 6, "denoise": "learned"}}
 ]

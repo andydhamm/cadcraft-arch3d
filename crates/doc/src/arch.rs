@@ -2107,6 +2107,50 @@ pub struct Camera3d {
     /// Overview cameras: whether the levels below are shown; `None` = true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lower_levels: Option<bool>,
+    /// How large and how fine the picture of this camera is rendered.
+    #[serde(default, skip_serializing_if = "PictureSettings::is_empty")]
+    pub picture: PictureSettings,
+}
+
+/// How large and how fine a camera's picture is rendered. `None` leaves the choice to `render`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PictureSettings {
+    /// Width and height, in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[u32; 2]>,
+    /// Samples per pixel of the path tracer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spp: Option<u32>,
+    /// Light bounces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounces: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denoise: Option<DenoiseMode>,
+}
+
+impl PictureSettings {
+    pub fn is_empty(&self) -> bool {
+        *self == PictureSettings::default()
+    }
+
+    /// Whether `a` and `b` are the same camera but for these settings: the same view.
+    pub fn alone_differ(a: &Camera3d, b: &Camera3d) -> bool {
+        let view = |c: &Camera3d| {
+            let mut c = c.clone();
+            c.picture = PictureSettings::default();
+            if let Some(saved) = c.saved.as_mut() {
+                saved.picture = PictureSettings::default();
+            }
+            c
+        };
+        view(a) == view(b)
+    }
+
+    /// Whether they say how the light is traced, and not only how large the picture is.
+    pub fn is_traced(&self) -> bool {
+        self.spp.is_some() || self.bounces.is_some() || self.denoise.is_some()
+    }
 }
 
 impl Default for Camera3d {
@@ -2126,6 +2170,7 @@ impl Default for Camera3d {
             saved: None,
             level: None,
             lower_levels: None,
+            picture: PictureSettings::default(),
         }
     }
 }

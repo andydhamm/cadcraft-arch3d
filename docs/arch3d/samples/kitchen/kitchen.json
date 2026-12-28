@@ -507,5 +507,5 @@
   {"cmd": "library.place", "params": {"item": "arch3d-samples:thicket-0", "at": [-46.458, 39.086], "elevation": -0.03, "rotation": 179, "size": [2.968, 2.368, 1.926]}},
   {"cmd": "library.place", "params": {"item": "arch3d-samples:thicket-0", "at": [-45.235, 40.233], "elevation": -0.03, "rotation": 5.2, "size": [2.443, 1.949, 1.684]}},
   {"cmd": "sunangle", "params": {"name": "Picture", "azimuth": 290, "elevation": 46}},
-  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [5.75, 0.55, 1.5], "target": [2.75, 4.4, 1.16], "fov": 62, "sun": {"angle": "Picture"}, "exposure": {"ev100": 9.15}, "film": {"whiteBalance": 5000}, "windowStops": 2.95}}
+  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [5.75, 0.55, 1.5], "target": [2.75, 4.4, 1.16], "fov": 62, "sun": {"angle": "Picture"}, "exposure": {"ev100": 9.15}, "film": {"whiteBalance": 5000}, "windowStops": 2.95, "size": [1600, 900], "spp": 512, "bounces": 6, "denoise": "learned"}}
 ]

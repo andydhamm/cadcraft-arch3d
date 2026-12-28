@@ -13,7 +13,7 @@ use cadcraft_arch::site::true_to_drawing;
 use cadcraft_arch::sun::{sun_dir, sun_position};
 use cadcraft_arch3d::camera::{Camera, FullCamera, Orbit};
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{Camera3d, CameraKind, Look, Technique};
+use cadcraft_doc::arch::{Camera3d, CameraKind, DenoiseMode, Look, PictureSettings, Technique};
 use cadcraft_geom::Vec3;
 use serde_json::{Value, json};
 
@@ -22,6 +22,10 @@ use crate::cmd::arch::pick::parse_camera;
 use crate::cmd::arch::render_photo;
 use crate::cmd::{CommandSpec, bad};
 use crate::{EngineError, Session};
+
+/// The most samples per pixel and light bounces a picture can have.
+const MAX_SPP: u64 = 65536;
+const MAX_BOUNCES: u64 = 32;
 
 /// What lights the still besides the fixtures.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -309,6 +313,36 @@ impl RenderHooks {
     }
 }
 
+/// What a picture in the making reports ([`PictureFn`]).
+#[derive(Clone, Copy, Debug)]
+pub enum PictureStep<'p> {
+    /// How much is done, 0..1.
+    Progress(f32),
+    /// Samples per pixel that are done, and how many there will be.
+    Samples(u32, u32),
+    /// The picture so far, and at the end the finished one: width, height, sRGB pixels (RGBA).
+    Image(u32, u32, &'p [u8]),
+}
+
+/// Why there is no picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PictureError {
+    /// No graphics card here can trace light in a useful time.
+    NoCard,
+    /// The watcher said stop.
+    Cancelled,
+    Failed(String),
+}
+
+/// Renders a request as `render` does, on the caller's thread, and reports to the watcher, which returns whether to
+/// go on. The app gives it to the window.
+pub type PictureFn = fn(&RenderRequest, &mut dyn FnMut(PictureStep) -> bool) -> Result<(), PictureError>;
+
+/// The request of `render` with `params`, for a [`PictureFn`].
+pub fn picture_request<'a>(doc: &'a Drawing, params: &Value) -> Result<RenderRequest<'a>, EngineError> {
+    build_request(doc, params)
+}
+
 static HOOKS: OnceLock<RenderHooks> = OnceLock::new();
 
 /// Install the app's renderer (the first call wins).
@@ -327,23 +361,84 @@ pub fn stats() -> RenderStats {
 }
 
 fn parse_size(v: Option<&Value>) -> Result<(u32, u32), EngineError> {
+    size_param("render", v)
+}
+
+/// `size` of the command `cmd`: [w,h], each side 1..=8192.
+fn size_param(cmd: &str, v: Option<&Value>) -> Result<(u32, u32), EngineError> {
     const MAX: u64 = 8192;
     match v {
         None => Ok((1200, 800)),
         Some(Value::Array(arr)) => {
             if arr.len() != 2 {
-                return Err(bad("render", "`size` must be [w,h]"));
+                return Err(bad(cmd, "`size` must be [w,h]"));
             }
             let dim = |idx: usize| -> Result<u32, EngineError> {
                 arr.get(idx)
                     .and_then(Value::as_u64)
                     .and_then(|n| (1..=MAX).contains(&n).then_some(n as u32))
-                    .ok_or_else(|| bad("render", format!("`size[{}]` must be a whole number in 1..={MAX}", idx)))
+                    .ok_or_else(|| bad(cmd, format!("`size[{}]` must be a whole number in 1..={MAX}", idx)))
             };
             Ok((dim(0)?, dim(1)?))
         }
-        _ => Err(bad("render", "`size` must be [w,h]")),
+        _ => Err(bad(cmd, "`size` must be [w,h]")),
     }
+}
+
+/// A whole number in `lo..=hi`; `def` when absent.
+fn whole(cmd: &str, v: &Value, key: &str, lo: u64, hi: u64, def: u64) -> Result<u64, EngineError> {
+    match v.get(key) {
+        None => Ok(def),
+        Some(val) => val.as_u64().filter(|n| (lo..=hi).contains(n)).ok_or_else(|| bad(cmd, format!("`{key}` must be a whole number in {lo}..={hi}"))),
+    }
+}
+
+/// The keys of a camera's [`PictureSettings`], named as `render` names them.
+pub(super) const PICTURE_KEYS: [&str; 4] = ["size", "spp", "bounces", "denoise"];
+
+/// Put the picture settings `params` gives into `picture`; null takes one away. Whether there were any.
+pub(super) fn apply_picture_params(cmd: &str, params: &Value, picture: &mut PictureSettings) -> Result<bool, EngineError> {
+    for key in PICTURE_KEYS {
+        let given = params.get(key).map(|v| (!v.is_null()).then_some(v));
+        match (key, given) {
+            (_, None) => {}
+            ("size", Some(v)) => picture.size = v.map(|v| size_param(cmd, Some(v))).transpose()?.map(|(w, h)| [w, h]),
+            ("spp", Some(v)) => picture.spp = v.map(|_| whole(cmd, params, key, 1, MAX_SPP, 0)).transpose()?.map(|n| n as u32),
+            ("bounces", Some(v)) => picture.bounces = v.map(|_| whole(cmd, params, key, 0, MAX_BOUNCES, 0)).transpose()?.map(|n| n as u32),
+            (_, Some(v)) => picture.denoise = v.map(|v| render_photo::parse_denoise(cmd, v)).transpose()?,
+        }
+    }
+    Ok(PICTURE_KEYS.iter().any(|k| params.get(*k).is_some()))
+}
+
+/// Put a camera's picture settings into `out`, under the names `render` has for them.
+pub(super) fn picture_json(picture: &PictureSettings, out: &mut serde_json::Map<String, Value>) {
+    let denoise = picture.denoise.map(|d| match d {
+        DenoiseMode::None => json!(false),
+        DenoiseMode::Filter => json!("filter"),
+        DenoiseMode::Learned => json!("learned"),
+    });
+    for (key, v) in [("size", json!(picture.size)), ("spp", json!(picture.spp)), ("bounces", json!(picture.bounces)), ("denoise", json!(denoise))] {
+        if !v.is_null() {
+            out.insert(key.into(), v);
+        }
+    }
+}
+
+/// `params` with the camera's picture settings where the request names none itself, and whether they ask for the path
+/// tracer. A step of the realism ladder has samples of its own, so only the size counts beside it.
+fn with_camera_picture(params: &Value, saved: Option<&Camera3d>) -> (Value, bool) {
+    let (mut out, mut set) = (params.as_object().cloned().unwrap_or_default(), serde_json::Map::new());
+    let Some(camera) = saved else { return (Value::Object(out), false) };
+    picture_json(&camera.picture, &mut set);
+    let rung = out.contains_key("rung");
+    let named = ["final", "style", "technique", "rung"].iter().any(|k| out.contains_key(*k));
+    for (key, v) in set {
+        if !(rung && key != "size") {
+            out.entry(key).or_insert(v);
+        }
+    }
+    (Value::Object(out), camera.picture.is_traced() && !named)
 }
 
 fn parse_samples(v: Option<&Value>) -> Result<Vec<[f64; 3]>, EngineError> {
@@ -434,18 +529,9 @@ fn parse_budget(v: Option<&Value>) -> Result<usize, EngineError> {
 /// in 1..=`spp` and strictly ascending; `furnace` is `{albedo, emission}` with both required,
 /// `0 < albedo < 1` and `0 < emission <= 1000`.
 fn parse_path_params(v: &Value) -> Result<PathParams, EngineError> {
-    let whole = |key: &str, lo: u64, hi: u64, def: u64| -> Result<u64, EngineError> {
-        match v.get(key) {
-            None => Ok(def),
-            Some(val) => {
-                val.as_u64().filter(|n| (lo..=hi).contains(n)).ok_or_else(|| bad("render", format!("`{key}` must be a whole number in {lo}..={hi}")))
-            }
-        }
-    };
-
-    let spp = whole("spp", 1, 65536, 256)?;
-    let bounces = whole("bounces", 0, 32, 4)?;
-    let seed = whole("seed", 0, 4294967295, 0)?;
+    let spp = whole("render", v, "spp", 1, MAX_SPP, 256)?;
+    let bounces = whole("render", v, "bounces", 0, MAX_BOUNCES, 4)?;
+    let seed = whole("render", v, "seed", 0, 4294967295, 0)?;
 
     // "filter" and "learned" also run a denoiser; render_photo checks which.
     let denoise = match v.get("denoise") {
@@ -638,8 +724,10 @@ fn check_outputs(out: Option<&Path>, snapshots: &[u32], linear: Option<&Path>) -
 /// Read a `render`'s params into a request: the camera, the effective look (the saved camera's or
 /// the drawing's, then this render's own look keys), its sun direction and the legacy sun choice.
 pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<RenderRequest<'a>, EngineError> {
-    let size = parse_size(params.get("size"))?;
     let (camera, saved) = camera_from_params(params.get("camera"), doc)?;
+    let (params, traced) = with_camera_picture(params, saved);
+    let params = &params;
+    let size = parse_size(params.get("size"))?;
     let (mut final_render, mut final_mode) = parse_final(params.get("final"))?;
     let mut style = parse_style(params.get("style"))?;
     let ground = params.get("ground").and_then(Value::as_bool).unwrap_or(false);
@@ -658,7 +746,8 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
     let named = |key: &str| params.get(key).is_some();
     let drawn = named("style") && DRAWING_STYLES.contains(&style.as_str()) && !named("technique") && !named("rung");
     let settled = named("final") || drawn;
-    if !settled && matches!(look.technique, Technique::Path | Technique::Photoreal) {
+    let by_camera = traced && look.technique == Technique::Standard;
+    if by_camera || (!settled && matches!(look.technique, Technique::Path | Technique::Photoreal)) {
         (final_render, final_mode) = (true, FinalMode::Path);
     }
     let inks = parse_inks(params.get("inks"), &style)?;

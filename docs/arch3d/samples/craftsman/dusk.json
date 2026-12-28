@@ -24,5 +24,5 @@
   {"cmd": "lightfixture", "params": {"at": [-4.35, -6.45], "height": 0.12, "lumens": 18000, "kelvin": 2700, "type": "Recessed pot light", "kind": "point"}},
   {"cmd": "lightfixture", "params": {"at": [-6.1, -5.2], "height": 0.12, "lumens": 11000, "kelvin": 2700, "type": "Recessed pot light", "kind": "point"}},
   {"cmd": "sunangle", "params": {"name": "Picture", "azimuth": 250, "elevation": 2}},
-  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [17.2, -10.5, 1.9], "target": [5.6, 0.2, 2.5], "fov": 50, "sun": {"angle": "Picture", "intensity": 110}, "exposure": {"ev100": 5.7}}}
+  {"cmd": "camera", "params": {"name": "Main", "kind": "full", "eye": [17.2, -10.5, 1.9], "target": [5.6, 0.2, 2.5], "fov": 50, "sun": {"angle": "Picture", "intensity": 110}, "exposure": {"ev100": 5.7}, "size": [1600, 900], "spp": 384, "bounces": 6, "denoise": "learned"}}
 ]

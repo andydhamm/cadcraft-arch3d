@@ -2045,3 +2045,34 @@ menu	View	视图
 	The same house at the blue hour, lit from inside	蓝调时刻的同一座房屋，室内灯火通明
 	One room with cabinets, an island and a dining corner	一个带橱柜、中岛和用餐角的房间
 	Kitchen	厨房
+# The picture of a camera
+	Render This Picture	渲染此图片
+	Show the Picture	显示图片
+	This picture cannot be made in the browser. Open the plan in the CADCraft program on your computer.	浏览器中无法生成此图片。请在电脑上的 CADCraft 程序中打开该平面图。
+	This version of CADCraft cannot make pictures.	此版本的 CADCraft 无法生成图片。
+	Some things in this plan are not downloaded yet	此平面图中的部分物品尚未下载
+	The picture will show simple shapes in their place.	图片中会以简单形状代替它们。
+	Download First	先下载
+	Render Anyway	仍然渲染
+	There is no picture	没有图片
+	A simple picture has the same size and view, but plainer light and shadows. It takes a few seconds.	简单图片的尺寸和视角相同，但光影较为简单。只需几秒钟。
+	Make a Simple Picture	生成简单图片
+	Saved as {name}	已保存为 {name}
+	The picture was not saved: {reason}	图片未保存：{reason}
+	This computer has no graphics card that can make this picture. A newer graphics card, or a newer driver for the one you have, may help.	此电脑没有能够生成此图片的显卡。更换较新的显卡或更新现有显卡的驱动程序可能会有帮助。
+	Picture of {camera}, {w} x {h}	{camera} 的图片，{w} x {h}
+	Save PNG	保存 PNG
+	{done} of {count} samples	{done}/{count} 个采样
+	Getting ready	正在准备
+	Back to the 3D View	返回三维视图
+	The picture so far	当前图片
+	No denoiser	不降噪
+	Filter denoiser	滤波降噪
+	Learned denoiser	学习型降噪
+	Picture of This Camera	此相机的图片
+	Save a camera first. It keeps the size and quality of its picture.	请先保存相机。相机会保存其图片的尺寸和质量。
+	Width	宽度
+	Samples	采样数
+	Bounces	光线反弹次数
+	Save with Camera {name}	随相机 {name} 保存
+	Remove from Camera	从相机中移除

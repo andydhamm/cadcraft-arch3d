@@ -305,6 +305,10 @@ pub struct Pane3d {
     orbit_fov: Option<f64>,
     /// The saved camera last loaded from the drawing.
     loaded_camera: Option<cadcraft_doc::arch::Camera3d>,
+    /// What stands on the button that renders the active camera's picture; `None` = no button.
+    pub(crate) picture_label: Option<&'static str>,
+    /// That button was pressed.
+    pub(crate) picture_pressed: bool,
     /// While the Floor overview is the loaded camera: the saved camera that was loaded before it
     /// (`None` inside = the automatic fit) and the orbit pose it loaded with.
     before_overview: Option<(Option<String>, [f64; 3])>,
@@ -566,6 +570,8 @@ impl Pane3d {
             orbit_target: None,
             orbit_fov: None,
             loaded_camera: None,
+            picture_label: None,
+            picture_pressed: false,
             before_overview: None,
             saved_cameras: Vec::new(),
             picked: None,
@@ -920,7 +926,7 @@ impl Pane3d {
     /// Load the drawing's active saved camera when it differs from the one last loaded.
     /// Returns `true` when the pane's camera changed.
     pub fn load_active_camera(&mut self, model: &cadcraft_doc::ArchModel) -> bool {
-        use cadcraft_doc::arch::CameraKind;
+        use cadcraft_doc::arch::{CameraKind, PictureSettings};
         use cadcraft_render3d::camera::FullCamera;
         let Some(cam) = model.active_camera.as_deref().and_then(|n| model.camera_by_name(n)) else {
             // A scene can legitimately have no active camera while still auto-fitting.
@@ -929,6 +935,11 @@ impl Pane3d {
             return false;
         };
         if self.loaded_camera.as_ref() == Some(cam) {
+            return false;
+        }
+        // Other settings for its picture leave the view where it was turned.
+        if let Some(loaded) = self.loaded_camera.as_mut().filter(|c| PictureSettings::alone_differ(c, cam)) {
+            loaded.clone_from(cam);
             return false;
         }
         let fov = cam.fov_deg.filter(|f| f.is_finite() && *f > 0.0 && *f < 180.0);
@@ -2203,7 +2214,24 @@ fn draw_picture(
     }
     if !blank {
         side_buttons(ui, pane, rect);
+        picture_button(ui, pane, rect);
     }
+}
+
+/// The button that renders the picture of the active camera, at the bottom of the view.
+fn picture_button(ui: &mut egui::Ui, pane: &mut Pane3d, view: egui::Rect) {
+    let Some(label) = pane.picture_label else { return };
+    let view = view.intersect(ui.clip_rect());
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, ui.visuals().text_color()).size();
+    let size = text + 2.0 * egui::vec2(12.0, 6.0);
+    if view.width() < size.x + 16.0 || view.height() < 4.0 * size.y {
+        return;
+    }
+    let rect = egui::Rect::from_min_size(egui::pos2(view.left() + 8.0, view.bottom() - 8.0 - size.y), size);
+    let t = crate::theme::Tokens::get();
+    let button = egui::Button::new(egui::RichText::new(label).color(t.text)).fill(t.accent);
+    pane.picture_pressed |= ui.put(rect, button).clicked();
 }
 
 /// Ask for a file and write the finished still there as PNG.

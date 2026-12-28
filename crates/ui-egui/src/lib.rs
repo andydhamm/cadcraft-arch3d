@@ -43,6 +43,7 @@ mod drawing_fonts;
 pub mod fault;
 pub mod floor_control;
 pub mod framework;
+pub mod picture;
 pub mod tool_search;
 // The Find and Replace window behind the FIND command.
 pub mod arraydlg;
@@ -346,6 +347,8 @@ pub struct Services {
     /// build cannot.
     #[cfg(not(target_arch = "wasm32"))]
     pub packs: Option<std::sync::Arc<dyn cadcraft_packs::Transport>>,
+    /// Makes the picture of a camera ([`picture`]). `None`: the 3D view says that this build cannot.
+    pub picture: Option<cadcraft_engine::PictureFn>,
 }
 
 /// Runs once when the app leaves ([`Services::at_exit`]).
@@ -523,6 +526,8 @@ pub struct CadApp {
     pub save_loss: Option<save_loss::Pending>,
     /// The catalogs the open drawings need ([`catalogs`]).
     pub catalogs: catalogs::State,
+    /// The picture being rendered ([`picture`]).
+    pub picture: picture::State,
     /// The loss the user last agreed to, so saving again doesn't ask again ([`save_loss`]).
     pub save_loss_accepted: Option<save_loss::Accepted>,
     /// A save waiting for an answer about a file another program changed ([`save_changed`]).
@@ -670,6 +675,7 @@ impl CadApp {
             closing: None,
             save_loss: None,
             catalogs: catalogs::State::default(),
+            picture: picture::State::default(),
             save_loss_accepted: None,
             save_changed: None,
             autosave: None,
