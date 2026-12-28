@@ -438,7 +438,10 @@ fn a_stair_at_a_slant_is_framed_square_to_the_joists() {
     let mut m = stacked(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]);
     let well: Vec<Vec2> = (0..24).map(|k| at(4.0, 3.0) + Vec2::from_angle(f64::from(k) * std::f64::consts::TAU / 24.0) * 0.9).collect();
     m.stairs.push(Stair { well, from_level: 0, to_level: 1, ..Default::default() });
-    assert_eq!(count(&m, 1, Header), 4);
+    let list = floor(&m, 1);
+    let (square, slanted): (Vec<_>, Vec<_>) =
+        of(&list, Header).into_iter().partition(|x| x.board.along.x.abs() < 1e-6 || x.board.along.y.abs() < 1e-6);
+    assert_eq!((square.len(), slanted.len()), (4, 8), "and its four corners are cut off");
     sound("round", &m);
 }
 
@@ -559,5 +562,317 @@ fn two_rooms_framed_in_two_ways_have_double_boards_between_them() {
         let long: f64 = list.iter().filter(between).map(|x| x.length).sum();
         assert!(long > 18.0, "{one} {other}: {long}");
         assert_eq!(overlaps("two ways", &members(&m)), Vec::<String>::new());
+    }
+}
+
+/// Points of the floor of `level` that are further from every board than those between two joists, on a grid.
+fn far_from_boards(m: &ArchModel, level: u32) -> Vec<Vec2> {
+    let list: Vec<Member> = floor(m, level).into_iter().filter(|x| !matches!(x.key.role, SillPlate | Blocking)).collect();
+    let holes: Vec<Vec<Vec2>> = m.stairs.iter().filter(|s| s.to_level == level).map(|s| s.well.clone()).collect();
+    let off = |ring: &[Vec2], p: Vec2| {
+        let to = |(a, b): (Vec2, Vec2)| crate::poly::point_segment_dist(p, a, b);
+        if point_in_polygon(ring, p) { 0.0 } else { crate::frame::floor::area::sides(ring).map(to).fold(f64::INFINITY, f64::min) }
+    };
+    let mut out = Vec::new();
+    for r in m.rooms.iter().filter(|r| r.level == level && r.room_type.has_floor()) {
+        let (x, y) = (crate::panelling::extent(&r.polygon, Vec2::X), crate::panelling::extent(&r.polygon, Vec2::Y));
+        for (i, k) in (0..120).flat_map(|i| (0..120).map(move |k| (i, k))) {
+            let p = at(x.0 + 0.031 + 0.083 * f64::from(i), y.0 + 0.037 + 0.083 * f64::from(k));
+            let open = p.x > x.1 || p.y > y.1 || !point_in_polygon(&r.polygon, p) || holes.iter().any(|h| off(h, p) < 0.02);
+            if !open && !list.iter().any(|x| off(&x.board.ring, p) < 0.25) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// 10 by 8 m on two storeys with a wall across the middle and one room on each level, and a stair with this hole up
+/// through the floor, its start at `from` and turned by `degrees`.
+fn with_stair(well: &[Vec2], from: Vec2, degrees: f64) -> ArchModel {
+    let mut m = stacked(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]);
+    inside(&mut m, (0.0, 4.0), (10.0, 4.0));
+    let way = Vec2::from_angle(degrees.to_radians());
+    let well = well.iter().map(|p| from + way * p.x + way.perp() * p.y).collect();
+    m.stairs.push(Stair { well, from_level: 0, to_level: 1, ..Default::default() });
+    m
+}
+
+/// The hole of a stair of two flights beside each other, the second one tread shorter.
+fn two_flights() -> Vec<Vec2> {
+    [(0.0, -0.5), (2.7, -0.5), (2.7, 1.5), (0.5, 1.5), (0.5, 0.5), (0.0, 0.5)].map(|(x, y)| at(x, y)).to_vec()
+}
+
+/// The hole of a flight that turns round a centre to its left.
+fn turning(radius: f64, degrees: f64) -> Vec<Vec2> {
+    let on = |r: f64, k: i32| Vec2::from_angle((degrees * f64::from(k) / 14.0 - 90.0).to_radians()) * r + at(0.0, radius);
+    (0..=14).map(|k| on(radius + 0.475, k)).chain((0..=14).rev().map(|k| on(radius - 0.475, k))).collect()
+}
+
+const POST: &str = "meet at a corner with nothing under it. A post is needed.";
+
+fn posts(m: &ArchModel) -> usize {
+    said(m).iter().filter(|t| t.ends_with(POST)).count()
+}
+
+/// Beside a hole that is not square to the joists, or round, the floor has boards up to the hole.
+#[test]
+fn the_floor_beside_a_hole_at_a_slant_has_boards_up_to_the_hole() {
+    let mut turned_room = with_stair(&two_flights(), at(3.0, 1.6), 0.0);
+    let id = turned_room.rooms.iter().find(|r| r.level == 1).expect("the upper room").id;
+    set(&mut turned_room, id, turned_to(45.0));
+    let mut by_the_wall = with_stair(&two_flights(), at(3.0, 1.0), 0.0);
+    set(&mut by_the_wall, id, turned_to(45.0));
+    let mut all = vec![("turned room".to_string(), turned_room), ("by the wall".to_string(), by_the_wall)];
+    for degrees in [30.0, 45.0, 75.0, -20.0] {
+        all.push((format!("two flights {degrees}"), with_stair(&two_flights(), at(4.0, 2.2), degrees)));
+    }
+    let turns = [
+        (2.4, 84.0, 0.0),
+        (2.4, 84.0, 40.0),
+        (2.4, 84.0, 83.0),
+        (2.4, 84.0, 98.0),
+        (1.3, 150.0, 0.0),
+        (1.3, 150.0, 85.0),
+        (3.5, 55.0, 0.0),
+        (3.5, 55.0, 90.0),
+    ];
+    for (radius, turn, degrees) in turns {
+        all.push((format!("turning {radius} {degrees}"), with_stair(&turning(radius, turn), at(4.6, 1.6), degrees)));
+    }
+    for (name, m) in &all {
+        let far = far_from_boards(m, 1);
+        assert!(far.is_empty(), "{name}: {} places such as {:?}", far.len(), far[0]);
+        assert_eq!(overlaps(name, &members(m)), Vec::<String>::new());
+        // Double boards that end in the air are named.
+        let left = loose(name, m).into_iter().filter(|t| posts(m) == 0 || t.contains("joist")).collect::<Vec<_>>();
+        assert_eq!(left, Vec::<String>::new());
+        let well = &m.stairs[0].well;
+        for x in floor(m, 1) {
+            // A finger's width in from its edges it is beside the hole.
+            let [a, b, c, d] = x.board.ring[..] else { panic!("{name}: {}", x.key) };
+            let mid = crate::poly::centre(&x.board.ring);
+            let on = |k: i32| [a.lerp(b, f64::from(k) / 20.0), d.lerp(c, f64::from(k) / 20.0)].map(|p| p + (mid - p).normalized() * 0.01);
+            assert!((1..20).flat_map(on).all(|p| !point_in_polygon(well, p)), "{name}: {} stands in the hole", x.key);
+        }
+    }
+}
+
+/// The box round a hole can reach past the outside wall: the rim stays whole.
+#[test]
+fn the_rim_goes_on_past_a_hole_at_a_slant() {
+    for (well, from, degrees, own) in [
+        (two_flights(), at(3.0, 1.0), 0.0, 45.0),
+        (two_flights(), at(3.0, 0.7), 0.0, 45.0),
+        (turning(2.4, 84.0), at(4.0, 0.7), 0.0, 45.0),
+        (turning(2.4, 84.0), at(4.0, 0.7), 0.0, 30.0),
+    ] {
+        let mut m = with_stair(&well, from, degrees);
+        let id = m.rooms.iter().find(|r| r.level == 1).expect("the upper room").id;
+        set(&mut m, id, turned_to(own));
+        let list = floor(&m, 1);
+        let front: Vec<(f64, f64)> = of(&list, Rim)
+            .iter()
+            .filter(|x| x.board.along.y.abs() < 1e-6 && crate::poly::centre(&x.board.ring).y < 1.0)
+            .map(|x| crate::panelling::extent(&x.board.ring, Vec2::X))
+            .collect();
+        let long: f64 = front.iter().map(|(a, b)| b - a).sum();
+        assert!(long > 10.0, "{own}: {front:?}");
+        assert_eq!(overlaps("rim", &members(&m)), Vec::<String>::new());
+    }
+}
+
+/// An open part in the box round a stair at a slant stays open, and keeps its double boards.
+#[test]
+fn a_hole_at_a_slant_leaves_the_one_beside_it_open() {
+    let flight = [at(0.0, -0.5), at(3.3, -0.5), at(3.3, 0.5), at(0.0, 0.5)];
+    let mut m = with_stair(&flight, at(3.2, 1.2), 30.0);
+    let id = room(&mut m, 1, &rect(2.0, 2.4, 3.6, 3.7));
+    m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.room_type = RoomType::OpenBelow);
+    let open = m.room(id).expect("the open part").polygon.clone();
+    let list = floor(&m, 1);
+    for x in &list {
+        assert!(depth(&x.board.ring, &open) <= 1e-3, "{} stands in the open part", x.key);
+    }
+    // The right side of it, from the back wall down to the boards of the stair.
+    let right = of(&list, Trimmer).into_iter().filter(|x| (crate::poly::centre(&x.board.ring).x - 3.62).abs() < 0.01).map(|x| x.length);
+    let long = right.fold(0.0, f64::max);
+    assert!(long > 3.7, "{long}");
+    sound("beside", &m);
+    // Two stairs whose boxes lie over one another.
+    let mut m = with_stair(&flight, at(3.0, 1.2), 30.0);
+    let other = with_stair(&flight, at(3.0, 2.9), 30.0).stairs.remove(0);
+    m.stairs.push(Stair { id: ArchId(9), ..other });
+    assert_eq!(overlaps("two stairs", &members(&m)), Vec::<String>::new());
+    assert!(far_from_boards(&m, 1).is_empty());
+}
+
+/// A half-round end is met by the straight walls without a corner, whatever studs these have.
+#[test]
+fn a_house_with_a_round_end_has_its_floors_however_thick_its_walls_are() {
+    for (straight, round_one) in [0.12, 0.14, 0.15, 0.16, 0.2, 0.3].map(|t| (t, t)).into_iter().chain([(0.15, 0.25), (0.3, 0.15)]) {
+        let mut m = round(&[]);
+        m.levels =
+            vec![Level { name: "Main".into(), ..Default::default() }, Level { index: 1, name: "Upper".into(), elevation: 2.7, ..Default::default() }];
+        stem(&mut m, 0);
+        for level in [0, 1] {
+            for (a, b) in [((8.0, 8.0), (0.0, 8.0)), ((0.0, 8.0), (0.0, 0.0)), ((0.0, 0.0), (8.0, 0.0))] {
+                m.push_wall(Wall { height: 2.7, base_level: level, ..Wall::new(at(a.0, a.1), at(b.0, b.1), straight) });
+            }
+            arc(&mut m, level, (at(8.0, 0.0), at(12.0, 4.0), at(8.0, 8.0)));
+            m.walls.last_mut().expect("the round one").thickness = round_one;
+        }
+        let name = format!("{straight} {round_one}");
+        for level in [0, 1] {
+            let list = floor_or_loose(&m, level);
+            assert!(of(&list, Joist).len() > 20, "{name}: {} {:?}", list.len(), said(&m));
+            let out = list.iter().flat_map(|x| &x.board.ring).map(|p| p.x).fold(0.0, f64::max);
+            assert!(out > 11.8 && out < 12.0 + round_one / 2.0, "{name}: {out}");
+        }
+        assert_eq!(overlaps(&name, &members(&m)), Vec::<String>::new());
+    }
+}
+
+/// How deep a footing goes says nothing about how high the floor over it lies.
+#[test]
+fn an_upper_floor_does_not_rest_on_a_deep_footing() {
+    let mut m = cottage();
+    storey(&mut m, "Upper", 2.7, 0.3);
+    for w in m.walls.iter_mut().filter(|w| w.base_level == 1) {
+        (w.start.y, w.end.y) = (w.start.y - if w.start.y < 1.0 { 1.2 } else { 0.0 }, w.end.y - if w.end.y < 1.0 { 1.2 } else { 0.0 });
+    }
+    let (want, notes) = (floor(&m, 1), said(&m));
+    assert_eq!(notes, ["w4 stands 1.20 m out past the wall below. A beam is needed."]);
+    for kind in [FoundationKind::Slab, FoundationKind::Stem] {
+        for footing_depth in [1.2, 1.7, 1.8, 2.0, 2.4] {
+            let mut m = m.clone();
+            m.foundations.push(Foundation { id: ArchId(7), level: 1, kind, footing_depth, ..Default::default() });
+            assert!(floor(&m, 1) == want && said(&m) == notes, "{kind:?} {footing_depth}: {:?}", said(&m));
+        }
+    }
+    // A stem wall that is drawn down into the ground does hold it, a slab as high as that does not.
+    for (kind, holds) in [(FoundationKind::Stem, true), (FoundationKind::Slab, false)] {
+        let mut m = m.clone();
+        m.foundations.push(Foundation { id: ArchId(7), level: 1, kind, footing_depth: 3.0, ..Default::default() });
+        assert_eq!((said(&m) != notes, count(&m, 1, Joist) > 10), (holds, true), "{kind:?}");
+    }
+    // The higher half of a house on two heights stands on its own.
+    let mut m = cottage();
+    storey(&mut m, "Upper", 1.4, 0.3);
+    m.walls.iter_mut().filter(|w| w.base_level == 1).for_each(|w| (w.start.x, w.end.x) = (w.start.x + 9.0, w.end.x + 9.0));
+    m.rooms[1].polygon.iter_mut().for_each(|p| p.x += 9.0);
+    m.foundations.push(Foundation { id: ArchId(7), level: 1, footing_depth: 1.2, ..Default::default() });
+    assert_eq!(count(&m, 1, SillPlate), 4);
+}
+
+/// Double boards that end at the side of others, or at that of a beam between the joists, need no post, at whatever
+/// angle they meet.
+#[test]
+fn no_post_is_asked_for_where_double_boards_are_held() {
+    let flight = [at(0.0, -0.5), at(3.2, -0.5), at(3.2, 0.5), at(0.0, 0.5)];
+    for degrees in (0..=90).step_by(3) {
+        for from in [at(3.4, 1.2), at(4.0, 1.4)] {
+            let mut m = with_stair(&flight, from, f64::from(degrees));
+            m.walls.retain(|w| w.exterior);
+            assert_eq!(posts(&m), 0, "{degrees}: {:?}", said(&m));
+        }
+    }
+    let (m, ids) = three_rooms();
+    let mut m = ArchModel { walls: m.walls.into_iter().filter(|w| w.exterior || w.base_level == 1).collect(), ..m };
+    set(&mut m, ids[0], spaced(0.3));
+    let bottom = Some(2.682 - 0.235);
+    m.push_beam(Beam { start: at(0.1, 4.0), end: at(9.9, 4.0), depth: 0.235, bottom, ..Default::default() });
+    assert_eq!(posts(&m), 0, "{:?}", said(&m));
+    // A partition with free ends: the double boards beside the room go straight on to the outside walls.
+    let mut m = stacked(&[(0.0, 0.0), (10.0, 0.0), (10.0, 6.0), (0.0, 6.0)]);
+    m.rooms.clear();
+    let slot = [(0.1, 0.1), (3.0, 0.1), (3.0, 2.0), (3.1, 2.0), (3.1, 0.1), (5.95, 0.1), (5.95, 5.9), (0.1, 5.9)];
+    let stub = inside(&mut m, (3.05, 0.0), (3.05, 2.0));
+    let between = inside(&mut m, (6.0, 0.0), (6.0, 6.0));
+    m.walls.iter_mut().filter(|w| [stub, between].contains(&w.id)).for_each(|w| w.base_level = 1);
+    let id = room(&mut m, 1, &slot);
+    room(&mut m, 1, &rect(6.05, 0.1, 9.9, 5.9));
+    set(&mut m, id, turned_to(0.0));
+    assert_eq!(posts(&m), 0, "{:?}", said(&m));
+    let square = |x: &&Member| x.board.along.x.abs() < 1e-9 || x.board.along.y.abs() < 1e-9;
+    assert!(floor(&m, 1).iter().all(|x| square(&x)));
+}
+
+/// The corner of floor in an L-shaped hole hangs on two double boards that meet in the air, in every floor.
+#[test]
+fn the_inner_corner_of_a_hole_is_named() {
+    let well = [(0.0, -0.5), (2.6, -0.5), (2.6, 1.8), (1.7, 1.8), (1.7, 0.5), (0.0, 0.5)].map(|(x, y)| at(x, y));
+    let m = with_stair(&well, at(3.0, 5.2), 0.0);
+    assert_eq!(posts(&m), 1, "{:?}", said(&m));
+    // A wall right under it holds it, also one that carries no joists.
+    let mut held = m.clone();
+    inside(&mut held, (4.7, 5.0), (4.7, 6.2));
+    assert_eq!(posts(&held), 0, "{:?}", said(&held));
+    // A hole with four corners has none.
+    let flight = [at(0.0, -0.5), at(3.2, -0.5), at(3.2, 0.5), at(0.0, 0.5)];
+    assert_eq!(posts(&with_stair(&flight, at(3.0, 5.2), 0.0)), 0);
+}
+
+/// Of several rooms framed alike the note names those the long joists are under.
+#[test]
+fn long_joists_are_named_by_the_room_they_are_under() {
+    let mut m = stacked(&[(0.0, 0.0), (12.0, 0.0), (12.0, 9.0), (0.0, 9.0)]);
+    m.rooms.clear();
+    inside(&mut m, (4.0, 3.0), (12.0, 3.0));
+    inside(&mut m, (4.0, 6.0), (12.0, 6.0));
+    for (a, b) in [((4.0, 0.0), (4.0, 9.0)), ((4.0, 3.0), (12.0, 3.0))] {
+        let id = inside(&mut m, a, b);
+        m.walls.iter_mut().filter(|w| w.id == id).for_each(|w| w.base_level = 1);
+    }
+    let ids = [rect(4.05, 0.1, 11.9, 2.95), rect(4.05, 3.05, 11.9, 8.9), rect(0.1, 0.1, 3.95, 8.9)].map(|r| room(&mut m, 1, &r));
+    ids.iter().for_each(|id| set(&mut m, *id, spaced(0.3)));
+    let about: Vec<Option<ArchId>> =
+        HouseFrame::make(&m, None).floor_notes().filter(|n| n.level == 1 && n.text.contains(" run ")).map(|n| n.room).collect();
+    assert_eq!(about, [Some(ids[2])], "{:?}", said(&m));
+}
+
+/// The wall on a step too short for studs ends under the joists like those beside it, and the plates beside it meet.
+#[test]
+fn the_wall_on_a_small_step_ends_under_the_joists() {
+    for by in [0.02, 0.04, 0.06, 0.1, -0.06, -0.1] {
+        let mut m = stacked(&[(0.0, 0.0), (5.0, 0.0), (5.0, by), (10.0, by), (10.0, 8.0), (0.0, 8.0)]);
+        inside(&mut m, (0.0, 4.0), (10.0, 4.0));
+        let step = m.walls[1].id;
+        let frame = HouseFrame::make(&m, None);
+        assert!(frame.wall(step).is_none(), "{by}: it has no studs");
+        assert_eq!(frame.cut(step).map(|c| (c.top * 1e3).round()), Some(2447.0), "{by}");
+        let all = members(&m);
+        for x in of(&all, SillPlate) {
+            let over = |o: &&Member| (z_of(o).0 - z_of(x).1).abs() < TOUCH && depth(&o.board.ring, &x.board.ring) > 1e-3;
+            assert!(all.iter().any(|o| over(&o)), "{by}: nothing lies on {}", x.key);
+        }
+    }
+}
+
+/// The plates on the concrete of a garage end at the framed walls of the house they run into.
+#[test]
+fn plates_on_concrete_end_at_a_framed_wall_beside_it() {
+    for (front, thick) in [(0.5, 0.3), (0.3, 0.3), (0.15, 0.2), (0.0, 0.3)] {
+        let mut m = round(&[(0.0, 0.0), (8.0, 0.0), (8.0, 9.0), (0.0, 9.0)]);
+        m.levels = vec![
+            Level { name: "Main".into(), ..Default::default() },
+            Level { index: 1, name: "Garage".into(), elevation: -0.15, ..Default::default() },
+        ];
+        for (a, b) in [((8.0, front), (12.0, front)), ((12.0, front), (12.0, 6.0)), ((12.0, 6.0), (8.0, 6.0))] {
+            let line = Wall::new(at(a.0, a.1), at(b.0, b.1), thick);
+            m.push_wall(Wall { height: 2.7, base_level: 1, wall_type: CONCRETE_WALL_TYPE.into(), ..line });
+        }
+        m.walls.iter_mut().for_each(|w| w.thickness = thick);
+        stem(&mut m, 0);
+        m.levels.push(Level { index: 2, name: "Upper".into(), elevation: 2.7, ..Default::default() });
+        for (a, b) in [((0.15, 0.6), (12.0, 0.6)), ((12.0, 0.6), (12.0, 9.0)), ((12.0, 9.0), (0.15, 9.0)), ((0.15, 9.0), (0.15, 0.6))] {
+            let (y, z) = (if a.1 < 1.0 { front } else { a.1 }, if b.1 < 1.0 { front } else { b.1 });
+            m.push_wall(Wall { height: 2.4, base_level: 2, ..Wall::new(at(a.0, y), at(b.0, z), thick) });
+        }
+        let plates = |x: &&Member| matches!(x.key.role, SillPlate | Plate);
+        let list: Vec<Member> = members(&m).iter().filter(plates).cloned().collect();
+        let high: Vec<Member> = list.into_iter().filter(|x| z_of(x).0 > 1.0).collect();
+        assert!(of(&high, SillPlate).len() > 2, "{front}");
+        assert_eq!(overlaps("garage", &high), Vec::<String>::new(), "{front} {thick}");
     }
 }

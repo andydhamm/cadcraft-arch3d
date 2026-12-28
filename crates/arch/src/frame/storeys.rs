@@ -259,7 +259,12 @@ fn curved(w: &Wall, f: &FloorOver, less: f64) -> Option<Cap> {
     let path = w.path()?;
     let line = path.points();
     let line = line.get(1..line.len().saturating_sub(1)).filter(|l| !l.is_empty())?;
-    let under = f.under.iter().find(|u| line.iter().all(|p| point_in_polygon(&u.ring, *p)))?;
+    // The edge of the floor runs along the middle of a thick wall.
+    let near = |ring: &[Vec2], p: Vec2| {
+        let sides = ring.iter().zip(ring.iter().cycle().skip(1));
+        sides.map(|(a, b)| crate::poly::point_segment_dist(p, *a, *b)).fold(f64::INFINITY, f64::min) < w.thickness / 2.0
+    };
+    let under = f.under.iter().find(|u| line.iter().all(|p| point_in_polygon(&u.ring, *p) || near(&u.ring, *p)))?;
     let inner = under.inner.iter().filter(|(ring, _)| line.iter().any(|p| point_in_polygon(ring, *p))).map(|(_, z)| *z);
     Some(Cap { u: (f64::NEG_INFINITY, f64::INFINITY), z: inner.fold(under.z, f64::min) - less, level: f.level.index })
 }

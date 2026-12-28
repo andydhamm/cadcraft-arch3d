@@ -9,12 +9,17 @@ use crate::join::polygon_area;
 
 /// Edges that turn by less than this go on in one another, as the sine of the angle.
 pub(super) const STRAIGHT: f64 = 0.02;
+/// Edges that turn by less than this meet far from their corner when one of them is moved further than the other, as a
+/// sine, and how far away is too far, by the length of the shorter one.
+const SLIGHT: f64 = 0.3;
+const FAR_AWAY: f64 = 0.4;
 /// Points this near are one (m).
 const SAME: f64 = 1e-6;
 /// A strip is this much narrower than its board on both sides, so that what lies along it is beside it (m).
 const BESIDE: f64 = 1e-5;
 /// The longest a mitred end gets, by the thickness of the board.
 const LONGEST_MITRE: f64 = 4.0;
+const LONGEST_TAPER: f64 = 20.0;
 /// The widest slot left between two sides of a room that go out to one wall, and how far they go into one another (m).
 const SLOT: f64 = 0.05;
 const MEETS: f64 = 5e-4;
@@ -76,7 +81,10 @@ pub(super) fn inset(ring: &[Vec2], by: &[f64]) -> Option<Vec<(Vec2, Option<usize
     for i in 0..n {
         let ((_, end, before), (start, _, dir)) = (line(i + n - 1), line(i));
         let turn = before.cross(dir);
-        if turn.abs() < STRAIGHT {
+        // Where one of the two is drawn in further and they hardly turn, their lines meet far away.
+        let apart = (by[(i + n - 1) % n] - by[i]).abs();
+        let short = ring[(i + n - 1) % n].dist(ring[i]).min(ring[i].dist(ring[(i + 1) % n]));
+        if turn.abs() < STRAIGHT || (turn.abs() < SLIGHT && apart / turn.abs() > short * FAR_AWAY) {
             if end.dist(start) > 1e-3 {
                 out.push((end, None));
             }
@@ -120,7 +128,11 @@ pub(super) fn spread(ring: &[Vec2], out: &[f64]) -> Option<Vec<Vec2>> {
     let dir = |i: usize| (all[i % n].1 - all[i % n].0).normalized();
     // How much longer a side is out there than in the ring, at its corner with the other one.
     let longer = |i: usize, other: usize, turn: f64| {
-        if turn < STRAIGHT { 0.0 } else { ((far[other].max(0.0) - far[i] * dir(i).dot(dir(other))) / turn).min(LONGEST_MITRE * far[i]) }
+        if turn < STRAIGHT {
+            0.0
+        } else {
+            ((far[other].max(0.0) - far[i] * dir(i).dot(dir(other))) / turn).min(LONGEST_MITRE * far[i].max(far[other]))
+        }
     };
     let mut pieces = vec![vec![ring.to_vec()]];
     for (i, (a, b)) in all.iter().enumerate().filter(|(i, _)| far[*i] > 0.0) {
@@ -237,7 +249,9 @@ impl Band {
             return (by, 0.0);
         }
         let more = (other.deep - self.deep * on) / turn / self.deep;
-        (0.0, if more.abs() <= LONGEST_MITRE { more } else { 0.0 })
+        // Beside an edge without a board, that of the next piece of floor, it is cut along that one.
+        let most = if other.deep == 0.0 { LONGEST_TAPER } else { LONGEST_MITRE };
+        (0.0, if more.abs() <= most { more } else { 0.0 })
     }
 }
 

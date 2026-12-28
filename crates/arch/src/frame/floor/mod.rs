@@ -14,13 +14,15 @@ use super::Timber;
 use super::meet::{bounds, near};
 use super::member::{Framed, Laid, MemberRole, Members, Place};
 use crate::boards::Board;
-use area::{Along, Band, Edge, Plan, Rings, STRAIGHT, along_edge, combined, inset, sides, spread, without};
+use area::{Along, Band, Edge, Plan, Rings, along_edge, combined, inset, sides, spread, without};
 use field::{Bay, Carrier, Field, Piece};
+use slant::Boxed;
 
 mod area;
 mod field;
 mod input;
 mod outline;
+mod slant;
 #[cfg(test)]
 mod tests;
 
@@ -37,12 +39,12 @@ const MUCH_LESS: f64 = 0.9;
 const STANDS_PAST: f64 = 0.002;
 /// Two heights this near are one (m).
 const LEVEL: f64 = 0.005;
-/// A board that ends at the side of another one runs at least this much across it, as a sine.
-const ALONGSIDE: f64 = 0.3;
-/// The longest board there is in one piece, 20 feet (m): joists that run further with nothing under them are named.
-const LONGEST_BOARD: f64 = 6.1;
-/// The shortest edge at a slant that gets boards of its own beside a hole framed square (m).
-const SLANT: f64 = 0.6;
+/// Two boards that go on in one another run at less than this to each other, as a sine: neither holds the other.
+const ALONGSIDE: f64 = 0.02;
+/// Two double boards in one line this near each other are one (m).
+const SPLICE: f64 = 0.02;
+/// The least corner of floor beside a hole at a slant that is framed (square metres).
+const LEAST_CORNER: f64 = 0.02;
 
 /// What is under an edge of a floor, by what the one who asks has to know.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -102,6 +104,19 @@ impl Below {
     fn body(&self) -> Vec<Vec2> {
         let side = (self.b - self.a).normalized().perp() * self.half;
         vec![self.a - side, self.b - side, self.b + side, self.a + side]
+    }
+
+    /// The same with its ends drawn back out of the bodies `solid`.
+    fn short_of(&self, solid: &[Vec<Vec2>]) -> Below {
+        let (dir, len) = ((self.b - self.a).normalized(), self.a.dist(self.b));
+        let back = |from: Vec2, way: Vec2| {
+            let on = |k: u32| from + way * (f64::from(k) * 0.01);
+            let within = |k: &u32| solid.iter().any(|s| cadcraft_geom::point_in_polygon(s, on(*k)));
+            // It begins within a hand's width of the end, and goes on for half a metre at most.
+            let out = (0..15).find(within).and_then(|k| (k..k + 50).find(|k| !within(k)));
+            out.map_or(from, |k| from + way * (f64::from(k) * 0.01).min(len / 2.0))
+        };
+        Below { a: back(self.a, dir), b: back(self.b, -dir), ..self.clone() }
     }
 
     /// Whether it lies along the edge from `p` to `q` for a good stretch, under a board `width` thick on it.
@@ -221,8 +236,8 @@ enum For {
     Level,
     /// Rooms that are framed another way, all of them alike.
     Rooms(Vec<ArchId>),
-    /// The corners between a hole at a slant and the square boards round it.
-    Corner,
+    /// The floor between a hole at a slant and the square boards round it, by the place of the hole.
+    Corner(usize),
 }
 
 /// A piece of the floor whose joists are all alike.
@@ -266,6 +281,8 @@ struct Laying<'a> {
     ways: Vec<(usize, Vec2)>,
     /// The holes as they are framed: square to the joists.
     holes: Vec<Vec<Vec2>>,
+    /// What of them stays open.
+    open: Vec<Vec<Vec2>>,
     /// Only to find out which walls carry the joists: no board is laid.
     dry: bool,
 }
@@ -299,17 +316,6 @@ fn angle_of(d: Vec2) -> f64 {
     if turn > 180.0 - 1e-9 { 0.0 } else { turn }
 }
 
-/// The box round `well` with its sides along `d` and square to it, when an edge of `well` runs at a slant to them.
-fn square_round(well: &[Vec2], d: Vec2) -> Option<Vec<Vec2>> {
-    let slant = |(a, b): (Vec2, Vec2)| {
-        let e = (b - a).normalized();
-        e.dot(d).abs() > STRAIGHT && e.cross(d).abs() > STRAIGHT
-    };
-    let ((u, v), (s, t)) = (crate::panelling::extent(well, d), crate::panelling::extent(well, d.perp()));
-    let at = |u: f64, s: f64| d * u + d.perp() * s;
-    sides(well).any(slant).then(|| vec![at(u, s), at(v, s), at(v, t), at(u, t)])
-}
-
 /// Whether the line from `a` to `b` lies on one of `edges`.
 fn lies_on(mut edges: impl Iterator<Item = (Vec2, Vec2)>, (a, b): (Vec2, Vec2)) -> Option<usize> {
     edges.position(|(p, q)| {
@@ -317,6 +323,20 @@ fn lies_on(mut edges: impl Iterator<Item = (Vec2, Vec2)>, (a, b): (Vec2, Vec2)) 
         let off = |x: Vec2| dir.cross(x - p).abs() < 1e-4;
         let mid = (a.mid(b) - p).dot(dir);
         off(a) && off(b) && mid > 0.0 && mid < p.dist(q)
+    })
+}
+
+fn is_double(role: MemberRole) -> bool {
+    matches!(role, MemberRole::Header | MemberRole::Trimmer)
+}
+
+/// Whether the end `end` of a board, `out` the way out of it, lies on one of `below` or ends at the side of one that holds
+/// it there.
+fn is_over(below: &[(Vec<Vec2>, bool)], (end, out): (Vec2, Vec2)) -> bool {
+    below.iter().any(|(ring, holds)| {
+        // A hand's width past the wall under it, it still lies on that.
+        let over = |u: &f64| cadcraft_geom::point_in_polygon(ring, end - out * *u);
+        [0.02, 0.06, 0.1, 0.14].iter().any(over) || (*holds && over(&-2e-3))
     })
 }
 
@@ -328,7 +348,7 @@ fn direction_of(degrees: f64) -> Vec2 {
 impl<'a> Laying<'a> {
     fn new(i: &'a FloorIn, timber: &'a Timber, dry: bool) -> Laying<'a> {
         let sill = LumberSize { plies: 1, ..timber.standard.layout().exterior_stud };
-        Laying { i, timber, sill, boards: Vec::new(), made: FloorMade::default(), ways: i.ways.clone(), holes: Vec::new(), dry }
+        Laying { i, timber, sill, boards: Vec::new(), made: FloorMade::default(), ways: i.ways.clone(), holes: Vec::new(), open: Vec::new(), dry }
     }
 
     fn run(&mut self) {
@@ -352,13 +372,15 @@ pub(super) fn settled(i: &FloorIn, timber: &Timber) -> FloorIn {
     let mut out = FloorIn { ways: l.ways, ..i.clone() };
     // The plates on concrete and on beams end at those of every wall they meet.
     let plated: Vec<&Below> = i.below.iter().filter(|b| b.concrete || b.beam.is_some()).collect();
+    // Double boards that meet at a corner lie on whatever wall is there.
+    let corners = !i.wells.is_empty() || i.rooms.iter().any(|r| r.framing.is_some());
     out.below.retain_mut(|b| {
         let chosen = b.bears.is_none() && b.wall.is_some_and(|w| bears.contains(&w));
         let stays = b.bears == Some(true) || b.through || b.concrete;
         if chosen || !stays {
             b.bears = Some(chosen);
         }
-        chosen || stays || plated.iter().any(|p| p.touches(b))
+        chosen || stays || corners || plated.iter().any(|p| p.touches(b))
     });
     out
 }
@@ -424,21 +446,27 @@ impl Laying<'_> {
         self.made.under.push(Under { ring: ring.clone(), z: j, inner: others.iter().map(|(r, z)| (r[0].clone(), *z)).collect() });
         let mut far: Vec<(Option<ArchId>, f64)> = Vec::new();
         for part in &parts {
-            let longest = self.field(part, &edges, way);
-            match far.iter_mut().find(|f| f.0 == part.room()) {
-                Some(f) => f.1 = f.1.max(longest),
-                None => far.push((part.room(), longest)),
+            for (longest, at) in self.field(part, &edges, way) {
+                // Of several rooms framed alike the one these joists are under.
+                let room = if let For::Rooms(ids) = &part.is { self.nearest_of(at, |id| ids.contains(&id)) } else { None };
+                match far.iter_mut().find(|f| f.0 == room) {
+                    Some(f) => f.1 = f.1.max(longest),
+                    None => far.push((room, longest)),
+                }
             }
         }
         if self.dry {
             return;
         }
+        self.rims((&edges, &points), &parts[0]);
         self.plates(&points, o, (j, &others));
         self.say(o, way, j);
-        if parts.len() > 1 && !o.bare {
-            self.corners();
+        if (parts.len() > 1 || !i.wells.is_empty()) && !o.bare {
+            let below = self.supports(&parts[0]);
+            self.join(&below);
+            self.corners(&below);
         }
-        for (room, by) in far.into_iter().filter(|f| f.1 > LONGEST_BOARD && !o.bare) {
+        for (room, by) in far.into_iter().filter(|_| !o.bare) {
             let whose = room.map_or_else(|| i.name.clone(), room_label);
             self.note(None, room, format!("The joists under {whose} run {by:.1} m with nothing under them."));
         }
@@ -495,8 +523,10 @@ impl Laying<'_> {
                 .try_fold(vec![p.rings[..1].to_vec()], |all, r| combined(&all.concat(), std::slice::from_ref(r), BoolOp::Union));
             let within = joined.and_then(|j| combined(&j.concat(), &[outline.to_vec()], BoolOp::Intersect));
             let Some(pieces) = within.and_then(|w| if cut.is_empty() { Some(w) } else { combined(&w.concat(), &cut, BoolOp::Subtract) }) else {
-                let room = p.room().unwrap_or_default();
-                self.note(None, Some(room), format!("{} could not be framed by itself: its joists run with the others.", room_label(room)));
+                let For::Rooms(ids) = &p.is else { continue };
+                for id in ids {
+                    self.note(None, Some(*id), format!("{} could not be framed by itself: its joists run with the others.", room_label(*id)));
+                }
                 continue;
             };
             let w = 2.0 * out[0].size.width;
@@ -521,19 +551,30 @@ impl Laying<'_> {
             }
         }
         out.extend(inner);
-        out.extend(corners.into_iter().flat_map(|c| {
-            let within = combined(&c.rings, &[outline.to_vec()], BoolOp::Intersect).unwrap_or_default();
-            within.into_iter().map(move |rings| Part { rings, ..c.clone() }).collect::<Vec<_>>()
-        }));
+        out.extend(corners.iter().flat_map(|c| self.free_of(c, outline)));
         out
     }
 
+    /// The floor `corner` beside a hole as far as it lies in the outline and in no other hole; what lies in the boxes of
+    /// two of them goes with the first.
+    fn free_of(&self, corner: &Part, outline: &[Vec2]) -> Vec<Part> {
+        let For::Corner(own) = corner.is else { return Vec::new() };
+        let mut left = combined(&corner.rings, &[outline.to_vec()], BoolOp::Intersect).unwrap_or_default();
+        for k in (0..self.holes.len()).filter(|k| *k != own) {
+            let hole = if k < own { &self.holes[k] } else { &self.open[k] };
+            left = without(left, hole).unwrap_or_default();
+        }
+        let size = |rings: &Rings| rings.iter().map(|r| crate::join::polygon_area(r)).sum::<f64>();
+        left.into_iter().filter(|r| size(r) > LEAST_CORNER).map(|rings| Part { rings, ..corner.clone() }).collect()
+    }
+
     /// Works out the holes as they are framed: one of a stair, or with four corners, that is not square to the joists round
-    /// it gets boards that are. What is left between these and its own long edges are pieces of floor too.
+    /// it gets boards that are. What is left between these and the hole itself are pieces of floor too.
     fn square_holes(&mut self, level: &Part, own: &[Part], way: Vec2) -> Vec<Part> {
         let i = self.i;
         let mut corners = Vec::new();
         self.holes = i.wells.clone();
+        self.open = i.wells.clone();
         for (k, well) in i.wells.iter().enumerate().filter(|(k, w)| *k < i.stairs || w.len() == 4) {
             let mid = crate::poly::centre(well);
             // The room it is in, or that is round most of it.
@@ -542,12 +583,10 @@ impl Laying<'_> {
                 2 * well.iter().filter(beside).count() >= well.len()
             };
             let round = own.iter().find(within).unwrap_or(level);
-            let along = round.direction.map_or(way, direction_of);
-            let Some(square) = square_round(well, along) else { continue };
-            self.holes[k] = square.clone();
-            let long = sides(well).all(|(a, b)| a.dist(b) > SLANT);
-            let left = long.then(|| combined(&[square], std::slice::from_ref(well), BoolOp::Subtract)).flatten().unwrap_or_default();
-            corners.extend(left.into_iter().map(|rings| Part { rings, is: For::Corner, direction: Some(angle_of(along)), ..round.clone() }));
+            let Some(boxed) = Boxed::new(well, round.direction.map_or(way, direction_of), round.spacing) else { continue };
+            (self.holes[k], self.open[k]) = (boxed.square, boxed.hole);
+            let direction = Some(angle_of(boxed.way));
+            corners.extend(boxed.between.into_iter().map(|rings| Part { rings, is: For::Corner(k), direction, ..round.clone() }));
         }
         corners
     }
@@ -565,9 +604,10 @@ impl Laying<'_> {
             let along = match part.is {
                 For::Level => Along::Header,
                 For::Rooms(_) if at(&self.holes) => Along::Header,
-                For::Corner if at(&self.i.wells) => Along::Header,
                 For::Rooms(_) if hung => Along::Rim,
-                _ => Along::Nothing,
+                For::Rooms(_) => Along::Nothing,
+                For::Corner(k) if at(&self.holes[k..=k]) => Along::Nothing,
+                For::Corner(_) => Along::Header,
             };
             Edge::new((a, b), along, true)
         };
@@ -602,8 +642,9 @@ impl Laying<'_> {
         }
     }
 
-    /// The boards of `part`; the joists of the level run along `usual`. How far the longest of them run free.
-    fn field(&mut self, part: &Part, outline: &[Edge], usual: Vec2) -> f64 {
+    /// The boards of `part`; the joists of the level run along `usual`. How far those run free that are longer than a
+    /// board, with the middle of each.
+    fn field(&mut self, part: &Part, outline: &[Edge], usual: Vec2) -> Vec<(f64, Vec2)> {
         let (mut field, walls) = self.piece(part, &part.rings, outline);
         let z = part.z();
         let around = |ring: &[Vec2]| ring.iter().map(|p| bounds(*p, *p, 0.0)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
@@ -621,16 +662,17 @@ impl Laying<'_> {
         let headers: Vec<(Vec2, Vec2)> = field.rings.iter().flatten().filter(|e| e.along == Along::Header).map(|e| (e.a, e.b)).collect();
         let under = |b: &&Below| b.bears.is_none() && !b.through && headers.iter().any(|e| b.runs_under(*e, part.size.width));
         self.made.bears.extend(self.i.below.iter().filter(under).filter_map(|b| b.wall));
-        let longest = bay.longest;
+        let far = std::mem::take(&mut bay.far);
         if self.dry {
-            return longest;
+            return far;
         }
         let blocked: Vec<&RoomOver> = self.i.rooms.iter().filter(|r| r.framing.as_ref().is_some_and(|f| f.blocking == Some(true))).collect();
         let in_one = |p: Vec2| blocked.iter().any(|r| cadcraft_geom::point_in_polygon(&r.ring, p));
         bay.joists((!blocked.is_empty()).then_some(in_one));
         let (out, full) = (bay.out, bay.full);
         if full {
-            self.note(None, part.room(), format!("The floor of {} has more joists than are drawn.", self.i.name));
+            let one = if let For::Rooms(ids) = &part.is { Some(ids[0]).filter(|_| ids.len() == 1) } else { None };
+            self.note(None, one, format!("The floor of {} has more joists than are drawn.", self.i.name));
         }
         // A room with a hole in its middle has its joists beside that.
         let over = |r: &RoomOver| {
@@ -646,7 +688,7 @@ impl Laying<'_> {
             let its = match &part.is {
                 For::Level => !self.made.by_room.contains_key(&id),
                 For::Rooms(ids) => ids.contains(&id),
-                For::Corner => false,
+                For::Corner(_) => false,
             };
             if its {
                 self.made.by_room.insert(id, about.clone());
@@ -655,7 +697,25 @@ impl Laying<'_> {
         if part.is == For::Level && self.made.joists.is_none() {
             self.made.joists = Some(about);
         }
-        longest
+        far
+    }
+
+    /// The rim, or the ledger, where it is missing along the outline because the box round a hole at a slant reaches over it.
+    fn rims(&mut self, (edges, points): (&[Edge], &[(Vec2, Option<usize>)]), level: &Part) {
+        if self.holes == self.i.wells {
+            return;
+        }
+        let ((low, high), w) = (level.z(), level.size.width);
+        let bands: Vec<Band> = edges.iter().map(|e| Band::new((e.a, e.b), w, 1)).collect();
+        let mut plan = Plan::of(edges.iter().map(|e| (e.a, e.b)));
+        let there = self.boards.iter().filter(|b| b.1.z.0 < high - 1e-6 && b.1.z.1 > low + 1e-6).map(|b| b.1.ring.clone());
+        plan.taken = there.chain(self.i.wells.iter().cloned()).map(|shape| (shape, true)).collect();
+        for (k, e) in edges.iter().enumerate().filter(|(k, _)| points[*k].1.is_some()) {
+            let role = if e.along == Along::Ledger { MemberRole::Ledger } else { MemberRole::Rim };
+            for ring in along_edge(&bands, k, (0.0, w)).map(|shape| plan.parts_of(&shape)).unwrap_or_default() {
+                self.push(Piece { role, ring, along: (e.b - e.a).normalized() }, (low, high), &level.size);
+            }
+        }
     }
 
     fn push(&mut self, p: Piece, z: (f64, f64), size: &LumberSize) {
@@ -684,23 +744,35 @@ impl Laying<'_> {
         let own = sides(&ring).chain(others.iter().flat_map(|(r, _)| r.iter().flat_map(|r| sides(r))));
         let mut places: Vec<(Plan, f64)> = vec![(Plan::of(own), z)];
         places.extend(others.iter().map(|(r, z)| (Plan::of(r.iter().flat_map(|r| sides(r))), *z)));
-        let concrete: Vec<Option<f64>> = points.iter().map(|p| p.1.and_then(|k| o.sides.get(k)).and_then(|s| s.concrete)).collect();
+        // On a step shorter than a plate is wide those beside it meet.
+        let way = |k: usize| (ring[(k + 1) % ring.len()] - ring[k % ring.len()]).normalized();
+        let bends = |k: usize| way(k + ring.len() - 1).cross(way(k)).abs().min(way(k).cross(way(k + 1)).abs()) > 0.5;
+        let step = |k: usize| ring[k].dist(ring[(k + 1) % ring.len()]) < size.depth && bends(k);
+        let of_side = |p: &(Vec2, Option<usize>)| p.1.and_then(|k| o.sides.get(k)).and_then(|s| s.concrete);
+        let concrete: Vec<Option<f64>> = points.iter().enumerate().map(|(k, p)| of_side(p).filter(|_| !step(k))).collect();
         let bands: Vec<Band> = sides(&ring).zip(&concrete).map(|(e, c)| Band::new(e, if c.is_some() { size.depth } else { 0.0 }, 1)).collect();
+        let i = self.i;
+        let framed = || i.below.iter().filter(|b| b.wall.is_some() && (!b.concrete || b.through));
+        // A framed wall that ends at concrete leaves that whole.
+        let solid: Vec<Vec<Vec2>> = i.below.iter().filter(|b| b.concrete && !b.through).map(Below::body).collect();
+        let short_of: Vec<Vec<Vec2>> = framed().map(|b| b.short_of(&solid).body()).collect();
+        for (plan, _) in &mut places {
+            plan.taken = short_of.iter().map(|shape| (shape.clone(), true)).collect();
+        }
+        let crossed = |shape: &[Vec2]| short_of.iter().any(|f| field::into(shape, f) > STANDS_PAST);
         let mut laid: Vec<Vec<Vec2>> = Vec::new();
         for (k, top) in concrete.iter().enumerate() {
             let Some((top, shape)) = top.zip(along_edge(&bands, k, (0.0, size.depth))) else { continue };
             for (plan, z) in &places {
-                let parts = if others.is_empty() { vec![shape.clone()] } else { plan.parts_of(&shape) };
+                let parts = if others.is_empty() && !crossed(&shape) { vec![shape.clone()] } else { plan.parts_of(&shape) };
                 for shape in parts {
                     self.stack(&shape, (bands[k].b - bands[k].a).normalized(), (top.min(z - size.width), *z), &size);
                     laid.push(shape);
                 }
             }
         }
-        let i = self.i;
-        let framed = i.below.iter().filter(|b| b.wall.is_some() && (!b.concrete || b.through)).map(Below::body);
         for (plan, _) in &mut places {
-            plan.taken = laid.iter().cloned().chain(framed.clone()).map(|shape| (shape, true)).collect();
+            plan.taken = laid.iter().cloned().chain(framed().map(Below::body)).map(|shape| (shape, true)).collect();
         }
         for b in i.below.iter().filter(|b| b.concrete && !b.through) {
             let Some(size) = size.fitting(self.timber.standard, 2.0 * b.half) else { continue };
@@ -744,32 +816,97 @@ impl Laying<'_> {
         }
     }
 
-    /// Names the rooms at whose corner double boards end at nothing: neither at the side of another board nor over a wall
-    /// or a beam. That is so where the floor inside the corner is framed as the level's and that round it is not.
-    fn corners(&mut self) {
-        let below: Vec<Vec<Vec2>> = self.i.below.iter().map(Below::body).collect();
-        let double = |role: MemberRole| matches!(role, MemberRole::Header | MemberRole::Trimmer);
-        let rests = |b: &Board, end: Vec2, out: Vec2| {
-            let at = end + out * 2e-3;
-            let beside = |o: &Board| {
-                let level = o.z.0 < b.z.1 && o.z.1 > b.z.0;
-                level && o.along.cross(b.along).abs() > ALONGSIDE && cadcraft_geom::point_in_polygon(&o.ring, at)
-            };
-            // A hand's width past the wall under it, it still lies on that.
-            let over = |w: &Vec<Vec2>| [0.02, 0.06, 0.1, 0.14].iter().any(|u| cadcraft_geom::point_in_polygon(w, end - out * *u));
-            below.iter().any(over) || self.boards.iter().any(|(_, o, _)| beside(o))
-        };
-        // Every end of them with the way out of it, whether it rests on something, and the middle of the board.
-        let mut ends: Vec<((Vec2, Vec2), bool, Vec2)> = Vec::new();
-        for (_, b, _) in self.boards.iter().filter(|b| double(b.0)) {
+    /// The walls and the beams double boards of `level` rest on, and whether those also hold them that end at their side.
+    fn supports(&self, level: &Part) -> Vec<(Vec<Vec2>, bool)> {
+        let z = level.z();
+        let walls = self.i.below.iter().filter(|b| b.wall.is_some());
+        // A beam carries them where it lies right under them, and holds them at its side where it stands between them.
+        let beams = self.i.below.iter().filter(|b| b.beam.is_some() && b.z.1 >= z.0 - FURRING - 1e-6 && b.z.0 < z.1);
+        walls.map(|b| (b.body(), b.through)).chain(beams.map(|b| (b.body(), b.z.1 > z.0 + LEVEL))).collect()
+    }
+
+    /// Makes one of two double boards that go on in one another in two pieces of the floor, with nothing under the joint.
+    fn join(&mut self, below: &[(Vec<Vec2>, bool)]) {
+        let square = |b: &Board| b.ring.len() == 4;
+        let mut k = 0;
+        while k < self.boards.len() {
+            let (role, b, size) = &self.boards[k];
             let (from, to) = (super::on_middle(&b.ring, 0.0), super::on_middle(&b.ring, 1.0));
             let out = (to - from).normalized();
-            ends.extend([(from, -out), (to, out)].map(|(end, out)| ((end, out), rests(b, end, out), from.mid(to))));
+            // The board that begins where this one ends.
+            let goes_on = |(role, o, other): &(MemberRole, Board, LumberSize)| {
+                let (p, q) = (super::on_middle(&o.ring, 0.0), super::on_middle(&o.ring, 1.0));
+                let same = is_double(*role) && square(o) && o.z == b.z && other == size && (q - p).normalized().cross(out).abs() < 1e-3;
+                let turned = p.dist(to) > q.dist(to);
+                let (begins, ends) = if turned { (q, p) } else { (p, q) };
+                let in_line = begins.dist(to) < SPLICE && (begins - to).cross(out).abs() < STANDS_PAST;
+                (same && in_line && (ends - to).dot(out) > SPLICE).then_some(turned)
+            };
+            let next = if is_double(*role) && square(b) && !is_over(below, (to, out)) {
+                self.boards.iter().enumerate().filter(|(n, _)| *n != k).find_map(|(n, o)| goes_on(o).map(|turned| (n, turned)))
+            } else {
+                None
+            };
+            let Some((n, turned)) = next else {
+                k += 1;
+                continue;
+            };
+            let far = &self.boards[n].1.ring;
+            let (right, left) = if turned { (far[3], far[0]) } else { (far[1], far[2]) };
+            let ring = vec![b.ring[0], right, left, b.ring[3]];
+            self.boards[k].0 = MemberRole::Trimmer;
+            self.boards[k].1.ring = ring;
+            self.boards.remove(n);
+            k = 0;
         }
-        // The two boards of a double one hold each other.
+    }
+
+    /// Names the rooms in whose floor double boards end at nothing: neither at another board that holds them nor over a wall
+    /// or a beam. That is so at a corner of a hole or of a room that points into the floor.
+    fn corners(&mut self, below: &[(Vec<Vec2>, bool)]) {
+        let double = is_double;
         let near = 1.6 * self.boards.iter().filter(|b| double(b.0)).map(|b| b.2.width).fold(0.0, f64::max);
-        let held = |(at, way): (Vec2, Vec2)| ends.iter().any(|((p, out), rests, _)| *rests && p.dist(at) < near && out.dot(way) > 0.9);
-        let mut found: Vec<ArchId> = ends.iter().filter(|(end, rests, _)| !rests && !held(*end)).filter_map(|(.., mid)| self.nearest(*mid)).collect();
+        // Every end of them with the way out of it, and the board it is of.
+        let mut ends: Vec<(Vec2, Vec2, usize)> = Vec::new();
+        for (k, (_, b, _)) in self.boards.iter().enumerate().filter(|(_, b)| double(b.0)) {
+            let (from, to) = (super::on_middle(&b.ring, 0.0), super::on_middle(&b.ring, 1.0));
+            let out = (to - from).normalized();
+            ends.extend([(from, -out, k), (to, out, k)]);
+        }
+        // The boards each of them ends at.
+        let beside = |(end, out, k): &(Vec2, Vec2, usize)| {
+            let own = self.boards[*k].1.z;
+            let meets = |(n, (role, o, _)): (usize, &(MemberRole, Board, LumberSize))| {
+                let across = o.along.cross(*out).abs();
+                let there = *role != MemberRole::Blocking && o.z.0 < own.1 && o.z.1 > own.0 && across > ALONGSIDE;
+                (there && cadcraft_geom::point_in_polygon(&o.ring, *end + *out * (2e-3 / across))).then_some(n)
+            };
+            self.boards.iter().enumerate().filter_map(meets).collect::<Vec<usize>>()
+        };
+        let mut rests: Vec<bool> = ends.iter().map(|(end, out, _)| is_over(below, (*end, *out))).collect();
+        let at: Vec<Vec<usize>> = ends.iter().zip(&rests).map(|(e, rests)| if *rests { Vec::new() } else { beside(e) }).collect();
+        loop {
+            let found: Vec<usize> = (0..ends.len())
+                .filter(|n| {
+                    let (end, out, _) = ends[*n];
+                    // The two boards of a double one hold each other, and one that ends near the end of another is held only when
+                    // that one is.
+                    let twin = |m: usize| rests[m] && ends[m].0.dist(end) < near && ends[m].1.dot(out) > 0.9;
+                    let holds = |o: &usize| {
+                        !double(self.boards[*o].0)
+                            || (0..ends.len()).filter(|m| ends[*m].2 == *o && ends[*m].0.dist(end) < 2.0 * near).all(|m| rests[m])
+                    };
+                    !rests[*n] && (at[*n].iter().any(holds) || (0..ends.len()).any(twin))
+                })
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            found.into_iter().for_each(|n| rests[n] = true);
+        }
+        let middle = |k: usize| crate::poly::centre(&self.boards[k].1.ring);
+        let left = ends.iter().zip(&rests).filter(|(_, rests)| !**rests);
+        let mut found: Vec<ArchId> = left.filter_map(|(e, _)| self.nearest(middle(e.2))).collect();
         found.sort();
         found.dedup();
         for id in found {
@@ -848,13 +985,17 @@ impl Laying<'_> {
 
     /// The room `p` is in, or the nearest one; of several the smallest.
     fn nearest(&self, p: Vec2) -> Option<ArchId> {
+        self.nearest_of(p, |_| true)
+    }
+
+    fn nearest_of(&self, p: Vec2, among: impl Fn(ArchId) -> bool) -> Option<ArchId> {
         let off = |r: &RoomOver| {
             if cadcraft_geom::point_in_polygon(&r.ring, p) {
                 return 0.0;
             }
             sides(&r.ring).map(|(a, b)| crate::poly::point_segment_dist(p, a, b)).fold(f64::INFINITY, f64::min)
         };
-        let near = self.i.rooms.iter().map(|r| (off(r), crate::poly::ring_area(&r.ring), r.id)).filter(|x| x.0.is_finite());
+        let near = self.i.rooms.iter().filter(|r| among(r.id)).map(|r| (off(r), crate::poly::ring_area(&r.ring), r.id)).filter(|x| x.0.is_finite());
         near.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))).map(|x| x.2)
     }
 }

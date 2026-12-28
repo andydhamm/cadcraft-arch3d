@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, FoundationKind, Level, LevelKind, Room, RoomType, STEM_THICKNESS, Wall};
+use cadcraft_doc::arch::{ArchId, ArchModel, Foundation, FoundationKind, Level, LevelKind, Room, RoomType, STEM_THICKNESS, Wall};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 use super::area::{Along, sides};
 use super::{Below, FloorIn, Outline, RoomOver, Side, Without};
 use crate::frame::Timber;
-use crate::frame::meet::{INNER_COVER, Strip, bounds, near};
+use crate::frame::meet::{INNER_COVER, Strip, bounds, near, stud_size};
 use crate::frame::storeys::{INTO, OVER, carries, on_it, runs_on};
 use crate::roof::{Footprint, FootprintEdge};
 
@@ -22,8 +22,9 @@ const JOINED: f64 = 0.02;
 const ALONGSIDE: f64 = 0.02;
 /// Past the ends of its line a wall goes on round the corner (m).
 const ROUND_THE_CORNER: f64 = 0.2;
-/// How far over the ground the foot of a foundation can be drawn and still be meant to stand on it (m).
-const OVER_GROUND: f64 = 1.0;
+/// How far over the ground a floor over another level can lie and still stand on a foundation of its own, as in a house
+/// on two heights: less than a storey (m).
+const OVER_GROUND: f64 = 1.8;
 /// Two directions of a curved wall this near are one, as a sine: its pieces are not those of the wall over it.
 const ROUND: f64 = 0.2;
 /// The shortest stretch of an edge with something else under it than the rest (m).
@@ -52,7 +53,8 @@ fn is_founded(model: &ArchModel, w: &Wall, lowest: bool) -> bool {
 }
 
 /// The kinds of the foundations of `level` that hold something: all under the lowest one, and over others those with an
-/// outside wall that has none under it, near enough to the ground for a footing. One made for a whole house stands on every level with such a wall, also far up.
+/// outside wall that has none under it and a floor near the ground, or a stem wall that is drawn down into it. One made
+/// for a whole house stands on every level with such a wall, also far up.
 fn foundations(model: &ArchModel, level: u32) -> Vec<FoundationKind> {
     let of_level = model.foundations.iter().filter(|f| f.level == level);
     let Some(floor) = model.level(level).filter(|_| of_level.clone().next().is_some()) else { return Vec::new() };
@@ -66,7 +68,9 @@ fn foundations(model: &ArchModel, level: u32) -> Vec<FoundationKind> {
     }
     let at: Vec<Vec2> = walls.iter().map(|w| w.start.mid(w.end)).collect();
     let ground = crate::grade::highest(model, &at);
-    of_level.filter(|f| floor.elevation - f.footing_depth <= ground + OVER_GROUND).map(|f| f.kind).collect()
+    let low = floor.elevation <= ground + OVER_GROUND;
+    let reaches = |f: &&Foundation| f.kind == FoundationKind::Stem && floor.elevation - f.footing_depth <= ground;
+    of_level.filter(|f| low || reaches(f)).map(|f| f.kind).collect()
 }
 
 /// Whether the floor of `level` lies on the ground: on a slab, or as the floor of a basement.
@@ -292,6 +296,13 @@ impl Site<'_> {
         Some(((p.mid(q) - a).dot(dir.perp()), half, s))
     }
 
+    /// How far in from its outer face the studs of the outside wall `w` would stand if it had any: as in a straight one
+    /// that is as thick.
+    fn as_with_studs(&self, w: &Wall) -> f64 {
+        let asked = super::super::own(w).and_then(|f| f.stud.as_ref()).unwrap_or(&self.timber.layout.exterior_stud);
+        stud_size(w, asked, self.timber.standard).map_or(0.0, |s| (w.thickness - INNER_COVER - s.depth).max(0.0))
+    }
+
     fn building(&self, print: &Footprint) -> Outline {
         let stands_on_nothing = !print.edges.iter().any(|e| !self.under((e.a, e.b), 0.2).is_empty()) && !self.crossed(&print.outer);
         let walls: Vec<(&Wall, Vec2, Vec2)> = print.edges.iter().flat_map(|e| self.walls_along(e)).collect();
@@ -363,7 +374,7 @@ impl Site<'_> {
         let studs = self.strip(wall.id, (a, b)).filter(|(.., s)| s.has_studs()).map(|(mid, half, _)| (mid - half, mid + half));
         let sill = self.timber.standard.layout().exterior_stud.depth;
         // A curved wall has none: the floor goes as far out as over one that has.
-        let own = studs.map_or(if wall.is_curved() { wall.thickness - INNER_COVER - sill } else { 0.0 }, |s| s.0).max(0.0);
+        let own = studs.map_or(if wall.is_curved() { self.as_with_studs(wall) } else { 0.0 }, |s| s.0).max(0.0);
         let stem = self.on_stem(wall);
         let long = |s: &&Stretch| s.u.1 - s.u.0;
         let main = unders.iter().filter(|s| !s.on.through).max_by(|p, q| long(p).total_cmp(&long(q)).then(q.mid.total_cmp(&p.mid)));
@@ -375,7 +386,10 @@ impl Site<'_> {
         let inset = match main {
             Some(m) if m.on.concrete => (m.mid - m.on.half).max(0.0) + own.min(2.0 * m.on.half - sill).max(0.0),
             // As in a wall with studs.
-            Some(m) if m.on.curved => (2.0 * m.on.half - INNER_COVER - sill).max(0.0) + m.mid - m.on.half,
+            Some(m) if m.on.curved => {
+                let under = m.on.wall.and_then(|id| self.strips.get(&id)).map_or(0.0, |(w, _)| self.as_with_studs(w));
+                under + m.mid - m.on.half
+            }
             // The rim stands over the outer side of the studs, or in the middle of a beam.
             Some(m) if m.on.wall.is_some() => m.mid - m.on.half,
             _ if stem => own.min(STEM_THICKNESS - sill).max(0.0),

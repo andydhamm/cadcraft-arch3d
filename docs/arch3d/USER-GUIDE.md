@@ -488,11 +488,14 @@ cargo run -q -p cadcraft-cli -- run --metric \
     shorter between the walls. Where they would run free more than 4.9 m, an inside wall below carries them: they are
     cut and lapped over it, with blocking between them. An opening in that wall gets a header on edge. Holes for
     stairs and Open Below rooms get double joists at their sides and double headers at their ends; round a hole at a
-    slant to the joists these stand square to them, with double boards along its own edges between. `wall.framing` with
+    slant to the joists, or a round one, these stand square to them, with double boards beside the hole itself between;
+    along a curved stair those are a few straight ones. `wall.framing` with
     `bearing` says that a wall carries the joists or that it does not. A floor on a slab or on the ground has no
-    joists. A foundation counts on a level near the ground, under the walls with nothing else below them. A floor with
+    joists. A foundation counts on a level less than a storey over the ground, or where a stem wall goes down into it,
+    under the walls with nothing else below them. A floor with
     nothing under it is framed all the same, and `notes` names it, as it names a wall that stands beside the wall below,
-    joists that run more than 6.1 m with nothing under them, and double boards that meet at a corner over nothing.
+    joists that run more than 6.1 m with nothing under them, and double boards that end in the air, as at the inner corner of an L-shaped
+    stair: a post is needed there, and none is drawn.
   - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
     (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
     `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two

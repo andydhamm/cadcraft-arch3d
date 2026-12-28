@@ -11,12 +11,18 @@ use crate::frame::member::MemberRole;
 
 /// The furthest joists run free over a wall that is not said to carry them: 16 feet (m).
 const FREE_SPAN: f64 = 4.9;
+/// The longest board there is in one piece, 20 feet (m): joists that run further with nothing under them are named.
+const LONGEST_BOARD: f64 = 6.1;
 /// A joist is not cut nearer than this to an end that rests on something (m).
 const LEAST_PIECE: f64 = 0.6;
 /// The least angle between a joist and what it crosses, as a sine.
 const CROSSES: f64 = 0.3;
 /// Joists stand at least this many times their thickness apart, for two of them to lie side by side.
 const NEAREST: f64 = 2.3;
+/// Half the width of a line along a joist (m), and the most the longer side of one cut at a slant goes on past the
+/// shorter one, by its thickness.
+const LINE: f64 = 5e-5;
+const STEEPEST_CUT: f64 = 20.0;
 /// Boards round a hole.
 const ROUND_A_HOLE: usize = 2;
 
@@ -93,6 +99,9 @@ fn extent(rings: &[Vec<Edge>], d: Vec2) -> (f64, f64) {
     rings.iter().flatten().map(|e| e.a.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)))
 }
 
+/// How much further the right and the left side of a joist go at its start and at its end.
+type Slants = [[f64; 2]; 2];
+
 /// A field with its joists running along `d`.
 pub(super) struct Bay<'a> {
     field: &'a Field,
@@ -100,7 +109,7 @@ pub(super) struct Bay<'a> {
     plan: Plan,
     pub out: Vec<Piece>,
     /// The middles of the double joists beside holes, and what is free along each.
-    beside_holes: Vec<(f64, Gap)>,
+    beside_holes: Vec<(f64, Gap, Slants)>,
     /// The middles of the joists on their layout, and what is free along each.
     lines: Vec<(f64, Vec<Gap>)>,
     /// The carriers they cross, by their place in the field.
@@ -109,8 +118,12 @@ pub(super) struct Bay<'a> {
     pub bears: Vec<bool>,
     /// The longest joists run free.
     pub longest: f64,
+    /// How far those run free that are longer than any board, and the middle of that stretch of each.
+    pub far: Vec<(f64, Vec2)>,
     /// Whether there are more than fit in one floor.
     pub full: bool,
+    /// Whether something they can end at runs at a slant to them.
+    slanted: bool,
 }
 
 impl<'a> Bay<'a> {
@@ -122,12 +135,28 @@ impl<'a> Bay<'a> {
         };
         let mut plan = Plan { edges: field.rings.iter().flatten().copied().collect(), ..Default::default() };
         plan.taken.extend(field.solid.iter().map(|(c, _)| body(c)).chain(field.beside.iter().cloned()).map(|shape| (shape, true)));
-        let free = plan.taken.is_empty();
+        let slanted = plan.edges.iter().map(|e| (e.a, e.b)).chain(plan.taken.iter().flat_map(|(shape, _)| sides(shape))).any(|(a, b)| {
+            let way = (b - a).normalized();
+            way.dot(d).abs() > 1e-6 && way.cross(d).abs() > 1e-6
+        });
+        let free = plan.taken.is_empty() && !slanted;
         let bears = field.carriers.iter().map(|c| c.bears == Some(true)).collect();
         let seen = |(k, c): (usize, &Carrier)| c.seen(d, field.width).filter(|_| c.bears != Some(false)).map(|x| (k, x));
         let crossings = field.carriers.iter().enumerate().filter_map(seen).collect();
-        let mut bay =
-            Bay { field, d, plan, out: Vec::new(), beside_holes: Vec::new(), lines: Vec::new(), crossings, bears, longest: 0.0, full: false };
+        let mut bay = Bay {
+            field,
+            d,
+            plan,
+            out: Vec::new(),
+            beside_holes: Vec::new(),
+            lines: Vec::new(),
+            crossings,
+            bears,
+            longest: 0.0,
+            far: Vec::new(),
+            full: false,
+            slanted,
+        };
         bay.edges(free);
         bay.ledgers();
         let w = field.width;
@@ -202,8 +231,9 @@ impl<'a> Bay<'a> {
                 let mid = s + side * w * (ply as f64 + 0.5);
                 let there = self.plan.gaps(d, self.across(mid));
                 for gap in there.into_iter().filter(|g| g.from.max(u.0) < g.to.min(u.1) - 1e-3 && g.to - g.from > 4.0 * w) {
-                    self.plan.taken.push((self.shape(mid, (gap.from, gap.to)), true));
-                    self.beside_holes.push((mid, gap));
+                    let slants = self.slants(mid, (gap.from, gap.to));
+                    self.plan.taken.push((self.cut_shape(mid, (gap.from, gap.to), &slants), true));
+                    self.beside_holes.push((mid, gap, slants));
                 }
             }
         }
@@ -270,9 +300,44 @@ impl<'a> Bay<'a> {
         vec![at(from, s), at(to, s), at(to, t), at(from, t)]
     }
 
-    fn board(&mut self, role: MemberRole, mid: f64, span: (f64, f64)) {
+    /// How much further than `span` both sides of the joist `mid` left of the origin go at its two ends, to be cut along
+    /// what it ends at where that runs at a slant across it.
+    fn slants(&self, mid: f64, span: (f64, f64)) -> Slants {
+        let mut out = Slants::default();
+        if !self.slanted {
+            return out;
+        }
+        let (s, t) = self.across(mid);
+        let inside = (span.0 + span.1) / 2.0;
+        // How much further it is free on the line `v` left of the origin.
+        let free = |v: f64, at_end: bool| {
+            let gap = self.plan.gaps(self.d, (v - LINE, v + LINE)).into_iter().find(|g| g.from < inside && g.to > inside)?;
+            Some(if at_end { gap.to - span.1 } else { span.0 - gap.from })
+        };
+        for at_end in [false, true] {
+            let more = [s + 2.0 * LINE, t - 2.0 * LINE, mid].map(|v| free(v, at_end));
+            let [Some(right), Some(left), Some(middle)] = more else { continue };
+            let straight = (right + left - 2.0 * middle).abs() < 1e-3;
+            let (less, most) = (right.min(left), right.max(left));
+            if straight && less.abs() < 1e-3 && most > 1e-3 && most < STEEPEST_CUT * self.field.width {
+                out[usize::from(at_end)] = [right.max(0.0), left.max(0.0)];
+            }
+        }
+        out
+    }
+
+    /// The joist `mid` left of the origin in plan with its ends cut as `slants` says.
+    fn cut_shape(&self, mid: f64, span: (f64, f64), slants: &Slants) -> Vec<Vec2> {
+        let mut ring = self.shape(mid, span);
+        for (corner, by) in [(0, -slants[0][0]), (3, -slants[0][1]), (1, slants[1][0]), (2, slants[1][1])] {
+            ring[corner] = ring[corner] + self.d * by;
+        }
+        ring
+    }
+
+    fn board(&mut self, role: MemberRole, mid: f64, span: (f64, f64), slants: &Slants) {
         if span.1 - span.0 >= SHORTEST {
-            let ring = self.shape(mid, span);
+            let ring = self.cut_shape(mid, span, slants);
             self.out.push(Piece { role, ring, along: self.d });
         }
     }
@@ -306,7 +371,12 @@ impl<'a> Bay<'a> {
         // A wall taken for one joist carries the others too.
         for (mid, gap) in lines.iter().flat_map(|(mid, gaps)| gaps.iter().map(move |g| (*mid, g))) {
             let on = self.crossed(mid, gap, |k| self.bears[k]);
-            self.longest = self.spans(gap, &on).iter().map(|(a, b)| b - a).fold(self.longest, f64::max);
+            for (a, b) in self.spans(gap, &on) {
+                self.longest = self.longest.max(b - a);
+                if b - a > LONGEST_BOARD {
+                    self.far.push((b - a, self.d * ((a + b) / 2.0) + self.d.perp() * mid));
+                }
+            }
         }
         self.lines = lines;
     }
@@ -329,11 +399,12 @@ impl<'a> Bay<'a> {
     pub fn joists(&mut self, blocked: Option<impl Fn(Vec2) -> bool>) {
         let w = self.field.width;
         // A double joist beside a hole goes on end to end.
-        for (mid, gap) in std::mem::take(&mut self.beside_holes) {
+        for (mid, gap, slants) in std::mem::take(&mut self.beside_holes) {
             let cuts = cut_over(&self.crossed(mid, &gap, |k| self.bears[k]), gap);
             let mut from = gap.from;
             for to in cuts.iter().map(|c| c.1).chain([gap.to]) {
-                self.board(MemberRole::Trimmer, mid, (from, to));
+                let ends = [if from == gap.from { slants[0] } else { [0.0; 2] }, if to == gap.to { slants[1] } else { [0.0; 2] }];
+                self.board(MemberRole::Trimmer, mid, (from, to), &ends);
                 from = to;
             }
         }
@@ -353,7 +424,8 @@ impl<'a> Bay<'a> {
             self.full = true;
         }
         for (s, span) in &pieces {
-            self.board(MemberRole::Joist, *s, *span);
+            let slants = self.slants(*s, *span);
+            self.board(MemberRole::Joist, *s, *span, &slants);
         }
         self.over(&on, &all);
         let Some(blocked) = blocked else { return };
@@ -456,7 +528,7 @@ impl<'a> Bay<'a> {
 }
 
 /// How deep the boards `a` and `b` lie in one another; not above zero when they do not.
-fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
+pub(super) fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
     let over = |(p, q): (Vec2, Vec2)| {
         let n = (q - p).normalized().perp();
         let ((s, t), (u, v)) = (crate::panelling::extent(a, n), crate::panelling::extent(b, n));

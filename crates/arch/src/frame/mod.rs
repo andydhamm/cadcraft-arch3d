@@ -174,7 +174,7 @@ pub struct HouseFrame {
     roofs: BTreeMap<ArchId, Part<roof::RoofIn>>,
     /// Per level its walls and the outer footprints they make.
     footprints: Footprints,
-    /// The walls without studs that end under a floor.
+    /// The walls without studs that end under a floor, also those too short for any.
     cuts: BTreeMap<ArchId, Cut>,
     /// What there is to say about the openings in them.
     cut_notes: Vec<Note>,
@@ -217,15 +217,18 @@ impl HouseFrame {
         let mut prints = PrintsOf::new(model, prev.footprints);
         let walls = WallAt::of(model, (f, &timber.layout), &mut prints);
         let floors = floors_of(model, &timber, (&walls, &mut prints), prev.floors);
-        let (walls, cuts) = wall_inputs(model, &timber, (walls, &floors), &mut prints);
+        let (walls, mut cuts, if_bare) = wall_inputs(model, &timber, (walls, &floors), &mut prints);
+        let walls = parts(prev.walls, walls.into_iter(), |_, i| {
+            let made = wall::lay(i, &timber);
+            Made { members: made.members.into_iter().collect(), notes: made.notes, round: made.round, bare: made.bare, ..Default::default() }
+        });
+        // One too short for studs ends under the joists as those do that have none.
+        cuts.extend(if_bare.into_iter().filter(|(id, _)| walls.get(id).is_some_and(|w| w.made.bare.is_some())));
         let holes = crate::dormer::standing_in(model);
         let holes = |id: ArchId| holes.iter().filter(|b| b.roof == id).map(|b| (b.plane, b.hole.clone())).collect();
         let roofs = model.roofs.iter().map(|r| (r.id, roof::RoofIn { roof: r.clone(), holes: holes(r.id), ..Default::default() }));
         HouseFrame {
-            walls: parts(prev.walls, walls.into_iter(), |_, i| {
-                let made = wall::lay(i, &timber);
-                Made { members: made.members.into_iter().collect(), notes: made.notes, round: made.round, bare: made.bare, ..Default::default() }
-            }),
+            walls,
             floors,
             roofs: parts(prev.roofs, roofs, |id, i| {
                 let (members, planes) = roof::lay(id, i, &timber);
@@ -503,13 +506,14 @@ fn floors_of(model: &ArchModel, timber: &Timber, (walls, prints): (&[WallAt], &m
     floor::inputs(model, timber, &strips, &mut |level| prints.of(level).floors.clone()).into_iter().filter_map(made).collect()
 }
 
-/// What the frame of every framed wall is laid out from, and where the others end under a floor.
+/// What the frame of every framed wall is laid out from, where the others end under a floor, and where these do should
+/// they turn out to have no studs.
 fn wall_inputs(
     model: &ArchModel,
     timber: &Timber,
     (walls, floors): (Vec<WallAt>, &Floors),
     prints: &mut PrintsOf,
-) -> (Vec<(ArchId, wall::WallIn)>, BTreeMap<ArchId, Cut>) {
+) -> (Vec<(ArchId, wall::WallIn)>, BTreeMap<ArchId, Cut>, Vec<(ArchId, Cut)>) {
     let mut openings: BTreeMap<ArchId, Vec<&Opening>> = BTreeMap::new();
     model.openings.iter().for_each(|o| openings.entry(o.host).or_default().push(o));
     let spans: Vec<Option<(f64, f64)>> = walls.iter().map(|w| w.span).collect();
@@ -528,6 +532,7 @@ fn wall_inputs(
     let bears: BTreeSet<ArchId> = floors.values().flat_map(|f| f.made.bears.iter().copied()).collect();
     let mut out = Vec::with_capacity(walls.len());
     let mut cuts = BTreeMap::new();
+    let mut if_bare = Vec::new();
     for WallAt { wall: w, span, stud, outer, .. } in walls {
         let Some((base, top)) = span else { continue };
         let here = caps.get(&w.id).map_or(&[][..], Vec::as_slice);
@@ -536,6 +541,7 @@ fn wall_inputs(
             cuts.extend(storeys::cut(here, (base, top), len).map(|cut| (w.id, cut)));
             continue;
         };
+        if_bare.extend(storeys::cut(here, (base, top), len).map(|cut| (w.id, cut)));
         let Some((strip, runs)) = meetings.remove(&w.id) else { continue };
         // The part of glass over a lower wall has no studs.
         let glass = w.split.as_ref().filter(|_| w.upper_is_glass()).map(|s| base + s.height).filter(|z| *z < top);
@@ -566,7 +572,7 @@ fn wall_inputs(
     }
     let laps = run_on(model, &mut out, laps);
     lap_plates(&mut out, laps);
-    (out, cuts)
+    (out, cuts, if_bare)
 }
 
 /// Joins the walls whose studs run on through the wall over them with that one: the openings of both, what meets
