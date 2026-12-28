@@ -845,6 +845,10 @@ mod tests {
             let _ = s.cmdline(name);
             assert!(!outside.exists(), "{name}: {:?}", s.log);
         }
+        // By the key a person gave it, and repeated with Enter.
+        s.start_lisp("LATER").unwrap();
+        s.input(crate::Input::Enter).unwrap();
+        assert!(s.log.iter().filter(|l| l.contains("LATER")).count() >= 3 && !outside.exists(), "{:?}", s.log);
         let _ = s.cmdline("INSIDE");
         let _ = s.cmdline("OWN");
         assert!(inside.exists() && own.exists() && current().is_none(), "{:?}", s.log);

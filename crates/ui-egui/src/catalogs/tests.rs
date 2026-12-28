@@ -415,6 +415,72 @@ fn a_persons_enter_does_not_press_what_a_program_focused() {
     assert_eq!(a.asked(), 1);
 }
 
+/// The ways in that are not a press on a button: the wheel over the tabs and the drawing, a zoom with Shift and a drag, keys
+/// with commands of a routine. While it asks they do nothing, whoever makes them, and none of them is an answer.
+#[test]
+fn the_wheel_a_drag_and_shortcuts_do_nothing_while_it_asks() {
+    let mut a = Agent::new("ways-in");
+    a.app.session.open_drawing(Drawing::new_metric(), "Other", None);
+    a.frames(3);
+    let other = a.app.session.active;
+    a.up();
+    let plan = a.app.session.active;
+    let tab = a.button("Other");
+    a.app.session.cmdline("(defun c:zap () (command \"library.pack.delete\") (princ))").unwrap();
+    a.app.ui.shortcuts.insert("c:zap".into(), "Ctrl+Shift+J".into());
+    let shift = egui::Modifiers::SHIFT;
+    let wheel = |delta: f32| egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: vec2(0.0, delta),
+        source: egui::MouseWheelSource::Wheel,
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: shift };
+    let (from, to) = (egui::pos2(300.0, 500.0), egui::pos2(300.0, 300.0));
+    let keys = egui::Modifiers::COMMAND | shift;
+    let j = |pressed| egui::Event::Key { key: egui::Key::J, physical_key: None, pressed, repeat: false, modifiers: keys };
+    let steps = [
+        vec![egui::Event::PointerMoved(tab)],
+        vec![wheel(1.0)],
+        vec![wheel(-1.0)],
+        vec![wheel(1.0)],
+        vec![egui::Event::ModifiersChanged(shift), egui::Event::PointerMoved(from)],
+        vec![button(from, true)],
+        vec![egui::Event::PointerMoved(to)],
+        vec![button(to, false)],
+        vec![j(true)],
+        vec![j(false), egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+    ];
+    for program in [false, true] {
+        for events in &steps {
+            if program {
+                a.app.synthetic.extend(events.iter().cloned());
+                a.frames(4);
+            } else {
+                a.frame(0.1, events.clone());
+                assert_eq!(a.app.session.active, plan, "{events:?}");
+            }
+        }
+        a.frames(3);
+        assert_eq!(a.app.session.active, plan);
+        assert!(a.app.catalogs.asks() && a.asked() == 0, "by a program: {program}");
+        assert_eq!(a.app.session.doc().unwrap().arch.packs.len(), 1, "the routine did not run");
+    }
+    // With the question gone the wheel changes the drawing again.
+    a.frames(12);
+    let not_now = a.button("Not Now");
+    a.frame(0.1, vec![egui::Event::PointerMoved(not_now), press(not_now, true)]);
+    a.frame(0.1, vec![press(not_now, false)]);
+    a.frames(3);
+    assert!(!a.app.catalogs.asks());
+    let tab = a.button("Other");
+    a.frame(0.1, vec![egui::Event::PointerMoved(tab)]);
+    a.frame(0.1, vec![wheel(1.0)]);
+    a.frames(2);
+    assert_eq!(a.app.session.active, other);
+}
+
 /// The wish not to be asked, the ticks and Not Now of a waiting script are a person's too.
 #[test]
 fn a_program_ticks_nothing_and_releases_no_script() {

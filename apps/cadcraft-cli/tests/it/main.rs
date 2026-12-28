@@ -3,6 +3,7 @@ mod cli;
 mod commands_file;
 mod dash_limit_note;
 mod drafting_spacing;
+mod dxf_lost_note;
 mod empty_model_layouts;
 mod help;
 mod lisp_script;

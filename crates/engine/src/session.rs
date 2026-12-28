@@ -7,6 +7,7 @@ use super::{
     lisp, pointmod, prompt, select, snap, sysvars, units,
 };
 
+mod checkpoint;
 mod cmdline;
 mod execute;
 mod files;
@@ -14,6 +15,7 @@ mod interactive;
 mod picking;
 mod zoom;
 
+pub use checkpoint::Checkpoint;
 pub(crate) use picking::group_10;
 
 /// A script that waits until a person has said what to do about its catalogs ([`Session::take_held_script`]).
@@ -36,7 +38,18 @@ pub(crate) struct PendingInput {
     window: Option<PendingWindow>,
     select_mode: Option<select::SelectMode>,
     select_single: bool,
-    /// LASTPOINT and its Z, when a selection window, a typed selection mode or a modifier with its
-    /// first point is pending.
+    /// LASTPOINT and its Z, unless the transparent command is there to set it.
     last_point: Option<(Vec2, (Vec2, f64))>,
+}
+
+impl PendingInput {
+    /// [`Session::awaits_corner`] for the selection put aside here.
+    pub(crate) fn awaits_corner(&self) -> bool {
+        awaits_corner(self.select_mode.as_ref(), self.window.as_ref())
+    }
+}
+
+/// Whether a typed selection mode or a window begun waits for a point (a group is given by name).
+fn awaits_corner(mode: Option<&select::SelectMode>, window: Option<&PendingWindow>) -> bool {
+    window.is_some() || mode.is_some_and(|m| m.kind != select::SelectKind::Group)
 }

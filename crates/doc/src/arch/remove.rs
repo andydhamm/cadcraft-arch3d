@@ -133,6 +133,39 @@ impl ArchModel {
         }
     }
 
+    /// Every object of the model, as its kind (see [`ArchObject::kind`]) and id.
+    pub fn objects(&self) -> Vec<(&'static str, ArchId)> {
+        let mut out: Vec<(&'static str, ArchId)> = Vec::new();
+        out.extend(self.walls.iter().map(|x| ("wall", x.id)));
+        out.extend(self.openings.iter().map(|x| ("opening", x.id)));
+        out.extend(self.rooms.iter().map(|x| ("room", x.id)));
+        out.extend(self.roofs.iter().map(|x| ("roof", x.id)));
+        out.extend(self.stairs.iter().map(|x| ("stair", x.id)));
+        out.extend(self.railings.iter().map(|x| ("railing", x.id)));
+        out.extend(self.views.iter().map(|x| ("view", x.id)));
+        if let Some(t) = &self.terrain {
+            out.push(("terrain", ArchId(0)));
+            out.extend(t.modifiers.iter().map(|m| ("terrain.modifier", ArchId(m.id))));
+        }
+        out.extend(self.plants.iter().map(|x| ("plant", x.id)));
+        out.extend(self.lights.iter().map(|x| ("lightfixture", x.id)));
+        out.extend(self.cabinets.iter().map(|x| ("cabinet", x.id)));
+        out.extend(self.fixtures.iter().map(|x| ("fixture", x.id)));
+        out.extend(self.furnishings.iter().map(|x| ("furnishing", x.id)));
+        out.extend(self.electrical.iter().map(|x| ("electrical", x.id)));
+        out.extend(self.connections.iter().map(|x| ("connection", x.id)));
+        out.extend(self.trays.iter().map(|x| ("tray", x.id)));
+        out.extend(self.soffits.iter().map(|x| ("soffit", x.id)));
+        out.extend(self.foundations.iter().map(|x| ("foundation", x.id)));
+        out.extend(self.posts.iter().map(|x| ("post", x.id)));
+        out.extend(self.beams.iter().map(|x| ("beam", x.id)));
+        out.extend(self.dormers.iter().map(|x| ("dormer", x.id)));
+        out.extend(self.countertops.iter().map(|x| ("countertop", x.id)));
+        out.extend(self.backsplashes.iter().map(|x| ("backsplash", x.id)));
+        out.extend(self.molding_lines.iter().map(|x| ("moldingline", x.id)));
+        out
+    }
+
     /// Drop the paint of the object whose surface keys start with `object` (`wall/w3`).
     fn drop_paint(&mut self, object: &str) {
         self.paints.retain(|key, _| key.strip_prefix(object).is_none_or(|rest| !(rest.is_empty() || rest.starts_with('/'))));
@@ -309,6 +342,21 @@ mod tests {
         for h in [0x2F, ARCH_HANDLE_BASE - 1, ARCH_HANDLE_BASE + 0xF_0000, u64::MAX] {
             assert_eq!(arch_object(Handle(h)), None, "{h:x}");
         }
+    }
+
+    #[test]
+    fn the_objects_of_a_model_are_those_it_has_a_layer_for() {
+        let id = ArchId(4);
+        let m = ArchModel {
+            walls: vec![a::Wall { id, ..Default::default() }],
+            openings: vec![a::Opening { id, ..Default::default() }],
+            furnishings: vec![a::Furnishing { id, ..Default::default() }],
+            terrain: Some(a::Terrain::default()),
+            ..Default::default()
+        };
+        let all = m.objects();
+        assert_eq!(all, [("wall", id), ("opening", id), ("terrain", ArchId(0)), ("furnishing", id)]);
+        assert!(all.iter().all(|(kind, id)| m.object_layer(kind, *id).is_some() && object_handle(kind, *id).is_some()));
     }
 
     #[test]
