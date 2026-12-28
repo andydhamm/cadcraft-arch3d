@@ -17,11 +17,20 @@ Items whose licence is missing or not redistributable, or whose ``file`` is abso
 or leaves ``DIR``, go to ``OUT/refused.json`` and into no package.
 ``OUT/ATTRIBUTION-rows.md`` carries one table row per item in the catalog.
 Exit status is 0 on success and 1 with a message for a bad ``DIR``.
+
+    python3 tools/library/package.py --entry PACKAGE.zip --address URL [--release TEXT]
+
+prints the entry of a finished package for the list a drawing keeps of its catalogs: name, address,
+size, SHA-256 and licences, as JSON. It is what the commands ``library.pack`` and (with ``path``)
+``library.install`` take. ``URL`` is where the zip will be downloaded, ``TEXT`` the version people
+are shown.
 """
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import zipfile
@@ -47,11 +56,54 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Split a converted library catalog into installable packages by licence."
     )
-    parser.add_argument("--from", dest="src", required=True, help="directory holding catalog.json")
-    parser.add_argument("--name", required=True, help="package name")
-    parser.add_argument("--out", required=True, help="output directory")
+    parser.add_argument("--from", dest="src", help="directory holding catalog.json")
+    parser.add_argument("--name", help="package name")
+    parser.add_argument("--out", help="output directory")
     parser.add_argument("--version", default=None, help="package version (else the catalog's)")
-    return parser.parse_args(argv)
+    parser.add_argument("--entry", metavar="PACKAGE.zip", help="print the list entry of a finished package")
+    parser.add_argument("--address", help="with --entry: the https address of the zip")
+    parser.add_argument("--release", default="", help="with --entry: the version people are shown")
+    args = parser.parse_args(argv)
+    needed = ("address",) if args.entry else ("src", "name", "out")
+    missing = [n for n in needed if getattr(args, n) is None]
+    if missing:
+        names = ", ".join("--from" if n == "src" else f"--{n}" for n in missing)
+        parser.error(f"the following arguments are required: {names}")
+    return args
+
+
+def installed_name(name):
+    """The name a catalog called ``name`` is installed under, as the program makes it."""
+    return re.sub(r"[^A-Za-z0-9._-]", "-", name).lstrip(".")
+
+
+def entry(package, address, release=""):
+    """The entry of the finished zip ``package`` in a drawing's list of catalogs.
+
+    Raises :class:`ValueError` when the zip has no usable catalog or ``address`` is not https.
+    """
+    package = Path(package)
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+/[!-~]*", address):
+        raise ValueError("the address must be a plain https address")
+    try:
+        with zipfile.ZipFile(package) as zf:
+            catalog = json.loads(zf.read("catalog.json"))
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile) as e:
+        raise ValueError(f"cannot read the catalog in {package}: {e}")
+    name = installed_name(catalog.get("name") or "")
+    if not name or len(name) > 64:
+        raise ValueError("the catalog needs a name of at most 64 characters")
+    if catalog.get("version", 1) != 1:
+        raise ValueError("catalog.json must have \"version\": 1, the version of its format; give the package's own with --release")
+    top = catalog.get("licence")
+    found = sorted({item.get("licence") or top or "" for item in catalog.get("items", []) if isinstance(item, dict)} - {""})
+    digest = hashlib.sha256()
+    with open(package, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    out = {"name": name, "version": release, "address": address, "bytes": package.stat().st_size,
+           "sha256": digest.hexdigest(), "license": ", ".join(found)}
+    return {k: v for k, v in out.items() if v != ""}
 
 
 def load_catalog(src):
@@ -228,6 +280,9 @@ def main(argv=None):
     """Run the tool, returning the process exit code."""
     args = parse_args(argv)
     try:
+        if args.entry:
+            print(json.dumps(entry(args.entry, args.address, args.release), indent=2))
+            return 0
         run(Path(args.src), args.name, Path(args.out), args.version)
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)

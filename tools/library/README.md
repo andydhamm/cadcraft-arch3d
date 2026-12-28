@@ -48,7 +48,16 @@ NAS02 are the operator's job.
 5. **package** — assemble the package (items, files, licence).
 
     ```
-    python3 tools/library/package.py --in /nas02/cadcraft-catalogs/simready-out --out /tmp/simready-package
+    python3 tools/library/package.py --name simready --from /nas02/cadcraft-catalogs/simready-out --out /tmp/simready-package
+    ```
+
+   When the zip is finished, print its entry for the list a drawing keeps of its catalogs
+   (`library.pack`, and `library.install` with `path`): name, address, size, SHA-256 and licences.
+   The zip must not change afterwards.
+
+    ```
+    python3 tools/library/package.py --entry garden-set-cc.zip \
+        --address https://packs.example.com/garden-set-cc.zip --release 1.0.0
     ```
 
 6. **attribution** — check that every asset has a row in
