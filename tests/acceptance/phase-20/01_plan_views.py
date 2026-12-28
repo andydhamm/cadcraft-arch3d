@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Plan views (the brief's plan-views bullet): a saved plan view is a named object in the drawing with a level (or any
-# level), a layer state with transparency, an annotation set and a zoom. The seven templates are listed in order; views
+# level), a layer state with transparency, an annotation set and a zoom. The nine templates are listed in order; views
 # are created (from a template), duplicated, renamed, deleted, opened and closed as tabs; opening one applies its level,
 # its wildcard layer rules (with transparency) or captured layers, its annotation layer and dimension style, and its
 # zoom; opening creates the layers the plan draws the model's objects on so the rules can hide terrain and plants;
@@ -22,7 +22,7 @@ if lst.get('open') != [] or lst.get('active') is not None:
 views, opened, active = pv_views(rr)
 for v in views:
     pv_expect_template(v)
-print("ok (a): planview.list lists the seven templates, none open")
+print("ok (a): planview.list lists the nine templates, none open")
 
 # (b) create, rename, open, close, delete; tabs follow.
 LV = cmd('level', {"above": 0})
@@ -54,7 +54,7 @@ if opened != ["Upper Floor"] or active != "Upper Floor":
     fail(f"closing Electrical activates Upper Floor: {opened}, {active}")
 views, opened, active = pv_views(rr, 3)
 if [v.get('name') for v in views] != PV_TEMPLATES or opened != [] or active is not None:
-    fail(f"deleting Upper Floor leaves the seven templates, no tab, none active: "
+    fail(f"deleting Upper Floor leaves the nine templates, no tab, none active: "
          f"{[v.get('name') for v in views]}, {opened}, {active}")
 rc, rr, so, se = run(HOUSE + [cmd('planview', {"name": "working"}), cmd('planview.delete', {"name": "Nope"}),
                               cmd('arch.inspect', {"planViews": True})], expect_ok=False)
@@ -131,7 +131,7 @@ print("ok (f): opening a view creates the terrain, plant and room layers; Floor 
 rr = run_ok([cmd('planview.list', {}), cmd('arch.inspect', {"planViews": True})], "plan views after a DXF reopen", file=dxf)
 views, opened, active = pv_views(rr)
 names = [v.get('name') for v in views]
-if names[:7] != PV_TEMPLATES or "Dim walls" not in names or "Snap" not in names:
+if names[:len(PV_TEMPLATES)] != PV_TEMPLATES or "Dim walls" not in names or "Snap" not in names:
     fail(f"the reopened drawing keeps the templates and 'Dim walls' and 'Snap': {names}")
 if pv_rules(pv_view(views, "Dim walls")) != [_pv_r("*", True, 0), _pv_r("A-WALL", None, 60)]:
     fail(f"'Dim walls' keeps its rules: {pv_view(views, 'Dim walls')}")

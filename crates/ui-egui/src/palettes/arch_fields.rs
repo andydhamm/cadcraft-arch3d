@@ -542,6 +542,9 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         rows.extend(super::timber_fields::post_rows(p));
         return make("Post", post_label(p.id), rows);
     }
+    if let Some(v) = model.views.iter().find(|v| cadcraft_doc::arch::view_handle(v.id) == h) {
+        return make("View", cadcraft_doc::arch::view_label(v.id), super::framing_fields::view_rows(v));
+    }
     if let Some(b) = model.beams.iter().find(|b| beam_handle(b.id) == h) {
         let mut rows = fields(b, BEAM, Some("beam.edit"));
         rows.extend(super::timber_fields::beam_rows(b));

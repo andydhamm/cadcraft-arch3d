@@ -2,7 +2,7 @@
 //! commands that create no layer) may lack them, and a plan view's layer rules can only hide a
 //! layer that exists, so opening a view creates every one of these first.
 
-use cadcraft_doc::arch::{ArchModel, FOUNDATION_LAYER, LAYER_CALLOUT, MOLDING_LAYER, OpeningKind, Placement, PlanKind};
+use cadcraft_doc::arch::{ArchModel, FOUNDATION_LAYER, FRAME_LAYERS, LAYER_CALLOUT, MOLDING_LAYER, OpeningKind, Placement, PlanKind};
 
 use crate::casework::{cabinet_layer, fixture_layer};
 use crate::furnishing::furnishing_layer;
@@ -136,8 +136,11 @@ fn fitting_layers(model: &ArchModel, add: &mut dyn FnMut(&str)) {
     }
 }
 
-/// The layers only a plan of `kind` draws on.
+/// The layers only a plan of `kind` draws on, and those of the frame of a house that has one.
 fn kind_layers(model: &ArchModel, kind: PlanKind, add: &mut dyn FnMut(&str)) {
+    if kind == PlanKind::Framing || crate::frame::settings(model).is_some() {
+        FRAME_LAYERS.iter().for_each(|l| add(l));
+    }
     match kind {
         PlanKind::Roof if !model.roofs.is_empty() => {
             add("A-ROOF-OTLN");

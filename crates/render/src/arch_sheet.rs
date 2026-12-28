@@ -1,5 +1,5 @@
-use cadcraft_doc::arch::SheetSource;
 use cadcraft_doc::arch::sheet::{LINK_SHEET_VIEW, read_link};
+use cadcraft_doc::arch::{PlanLayer, SheetSource};
 use cadcraft_doc::{Drawing, Entity};
 
 /// A clone of `d` set to the named plan view this sheet viewport shows, else `None`.
@@ -20,6 +20,7 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     };
     let plan = d.arch.plan_view(name)?;
     let mut local = d.clone();
+    PlanLayer::give_back_all(&d.arch.plan_layers, &mut local.layers);
     for layer in cadcraft_arch::plan::layers_in_use(&local.arch, plan.kind) {
         local.ensure_layer(layer.as_str());
     }
@@ -31,9 +32,19 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     if let Some(level) = source_level.or(view_level) {
         local.arch.plan_level = Some(level);
     }
-    let _ = plan.layers.apply(&mut local.layers);
+    plan.apply_layers(&mut local.layers);
     local.arch.active_plan_view = Some(plan.name.clone());
     Some(local)
+}
+
+/// A clone of `d` with every layer as the open plan view found it, for what lies on a sheet itself: its title block, its
+/// schedules. `None` when no layer was changed.
+pub(crate) fn as_found(d: &Drawing) -> Option<Drawing> {
+    (!d.arch.plan_layers.is_empty()).then(|| {
+        let mut local = d.clone();
+        PlanLayer::give_back_all(&d.arch.plan_layers, &mut local.layers);
+        local
+    })
 }
 
 /// A clone of `d` with the layers of the view `id` as the open plan view found them: its rules are about the plan, not
@@ -270,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_view_on_a_sheet_has_its_layers_as_the_open_plan_found_them() {
-        use cadcraft_doc::arch::{ArchView, LAYER_ELEV_PATTERN, LayerLook, PlanLayer};
+        use cadcraft_doc::arch::{ArchView, LAYER_ELEV_PATTERN, LayerLook};
         let look = |on, transparency| LayerLook { on, transparency, ..Default::default() };
         let mut d = Drawing::new_metric();
         let id = d.arch.push_view(ArchView { name: "South".into(), ..Default::default() }).unwrap();

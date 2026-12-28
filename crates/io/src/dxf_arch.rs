@@ -526,6 +526,16 @@ pub(crate) fn proxy_view_entities(m: &ArchModel) -> Vec<(String, String, Vec<Tag
             tags.push(Tag::s(1000, &label));
             out.push(("LWPOLYLINE".into(), ARCH_SECT_MCUT_LAYER.to_string(), tags));
         }
+        // The drawing of a wall's frame says its sizes in words.
+        if view.framed_wall().is_some() {
+            out.extend(g.indicators.iter().map(|l| ("LINE".into(), view.layer.clone(), line(view.placed(l.a), view.placed(l.b)))));
+            for l in &g.labels {
+                let at = view.placed(l.at);
+                let mut tags = crate::dxf_framing::centred_text(&l.text, Vec2::new(at[0], at[1]), l.height, l.rotation);
+                tags.extend([Tag::s(1001, crate::dxf_ext::APP), Tag::s(1000, ARCH_VIEW_MARKER), Tag::s(1000, &label)]);
+                out.push(("TEXT".into(), l.layer.clone(), tags));
+            }
+        }
         for dim in &g.dims {
             let a = view.placed(dim.a);
             let b = view.placed(dim.b);

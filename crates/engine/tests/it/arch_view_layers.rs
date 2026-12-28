@@ -1,7 +1,7 @@
 //! What an elevation or a section draws lies on layers of its own, which the drawing has: a plan view that shows the
 //! plan alone hides all of it, and the sheet that shows it keeps it whatever plan is open.
 
-use cadcraft_doc::arch::{LAYER_ELEV_PATTERN, view_handle};
+use cadcraft_doc::arch::{FRAME_LAYERS, LAYER_ELEV_PATTERN, LAYER_SCHEDULE, LAYER_TITLE, view_handle};
 use cadcraft_doc::{Drawing, Space};
 use cadcraft_engine::Session;
 use cadcraft_render::{DisplayList, Options, build_arch, build_plot};
@@ -196,4 +196,148 @@ fn an_old_drawing_gets_no_layers_from_being_opened() {
     assert_eq!(names(s.doc().unwrap()), was, "nor from being looked at");
     go(&mut s, "wall", json!({"points": [[2, 0], [2, 3]], "thickness": 0.1}));
     assert!(s.doc().unwrap().layer(LAYER_ELEV_PATTERN).is_some());
+}
+
+/// The layers of the frame of the house that are on.
+fn frame_on(s: &Session) -> Vec<&'static str> {
+    FRAME_LAYERS.into_iter().filter(|l| s.doc().unwrap().layer(l).is_some_and(|l| l.on)).collect()
+}
+
+/// The frame of the house is in a framing plan alone: it goes again when that plan closes or another opens.
+#[test]
+fn the_layers_of_the_frame_go_off_again_with_the_framing_plan() {
+    let mut s = house();
+    go(&mut s, "framing", json!({"enabled": true}));
+    let plain = build_arch(s.doc().unwrap(), &Options::default(), false).prims.len();
+    for plan in ["Framing Plan", "Roof Framing Plan"] {
+        go(&mut s, "planview.open", json!({"name": plan}));
+        assert!(!frame_on(&s).is_empty(), "{plan}");
+        go(&mut s, "planview.close", json!({}));
+        assert!(frame_on(&s).is_empty(), "{plan} is closed");
+        assert!(s.doc().unwrap().arch.plan_layers.is_empty());
+        go(&mut s, "planview.open", json!({"name": plan}));
+        go(&mut s, "planview.open", json!({"name": "Working"}));
+        assert!(frame_on(&s).is_empty(), "another plan is open");
+        go(&mut s, "planview.close", json!({}));
+        assert!(!frame_on(&s).is_empty(), "the framing plan is the open one again");
+        go(&mut s, "planview.close", json!({}));
+        assert!(frame_on(&s).is_empty());
+        assert_eq!(build_arch(s.doc().unwrap(), &Options::default(), false).prims.len(), plain);
+    }
+    // One that one turned on oneself is so again when the plan closes that hid it.
+    go(&mut s, "layer.set", json!({"name": "S-FRAM-WALL", "on": true}));
+    go(&mut s, "planview.open", json!({"name": "Floor Plan"}));
+    assert!(frame_on(&s).is_empty());
+    go(&mut s, "planview.close", json!({}));
+    assert_eq!(frame_on(&s), ["S-FRAM-WALL"]);
+}
+
+/// A framing plan of a house that has no frame, and no layers for one, leaves them off as well.
+#[test]
+fn the_layers_a_framing_plan_makes_are_off_when_it_closes() {
+    let mut s = house();
+    go(&mut s, "planview.open", json!({"name": "Framing Plan"}));
+    assert!(!frame_on(&s).is_empty());
+    go(&mut s, "planview.close", json!({}));
+    assert!(frame_on(&s).is_empty() && s.doc().unwrap().layer("S-FRAM-WALL").is_some());
+    // The frame of a drawing from before it had layers comes off too.
+    let mut s = house();
+    go(&mut s, "framing", json!({"enabled": true}));
+    s.doc_mut().unwrap().layers.retain(|l| !l.name.starts_with("S-FRAM"));
+    go(&mut s, "planview.open", json!({"name": "Floor Plan"}));
+    go(&mut s, "planview.close", json!({}));
+    assert!(frame_on(&s).is_empty() && s.doc().unwrap().layer("S-FRAM-WALL").is_some());
+}
+
+/// The elevation on a sheet, whatever is open: a framing plan shows the views beside it, others hide them, and what one
+/// turned off stays off in both.
+#[test]
+fn a_view_on_a_sheet_keeps_ones_own_choice_under_a_framing_plan_too() {
+    let mut s = house();
+    go(&mut s, "framing", json!({"enabled": true}));
+    let all = sheet(s.doc().unwrap()).prims.len();
+    let plans = ["Roof Plan", "Floor Plan", "Framing Plan", "Roof Framing Plan", "Working"];
+    for plan in plans {
+        go(&mut s, "planview.open", json!({"name": plan}));
+        assert_eq!(sheet(s.doc().unwrap()).prims.len(), all, "{plan}");
+    }
+    go(&mut s, "planview.open", json!({"name": "Working"}));
+    let mut s = house();
+    for l in ["A-ELEV", "A-ANNO-DIMS"] {
+        go(&mut s, "layer.set", json!({"name": l, "on": false}));
+    }
+    let without = sheet(s.doc().unwrap()).prims.len();
+    assert!(without < all);
+    for plan in plans {
+        go(&mut s, "planview.open", json!({"name": plan}));
+        assert_eq!(sheet(s.doc().unwrap()).prims.len(), without, "{plan}");
+    }
+}
+
+/// A plan on a sheet is the same whatever plan is open, and has nothing of the frame unless it is a framing plan.
+#[test]
+fn a_plan_on_a_sheet_does_not_change_with_the_plan_that_is_open() {
+    let mut s = house();
+    let plans = ["Floor Plan", "Electrical", "Reflected Ceiling", "Roof Plan", "Framing Plan", "Roof Framing Plan"];
+    let views: Vec<_> = plans.iter().map(|p| json!({"view": p, "level": 0, "scale": 100})).collect();
+    go(&mut s, "sheet", json!({"name": "Plans", "number": "A-2", "title": "Plans", "size": "ISO A0", "views": views}));
+    go(&mut s, "layout.set", json!({"name": "Model"}));
+    let plotted = |s: &Session| {
+        let l = build_plot(s.doc().unwrap(), &Space::Paper("Plans".into()), &Options::default());
+        (format!("{:?}", l.prims), l.verts, l.tris, l.prim_layers)
+    };
+    go(&mut s, "framing", json!({"enabled": true}));
+    let index = |s: &Session| s.doc().unwrap().layers.position_by_name("S-FRAM-WALL").and_then(|i| u32::try_from(i).ok()).unwrap();
+    // Opening a plan makes the layers its rules are about.
+    for plan in plans {
+        go(&mut s, "planview.open", json!({"name": plan}));
+    }
+    while s.doc().unwrap().arch.active_plan_view.is_some() {
+        go(&mut s, "planview.close", json!({}));
+    }
+    let before = plotted(&s);
+    assert!(before.3.contains(&index(&s)), "the studs of the framing plan lie on their layer");
+    for plan in plans {
+        go(&mut s, "planview.open", json!({"name": plan}));
+        assert!(plotted(&s) == before, "{plan} is open");
+    }
+}
+
+/// An old drawing with layers of these names, from another program, is drawn as it was.
+#[test]
+fn a_layer_that_is_called_like_one_of_the_frame_changes_no_house_without_a_frame() {
+    let mut s = house();
+    let list = |s: &Session| build_arch(s.doc().unwrap(), &Options::default(), false);
+    let plain = list(&s);
+    for l in FRAME_LAYERS {
+        go(&mut s, "layer.new", json!({"name": l}));
+    }
+    let named = list(&s);
+    assert_eq!((named.prims.len(), &named.verts, &named.tris), (plain.prims.len(), &plain.verts, &plain.tris));
+}
+
+/// What lies on a sheet itself, its title block and a schedule, is no part of a plan either.
+#[test]
+fn a_sheet_keeps_its_title_block_and_schedule_under_every_plan() {
+    let mut s = house();
+    go(&mut s, "schedule", json!({"kind": "door", "at": [20, 0]}));
+    let table = s.doc().unwrap().model.iter().find(|e| matches!(e.kind, cadcraft_doc::EntityKind::Table(_))).unwrap().clone();
+    let d = s.doc_mut().unwrap();
+    d.add(&Space::Paper("Elevations".into()), table.common.clone(), table.kind.clone()).unwrap();
+    let on = |s: &Session, layer: &str| {
+        let d = s.doc().unwrap();
+        let index = d.layers.position_by_name(layer).and_then(|i| u32::try_from(i).ok()).unwrap();
+        sheet(d).prim_layers.iter().filter(|l| **l == index).count()
+    };
+    let before = [LAYER_TITLE, LAYER_SCHEDULE].map(|l| on(&s, l));
+    assert!(before.iter().all(|n| *n > 5), "{before:?}");
+    go(&mut s, "planview", json!({"name": "Walls", "layers": {"rules": [{"pattern": "*", "on": false}, {"pattern": "A-WALL", "on": true}]}}));
+    for plan in ["Walls", "Framing Plan", "Site", "Electrical"] {
+        go(&mut s, "planview.open", json!({"name": plan}));
+        assert_eq!([LAYER_TITLE, LAYER_SCHEDULE].map(|l| on(&s, l)), before, "{plan}");
+    }
+    while s.doc().unwrap().arch.active_plan_view.is_some() {
+        go(&mut s, "planview.close", json!({}));
+    }
+    assert_eq!([LAYER_TITLE, LAYER_SCHEDULE].map(|l| on(&s, l)), before, "none is open");
 }

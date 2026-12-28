@@ -87,7 +87,7 @@ fn create_roof_plane(
     thickness: f64,
     fascia: f64,
     soffit: f64,
-    level: Option<usize>,
+    level: Option<u32>,
     curve: Option<Span>,
 ) -> Result<Value> {
     if points.len() < 3 || points.len() > 256 {
@@ -194,12 +194,8 @@ fn create_roof_plane(
     doc.ensure_layer("A-ROOF");
     let arch = &mut doc.arch;
 
-    // Resolve the roof level: the requested index when it exists, otherwise the top level.
-    let top = arch.levels.iter().map(|l| l.index).max().unwrap_or(0);
-    let level_idx = match level {
-        Some(l) if arch.level(l as u32).is_some() => l as u32,
-        Some(_) | None => top,
-    };
+    // Without a level the plane belongs to the top one.
+    let level_idx = level.unwrap_or_else(|| arch.levels.iter().map(|l| l.index).max().unwrap_or(0));
     let lev = arch.level(level_idx).cloned().unwrap_or_else(Level::default);
 
     // Eave height: level elevation + the wall height under the base edge, falling back
@@ -475,9 +471,7 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`soffit` must be a finite number"))?,
     };
     let level = match p.get("level").filter(|v| !v.is_null()) {
-        // A number that is no level's is taken for the top one.
-        Some(Value::Number(n)) if n.is_u64() => n.as_u64().and_then(|i| usize::try_from(i).ok()),
-        Some(v) => Some(super::views::level_of("roofplane", &s.doc()?.arch, v)? as usize),
+        Some(v) => Some(super::views::level_of("roofplane", &s.doc()?.arch, v)?),
         None => None,
     };
 
@@ -1438,9 +1432,9 @@ mod tests {
         assert!(err.to_string().contains("must be an array of two points"));
     }
 
-    /// An unknown level index falls back to the top level (level 0 in a new drawing).
+    /// An unknown level is refused as `roofauto` refuses it, and nothing is made.
     #[test]
-    fn roofplane_unknown_level_falls_back_to_top() {
+    fn roofplane_unknown_level_is_refused() {
         let mut s = Session::new();
         let params = json!({
             "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
@@ -1449,10 +1443,11 @@ mod tests {
             "pitchRun": 12.0,
             "level": 99
         });
-        let res = run_roofplane(&mut s, &params).unwrap();
-        let doc = s.doc().unwrap();
-        let roof = &doc.arch.roofs[0];
-        assert_eq!(roof.level, 0);
+        let said = run_roofplane(&mut s, &params).unwrap_err().to_string();
+        let auto = s.execute("roofauto", &json!({ "level": 99 })).unwrap_err().to_string();
+        assert!(said.contains("no level 99"), "{said}");
+        assert_eq!(said.replace("roofplane", "roofauto"), auto);
+        assert!(s.doc().unwrap().arch.roofs.is_empty());
     }
 
     /// The edit path accepts boolean `fascia`/`soffit` (the create path already did).

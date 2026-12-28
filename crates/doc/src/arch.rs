@@ -313,9 +313,6 @@ pub const MAX_VIEW_LINES: usize = 200_000;
 pub const LAYER_SECTION_CUT: &str = "A-SECT-MCUT";
 /// Layer of the dimensions of an elevation or section.
 pub const LAYER_VIEW_DIMS: &str = "A-ANNO-DIMS";
-/// The layers that elevations and sections draw on when they are given none of their own.
-pub const VIEW_LAYERS: [&str; 7] =
-    ["A-ELEV", "A-SECT", LAYER_SECTION_CUT, LAYER_VIEW_DIMS, sheet::LAYER_ELEV_PATTERN, sheet::LAYER_ELEV_SWING, sheet::LAYER_ELEV_TAG];
 /// Maximum HDR backdrop images a drawing keeps.
 pub const MAX_HDR_IMAGES: usize = 4;
 /// Maximum size of the raw RGBE payload a drawing keeps, in bytes.
@@ -1706,6 +1703,8 @@ pub struct ViewRing {
     pub material: String,
     /// Points (u, v) in view coordinates (metres).
     pub points: Vec<[f64; 2]>,
+    /// Drawn as its outline alone.
+    pub hollow: bool,
 }
 
 impl ViewRing {
@@ -1817,6 +1816,10 @@ pub struct ArchView {
     /// The level the view shows, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    /// Shows the frame of the house: in a section inside the outlines of what is cut, in an elevation in place of the
+    /// finish. An elevation with a `wall` is the drawing of that wall's frame alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub framing: bool,
     /// Notes drawn on the view.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<ViewNote>,
@@ -1846,6 +1849,7 @@ impl Default for ArchView {
             room_point: None,
             wall: None,
             level: None,
+            framing: false,
             notes: Vec::new(),
             next_note_id: 0,
             generated: None,
@@ -1861,6 +1865,11 @@ impl ArchView {
         out.extend(self.notes.iter().map(|n| n.layer.as_str()));
         out.retain(|n| !n.is_empty());
         out
+    }
+
+    /// The wall whose frame alone this view shows, when it is such a drawing.
+    pub fn framed_wall(&self) -> Option<ArchId> {
+        self.wall.filter(|_| self.framing && self.kind == ViewKind::Elevation)
     }
 
     /// Place a view-space point into model space using the generated extent.
@@ -2211,7 +2220,7 @@ pub struct ArchModel {
     pub open_plan_views: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_plan_view: Option<String>,
-    /// What the open plan view changed on the layers of the elevations and sections.
+    /// What the open plan view changed on the layers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan_layers: Vec<PlanLayer>,
     // Skipped when empty, so a model without views writes the same payload it did before views existed.

@@ -49,9 +49,6 @@ fn a_level_that_is_none_is_refused_and_named() {
             let mut s = house();
             let mut p = rest.clone();
             p["level"] = level.clone();
-            if cmd == "roofplane" && level == json!(7) {
-                continue; // that is the top level there
-            }
             let e = s.execute(cmd, &p).unwrap_err().to_string();
             assert!(e.contains(&format!("no level {level}")), "{cmd} {level}: {e}");
             assert!(s.doc().unwrap().arch.roofs.is_empty());

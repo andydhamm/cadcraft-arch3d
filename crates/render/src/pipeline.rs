@@ -218,6 +218,9 @@ pub(crate) fn build_space_within(
             return b.list;
         }
         let mut viewports = 0usize;
+        // The open plan view is about the plan, not about what lies on a layout.
+        let as_found = if paper { crate::arch_sheet::as_found(d) } else { None };
+        let on_sheet = as_found.as_ref().unwrap_or(d);
         for e in store.iter() {
             if hidden_handles.contains(&e.handle) {
                 continue;
@@ -233,7 +236,7 @@ pub(crate) fn build_space_within(
                 continue;
             }
             b.opts = paper_point_opts.as_ref().unwrap_or(opts);
-            entity(&mut b, &top_ctx(d, Mat3::IDENTITY, e.handle, &paper_frozen, &[]), e);
+            entity(&mut b, &top_ctx(on_sheet, Mat3::IDENTITY, e.handle, &paper_frozen, &[]), e);
             b.opts = opts;
         }
     }

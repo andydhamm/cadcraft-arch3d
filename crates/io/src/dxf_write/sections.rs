@@ -43,9 +43,10 @@ fn write_tables(w: &mut W, plan: TableWritePlan<'_>) -> (HashMap<String, String>
     let mut ltype_handles: HashMap<String, String> = HashMap::new();
     let mut ltype_style_refs: Vec<(usize, Option<String>, bool)> = Vec::new();
     let mut linetypes_cut = 0usize;
-    // Dashed stair proxies need a DASHED linetype; add the library one for this save only.
+    // Dashed proxies of stairs and headers need a DASHED linetype; add the library one for this save only.
     let extra_dashed: Option<cadcraft_doc::Linetype> = if d.linetypes.iter().any(|l| l.name.eq_ignore_ascii_case("DASHED"))
-        || !crate::dxf_stair::needs_dashed(&crate::dxf_stair::proxy_stair_entities(&d.arch))
+        || !(crate::dxf_stair::needs_dashed(&crate::dxf_stair::proxy_stair_entities(&d.arch))
+            || crate::dxf_framing::needs_dashed(&crate::dxf_framing::proxy_framing_entities(d)))
     {
         None
     } else {
@@ -546,6 +547,9 @@ fn write_entities(w: &mut W, d: &Drawing, ms_br: &str, ps_brs: &[(String, String
             proxy(&kind, &layer, tags);
         }
         for (kind, layer, tags) in crate::dxf_ceiling::proxy_ceiling_entities(&d.arch) {
+            proxy(&kind, &layer, tags);
+        }
+        for (kind, layer, tags) in crate::dxf_framing::proxy_framing_entities(d) {
             proxy(&kind, &layer, tags);
         }
         for (kind, layer, tags) in stair_proxies {

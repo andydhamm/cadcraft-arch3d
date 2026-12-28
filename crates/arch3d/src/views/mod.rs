@@ -7,6 +7,7 @@
 //! Output is deterministic: lines and rings are sorted with `total_cmp`, so the same model and view always give
 //! identical geometry.
 
+pub mod framing;
 pub(crate) mod indicators;
 pub(crate) mod interior;
 pub(crate) mod interior_dims;
@@ -16,9 +17,10 @@ pub(crate) mod tags;
 
 use crate::hlr::{Line2, OrthoView, merge_collinear, visible_lines};
 use crate::section::{Plane, section_view};
-use crate::{Mesh, Scene3d, build};
+use crate::{Mesh, Scene3d};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{ArchView, DimKind, MAX_VIEW_LINES, ViewDim, ViewGeometry, ViewKind, ViewLabel, ViewLine, ViewPatternLine, ViewRing};
+use framing::Frames;
 use std::cmp::Ordering;
 
 /// How far (metres) a dimension line sits outside the extent.
@@ -170,10 +172,30 @@ fn line_order(x: &ViewLine, y: &ViewLine) -> Ordering {
     x.kind.cmp(&y.kind).then(x.object.cmp(&y.object)).then_with(|| cmp_pt(x.a, y.a)).then_with(|| cmp_pt(x.b, y.b))
 }
 
+/// The lines and the filled rings of a section of the finished `scene` at `plane`.
+fn finished_section(scene: &Scene3d, plane: &Plane) -> Option<(Vec<Line2>, Vec<ViewRing>)> {
+    let sv = section_view(scene, plane, [0.0, 0.0, 1.0])?;
+    let mut lines = sv.cut.lines;
+    lines.extend(sv.beyond);
+    let ring = |r: crate::section::CutRing| ViewRing { kind: r.kind, object: r.object, material: r.material, points: r.points, ..Default::default() };
+    Some((lines, sv.cut.rings.into_iter().map(ring).collect()))
+}
+
 /// The geometry of `view` over `scene` (built from `model`), stamped with `revision`. Never panics; a view that
 /// cannot be made (bad look direction, no section line, too many lines, an interior view not available) gives an
 /// empty geometry with `error` set.
+///
+/// `scene` is the finished house; what a view with `framing` shows of its frame is worked out here.
 pub fn generate(model: &ArchModel, scene: &Scene3d, view: &ArchView, revision: u64) -> ViewGeometry {
+    generate_with(model, scene, &Frames::of(model, std::iter::once(view)), view, revision)
+}
+
+/// [`generate`] with the frame that is there already.
+fn generate_with(model: &ArchModel, scene: &Scene3d, frames: &Frames, view: &ArchView, revision: u64) -> ViewGeometry {
+    if let Some(wall) = view.framed_wall() {
+        return framing::wall_drawing(model, &frames.house, view, wall, revision);
+    }
+    let scene = frames.open.as_ref().filter(|_| view.framing && view.kind != ViewKind::Section).unwrap_or(scene);
     let (sc, ov, lines, rings): (Scene3d, OrthoView, Vec<Line2>, Vec<ViewRing>) = match view.kind {
         ViewKind::Elevation => {
             let Some(ov) = OrthoView::elevation(view.look) else { return failed(revision, "the look direction is not usable") };
@@ -215,15 +237,9 @@ pub fn generate(model: &ArchModel, scene: &Scene3d, view: &ArchView, revision: u
                 return failed(revision, "the cut plane is not usable");
             };
             let sc = restrict(scene, view, Some(&plane));
-            let Some(sv) = section_view(&sc, &plane, [0.0, 0.0, 1.0]) else { return failed(revision, "the section view is not usable") };
-            let mut lines = sv.cut.lines;
-            lines.extend(sv.beyond);
-            let rings = sv
-                .cut
-                .rings
-                .into_iter()
-                .map(|r| ViewRing { kind: r.kind, object: r.object, material: r.material, points: r.points, ..Default::default() })
-                .collect();
+            let framed = view.framing && cadcraft_arch::frame::settings(model).is_some();
+            let cut = if framed { framing::section(model, &frames.house, &sc, &plane, view) } else { finished_section(&sc, &plane) };
+            let Some((lines, rings)) = cut else { return failed(revision, "the section view is not usable") };
             let Some(ov) = OrthoView::elevation(view.look) else { return failed(revision, "the look direction is not usable") };
             (sc, ov, lines, rings)
         }
@@ -247,13 +263,14 @@ pub fn generate(model: &ArchModel, scene: &Scene3d, view: &ArchView, revision: u
 }
 
 /// Regenerate every view of `model` whose geometry is missing or not for `revision`; returns how many. The scene is
-/// built once. `arch_revision` is not touched (it lives on the drawing, not the model).
+/// built once, of the finished house: a view shows its frame when it has `framing`, wherever the 3D view does. `arch_revision` is not touched (it lives on the drawing, not the model).
 pub fn refresh(model: &mut ArchModel, revision: u64) -> usize {
     if !model.views.iter().any(|v| v.is_stale(revision)) {
         return 0;
     }
-    let scene = build(model);
+    let scene = framing::finished(model);
     let model_ref: &ArchModel = model;
+    let frames = Frames::of(model_ref, model_ref.views.iter().filter(|v| v.is_stale(revision)));
     let mut made: Vec<(usize, Option<cadcraft_doc::ArchId>, ViewGeometry)> = Vec::new();
     for (i, v) in model_ref.views.iter().enumerate() {
         if !v.is_stale(revision) {
@@ -265,9 +282,9 @@ pub fn refresh(model: &mut ArchModel, revision: u64) -> usize {
             Some(r) if v.room != Some(r) => {
                 let mut tmp = v.clone();
                 tmp.room = Some(r);
-                generate(model_ref, &scene, &tmp, revision)
+                generate_with(model_ref, &scene, &frames, &tmp, revision)
             }
-            _ => generate(model_ref, &scene, v, revision),
+            _ => generate_with(model_ref, &scene, &frames, v, revision),
         };
         made.push((i, room, g));
     }

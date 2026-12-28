@@ -16,6 +16,7 @@ mod dxf_ceiling;
 mod dxf_clip;
 mod dxf_electrical;
 mod dxf_ext;
+mod dxf_framing;
 mod dxf_furnishing;
 mod dxf_image;
 mod dxf_layer_states;

@@ -92,7 +92,13 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
     (
         "Views and Sheets",
         &[(Icon::ArchElevation, "elevation", "Elevation"), (Icon::ArchSection, "section", "Section"), (Icon::ArchCamera, "camera", "Camera")],
-        &[(Icon::ArchView3d, "view3d", "3D View"), (Icon::ArchWalk, "walkthrough", "Walkthrough"), (Icon::ArchSheet, "sheet", "Sheet")],
+        &[
+            (Icon::ArchView3d, "view3d", "3D View"),
+            (Icon::ArchWalk, "walkthrough", "Walkthrough"),
+            (Icon::ArchSheet, "sheet", "Sheet"),
+            (Icon::ArchPlanView, "framing.plan", "Framing Plan"),
+            (Icon::ArchElevation, "framing.walls", "Wall Framing Drawings"),
+        ],
     ),
     (
         "Render",

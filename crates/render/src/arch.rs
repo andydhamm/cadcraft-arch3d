@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use cadcraft_arch::frame::HouseFrame;
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::{ArchId, Drawing, Handle, Wall};
 use cadcraft_fonts::{TextFont, TextParams, place};
@@ -108,7 +109,8 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
     let mut list = DisplayList::default();
     // Reference lines sit beneath the wall poché.
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, true);
-    push_walls(d, &mut list, plotting);
+    let house = crate::arch_framing::shown_frame(d, plotting);
+    push_walls(d, &mut list, plotting, house.as_ref());
     push_opening_symbols(d, &mut list, plotting);
 
     // Plan annotation: labels (room names and the view's extras), then the lines (roof linework
@@ -128,6 +130,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
     crate::arch_foundation::push_foundations(d, &mut list, plotting);
     crate::arch_furnishing::push_furnishings(d, &mut list, plotting);
     crate::arch_framing::push_framing(d, &mut list, plotting);
+    crate::arch_framing::push_frame(d, &mut list, plotting, house.as_ref());
 
     list
 }
@@ -136,13 +139,14 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
 ///
 /// Poché gaps from openings are only meaningful while the wall poché is drawn, so nothing is drawn
 /// when the wall's layer is off or frozen (or no-plot while plotting).
-fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option<&HouseFrame>) {
     if arch_layer_skipped(d, "A-WALL", plotting) {
         return;
     }
     let layer = d.layer("A-WALL").map(|l| l.color).unwrap_or(Color::Index(7));
     let ink = crate::ink(Color::ByLayer, layer, Color::Index(7));
     let transparency = layer_transparency(d, "A-WALL");
+    let thin = crate::arch_framing::thin_walls(d, plotting);
     let shapes = cadcraft_arch::join::solve_joins(&d.arch);
     let solved: BTreeMap<ArchId, &Vec<Vec2>> = shapes.iter().map(|s| (s.id, &s.polygon)).collect();
     for wall in &d.arch.walls {
@@ -150,7 +154,8 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool) {
             continue;
         }
         if let Some(plan) = WallPlan::of(wall) {
-            push_wall(d, list, &plan, solved.get(&wall.id).copied(), &ink, transparency);
+            let fill = if thin { crate::arch_framing::shade(d, house, wall, plotting) } else { Some(ink) };
+            push_wall(d, list, &plan, solved.get(&wall.id).copied(), (&ink, fill.as_ref()), transparency);
         }
     }
     on_layer(d, list, plotting, "A-WALL");
@@ -222,8 +227,15 @@ impl<'a> WallPlan<'a> {
 }
 
 /// Draw one wall: the filled poché with its openings and niches cut out, the outline, and the edges of
-/// the gaps. `solved` is the wall's ring after joins.
-fn push_wall(d: &Drawing, list: &mut DisplayList, plan: &WallPlan, solved: Option<&Vec<Vec2>>, ink: &crate::Ink, transparency: u8) {
+/// the gaps. `solved` is the wall's ring after joins; the inks are the lines' and the fill's, when it has one.
+fn push_wall(
+    d: &Drawing,
+    list: &mut DisplayList,
+    plan: &WallPlan,
+    solved: Option<&Vec<Vec2>>,
+    (ink, fill): (&crate::Ink, Option<&crate::Ink>),
+    transparency: u8,
+) {
     let wall = plan.wall;
     let handle = arch_handle(wall.id);
 
@@ -238,12 +250,12 @@ fn push_wall(d: &Drawing, list: &mut DisplayList, plan: &WallPlan, solved: Optio
     let gaps = cadcraft_arch::symbol::poché_gaps(&d.arch, wall.id);
 
     // Filled poché with holes, even-odd (glass walls draw outline only, no fill)
-    if !wall.is_glass() {
+    if let Some(fill) = fill.filter(|_| !wall.is_glass()) {
         let mut polys: Vec<Vec<Vec2>> = vec![ring.clone()];
         polys.extend(gaps.iter().filter_map(|&(gs, ge)| plan.gap(gs, ge)));
         let niches = d.arch.openings.iter().filter(|o| o.host == wall.id && o.kind == OpeningKind::Niche);
         polys.extend(niches.filter_map(|o| plan.niche(o)));
-        push_tris(list, handle, ink, &crate::triangulate_evenodd(&polys), transparency);
+        push_tris(list, handle, fill, &crate::triangulate_evenodd(&polys), transparency);
     }
 
     // Outline

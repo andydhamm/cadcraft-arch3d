@@ -174,7 +174,7 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
 /// A drawing holding only the generated geometry of view `label`, framed to its extents plus a 5 % margin.
 fn view_drawing(s: &mut Session, p: &Value, label: &str) -> Result<Drawing> {
     use cadcraft_doc::arch::DimKind;
-    use cadcraft_doc::{Common, Line, LwPolyline};
+    use cadcraft_doc::{Common, HAlign, Line, LwPolyline, Text, VAlign};
     use cadcraft_geom::{PolyVertex, Vec3};
 
     let format = str_param(p, "format")
@@ -202,6 +202,11 @@ fn view_drawing(s: &mut Session, p: &Value, label: &str) -> Result<Drawing> {
             segs.push((l.a, l.b));
         }
     }
+    // The drawing of a wall's frame says its sizes in words.
+    let texts: Vec<_> = if v.framed_wall().is_some() { g.labels.clone() } else { Vec::new() };
+    if v.framed_wall().is_some() {
+        segs.extend(g.indicators.iter().filter(|l| finite(l.a) && finite(l.b)).map(|l| (l.a, l.b)));
+    }
     for r in &g.rings {
         if r.points.len() >= 3 && r.points.iter().all(|q| finite(*q)) {
             rings.push(r.points.clone());
@@ -228,6 +233,12 @@ fn view_drawing(s: &mut Session, p: &Value, label: &str) -> Result<Drawing> {
     for q in rings.iter().flatten() {
         b.add(Vec2::new(q[0], q[1]));
     }
+    for t in &texts {
+        let half = cadcraft_arch::plan::place::text_width(&t.text, t.height) / 2.0;
+        let along = Vec2::from_angle(t.rotation) * half;
+        b.add(Vec2::new(t.at[0], t.at[1]) - along);
+        b.add(Vec2::new(t.at[0], t.at[1]) + along);
+    }
     if b.is_empty() {
         return Err(bad("export", format!("view `{label}` has no geometry to export")));
     }
@@ -243,6 +254,24 @@ fn view_drawing(s: &mut Session, p: &Value, label: &str) -> Result<Drawing> {
     for r in rings {
         let vertices = r.iter().map(|q| PolyVertex::new(Vec2::new(q[0], q[1]))).collect();
         add(&mut out, EntityKind::LwPolyline(LwPolyline { vertices, closed: true, const_width: 0.0, elevation: 0.0, plinegen: false }))?;
+    }
+    for t in texts {
+        let at = Vec3::new(t.at[0], t.at[1], 0.0);
+        let kind = EntityKind::Text(Text {
+            insert: at,
+            align_pt: Some(at),
+            height: t.height,
+            value: t.text,
+            rotation: t.rotation,
+            width_factor: 1.0,
+            oblique: 0.0,
+            backwards: false,
+            upside_down: false,
+            style: "Standard".into(),
+            halign: HAlign::Center,
+            valign: VAlign::Middle,
+        });
+        add(&mut out, kind)?;
     }
     // Zero-length marks at the margin corners make the drawing's extents the framed rectangle.
     for (x, y) in [(b.min.x - m, b.min.y - m), (b.max.x + m, b.max.y + m)] {

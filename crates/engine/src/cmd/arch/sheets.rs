@@ -36,6 +36,8 @@ const TITLE_HEIGHT_MM: f64 = 3.5;
 const TITLE_DROP_MM: f64 = 8.0;
 /// Growth of a plan view's frame (auto dimensions sit 2 m out), m.
 const PLAN_MARGIN_M: f64 = 2.5;
+/// Margin around the pieces and the words of a framing plan (metres).
+const FRAME_MARGIN_M: f64 = 0.5;
 /// Growth of an elevation, section or interior view's frame, m.
 const VIEW_MARGIN_M: f64 = 1.5;
 /// Growth of a schedule table's frame, m.
@@ -420,7 +422,26 @@ fn plan_frame(d: &Drawing, view: &str, level: Option<u32>) -> Bounds2 {
             b.add(*p);
         }
     }
-    b.expand(PLAN_MARGIN_M)
+    let b = b.expand(PLAN_MARGIN_M);
+    match pv.filter(|v| v.kind == PlanKind::Framing) {
+        Some(v) => b.union(&framing_frame(d, v, level)),
+        None => b,
+    }
+}
+
+/// The box round what the framing plan `v` shows of the frame, with its words.
+fn framing_frame(d: &Drawing, v: &cadcraft_doc::arch::PlanView, level: Option<u32>) -> Bounds2 {
+    use cadcraft_arch::plan::framing::{FrameParts, framing_plan};
+    let house = cadcraft_arch::frame::HouseFrame::make(&d.arch, None);
+    let plan = framing_plan(&d.arch, &house, level.or(d.arch.plan_level), FrameParts::of_view(v));
+    let mut b = Bounds2::EMPTY;
+    plan.lines.iter().flat_map(|l| [l.a, l.b]).chain(plan.fills.into_iter().flat_map(|f| f.ring)).for_each(|p| b.add(p));
+    for l in &plan.labels {
+        let half = Vec2::from_angle(l.rotation) * (cadcraft_arch::plan::place::text_width(&l.text, l.height) / 2.0);
+        b.add(l.at - half);
+        b.add(l.at + half);
+    }
+    if b.is_empty() { b } else { b.expand(FRAME_MARGIN_M) }
 }
 
 /// The extents of a schedule's TABLE in model space.
