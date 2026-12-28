@@ -27,6 +27,11 @@ fn never(model: &ArchModel, r: &Room) -> Option<&'static str> {
     match r.room_type {
         RoomType::Deck => Some("a deck has a frame of its own"),
         RoomType::OpenBelow => Some("it has no floor"),
+        RoomType::Garage => Some("it is a garage, and a garage floor is cement, concrete or gravel, never wood"),
+        _ if cadcraft_arch::garage::is_garage(model, r) => Some(
+            "a garage door opens into it, so it counts as a garage, and a garage floor is cement, concrete or gravel, never wood; \
+             if it is no garage, give it another type",
+        ),
         _ if landing => Some("the floor of a landing hangs between its walls"),
         _ if !cadcraft_arch::frame::level_has_joists(model, r.level) => Some("its floor lies on the ground"),
         _ => None,
@@ -292,6 +297,47 @@ mod tests {
             assert!(e.contains(says), "{p}: {e}");
             assert_eq!(s.doc().unwrap().arch, before, "{p}");
         }
+    }
+
+    /// Wood never lies in the floor of a garage, whatever is asked.
+    #[test]
+    fn the_floor_of_a_garage_takes_no_joists() {
+        let mut s = house();
+        s.execute("foundation", &json!({ "kind": "stem" })).unwrap();
+        let ground = room_label(s.doc().unwrap().arch.rooms.iter().find(|r| r.level == 0).unwrap().id);
+        let ask = |s: &mut Session| s.execute(CMD, &json!({ "ids": [ground], "joistDirection": 0 }));
+        ask(&mut s).unwrap();
+        for (cmd, p, says) in [
+            ("room.edit", json!({ "id": ground, "type": "garage" }), "it is a garage"),
+            ("room.edit", json!({ "id": ground, "type": "other" }), ""),
+            ("garagedoor", json!({ "wall": "w0", "offset": 4, "width": 2.6, "height": 2.1 }), "a garage door opens into it"),
+        ] {
+            s.execute(cmd, &p).unwrap();
+            let before = s.doc().unwrap().arch.clone();
+            match ask(&mut s) {
+                Ok(_) => assert!(says.is_empty(), "{cmd}"),
+                Err(e) => {
+                    let e = e.to_string();
+                    assert!(!says.is_empty() && e.contains(says) && e.contains("cement, concrete or gravel, never wood"), "{cmd}: {e}");
+                    assert_eq!(s.doc().unwrap().arch, before);
+                }
+            }
+        }
+        // All rooms are those that can have joists, and the house says why this one has none.
+        let r = s.execute(CMD, &json!({ "ids": "all", "blocking": true })).unwrap();
+        assert!(r["rooms"].as_array().unwrap().iter().all(|r| r["id"] != json!(ground)), "{r}");
+        let framed = s.execute("framing", &json!({ "enabled": true })).unwrap();
+        assert!(
+            framed["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|n| n["id"] == json!(ground) && n["note"].as_str().unwrap().contains("counts as a garage"))
+        );
+        assert!(framed["floorFraming"].as_array().unwrap().iter().all(|l| l["level"] != 0), "{framed}");
+        // With a type of its own it is none.
+        s.execute("room.edit", &json!({ "id": ground, "type": "utility" })).unwrap();
+        ask(&mut s).unwrap();
     }
 
     #[test]

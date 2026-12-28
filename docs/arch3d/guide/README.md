@@ -237,7 +237,7 @@ are keywords.
   all of them. [Threeplies/Flat/Onedge/Kings/Trimmers/House]
 - **Room Framing:** click the start and the end of a line in a room: the joists under its floor run that way. Or click
   [Blocking], [Noblocking] or [House], then each room; Enter to end. [Line] goes back to drawing. [House] takes back
-  what a room has of its own.
+  what a room has of its own. A garage takes none: its floor is cement, concrete or gravel.
 
 **Kitchen and Bath**
 

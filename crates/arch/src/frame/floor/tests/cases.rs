@@ -6,16 +6,16 @@ use cadcraft_doc::arch::curve::OvalArc;
 use super::*;
 use crate::frame::wall_tests::window;
 
-fn members(m: &ArchModel) -> Vec<Member> {
+pub(super) fn members(m: &ArchModel) -> Vec<Member> {
     HouseFrame::make(m, None).members().cloned().collect()
 }
 
-fn said(m: &ArchModel) -> Vec<String> {
+pub(super) fn said(m: &ArchModel) -> Vec<String> {
     HouseFrame::make(m, None).floor_notes().map(|n| n.text.clone()).collect()
 }
 
 /// Nothing in `m` overlaps and no end of a joist hangs in the air.
-fn sound(name: &str, m: &ArchModel) {
+pub(super) fn sound(name: &str, m: &ArchModel) {
     assert_eq!(overlaps(name, &members(m)), Vec::<String>::new());
     assert_eq!(loose(name, m), Vec::<String>::new());
 }
@@ -28,11 +28,11 @@ fn longest(m: &ArchModel, level: u32) -> f64 {
     of(&floor(m, level), Joist).iter().map(|x| x.length).fold(0.0, f64::max)
 }
 
-fn set(m: &mut ArchModel, id: ArchId, framing: RoomFraming) {
+pub(super) fn set(m: &mut ArchModel, id: ArchId, framing: RoomFraming) {
     m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.framing = Some(Box::new(framing.clone())));
 }
 
-fn turned_to(degrees: f64) -> RoomFraming {
+pub(super) fn turned_to(degrees: f64) -> RoomFraming {
     RoomFraming { joist_direction: Some(degrees), ..Default::default() }
 }
 

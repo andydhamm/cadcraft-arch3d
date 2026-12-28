@@ -4,15 +4,19 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, Foundation, FoundationKind, Level, LevelKind, Room, RoomType, STEM_THICKNESS, Wall};
+use cadcraft_doc::arch::{
+    ArchId, ArchModel, FOOTING_THICKNESS, FOOTING_WIDTH, Foundation, FoundationKind, Level, LevelKind, Room, RoomType, STEM_THICKNESS, Wall,
+};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 use super::area::{Along, sides};
+use super::garage::{Beside, Concrete, ConcretePart, Garage, Garages, beside};
 use super::{Below, FloorIn, Outline, RoomOver, Side, Without};
 use crate::frame::Timber;
 use crate::frame::meet::{INNER_COVER, Strip, bounds, near, stud_size};
 use crate::frame::storeys::{INTO, OVER, carries, on_it, runs_on};
-use crate::roof::{Footprint, FootprintEdge};
+use crate::garage::GarageDoors;
+use crate::roof::Footprint;
 
 /// The most a wall under a floor may stand out past the one over it, or in from it, and still be under it (m).
 const OUT_OF_LINE: f64 = 0.05;
@@ -27,18 +31,24 @@ const ROUND_THE_CORNER: f64 = 0.2;
 const OVER_GROUND: f64 = 1.8;
 /// Two directions of a curved wall this near are one, as a sine: its pieces are not those of the wall over it.
 const ROUND: f64 = 0.2;
+/// Two heights or two faces this near are one (m).
+const STANDS_AT: f64 = 1e-3;
 /// The shortest stretch of an edge with something else under it than the rest (m).
 const STRETCH: f64 = 0.3;
 
 /// Every wall as a strip of timber, by its id.
 pub(in crate::frame) type Strips<'a> = BTreeMap<ArchId, (&'a Wall, Vec<&'a Strip>)>;
 
-/// The outer footprints of a level.
-type Prints<'a> = dyn FnMut(u32) -> Arc<Vec<Footprint>> + 'a;
+/// The outer footprints of a level, and what its walls enclose.
+pub(in crate::frame) trait Prints {
+    fn footprints(&mut self, level: u32) -> Arc<Vec<Footprint>>;
+    fn faces(&mut self, level: u32) -> Arc<Vec<Vec<Vec2>>>;
+}
 
-/// Whether `room` has a floor that can be framed: a deck has a frame of its own, an open part no floor.
-pub(in crate::frame) fn has_joists(room: &Room) -> bool {
-    room.room_type.has_floor() && room.room_type != RoomType::Deck
+/// Whether `room` has a floor that can be framed: a deck has a frame of its own, an open part no floor, and the floor of
+/// a garage is concrete.
+pub(in crate::frame) fn has_joists(room: &Room, doors: &GarageDoors) -> bool {
+    room.room_type.has_floor() && room.room_type != RoomType::Deck && !doors.is_garage(room)
 }
 
 /// Whether no wall and no room of `model` is on a level under `level`.
@@ -90,27 +100,48 @@ pub(in crate::frame) fn is_framed(model: &ArchModel, level: u32) -> bool {
 }
 
 /// What every floor of `model` is laid out from, by the index of its level.
-pub(in crate::frame) fn inputs(model: &ArchModel, timber: &Timber, strips: &Strips, prints: &mut Prints) -> Vec<(ArchId, FloorIn)> {
+pub(in crate::frame) fn inputs(model: &ArchModel, timber: &Timber, strips: &Strips, prints: &mut impl Prints) -> Vec<(ArchId, FloorIn)> {
+    let doors = GarageDoors::of(model);
     let mut seen: Vec<u32> = Vec::new();
     let mut out = Vec::new();
     for l in &model.levels {
         let usable = l.elevation.is_finite() && l.structure.is_finite();
-        if seen.contains(&l.index) || !usable || is_on_ground(model, l.index) {
+        if seen.contains(&l.index) || !usable {
             continue;
         }
         seen.push(l.index);
-        out.extend(input(model, timber, strips, &prints(l.index), l).map(|i| (ArchId(l.index), i)));
+        // Under a floor on the ground lies no wood. The concrete of a garage there goes out under its walls too, but where a
+        // slab foundation has an edge.
+        let on_ground = is_on_ground(model, l.index);
+        let garage =
+            || model.rooms.iter().any(|r| r.level == l.index && doors.is_garage(r)) && !foundations(model, l.index).contains(&FoundationKind::Slab);
+        if on_ground && !garage() {
+            continue;
+        }
+        let made = input((model, timber, strips), (prints, &doors), l);
+        let bare = |i: FloorIn| {
+            if !on_ground {
+                return i;
+            }
+            // Nothing ends under it.
+            let garages = i.garages.into_iter().map(|g| Garage { area: Vec::new(), ..g }).collect();
+            FloorIn { level: i.level, name: i.name, garages, ..Default::default() }
+        };
+        out.extend(made.map(|i| (ArchId(l.index), bare(i))));
     }
     out
 }
 
-fn input(model: &ArchModel, timber: &Timber, strips: &Strips, prints: &[Footprint], l: &Level) -> Option<FloorIn> {
+/// What the floor of `l` is laid out from.
+fn input((model, timber, strips): (&ArchModel, &Timber, &Strips), (all, doors): (&mut impl Prints, &GarageDoors), l: &Level) -> Option<FloorIn> {
+    let prints: &[Footprint] = &all.footprints(l.index);
     let rooms: Vec<&Room> = model
         .rooms
         .iter()
-        .filter(|r| r.level == l.index && has_joists(r) && r.polygon.len() >= 3 && r.polygon.iter().all(|p| p.is_finite()))
+        .filter(|r| r.level == l.index && has_joists(r, doors) && r.polygon.len() >= 3 && r.polygon.iter().all(|p| p.is_finite()))
         .collect();
-    if prints.is_empty() && rooms.is_empty() {
+    let garages = Garages::new(model, strips, l).find(doors, prints, || all.faces(l.index).to_vec());
+    if prints.is_empty() && rooms.is_empty() && garages.is_empty() {
         return None;
     }
     let name = if l.name.is_empty() { format!("level {}", l.index) } else { l.name.clone() };
@@ -119,8 +150,14 @@ fn input(model: &ArchModel, timber: &Timber, strips: &Strips, prints: &[Footprin
     }
     let below = below(model, strips, l);
     let stem = foundations(model, l.index).contains(&FoundationKind::Stem);
-    let site = Site { model, timber, strips, below: &below, level: l, stem, lowest: stem && is_lowest(model, l) };
-    let mut outlines: Vec<Outline> = prints.iter().map(|p| site.building(p)).collect();
+    let site = Site { model, timber, strips, below: &below, level: l, stem, lowest: stem && is_lowest(model, l), garages: &garages };
+    let mut outlines: Vec<Outline> = Vec::with_capacity(prints.len());
+    let mut round_garages = Vec::new();
+    for p in prints {
+        let (pieces, inner) = beside(p, &garages);
+        outlines.extend(pieces.iter().map(|edges| site.building(p, edges)));
+        round_garages.extend(inner);
+    }
     let mut over = Vec::with_capacity(rooms.len());
     for r in rooms {
         let ring = crate::poly::ensure_ccw(&r.polygon);
@@ -131,7 +168,13 @@ fn input(model: &ArchModel, timber: &Timber, strips: &Strips, prints: &[Footprin
         let framing = r.framing.as_deref().filter(|f| f.check().is_ok()).cloned();
         over.push(RoomOver { id: r.id, out: site.walls_round(&ring), ring, offset: crate::floor::room_offset(r), framing });
     }
-    let (wells, stairs) = holes(model, l.index);
+    let stems = stems_beside(model, l, outlines.iter().filter(|o| o.stem).flat_map(|o| &o.sides), &garages);
+    let (mut wells, mut stairs) = holes(model, l.index);
+    // A hole in the floor of a garage is none in the wooden one.
+    let in_a_garage = |well: &Vec<Vec2>| garages.iter().any(|g| cadcraft_geom::region::interior_point(well).is_some_and(|p| g.holds(p)));
+    stairs -= wells.iter().take(stairs).filter(|w| in_a_garage(w)).count();
+    wells.retain(|w| !in_a_garage(w));
+    wells.extend(round_garages);
     let lower = model.levels.iter().filter(|o| o.elevation < l.elevation - OVER && model.walls.iter().any(|w| w.base_level == o.index));
     let ceiling = lower.max_by(|a, b| a.elevation.total_cmp(&b.elevation)).map(|o| o.elevation + o.ceiling_height);
     Some(FloorIn {
@@ -144,7 +187,10 @@ fn input(model: &ArchModel, timber: &Timber, strips: &Strips, prints: &[Footprin
         rooms: over,
         stairs,
         wells,
+        blocks: beside_it(strips, l, &below),
         below,
+        garages,
+        stems,
         ..Default::default()
     })
 }
@@ -240,6 +286,22 @@ fn below(model: &ArchModel, strips: &Strips, l: &Level) -> Vec<Below> {
     out
 }
 
+/// The walls without studs that stand beside the floor of `l` and not under it, as those of concrete round a garage that
+/// lies lower: their outlines from above, with their foot and their top.
+fn beside_it(strips: &Strips, l: &Level, below: &[Below]) -> Vec<(Vec<Vec2>, (f64, f64))> {
+    let mut out = Vec::new();
+    for (w, list) in strips.values().filter(|(w, _)| !w.divider && !w.retaining && !below.iter().any(|b| b.wall == Some(w.id))) {
+        for s in list.iter().filter(|s| !s.has_studs()) {
+            let (foot, top) = s.heights();
+            if foot < l.elevation - STANDS_AT && top > l.elevation - l.structure {
+                let (a, b, half) = s.timber();
+                out.push((Below { wall: Some(w.id), a, b, half, ..Default::default() }.body(), (foot, top)));
+            }
+        }
+    }
+    out
+}
+
 /// What the outlines of one level are worked out from.
 struct Site<'a> {
     model: &'a ArchModel,
@@ -250,6 +312,7 @@ struct Site<'a> {
     /// Whether a stem wall stands under the walls that have nothing else under them.
     stem: bool,
     lowest: bool,
+    garages: &'a [Garage],
 }
 
 /// A stretch of an edge with a wall or a beam under it: from and to along the edge, how far in the middle of its timber
@@ -264,6 +327,15 @@ impl Site<'_> {
     /// Whether a stem wall stands under `w` where nothing else does.
     fn on_stem(&self, w: &Wall) -> bool {
         self.stem && is_founded(self.model, w, self.lowest)
+    }
+
+    fn in_a_garage(&self, p: Vec2) -> bool {
+        self.garages.iter().any(|g| g.holds(p))
+    }
+
+    /// Whether a room of the level that is no garage is at `p`.
+    fn has_floor(&self, p: Vec2) -> bool {
+        crate::ceiling::room_at_point(self.model, self.level.index, p).is_some() && !self.in_a_garage(p)
     }
 
     /// Everything under the edge from `a` to `b` of a floor whose wall there is `thick`.
@@ -303,12 +375,22 @@ impl Site<'_> {
         stud_size(w, asked, self.timber.standard).map_or(0.0, |s| (w.thickness - INNER_COVER - s.depth).max(0.0))
     }
 
-    fn building(&self, print: &Footprint) -> Outline {
-        let stands_on_nothing = !print.edges.iter().any(|e| !self.under((e.a, e.b), 0.2).is_empty()) && !self.crossed(&print.outer);
-        let walls: Vec<(&Wall, Vec2, Vec2)> = print.edges.iter().flat_map(|e| self.walls_along(e)).collect();
-        let stem = walls.iter().any(|w| self.on_stem(w.0));
+    /// The floor of the building `print`, or the part of it with the edges `edges` that lies beside garages.
+    fn building(&self, print: &Footprint, edges: &[Beside]) -> Outline {
+        let stands_on_nothing = !edges.iter().any(|e| !self.under((e.a, e.b), 0.2).is_empty()) && !self.crossed(&print.outer);
+        let of = |e: &Beside| self.walls_of(e).into_iter().map(|(w, a, b)| (w, a, b, e.garage)).collect::<Vec<_>>();
+        let walls: Vec<(Option<&Wall>, Vec2, Vec2, bool)> = edges.iter().flat_map(of).collect();
+        let stem = walls.iter().any(|w| w.0.is_some_and(|w| self.on_stem(w)));
         let mut out = Outline { stem, bare: stands_on_nothing && !stem, ..Default::default() };
-        for (wall, a, b) in walls {
+        for (wall, a, b, beside) in walls {
+            let Some(wall) = wall else {
+                // The floor goes on as concrete there, with no wall between the two.
+                let on = self.under((a, b), 0.0);
+                let concrete = on.iter().find(|s| s.on.concrete).map(|s| s.on.z.1);
+                let held = out.bare || !on.is_empty();
+                out.sides.push(Side { a, b, along: Along::Rim, held, concrete, beside: true, ..Default::default() });
+                continue;
+            };
             let passes = self.strip(wall.id, (a, b)).filter(|(.., s)| s.heights().0 < self.level.elevation - OVER);
             match passes {
                 // Its studs go on up past the floor.
@@ -316,18 +398,31 @@ impl Site<'_> {
                     let side = Side { a, b, wall: Some(wall.id), inset: mid + half, along: Along::Ledger, held: true, ..Default::default() };
                     out.sides.push(side);
                 }
-                None => self.edge(&mut out, (a, b), wall),
+                None => {
+                    let first = out.sides.len();
+                    self.edge(&mut out, (a, b), wall);
+                    out.sides[first..].iter_mut().for_each(|s| s.beside = beside);
+                }
             }
         }
         out
     }
 
+    /// The walls along the edge `e`, each with its part of it: beside a garage any wall between the two, or none.
+    fn walls_of(&self, e: &Beside) -> Vec<(Option<&Wall>, Vec2, Vec2)> {
+        let found = self.walls_along(e);
+        if found.is_empty() && e.garage {
+            return vec![(None, e.a, e.b)];
+        }
+        found.into_iter().map(|(w, a, b)| (Some(w), a, b)).collect()
+    }
+
     /// The walls of the level whose outer face is along the edge `e` of its outline, each with its part of the edge:
-    /// walls in one line make one edge.
-    fn walls_along(&self, e: &FootprintEdge) -> Vec<(&Wall, Vec2, Vec2)> {
+    /// walls in one line make one edge. Beside a garage an inside wall is one too.
+    fn walls_along(&self, e: &Beside) -> Vec<(&Wall, Vec2, Vec2)> {
         let (len, dir) = (e.a.dist(e.b), (e.b - e.a).normalized());
         let mut found: Vec<(f64, f64, &Wall)> = Vec::new();
-        for (w, list) in self.strips.values().filter(|(w, _)| w.exterior && on_level(w, self.level)) {
+        for (w, list) in self.strips.values().filter(|(w, _)| (w.exterior || e.garage) && on_level(w, self.level)) {
             for (p, q) in list.iter().map(|s| s.ends()) {
                 let off = (p.mid(q) - e.a).dot(dir.perp()) - w.thickness / 2.0;
                 let (u, v) = ((p - e.a).dot(dir), (q - e.a).dot(dir));
@@ -348,8 +443,8 @@ impl Site<'_> {
             }
         }
         // A step so short that no wall lies along much of it, or a piece of a curved wall.
-        if out.is_empty() {
-            let own = self.strips.get(&e.wall).map(|w| w.0);
+        if out.is_empty() && !e.garage {
+            let own = e.wall.and_then(|id| self.strips.get(&id)).map(|w| w.0);
             let near = || {
                 let off = |w: &&Wall| crate::poly::point_segment_dist(e.a.mid(e.b), w.start, w.end);
                 let outside = self.strips.values().map(|w| w.0).filter(|w| w.exterior && on_level(w, self.level));
@@ -414,7 +509,7 @@ impl Site<'_> {
             let past = studs.zip(inner).map_or(0.0, |(s, inner)| (s.1 - inner).max(0.0));
             let (p, q) = (a + dir * u, a + dir * v);
             let reach = if held { None } else { self.reach(p.mid(q), dir.perp(), f64::NEG_INFINITY) };
-            let side = Side { a: p, b: q, wall: Some(wall.id), inset, along: Along::Rim, held, concrete, reach, past };
+            let side = Side { a: p, b: q, wall: Some(wall.id), inset, along: Along::Rim, held, concrete, reach, past, ..Default::default() };
             // Two walls under it that make no difference are one.
             match out.sides.last_mut().filter(|l| u > 0.0 && Side { a: p, b: q, ..**l } == side) {
                 Some(last) => last.b = q,
@@ -452,8 +547,10 @@ impl Site<'_> {
                 .filter_map(|(w, s)| beside(s.ends().0, s.ends().1).map(|d| (d, w)))
                 .filter(|(d, w)| *d > 0.0 && *d < w.thickness / 2.0 + OUT_OF_LINE)
                 .min_by(|x, y| x.0.total_cmp(&y.0));
-            // An outside wall is at the edge of the floor: out past it, the outline ends it.
-            if let Some((d, w)) = wall.filter(|(_, w)| w.exterior) {
+            // An outside wall is at the edge of the floor, and so is one with a garage behind it: out past it, the outline
+            // ends it.
+            let garage = |d: f64, w: &Wall| self.in_a_garage(a.mid(b) - dir.perp() * (d + w.thickness / 2.0 + OUT_OF_LINE));
+            if let Some((d, w)) = wall.filter(|(d, w)| w.exterior || garage(*d, w)) {
                 return d + w.thickness;
             }
             let middle = wall.map_or(0.0, |w| w.0);
@@ -487,7 +584,7 @@ impl Site<'_> {
                 // The house's own floor is there.
                 Some((w, _)) if prints.iter().any(|f| point_in_polygon(&f.outer, past(w.thickness / 2.0))) => 0.0,
                 // Half of a wall between two rooms.
-                Some((w, s)) if crate::ceiling::room_at_point(self.model, self.level.index, past(w.thickness + 0.1)).is_some() => -beside(s),
+                Some((w, s)) if self.has_floor(past(w.thickness + 0.1)) => -beside(s),
                 Some((w, s)) if s.has_studs() => {
                     let (.., half) = s.timber();
                     -(beside(s) + half).min(w.thickness)
@@ -510,8 +607,42 @@ impl Site<'_> {
     }
 }
 
+/// The stem walls with their footings under those of `sides`, edges of wooden floors on stem walls, that lie beside a
+/// garage: an inside wall has none in the foundation, and that of an outside wall can stand on the garage's side of it.
+fn stems_beside<'a>(model: &ArchModel, l: &Level, sides: impl Iterator<Item = &'a Side>, garages: &[Garage]) -> Vec<Concrete> {
+    let Some(of) = model.foundations.iter().find(|f| f.level == l.index && f.kind == FoundationKind::Stem) else { return Vec::new() };
+    let top = l.elevation - l.structure;
+    let depth = Some(of.footing_depth).filter(|d| d.is_finite() && *d >= FOOTING_THICKNESS).unwrap_or(0.0);
+    let there = std::cell::OnceCell::new();
+    let mut out = Vec::new();
+    for s in sides.filter(|s| s.beside && s.concrete.is_some_and(|z| (z - top).abs() < STANDS_AT)) {
+        let Some(w) = s.wall.and_then(|id| model.wall(id)).filter(|_| depth > 0.0) else { continue };
+        let into = (s.b - s.a).normalized().perp();
+        if w.exterior {
+            let walls = there.get_or_init(|| crate::foundation::foundation_walls(model, l.index));
+            let on_this_side = walls.iter().filter(|f| f.wall == w.id).all(|f| f.inward.dot(into) > 0.0 || w.thickness < STEM_THICKNESS + STANDS_AT);
+            // Under a garage that lies deeper than the floor is thick the stem of the foundation ends lower.
+            let deep = garages.iter().filter_map(|g| model.room(g.room?)).any(|r| crate::floor::room_offset(r) < -l.structure);
+            if on_this_side && !deep {
+                continue;
+            }
+        }
+        let strip = |from: f64, to: f64, more: f64| {
+            let along = (s.b - s.a).normalized() * more;
+            vec![s.a - along + into * from, s.b + along + into * from, s.b + along + into * to, s.a - along + into * to]
+        };
+        let part = |part, ring, z| Concrete { part, of: of.id, ring, z, ..Default::default() };
+        let foot = l.elevation - depth;
+        out.push(part(ConcretePart::Stem, strip(0.0, STEM_THICKNESS, 0.0), (foot + FOOTING_THICKNESS, top)));
+        let past = (FOOTING_WIDTH - STEM_THICKNESS) / 2.0;
+        out.push(part(ConcretePart::Footing, strip(-past, STEM_THICKNESS + past, past), (foot, foot + FOOTING_THICKNESS)));
+    }
+    out.retain(|c| c.z.1 > c.z.0 + STANDS_AT);
+    out
+}
+
 /// Whether `w` stands on `level` or goes past it.
-fn on_level(w: &Wall, level: &Level) -> bool {
+pub(super) fn on_level(w: &Wall, level: &Level) -> bool {
     !w.divider && (w.base_level == level.index || w.top_level.is_some())
 }
 

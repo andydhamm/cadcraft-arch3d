@@ -1,0 +1,277 @@
+//! No wood lies in the floor of a garage, and the floor of the house ends properly beside it.
+
+use cadcraft_doc::arch::OpeningKind;
+
+use super::cases::{members, said, set, sound, turned_to};
+use super::*;
+use crate::drawn::every_way;
+use crate::frame::{Concrete, ConcretePart};
+
+const GARAGE: RoomType = RoomType::Garage;
+
+fn garage_door(m: &mut ArchModel, wall: usize, offset: f64) {
+    let host = m.walls[wall].id;
+    m.push_opening(Opening { host, offset, width: 2.6, height: 2.1, kind: OpeningKind::GarageDoor, ..Default::default() });
+}
+
+fn make_garage(m: &mut ArchModel, id: ArchId) {
+    m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.room_type = GARAGE);
+}
+
+/// A house 12 by 7 m on a stem wall whose right 5 m are a garage behind an inside wall.
+fn in_line() -> (ArchModel, ArchId) {
+    let mut m = round(&[(0.0, 0.0), (12.0, 0.0), (12.0, 7.0), (0.0, 7.0)]);
+    m.levels = vec![Level { name: "Main".into(), ..Default::default() }];
+    stem(&mut m, 0);
+    inside(&mut m, (7.0, 0.0), (7.0, 7.0));
+    room(&mut m, 0, &rect(0.1, 0.1, 6.95, 6.9));
+    let id = room(&mut m, 0, &rect(7.05, 0.1, 11.9, 6.9));
+    make_garage(&mut m, id);
+    garage_door(&mut m, 0, 9.5);
+    (m, id)
+}
+
+/// A house 8 by 6 m with a garage of three outside walls against its right side, `front` m in front of its front.
+fn added(front: f64) -> (ArchModel, ArchId) {
+    let mut m = cottage();
+    for (a, b) in [((8.0, -front), (12.0, -front)), ((12.0, -front), (12.0, 5.0)), ((12.0, 5.0), (8.0, 5.0))] {
+        m.push_wall(Wall { height: 2.7, ..Wall::new(at(a.0, a.1), at(b.0, b.1), 0.2) });
+    }
+    if front > 0.0 {
+        m.push_wall(Wall { height: 2.7, ..Wall::new(at(8.0, 0.0), at(8.0, -front), 0.2) });
+    }
+    let id = room(&mut m, 0, &rect(8.1, 0.1 - front, 11.9, 4.9));
+    make_garage(&mut m, id);
+    garage_door(&mut m, 4, 2.0);
+    (m, id)
+}
+
+/// A house whose garage has a level of its own, `down` lower, on the other side of its right wall.
+fn on_a_lower_level(down: f64) -> (ArchModel, ArchId) {
+    let mut m = cottage();
+    m.levels.push(Level { index: 1, name: "Garage".into(), elevation: -down, ..Default::default() });
+    for (a, b) in [((8.0, 0.0), (12.0, 0.0)), ((12.0, 0.0), (12.0, 5.0)), ((12.0, 5.0), (8.0, 5.0))] {
+        m.push_wall(Wall { height: 2.7 + down, base_level: 1, ..Wall::new(at(a.0, a.1), at(b.0, b.1), 0.2) });
+    }
+    stem(&mut m, 1);
+    let id = room(&mut m, 1, &rect(8.1, 0.1, 11.9, 4.9));
+    make_garage(&mut m, id);
+    garage_door(&mut m, 4, 2.0);
+    (m, id)
+}
+
+fn with_a_storey(mut m: ArchModel) -> ArchModel {
+    storey(&mut m, "Upper", 2.7, 0.3);
+    m
+}
+
+/// Every house with a garage in it, and the garage.
+fn garages() -> Vec<(String, ArchModel, ArchId)> {
+    let mut out: Vec<(String, ArchModel, ArchId)> = Vec::new();
+    let mut put = |name: &str, (m, id): (ArchModel, ArchId)| {
+        out.push((name.into(), m.clone(), id));
+        out.push((format!("{name}, turned"), turned(&m, 17.0), id));
+        let metric = FrameSettings { enabled: true, standard: LumberStandard::Metric, ..Default::default() };
+        out.push((format!("{name}, metric"), ArchModel { frame: Some(metric), ..m }, id));
+    };
+    put("in line", in_line());
+    put("added", added(0.0));
+    put("in front", added(1.5));
+    put("lower", on_a_lower_level(0.15));
+    let (m, id) = in_line();
+    put("under a storey", (with_a_storey(m), id));
+    let (mut m, id) = in_line();
+    m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.floor_height = Some(-0.15));
+    put("a step down", (m, id));
+    let (mut m, id) = in_line();
+    m.foundations.clear();
+    put("no foundation", (m, id));
+    let (mut m, id) = in_line();
+    m.walls.iter_mut().filter(|w| w.exterior).for_each(|w| w.thickness = 0.3);
+    m.rooms.iter_mut().for_each(|r| r.polygon.iter_mut().for_each(|p| *p = at(if p.x < 0.5 { 0.15 } else { p.x.min(11.85) }, p.y.clamp(0.15, 6.85))));
+    put("thick walls", (m, id));
+    out
+}
+
+/// The boards of the floors that lie in the garage `id`.
+fn in_the_garage(m: &ArchModel, id: ArchId) -> Vec<String> {
+    let garage = m.room(id).expect("a garage");
+    let list = floor(m, garage.level);
+    list.iter().filter(|x| depth(&x.board.ring, &garage.polygon) > 1e-3).map(|x| x.key.to_string()).collect()
+}
+
+fn concrete(m: &ArchModel, part: ConcretePart) -> Vec<Concrete> {
+    HouseFrame::make(m, None).concrete().filter(|(_, c)| c.part == part).map(|(_, c)| c.clone()).collect()
+}
+
+#[test]
+fn a_garage_has_no_wood_in_its_floor_and_the_house_beside_it_a_whole_one() {
+    for (name, m, id) in garages() {
+        let frame = HouseFrame::make(&m, None);
+        assert_eq!(in_the_garage(&m, id), Vec::<String>::new(), "{name}");
+        assert!(frame.floor(id).is_none() && frame.joists_under(id).is_none(), "{name}");
+        // Beside it the floor has its joists, and a rim or a header on every side.
+        let house = floor(&m, 0);
+        assert!(of(&house, Joist).len() > 12 && of(&house, Rim).len() >= 4, "{name}: {}", of(&house, Rim).len());
+        assert_eq!(overlaps(&name, &members(&m)), Vec::<String>::new());
+        // Without a foundation the rims meet at a corner over nothing.
+        assert!(name.starts_with("no foundation") || loose(&name, &m).is_empty(), "{:?}", loose(&name, &m));
+        assert!(!said(&m).iter().any(|t| t.contains("hangs in it") || t.contains("beam is needed")), "{name}: {:?}", said(&m));
+    }
+}
+
+/// The house's floor goes on under the wall between the two, up to the outer side of its studs, on a plate on a stem wall.
+#[test]
+fn the_floor_ends_under_the_wall_beside_the_garage_on_a_stem_wall() {
+    let (m, _) = in_line();
+    let list = floor(&m, 0);
+    let side = |role| {
+        of(&list, role)
+            .into_iter()
+            .filter(|x| x.board.along.x.abs() < 0.5)
+            .max_by(|a, b| crate::poly::centre(&a.board.ring).x.total_cmp(&crate::poly::centre(&b.board.ring).x))
+    };
+    let x_of = |x: &Member| crate::panelling::extent(&x.board.ring, Vec2::X);
+    let (rim, sill) = (side(Rim).expect("a rim"), side(SillPlate).expect("a sill"));
+    // The studs of the wall are 89 mm in the middle of 100.
+    assert!((x_of(rim).1 - 7.0445).abs() < 1e-6, "{:?}", x_of(rim));
+    let stems = concrete(&m, ConcretePart::Stem);
+    assert_eq!((stems.len(), concrete(&m, ConcretePart::Footing).len()), (1, 1));
+    let stem = &stems[0];
+    let on = crate::panelling::extent(&stem.ring, Vec2::X);
+    assert!((on.1 - 7.05).abs() < 1e-9 && (on.0 - 6.85).abs() < 1e-9 && (stem.z.1 + 0.3).abs() < 1e-9, "{stem:?}");
+    assert!(x_of(sill).0 >= on.0 - 1e-9 && x_of(sill).1 <= on.1 + 1e-9 && (z_of(sill).0 - stem.z.1).abs() < 0.0381);
+    // Where the wall is an outside one the foundation has a stem wall already.
+    assert!(concrete(&added(0.0).0, ConcretePart::Stem).is_empty() && concrete(&on_a_lower_level(0.15).0, ConcretePart::Stem).is_empty());
+    // Without a foundation there is none.
+    let (mut m, _) = in_line();
+    m.foundations.clear();
+    assert!(concrete(&m, ConcretePart::Stem).is_empty());
+}
+
+/// The concrete goes out under the plates of the outside walls round it, and lower under a door that stands lower.
+#[test]
+fn the_walls_round_a_garage_stand_on_its_concrete() {
+    for (name, m, id) in garages() {
+        let level = m.room(id).expect("a garage").level;
+        let foot = m.level(level).expect("a level").elevation;
+        let edges = concrete(&m, ConcretePart::Edge);
+        assert!(edges.len() >= 3 && edges.iter().all(|c| c.of == id), "{name}: {}", edges.len());
+        let wood = floor(&m, level);
+        let frame = HouseFrame::make(&m, None);
+        for w in m.walls.iter().filter(|w| w.base_level == level) {
+            for x in of(frame.wall(w.id).expect("framed"), Plate).iter().filter(|x| (z_of(x).0 - foot).abs() < 1e-6) {
+                for k in 1..40 {
+                    let p = crate::frame::on_middle(&x.board.ring, f64::from(k) / 40.0);
+                    // In the corner of a house that stands higher.
+                    let of_house = |o: &&Wall| {
+                        o.base_level != level && o.exterior && crate::poly::point_segment_dist(p, o.start, o.end) < o.thickness / 2.0 + 1e-6
+                    };
+                    if m.walls.iter().any(|o| of_house(&o)) {
+                        continue;
+                    }
+                    let on_concrete = edges.iter().any(|c| (c.z.1 - foot).abs() < 1e-6 && point_in_polygon(&c.ring, p));
+                    let on_wood = wood.iter().any(|j| {
+                        z_of(j).1 > foot - 0.05
+                            && crate::poly::point_segment_dist(
+                                p,
+                                crate::frame::on_middle(&j.board.ring, 0.0),
+                                crate::frame::on_middle(&j.board.ring, 1.0),
+                            ) < 0.25
+                    });
+                    assert!(on_concrete || on_wood, "{name}: w{} at {p:?} stands on nothing", w.id.0);
+                }
+            }
+        }
+        for (i, a) in edges.iter().enumerate() {
+            assert!(edges[i + 1..].iter().all(|b| depth(&a.ring, &b.ring) < 1e-6), "{name}");
+            assert!(wood.iter().all(|x| depth(&a.ring, &x.board.ring) < 1e-3 || z_of(x).0 >= a.z.1), "{name}");
+        }
+    }
+    let (mut m, id) = in_line();
+    m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.floor_height = Some(-0.15));
+    let under_the_door: Vec<Concrete> = concrete(&m, ConcretePart::Edge).into_iter().filter(|c| point_in_polygon(&c.ring, at(9.5, 0.0))).collect();
+    assert!(under_the_door.len() == 1 && (under_the_door[0].z.1 + 0.15).abs() < 1e-9, "{under_the_door:?}");
+}
+
+/// The floor of a storey over a garage is that storey's: it keeps its joists, and the garage's walls carry them.
+#[test]
+fn the_storey_over_a_garage_keeps_its_joists() {
+    let (plain, id) = in_line();
+    let m = with_a_storey(plain);
+    let up = floor(&m, 1);
+    let over = of(&up, Joist).into_iter().filter(|x| depth(&x.board.ring, &m.room(id).expect("a garage").polygon) > 0.0).count();
+    assert!(over > 8, "{over}");
+    let frame = HouseFrame::make(&m, None);
+    let top = |w: usize| frame.wall(m.walls[w].id).expect("framed").iter().map(|x| z_of(x).1).fold(0.0, f64::max);
+    assert!((0..5).all(|w| (top(w) - 2.447).abs() < 1e-9));
+}
+
+/// A garage nobody gave a type is one by its door, and says so; by its walls alone where it is no room.
+#[test]
+fn a_garage_door_makes_a_garage_of_a_room_without_a_type() {
+    let (mut m, id) = in_line();
+    let of_type = floor(&m, 0).len();
+    let retype = |m: &mut ArchModel, t: RoomType| m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.room_type = t);
+    assert!(!said(&m).iter().any(|t| t.contains("garage")));
+    retype(&mut m, RoomType::Other);
+    assert_eq!((in_the_garage(&m, id).len(), floor(&m, 0).len()), (0, of_type));
+    assert!(said(&m).iter().any(|t| t == "A garage door opens into r1: it counts as a garage, and no joists lie in its floor."), "{:?}", said(&m));
+    // Given another type on purpose it is a room like the others.
+    retype(&mut m, RoomType::Utility);
+    assert!(in_the_garage(&m, id).len() > 8 && !said(&m).iter().any(|t| t.contains("garage")));
+    // No rooms at all.
+    let garage = m.room(id).expect("a room").polygon.clone();
+    m.rooms.clear();
+    let frame = HouseFrame::make(&m, None);
+    let list = frame.loose_floor(0).expect("the house has a floor");
+    assert!(of(list, Joist).len() > 12 && list.iter().all(|x| depth(&x.board.ring, &garage) < 1e-3));
+    assert!(said(&m).iter().any(|t| t.contains("part of Main without a room")), "{:?}", said(&m));
+    m.openings.clear();
+    assert!(HouseFrame::make(&m, None).loose_floor(0).expect("a floor").iter().any(|x| depth(&x.board.ring, &garage) > 0.01));
+}
+
+#[test]
+fn settings_of_a_garage_change_nothing_and_its_walls_can_be_drawn_either_way() {
+    let (m, id) = in_line();
+    let list = |m: &ArchModel| {
+        let mut all: Vec<String> = members(m)
+            .iter()
+            .filter(|x| x.key.host.framed != crate::frame::Framed::Wall)
+            .map(|x| format!("{:?} {:.4?}", x.key.role, crate::poly::centre(&x.board.ring)))
+            .collect();
+        all.sort();
+        all
+    };
+    let mut own = m.clone();
+    set(&mut own, id, turned_to(0.0));
+    assert_eq!(list(&own), list(&m));
+    for other in every_way(&m) {
+        assert_eq!(list(&other), list(&m));
+    }
+    // A house that is all garage has no floor frame at all.
+    let mut all = cottage();
+    all.rooms.iter_mut().for_each(|r| r.room_type = GARAGE);
+    let frame = HouseFrame::make(&all, None);
+    assert!(frame.joists(0).is_none() && floors(&all).is_empty() && frame.concrete().count() >= 4);
+    sound("all garage", &all);
+}
+
+/// Rooms drawn by hand: over the middle of the walls, in the middle of the house, over nothing.
+#[test]
+fn a_garage_drawn_by_hand_never_panics_and_has_no_joists() {
+    for ring in
+        [rect(7.0, 0.0, 12.0, 7.0), rect(6.9, -0.2, 12.4, 7.3), rect(8.0, 2.0, 10.0, 4.0), rect(20.0, 0.0, 24.0, 4.0), rect(0.0, 0.0, 12.0, 7.0)]
+    {
+        let (mut m, id) = in_line();
+        m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.polygon = ring.map(|(x, y)| at(x, y)).to_vec());
+        assert_eq!(overlaps("by hand", &members(&m)), Vec::<String>::new());
+        let inner = crate::poly::offset_polygon(&m.room(id).expect("a garage").polygon, &[0.2; 4], false).expect("a ring");
+        assert!(floor(&m, 0).iter().all(|x| depth(&x.board.ring, &inner) < 1e-3), "{ring:?}");
+    }
+    for bad in [at(f64::NAN, 0.0), at(f64::INFINITY, 1.0), at(1e9, -1e9)] {
+        let (mut m, id) = in_line();
+        m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.polygon[0] = bad);
+        assert!(members(&m).iter().all(|x| x.board.ring.iter().all(|p| p.is_finite())));
+    }
+}

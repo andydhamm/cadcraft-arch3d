@@ -22,6 +22,8 @@ const TOGETHER: f64 = 0.02;
 const GOES_ON: f64 = 0.643;
 /// A wall this much lower than another one it crosses leaves that one's frame whole (m).
 const LOWER: f64 = 0.3;
+/// Two feet of walls this near are at one height (m).
+const LEVEL: f64 = 0.01;
 /// Two walls are square to one another when the cosine of the angle between them is under this.
 const SQUARE: f64 = 0.02;
 
@@ -299,7 +301,7 @@ struct Meeting {
     into: Vec<usize>,
     /// Ends of other walls beside it.
     beside: Vec<(usize, bool)>,
-    /// Walls of the storey above it reaches up beside.
+    /// Walls of the storey above it reaches up beside, and those on a floor it reaches down beside.
     aside: Vec<usize>,
 }
 
@@ -387,12 +389,18 @@ impl Meetings<'_> {
         } else {
             None
         };
+        // One wall of studs whose foot is lower than the floor the other one stands on: that floor ends at it.
+        let beside_floor = |w: &Strip, o: &Strip| w.order.0 && o.order.0 && o.under < o.z.0 - LEVEL && w.z.0 < o.z.0 - LEVEL;
         let mut together = false;
         for (e, f) in [(false, false), (false, true), (true, false), (true, true)] {
             let (p, q) = (a.end(e), b.end(f));
             if p.dist(q) <= TOGETHER || (b.holds(p) && a.holds(q)) {
                 together = true;
-                if lower.is_none() {
+                if beside_floor(a, b) {
+                    self.met[i][usize::from(e)].aside.push(j);
+                } else if beside_floor(b, a) {
+                    self.met[j][usize::from(f)].aside.push(i);
+                } else if lower.is_none() {
                     self.met[i][usize::from(e)].beside.push((j, f));
                     self.met[j][usize::from(f)].beside.push((i, e));
                 }

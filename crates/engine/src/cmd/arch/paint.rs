@@ -103,12 +103,14 @@ pub(super) struct Resolved {
     files: Vec<(String, ImageFile)>,
     /// The library item's material spec, copied into the drawing with the paint.
     spec: Option<(String, MaterialSpec)>,
+    /// What kind of material the item is: `wood`, `stone` ...
+    class: String,
 }
 
 impl Resolved {
     /// `material` without pictures or a spec.
     fn plain(material: MaterialRef) -> Self {
-        Resolved { material, mean: [0; 3], image: None, normal: None, files: Vec::new(), spec: None }
+        Resolved { material, mean: [0; 3], image: None, normal: None, files: Vec::new(), spec: None, class: String::new() }
     }
 
     /// Put its spec and all its pictures into the drawing.
@@ -182,6 +184,8 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                             ..Default::default()
                         })
                     });
+                    let by_name = || cadcraft_arch::material_library::class_of_keywords(&rec.keywords).to_string();
+                    let class = spec.as_ref().map(|sp| sp.class.clone()).filter(|c| !c.is_empty() && c != "other").unwrap_or_else(by_name);
                     let size = spec.as_ref().map_or([1.0; 2], |sp| sp.size);
                     let (files, maps) = s.library.material_files(&id, size).map_err(|e| bad(CMD, e))?;
                     let mean = img.mean_srgb();
@@ -191,7 +195,15 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                     }
                     // A scanned material's pixels live in its files alone.
                     let image = (!scanned).then(|| (id.clone(), img));
-                    Ok(Resolved { mean, image, normal, files, spec: spec.map(|sp| (id.clone(), sp)), ..Resolved::plain(MaterialRef::Item(id)) })
+                    Ok(Resolved {
+                        mean,
+                        image,
+                        normal,
+                        files,
+                        spec: spec.map(|sp| (id.clone(), sp)),
+                        class,
+                        ..Resolved::plain(MaterialRef::Item(id))
+                    })
                 }
                 _ => Err(bad(CMD, format!("`{}` is not a material", clip(&id)))),
             }
@@ -232,6 +244,33 @@ pub(super) fn with_materials(cmd: &str, s: &mut Session, p: &Value, run: impl Fn
     Ok(out)
 }
 
+/// What says that the floor of the garage `room` takes no wood.
+pub(super) fn no_wood_in_a_garage(arch: &ArchModel, room: ArchId) -> String {
+    let id = cadcraft_doc::arch::room_label(room);
+    let typed = arch.room(room).is_some_and(|r| r.room_type == cadcraft_doc::arch::RoomType::Garage);
+    let why = if typed { "is a garage" } else { "counts as a garage because a garage door opens into it" };
+    let or = if typed { "" } else { ", or give the room another type" };
+    format!("{id} {why}: its floor is cement, concrete or gravel, never wood. Choose concrete, material:cement-smooth or material:gravel-grey{or}")
+}
+
+/// Takes the floors of garages out of `chosen` when the material `m` is wood; refused when the `target` is one.
+fn without_garage_floors(s: &Session, target: &Surface, m: &Resolved, chosen: &mut Vec<Surface>) -> Result<Vec<Surface>> {
+    let arch = &s.doc()?.arch;
+    if !cadcraft_arch::garage::is_wood(&m.material, |_| Some(m.class.clone())) {
+        return Ok(Vec::new());
+    }
+    let doors = cadcraft_arch::garage::GarageDoors::of(arch);
+    let garage = |sf: &Surface| matches!(sf, Surface::RoomFloor(id) if arch.room(*id).is_some_and(|r| doors.is_garage(r)));
+    if let Surface::RoomFloor(id) = target
+        && garage(target)
+    {
+        return Err(bad("paint.material", no_wood_in_a_garage(arch, *id)));
+    }
+    let (skipped, left) = std::mem::take(chosen).into_iter().partition(garage);
+    *chosen = left;
+    Ok(skipped)
+}
+
 fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "paint.material";
     let m = object(CMD, p)?;
@@ -243,8 +282,10 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         Some("blend") => true,
         Some(o) => return Err(bad(CMD, format!("unknown mode `{}` (paint, blend)", clip(o)))),
     };
-    let chosen = select(&s.doc()?.arch, &target, scope).map_err(|e| bad(CMD, e))?;
+    let mut chosen = select(&s.doc()?.arch, &target, scope).map_err(|e| bad(CMD, e))?;
     let res = resolve_material(s, raw)?;
+    // A blend takes a colour alone.
+    let skipped = if blend { Vec::new() } else { without_garage_floors(s, &target, &res, &mut chosen)? };
     if let MaterialRef::Finish(f) = &res.material
         && let Some(sf) = chosen.iter().find(|sf| !finish_fits(sf, *f))
     {
@@ -278,6 +319,9 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
     painted.sort();
     painted.dedup();
     let mut out = json!({ "painted": painted, "material": material_key });
+    if !skipped.is_empty() {
+        out["skipped"] = json!(skipped.iter().map(Surface::key).collect::<Vec<_>>());
+    }
     if let Some(note) = note {
         out["note"] = json!(note);
     }
@@ -2263,5 +2307,87 @@ mod tests {
         assert!(keys(&s).is_empty());
         run(&mut s, "undo", json!({}));
         assert_eq!(keys(&s), ["terrain/t0", "terrain/tm2"], "undo brings the paint back with the ground");
+    }
+
+    /// A house of two rooms, r1 a garage by its door.
+    fn with_a_garage() -> Session {
+        crate::library::testing::install_io();
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0, 0], [12, 0], [12, 6], [0, 6]], "closed": true, "exterior": true })).unwrap();
+        s.execute("wall", &json!({ "points": [[7, 0], [7, 6]], "exterior": false })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("garagedoor", &json!({ "wall": "w0", "offset": 9.5, "width": 2.6, "height": 2.1 })).unwrap();
+        s
+    }
+
+    fn floor_of(s: &Session, id: u32) -> String {
+        effective_material(&s.doc().unwrap().arch, &Surface::RoomFloor(ArchId(id)))
+    }
+
+    #[test]
+    fn a_garage_floor_is_concrete_and_takes_cement_and_gravel_but_no_wood() {
+        let mut s = with_a_garage();
+        let garage = (0..2).find(|k| cadcraft_arch::garage::is_garage(&s.doc().unwrap().arch, &s.doc().unwrap().arch.rooms[*k as usize])).unwrap();
+        let (key, id) = (format!("room/r{garage}/floor"), format!("r{garage}"));
+        for typed in [false, true] {
+            if typed {
+                s.execute("room.edit", &json!({ "id": id, "type": "garage" })).unwrap();
+            }
+            assert_eq!((floor_of(&s, garage), floor_of(&s, 1 - garage)), ("finish:concrete".into(), "finish:wood".into()));
+            let before = s.doc().unwrap().arch.clone();
+            for wood in ["wood", "material:wood-oak", "material:laminate-grey-light", "laminate"] {
+                let e = s.execute("paint.material", &json!({ "material": wood, "target": key, "scope": "component" })).unwrap_err().to_string();
+                assert!(e.contains(&id) && e.contains("cement, concrete or gravel, never wood"), "{wood}: {e}");
+            }
+            let e = s.execute("material", &json!({ "rooms": [id], "finish": "wood" })).unwrap_err().to_string();
+            assert!(e.contains("never wood") && s.doc().unwrap().arch == before, "{e}");
+            for (floor, want) in [
+                ("material:cement-smooth", "item:material:cement-smooth"),
+                ("cement", "item:material:cement-smooth"),
+                ("material:gravel-grey", "item:material:gravel-grey"),
+                ("gravel", "item:material:gravel-grey"),
+                ("material:concrete-polished", "item:material:concrete-polished"),
+                ("concrete", "finish:concrete"),
+            ] {
+                s.execute("paint.material", &json!({ "material": floor, "target": key, "scope": "component" })).unwrap();
+                assert_eq!(floor_of(&s, garage), want, "{floor}");
+            }
+        }
+        // All floors at once: the garage keeps its own, and the reply says so.
+        let r = s.execute("material", &json!({ "rooms": "all", "finish": "wood" })).unwrap();
+        assert_eq!((&r["skipped"], r["ids"].as_array().unwrap().len()), (&json!([id]), 1));
+        let target = format!("room/r{}/floor", 1 - garage);
+        for floor in [&key, &target] {
+            s.execute("paint.material", &json!({ "material": "tile", "target": floor, "scope": "component" })).unwrap();
+        }
+        let r = s.execute("paint.material", &json!({ "material": "material:wood-oak", "target": target, "scope": "plan" })).unwrap();
+        assert_eq!((&r["skipped"], &r["painted"]), (&json!([key]), &json!([target])));
+        assert_eq!((floor_of(&s, garage), floor_of(&s, 1 - garage)), ("finish:tile".into(), "item:material:wood-oak".into()));
+    }
+
+    /// An old drawing with wood in its garage opens as it was; a room that becomes a garage loses its wood.
+    #[test]
+    fn wood_that_lies_in_a_garage_already_stays() {
+        let mut s = with_a_garage();
+        s.doc_mut().unwrap().arch.rooms.iter_mut().for_each(|r| r.floor_finish = Some(Finish::Wood));
+        let json = serde_json::to_string(&s.doc().unwrap().arch).unwrap();
+        let read: ArchModel = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, s.doc().unwrap().arch);
+        assert_eq!((floor_of(&s, 0), floor_of(&s, 1)), ("finish:wood".to_string(), "finish:wood".to_string()));
+        let scene = cadcraft_arch3d::build(&read);
+        assert!(scene.meshes.iter().filter(|m| m.material.starts_with("floor")).all(|m| m.material == "floor-wood"));
+        // Edited on, it is not touched either.
+        s.execute("room.edit", &json!({ "id": "r0", "name": "Hall" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r1", "name": "Car" })).unwrap();
+        assert_eq!((floor_of(&s, 0), floor_of(&s, 1)), ("finish:wood".to_string(), "finish:wood".to_string()));
+        let mut s = with_a_garage();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "living" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r1", "type": "living" })).unwrap();
+        for id in ["r0", "r1"] {
+            let target = format!("room/{id}/floor");
+            s.execute("paint.material", &json!({ "material": "material:wood-oak", "target": target, "scope": "component" })).unwrap();
+            s.execute("room.edit", &json!({ "id": id, "type": "garage" })).unwrap();
+        }
+        assert_eq!((floor_of(&s, 0), floor_of(&s, 1)), ("finish:concrete".to_string(), "finish:concrete".to_string()));
     }
 }

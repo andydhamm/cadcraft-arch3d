@@ -631,10 +631,12 @@ fn below(model: &ArchModel, house: &HouseFrame, level: Option<u32>) -> Vec<(Vec<
     let Some(floor) = level.and_then(|l| model.level(l)) else { return Vec::new() };
     let here: Vec<&Wall> = model.walls.iter().filter(|w| Some(w.base_level) == level).collect();
     let samples = |a: Vec2, b: Vec2| [0.02, 0.25, 0.5, 0.75, 0.98].map(|t| a.lerp(b, t));
-    // Only what lies under this floor, not under a lower roof beside it.
+    // Only what lies under this floor, not under a lower roof beside it or the concrete of a garage.
+    let doors = crate::garage::GarageDoors::of(model);
     let under_floor = |a: Vec2, b: Vec2| {
-        let rooms = || model.rooms.iter().filter(|r| Some(r.level) == level);
-        rooms().next().is_none() || samples(a, b).iter().any(|p| rooms().any(|r| cadcraft_geom::point_in_polygon(&r.polygon, *p)))
+        let rooms = || model.rooms.iter().filter(|r| Some(r.level) == level && !doors.is_garage(r));
+        !model.rooms.iter().any(|r| Some(r.level) == level)
+            || samples(a, b).iter().any(|p| rooms().any(|r| cadcraft_geom::point_in_polygon(&r.polygon, *p)))
     };
     let covered = |a: Vec2, b: Vec2| {
         let over = |p: Vec2| here.iter().any(|w| crate::poly::point_segment_dist(p, w.start, w.end) < w.thickness);

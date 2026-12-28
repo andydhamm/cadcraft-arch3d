@@ -16,17 +16,20 @@ use super::member::{Framed, Laid, MemberRole, Members, Place};
 use crate::boards::Board;
 use area::{Along, Band, Edge, Plan, Rings, along_edge, combined, inset, sides, spread, without};
 use field::{Bay, Carrier, Field, Piece};
+use garage::Garage;
 use slant::{Boxed, squared};
 
 mod area;
 mod field;
+mod garage;
 mod input;
 mod outline;
 mod slant;
 #[cfg(test)]
 mod tests;
 
-pub(super) use input::{Strips, has_joists, inputs, is_framed};
+pub use garage::{Concrete, ConcretePart};
+pub(super) use input::{Prints, Strips, has_joists, inputs, is_framed};
 pub(super) use outline::outlines;
 
 /// The most furring there is between a ceiling and the joists over it, and the most a beam lies under them (m).
@@ -72,6 +75,8 @@ struct Side {
     reach: Option<f64>,
     /// How far the studs on it stand in past the concrete under it.
     past: f64,
+    /// Whether the floor of a garage begins there.
+    beside: bool,
 }
 
 /// The outline of one building on a level, or of a room by itself.
@@ -194,8 +199,21 @@ pub(super) struct FloorIn {
     wells: Vec<Vec<Vec2>>,
     stairs: usize,
     below: Vec<Below>,
+    /// What stands beside the floor and reaches into its height, as concrete walls round a garage that lies lower do.
+    blocks: Vec<(Vec<Vec2>, (f64, f64))>,
+    /// The garages on the level: no wood lies in their floors.
+    garages: Vec<Garage>,
+    /// The stem walls the wooden floor beside them rests on, where the foundation has none.
+    stems: Vec<Concrete>,
     /// The way the joists of its outlines run, by the place of the outline, where it is worked out already.
     ways: Vec<(usize, Vec2)>,
+}
+
+impl FloorIn {
+    /// The concrete under the walls round its garages.
+    pub fn concrete(&self) -> impl Iterator<Item = &Concrete> {
+        self.garages.iter().flat_map(|g| &g.edge).chain(&self.stems)
+    }
 }
 
 /// What a floor is framed with.
@@ -225,6 +243,8 @@ pub(super) struct Under {
     pub ring: Vec<Vec2>,
     pub z: f64,
     pub inner: Vec<(Vec<Vec2>, f64)>,
+    /// Whether it is the concrete of a garage.
+    pub concrete: bool,
 }
 
 /// The frame of one level's floor.
@@ -371,6 +391,20 @@ impl<'a> Laying<'a> {
             return self.note(None, None, format!("The floor of {} hangs between its walls and is not framed.", i.name));
         }
         (0..i.outlines.len()).for_each(|k| self.outline(k));
+        let garages = if self.dry { &[][..] } else { &i.garages[..] };
+        for g in garages {
+            self.made.under.extend(g.area.iter().map(|ring| Under { ring: ring.clone(), z: i.top - i.structure, inner: Vec::new(), concrete: true }));
+            if g.by_door {
+                let text = match g.room {
+                    Some(id) => format!("A garage door opens into {}: it counts as a garage, and no joists lie in its floor.", room_label(id)),
+                    None => format!(
+                        "A garage door opens into a part of {} without a room: it counts as a garage, and no joists lie in its floor.",
+                        i.name
+                    ),
+                };
+                self.note(None, g.room, text);
+            }
+        }
     }
 }
 
@@ -457,7 +491,7 @@ impl Laying<'_> {
         let parts = self.parts(level, (&ring, way), room);
         let own_height = |p: &&Part| p.room().is_some() && !p.rings.is_empty() && (p.z().0 - j).abs() > 1e-6;
         let others: Vec<(&Rings, f64)> = parts.iter().filter(own_height).map(|p| (&p.rings, p.z().0)).collect();
-        self.made.under.push(Under { ring: ring.clone(), z: j, inner: others.iter().map(|(r, z)| (r[0].clone(), *z)).collect() });
+        self.made.under.push(Under { ring: ring.clone(), z: j, inner: others.iter().map(|(r, z)| (r[0].clone(), *z)).collect(), concrete: false });
         let mut far: Vec<(Option<ArchId>, f64)> = Vec::new();
         for part in &parts {
             for (longest, at) in self.field(part, &edges, way) {
@@ -676,7 +710,7 @@ impl Laying<'_> {
             let level = b.1.z.0 < z.1 - 1e-6 && b.1.z.1 > z.0 + 1e-6;
             level && here.zip(around(&b.1.ring)).is_some_and(|(a, b)| near(&a, &b))
         };
-        field.beside = self.boards.iter().filter(beside).map(|b| b.1.ring.clone()).collect();
+        field.beside = self.boards.iter().filter(beside).map(|b| b.1.ring.clone()).chain(self.blocks(z)).collect();
         let ring: Vec<Vec2> = part.rings.first().cloned().unwrap_or_default();
         let way = part.direction.map_or(usual, direction_of);
         let mut bay = Bay::new(&field, way, start_of(outline, way));
@@ -741,6 +775,11 @@ impl Laying<'_> {
         }
     }
 
+    /// What stands beside the floor and has some of the heights `z`.
+    fn blocks(&self, z: (f64, f64)) -> impl Iterator<Item = Vec<Vec2>> + '_ {
+        self.i.blocks.iter().filter(move |b| b.1.0 < z.1 - 1e-6 && b.1.1 > z.0 + 1e-6).map(|b| b.0.clone())
+    }
+
     fn push(&mut self, p: Piece, z: (f64, f64), size: &LumberSize) {
         let board = Board { ring: p.ring, z, along: p.along, material: self.timber.material.clone(), ..Default::default() };
         self.boards.push((p.role, board, size.clone()));
@@ -778,7 +817,8 @@ impl Laying<'_> {
         let framed = || i.below.iter().filter(|b| b.wall.is_some() && (!b.concrete || b.through));
         // A framed wall that ends at concrete leaves that whole.
         let solid: Vec<Vec<Vec2>> = i.below.iter().filter(|b| b.concrete && !b.through).map(Below::body).collect();
-        let short_of: Vec<Vec<Vec2>> = framed().map(|b| b.short_of(&solid).body()).collect();
+        let beside = self.blocks((z - size.width, z));
+        let short_of: Vec<Vec<Vec2>> = framed().map(|b| b.short_of(&solid).body()).chain(beside).collect();
         for (plan, _) in &mut places {
             plan.taken = short_of.iter().map(|shape| (shape.clone(), true)).collect();
         }
@@ -957,6 +997,11 @@ impl Laying<'_> {
                 None => format!("No wall stands under {}. A beam is needed.", wall_label(wall)),
             };
             self.note(Some(wall), None, text);
+        }
+        for s in o.sides.iter().filter(|s| s.beside && s.wall.is_none() && !s.held && s.a.dist(s.b) > PAST_THE_WALL) {
+            let beyond = s.a.mid(s.b) - (s.b - s.a).normalized().perp() * PAST_THE_WALL;
+            let whose = i.garages.iter().find(|g| g.holds(beyond)).and_then(|g| g.room).map_or_else(|| "the garage".to_string(), room_label);
+            self.note(None, None, format!("No wall stands between the floor of {} and {whose}. A beam is needed there.", i.name));
         }
         // An edge without a wall on it: how far it is past what is under the floor.
         let open = |s: &&Side| s.wall.is_none() && !s.held && s.reach.is_some_and(|d| d > PAST_THE_WALL);

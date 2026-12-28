@@ -969,6 +969,7 @@ impl Sections {
 
         // The steps between rooms that meet with no wall, per level.
         let mut steps: BTreeMap<u32, Vec<floor::FloorStep>> = BTreeMap::new();
+        let garages = cadcraft_arch::garage::GarageDoors::of(model);
         let room_items: Vec<(ArchId, RoomIn)> = model
             .rooms
             .iter()
@@ -987,10 +988,13 @@ impl Sections {
                 let open = frame::room_open(model, room);
                 let frame = if open { house.floor_under(model, room, |r| frame::room_open(model, r)) } else { None };
                 let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
+                // A garage nobody gave a type has the floor of one.
+                let concrete = !slab && garages.open_into(room) && !room.floor_finish.is_some_and(|f| f.for_floors());
+                let floor_finish = if concrete { Some(cadcraft_doc::arch::Finish::Concrete) } else { room.floor_finish };
                 (
                     room.id,
                     RoomIn {
-                        room: Room { moldings: Vec::new(), wainscot: None, ceiling_beams: None, framing: None, ..without_areas(room) },
+                        room: Room { moldings: Vec::new(), wainscot: None, ceiling_beams: None, framing: None, floor_finish, ..without_areas(room) },
                         level,
                         wells,
                         ceiling,
@@ -1211,6 +1215,7 @@ impl Sections {
 
         let mut board_items = crate::boards::inputs(model, &house);
         board_items.extend(crate::boards::loose_floors(model, &house));
+        board_items.extend(crate::boards::concrete(model, &house, true));
         let boards = parts(pbd, board_items, |i| laid(model, crate::boards::meshes(i)));
 
         let room_molding_items = model

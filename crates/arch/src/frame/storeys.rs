@@ -80,7 +80,7 @@ fn joined(mut own: Vec<Cap>, len: f64) -> Vec<Cap> {
 }
 
 /// The stretches of the straight line from `a` to `b` inside `ring`, by the distance from `a`.
-fn inside(ring: &[Vec2], a: Vec2, b: Vec2) -> Vec<(f64, f64)> {
+pub(super) fn inside(ring: &[Vec2], a: Vec2, b: Vec2) -> Vec<(f64, f64)> {
     let len = a.dist(b);
     let dir = (b - a) / len;
     let mut at = vec![0.0, len];
@@ -193,7 +193,7 @@ impl<'a> FloorOver<'a> {
 }
 
 /// `a` without `b`, both stretches along a wall.
-fn without(a: Vec<(f64, f64)>, b: &[(f64, f64)]) -> Vec<(f64, f64)> {
+pub(super) fn without(a: Vec<(f64, f64)>, b: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let cut =
         |a: Vec<(f64, f64)>, b: &(f64, f64)| a.iter().flat_map(|s| [(s.0, s.1.min(b.0)), (s.0.max(b.1), s.1)]).filter(|s| s.1 - s.0 > 1e-6).collect();
     b.iter().fold(a, cut)
@@ -265,6 +265,7 @@ fn curved(w: &Wall, f: &FloorOver, less: f64) -> Option<Cap> {
         sides.map(|(a, b)| crate::poly::point_segment_dist(p, *a, *b)).fold(f64::INFINITY, f64::min) < w.thickness / 2.0
     };
     let under = f.under.iter().find(|u| line.iter().all(|p| point_in_polygon(&u.ring, *p) || near(&u.ring, *p)))?;
+    let less = if under.concrete { 0.0 } else { less };
     let inner = under.inner.iter().filter(|(ring, _)| line.iter().any(|p| point_in_polygon(ring, *p))).map(|(_, z)| *z);
     Some(Cap { u: (f64::NEG_INFINITY, f64::INFINITY), z: inner.fold(under.z, f64::min) - less, level: f.level.index })
 }
@@ -276,6 +277,8 @@ fn under_floor(l: &Line, f: &FloorOver, on: &[Cap], less: f64) -> Vec<Cap> {
     let mut out: Vec<Cap> = Vec::new();
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for u in f.under {
+        // No plate lies between concrete and the concrete of a garage floor.
+        let less = if u.concrete { 0.0 } else { less };
         let left = without(l.inside(&u.ring), &covered);
         covered.extend(left.iter().copied());
         if u.inner.is_empty() {

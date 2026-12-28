@@ -365,6 +365,9 @@ fn run_room_edit(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     let d = s.doc_mut()?;
+    if room_type == Some(RoomType::Garage) {
+        unpaint_wood(&mut d.arch, id);
+    }
     if let Some(r) = d.arch.rooms.get_mut(idx) {
         *r = edited;
     }
@@ -382,6 +385,20 @@ fn run_room_edit(s: &mut Session, p: &Value) -> Result<Value> {
         "flatCeiling": room.flat_ceiling,
         "ceilingStack": ceiling_stack_json(&room.ceiling_stack),
     }))
+}
+
+/// Takes wood off the floor of the room `id`, which becomes a garage.
+fn unpaint_wood(arch: &mut cadcraft_doc::arch::ArchModel, id: ArchId) {
+    let key = cadcraft_doc::arch::Surface::RoomFloor(id).key();
+    let class_of = |item: &str| {
+        let words: Vec<String> = item.split([':', '-']).map(str::to_string).collect();
+        let by_name = || cadcraft_arch::material_library::class_of_keywords(&words).to_string();
+        Some(arch.materials.get(item).map(|m| m.class.clone()).filter(|c| !c.is_empty() && c != "other").unwrap_or_else(by_name))
+    };
+    let wood = arch.paints.get(&key).and_then(|p| p.material.as_ref()).is_some_and(|m| cadcraft_arch::garage::is_wood(m, class_of));
+    if wood {
+        arch.paints.remove(&key);
+    }
 }
 
 /// Run the `room` command from JSON parameters. Never opens a dialog.

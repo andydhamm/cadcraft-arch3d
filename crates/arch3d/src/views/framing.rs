@@ -6,6 +6,7 @@ use crate::hlr::{Before, Cap, Line2, OrthoView, merge_collinear, visible_lines, 
 use crate::section::{CutRing, SectionView, section_cut, section_view_behind};
 use crate::{Mesh, Scene3d};
 use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole};
+use cadcraft_arch::garage::GarageDoors;
 use cadcraft_arch::plan::framing::{NOTICE, named_sizes};
 use cadcraft_arch::plan::place::{spread, text_width};
 use cadcraft_doc::arch::{
@@ -125,11 +126,12 @@ struct Hollow<'a> {
     house: &'a HouseFrame,
     /// The levels whose floors have joists.
     floors: BTreeSet<u32>,
+    garages: GarageDoors,
 }
 
 impl Hollow<'_> {
     fn holds(&self, r: &CutRing) -> bool {
-        let framed = |id: ArchId| self.model.room(id).is_some_and(|r| self.floors.contains(&r.level));
+        let framed = |id: ArchId| self.model.room(id).is_some_and(|r| self.floors.contains(&r.level) && !self.garages.is_garage(r));
         match r.kind {
             ArchKind::Wall => self.house.wall(r.object).is_some(),
             ArchKind::Roof => self.house.roof(r.object).is_some_and(|m| !m.is_empty()),
@@ -149,7 +151,9 @@ pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, pl
     // The finish closes the wall over a door or a window; here the header shows in its place.
     let framed: BTreeSet<ArchId> = model.openings.iter().filter(|o| house.wall(o.host).is_some()).map(|o| o.id).collect();
     let closes = |m: &Mesh| m.material.ends_with("-header") && framed.contains(&m.object);
-    let scene = &Scene3d { meshes: scene.meshes.iter().filter(|m| !closes(m)).cloned().collect(), ..Default::default() };
+    let concrete = crate::boards::concrete(model, house, false);
+    let there = scene.meshes.iter().filter(|m| !closes(m)).cloned();
+    let scene = &Scene3d { meshes: there.chain(concrete.iter().flat_map(|(_, i)| crate::boards::meshes(i))).collect(), ..Default::default() };
     let layout = cadcraft_arch::frame::settings(model).map(|f| f.layout());
     let usual = layout.map_or(BEYOND, |l| l.stud_spacing.max(l.joist_spacing).max(l.rafter_spacing) + 0.05);
     let reach = view.depth.unwrap_or(f64::INFINITY).min(usual);
@@ -201,7 +205,7 @@ pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, pl
     let hides = Before::new(hides.caps, &members.meshes);
     let SectionView { cut, beyond, .. } = section_view_behind(scene, plane, up, hides)?;
     let floors = house.members().filter_map(|m| cadcraft_arch::frame::floor_level(model, m)).collect();
-    let hollow = Hollow { model, house, floors };
+    let hollow = Hollow { model, house, floors, garages: GarageDoors::of(model) };
     rings.extend(cut.rings.into_iter().map(|r| {
         let hollow = hollow.holds(&r);
         ViewRing { kind: r.kind, object: r.object, material: r.material, points: r.points, hollow, ..Default::default() }

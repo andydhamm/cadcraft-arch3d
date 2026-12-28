@@ -13,6 +13,7 @@ use crate::frame::{HouseFrame, Member, MemberRole};
 use MemberRole::{Blocking, Header, Joist, Ledger, Plate, Rim, SillPlate, Trimmer};
 
 mod cases;
+mod garages;
 
 /// The largest gap two pieces that touch have between them (m).
 const TOUCH: f64 = 2e-3;

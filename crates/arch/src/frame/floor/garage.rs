@@ -1,0 +1,292 @@
+//! Garages on a framed level. Their floor is concrete, so the wooden floor of the house ends at the wall beside them, as
+//! it does at an outside wall, and the concrete goes out under the outside walls round them.
+
+use cadcraft_doc::arch::{ArchId, ArchModel, Level, OpeningKind, Wall};
+use cadcraft_geom::bool2d::BoolOp;
+use cadcraft_geom::region::interior_point;
+use cadcraft_geom::{Vec2, point_in_polygon};
+
+use super::area::{combined, inset, sides};
+use super::input::Strips;
+use crate::frame::storeys::inside;
+use crate::garage::GarageDoors;
+use crate::join::polygon_area;
+use crate::roof::{Footprint, FootprintEdge};
+
+/// Two walls run alongside when the sine of the angle between them is under this.
+const ALONGSIDE: f64 = 0.02;
+/// How far past a wall what is behind it is looked for, and how much more than it is cut out of the outline (m).
+const PAST: f64 = 0.05;
+/// How far the edge of a room drawn by hand lies from the face of its wall at most (m).
+const OFF_THE_FACE: f64 = 0.15;
+/// The least floor beside a garage worth a frame (square metres), and the shortest stretch of an edge that counts (m).
+const LEAST_FLOOR: f64 = 0.5;
+const SHORTEST: f64 = 0.02;
+/// Points this near a line lie on it (m).
+const ON: f64 = 1e-3;
+
+/// What a piece of concrete is there for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConcretePart {
+    /// The floor of a garage under the walls round it.
+    #[default]
+    Edge,
+    /// A stem wall under the joists beside a garage, and its footing.
+    Stem,
+    Footing,
+}
+
+/// A piece of concrete beside a wooden floor that the finished house does not show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Concrete {
+    pub part: ConcretePart,
+    /// The garage, or the foundation it belongs to.
+    pub of: ArchId,
+    /// Its outline, and the height of its foot and its top.
+    pub ring: Vec<Vec2>,
+    pub z: (f64, f64),
+}
+
+/// A garage on a level whose floor is framed beside it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::frame) struct Garage {
+    /// The room it is, where it has one.
+    pub room: Option<ArchId>,
+    /// Whether only the door in its wall says that it is one.
+    pub by_door: bool,
+    /// Its floor between the faces of its walls, and the same with what lies under the outside walls round it.
+    pub ring: Vec<Vec2>,
+    pub area: Vec<Vec<Vec2>>,
+    /// The concrete under those walls.
+    pub edge: Vec<Concrete>,
+}
+
+impl Garage {
+    pub fn holds(&self, p: Vec2) -> bool {
+        point_in_polygon(&self.ring, p)
+    }
+}
+
+/// An edge of a floor, the floor on its left.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Beside {
+    /// The outside wall it belongs to in the outline of the building.
+    pub wall: Option<ArchId>,
+    pub a: Vec2,
+    pub b: Vec2,
+    /// Whether a garage is on the other side of it.
+    pub garage: bool,
+}
+
+/// A stretch of a side of a garage with the open air behind the wall there.
+struct Open {
+    a: Vec2,
+    b: Vec2,
+    wall: Option<ArchId>,
+    thick: f64,
+    /// Whether it goes on round the corner at its start and at its end: how thick the wall there is.
+    round: [Option<f64>; 2],
+}
+
+/// The garages of `level`, and what their walls and the walls' outlines are looked up in.
+pub(super) struct Garages<'a> {
+    model: &'a ArchModel,
+    strips: &'a Strips<'a>,
+    level: &'a Level,
+}
+
+impl<'a> Garages<'a> {
+    pub fn new(model: &'a ArchModel, strips: &'a Strips<'a>, level: &'a Level) -> Garages<'a> {
+        Garages { model, strips, level }
+    }
+
+    /// Those of the level; `faces` gives the parts its walls enclose.
+    pub fn find(&self, doors: &GarageDoors, prints: &[Footprint], faces: impl FnOnce() -> Vec<Vec<Vec2>>) -> Vec<Garage> {
+        let level = self.level.index;
+        let by_door = |id: ArchId| self.model.room(id).is_some_and(|r| doors.open_into(r));
+        let rooms = crate::garage::rooms_of(self.model, doors, level).into_iter().map(|(id, ring)| (Some(id), by_door(id), ring));
+        let others = crate::garage::unroomed(self.model, doors, level, faces).into_iter().map(|ring| (None, true, crate::poly::ensure_ccw(&ring)));
+        let one = |(room, by_door, ring): (Option<ArchId>, bool, Vec<Vec2>)| {
+            let ring = self.to_the_faces(&ring);
+            let open = self.open_sides(&ring, prints);
+            let edge = room.map(|id| self.concrete_under(id, &open)).unwrap_or_default();
+            Garage { room, by_door, area: with_walls(&ring, &open), ring, edge }
+        };
+        rooms.chain(others).filter(|r| crate::poly::is_simple(&r.2)).map(one).collect()
+    }
+
+    /// The wall of the level along the edge from `a` to `b` of a ring that has it on its right, with how far off its near
+    /// face is.
+    fn wall_along(&self, (a, b): (Vec2, Vec2)) -> Option<(&Wall, f64)> {
+        let (dir, len) = ((b - a).normalized(), a.dist(b));
+        let mut found: Vec<(f64, f64, &Wall)> = Vec::new();
+        for (w, list) in self.strips.values().filter(|(w, _)| super::input::on_level(w, self.level)) {
+            for (p, q) in list.iter().map(|s| s.ends()) {
+                let (u, v) = ((p - a).dot(dir), (q - a).dot(dir));
+                let long = u.max(v).min(len) - u.min(v).max(0.0);
+                let face = -(p.mid(q) - a).dot(dir.perp()) - w.thickness / 2.0;
+                let along = dir.cross((q - p).normalized()).abs() < ALONGSIDE;
+                if along && long > SHORTEST && (-w.thickness - ON..OFF_THE_FACE).contains(&face) {
+                    found.push((long, face, *w));
+                }
+            }
+        }
+        found
+            .into_iter()
+            .max_by(|x, y| x.0.total_cmp(&y.0).then(y.1.abs().total_cmp(&x.1.abs())).then(y.2.id.cmp(&x.2.id)))
+            .map(|(_, face, w)| (w, face))
+    }
+
+    /// `ring` with its edges on the faces of the walls along them: a room drawn by hand can end in the middle of those.
+    fn to_the_faces(&self, ring: &[Vec2]) -> Vec<Vec2> {
+        let by: Vec<f64> = sides(ring).map(|e| self.wall_along(e).map_or(0.0, |(_, face)| -face)).collect();
+        if by.iter().all(|d| d.abs() < 1e-6) {
+            return ring.to_vec();
+        }
+        inset(ring, &by).map_or_else(|| ring.to_vec(), |points| points.into_iter().map(|p| p.0).collect())
+    }
+
+    /// The stretches of the sides of `ring` that no building goes on behind.
+    fn open_sides(&self, ring: &[Vec2], prints: &[Footprint]) -> Vec<Open> {
+        let all: Vec<(Vec2, Vec2)> = sides(ring).collect();
+        let thick: Vec<Option<(ArchId, f64)>> = all.iter().map(|e| self.wall_along(*e).map(|(w, _)| (w.id, w.thickness))).collect();
+        let free = |k: usize| {
+            let (a, b) = all[k];
+            let out = -(b - a).normalized().perp() * (thick[k].map_or(0.0, |t| t.1) + PAST);
+            let within: Vec<(f64, f64)> = prints.iter().flat_map(|p| inside(&p.outer, a + out, b + out)).collect();
+            crate::frame::storeys::without(vec![(0.0, a.dist(b))], &within).into_iter().filter(|s| s.1 - s.0 > SHORTEST).collect::<Vec<_>>()
+        };
+        let stretches: Vec<Vec<(f64, f64)>> = (0..all.len()).map(free).collect();
+        let n = all.len();
+        let mut out = Vec::new();
+        for (k, (a, b)) in all.iter().enumerate() {
+            let (dir, len) = ((*b - *a).normalized(), a.dist(*b));
+            let (last, next) = ((k + n - 1) % n, (k + 1) % n);
+            let way = |i: usize| (all[i].1 - all[i].0).normalized();
+            // Round a corner that points out of the garage, with the open air on both sides of it.
+            let at = |i: usize, there: bool, turn: f64| (there && turn > 0.3).then(|| thick[i].map_or(0.0, |t| t.1));
+            let ends_open = stretches[last].iter().any(|s| s.1 > all[last].0.dist(all[last].1) - ON);
+            let begins_open = stretches[next].iter().any(|s| s.0 < ON);
+            for (u, v) in &stretches[k] {
+                let round = [at(last, *u < ON && ends_open, way(last).cross(dir)), at(next, *v > len - ON && begins_open, dir.cross(way(next)))];
+                out.push(Open { a: *a + dir * *u, b: *a + dir * *v, wall: thick[k].map(|t| t.0), thick: thick[k].map_or(0.0, |t| t.1), round });
+            }
+        }
+        out
+    }
+
+    /// The concrete under the walls that stand along `open` on the level, as thick as the floor is. Under a door that
+    /// stands lower it ends lower.
+    fn concrete_under(&self, of: ArchId, open: &[Open]) -> Vec<Concrete> {
+        let floor = self.level.elevation;
+        let sunk = self.model.room(of).map_or(0.0, |r| -crate::floor::room_offset(r).min(0.0));
+        let foot = floor - self.level.structure.max(sunk);
+        let mut out = Vec::new();
+        for o in open.iter().filter(|o| o.thick > 0.0) {
+            let Some(w) = o.wall.and_then(|id| self.model.wall(id)).filter(|w| w.base_level == self.level.index) else { continue };
+            let (dir, len) = ((o.b - o.a).normalized(), o.a.dist(o.b) + o.round[1].unwrap_or(0.0));
+            let along = |p: Vec2| (p - o.a).dot(dir);
+            let (start, way) = (along(w.start), (w.end - w.start).normalized().dot(dir).signum());
+            // From, to and the top of what lies lower than the walls' foot.
+            let stands = |d: &&cadcraft_doc::arch::Opening| {
+                d.host == w.id && matches!(d.kind, OpeningKind::GarageDoor | OpeningKind::Door | OpeningKind::CasedOpening)
+            };
+            let lower = |d: &cadcraft_doc::arch::Opening| {
+                let (mid, by) = (start + way * d.offset, crate::floor::opening_offset(self.model, w, d) + d.sill);
+                let span = ((mid - d.width / 2.0).max(0.0), (mid + d.width / 2.0).min(len));
+                (by < -ON && span.1 - span.0 > SHORTEST).then_some((span.0, span.1, floor + by))
+            };
+            let mut doors: Vec<(f64, f64, f64)> = self.model.openings.iter().filter(stands).filter_map(lower).collect();
+            doors.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut put = |u: f64, v: f64, top: f64| {
+                let at = |u: f64, t: f64| o.a + dir * u - dir.perp() * t;
+                if v - u > SHORTEST && top - foot > SHORTEST {
+                    let ring = vec![at(u, o.thick), at(v, o.thick), at(v, 0.0), at(u, 0.0)];
+                    out.push(Concrete { of, ring, z: (foot, top), ..Default::default() });
+                }
+            };
+            let mut from = 0.0;
+            for (u, v, top) in doors {
+                put(from, u, floor);
+                put(u.max(from), v, top);
+                from = v.max(from);
+            }
+            put(from, len, floor);
+        }
+        out
+    }
+}
+
+/// `ring` with the strips under the walls along `open`, and a little more.
+fn with_walls(ring: &[Vec2], open: &[Open]) -> Vec<Vec<Vec2>> {
+    let quad = |o: &Open| {
+        let dir = (o.b - o.a).normalized();
+        let more = |by: Option<f64>| by.map_or(0.0, |t| t + 2.0 * PAST);
+        let (from, to) = (o.a - dir * more(o.round[0]), o.b + dir * more(o.round[1]));
+        let (inner, outer) = (dir.perp() * (PAST / 5.0), -dir.perp() * (o.thick + 2.0 * PAST));
+        // Only its own stretch goes in between the walls.
+        vec![from + outer, to + outer, to, o.b, o.b + inner, o.a + inner, o.a, from]
+    };
+    let mut all = vec![ring.to_vec()];
+    for o in open {
+        let mut shape = quad(o);
+        shape.dedup_by(|a, b| a.dist(*b) < 1e-9);
+        if let Some(joined) = combined(&all, &[shape], BoolOp::Union) {
+            all = joined.concat();
+        }
+    }
+    all
+}
+
+/// What is left of the outline `print` beside `garages`: the outlines of the wooden floors, and the garages that lie
+/// in the middle of one, with the house all round them.
+pub(super) fn beside(print: &Footprint, garages: &[Garage]) -> (Vec<Vec<Beside>>, Vec<Vec<Vec2>>) {
+    let whole = || print.edges.iter().map(|e| Beside { wall: Some(e.wall), a: e.a, b: e.b, ..Default::default() }).collect::<Vec<_>>();
+    let here: Vec<&Garage> = garages.iter().filter(|g| interior_point(&g.ring).is_some_and(|p| point_in_polygon(&print.outer, p))).collect();
+    if here.is_empty() {
+        return (vec![whole()], Vec::new());
+    }
+    let cut = |left: Vec<Vec<Vec<Vec2>>>, g: &&Garage| {
+        let one = |piece: &Vec<Vec<Vec2>>| combined(piece, &g.area, BoolOp::Subtract).unwrap_or_else(|| vec![piece.clone()]);
+        left.iter().flat_map(one).collect::<Vec<_>>()
+    };
+    let pieces = here.iter().fold(vec![vec![print.outer.clone()]], cut);
+    let mut inner = Vec::new();
+    let mut out = Vec::new();
+    for piece in pieces {
+        let Some(outer) = piece.first().map(|r| straightened(r)).filter(|r| r.len() >= 3 && polygon_area(r) > LEAST_FLOOR) else { continue };
+        inner.extend(piece.iter().skip(1).map(|hole| crate::poly::ensure_ccw(hole)));
+        out.push(sides(&outer).map(|(a, b)| of_print(print, (a, b))).collect());
+    }
+    (out, inner)
+}
+
+/// `ring` without the points that lie on a straight line between those beside them.
+fn straightened(ring: &[Vec2]) -> Vec<Vec2> {
+    let mut out = ring.to_vec();
+    let mut k = 0;
+    while k < out.len() && out.len() > 3 {
+        let (a, b, c) = (out[(k + out.len() - 1) % out.len()], out[k], out[(k + 1) % out.len()]);
+        let on_line = (c - a).normalized().cross(b - a).abs() < 1e-6 && (b - a).dot(c - b) > 0.0;
+        if on_line || a.dist(b) < 1e-6 {
+            out.remove(k);
+            k = k.saturating_sub(1);
+        } else {
+            k += 1;
+        }
+    }
+    out
+}
+
+/// The edge from `a` to `b` of a floor: that of `print` it lies on, or one beside a garage.
+fn of_print(print: &Footprint, (a, b): (Vec2, Vec2)) -> Beside {
+    let dir = (b - a).normalized();
+    let shares = |e: &&FootprintEdge| {
+        let way = (e.b - e.a).normalized();
+        let on = |p: Vec2| way.cross(p - e.a).abs() < ON;
+        let (u, v) = ((e.a - a).dot(dir), (e.b - a).dot(dir));
+        on(a) && on(b) && way.dot(dir) > 0.0 && v.min(a.dist(b)) - u.max(0.0) > ON
+    };
+    let own = print.edges.iter().find(shares);
+    Beside { wall: own.map(|e| e.wall), a, b, garage: own.is_none(), ..Default::default() }
+}

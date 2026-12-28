@@ -12,6 +12,7 @@ use cadcraft_doc::arch::{
 };
 use cadcraft_geom::Vec2;
 
+use crate::garage::GarageDoors;
 use crate::roof::{Footprint, outer_footprints, under_one_roof};
 
 #[cfg(test)]
@@ -26,7 +27,7 @@ mod wall;
 #[cfg(test)]
 mod wall_tests;
 
-pub use floor::{FloorNote, Joists};
+pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
 pub use member::{Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, of_mesh};
 
 /// Most members of one kind in one object.
@@ -96,9 +97,9 @@ pub fn room_open(model: &ArchModel, room: &Room) -> bool {
 }
 
 /// Whether the floor of `room` shows its framing in place of its finish. A deck has a frame of its own, and a floor on
-/// the ground none.
+/// the ground or in a garage none.
 pub fn floor_shows(model: &ArchModel, room: &Room) -> bool {
-    room_open(model, room) && floor::has_joists(room) && floor::is_framed(model, room.level)
+    room_open(model, room) && floor::has_joists(room, &GarageDoors::of(model)) && floor::is_framed(model, room.level)
 }
 
 /// Whether the floor of `level` can have joists: a landing hangs between its walls, a slab and the floor of a basement
@@ -207,6 +208,8 @@ struct Prints {
     /// The outlines of its floors.
     floors: Arc<Vec<Footprint>>,
     joined: Option<Arc<Footprint>>,
+    /// What its walls enclose, once somebody asks.
+    faces: Option<Arc<Vec<Vec<Vec2>>>>,
 }
 
 /// Those of all levels.
@@ -315,6 +318,11 @@ impl HouseFrame {
     /// The members of the floor of `level`, one without rooms.
     pub fn loose_floor(&self, level: u32) -> Option<&Members> {
         self.floors.get(&ArchId(level)).map(|f| &f.made.loose).filter(|m| !m.is_empty())
+    }
+
+    /// The concrete round the garages of framed levels that only a framed house shows, by the level it is on.
+    pub fn concrete(&self) -> impl Iterator<Item = (u32, &Concrete)> {
+        self.floors.iter().flat_map(|(level, f)| f.input.concrete().map(|c| (level.0, c)))
     }
 
     /// How the floor of `level` is framed; `None` when it has no joists.
@@ -453,9 +461,26 @@ impl PrintsOf<'_> {
             old.made.remove(&level).filter(|p| same && walls().eq(&p.walls)).unwrap_or_else(|| {
                 let each = outer_footprints(model, level);
                 let floors = Arc::new(floor::outlines(model, level, &each));
-                Prints { walls: walls().cloned().collect(), joined: under_one_roof(each).map(Arc::new), floors }
+                Prints { walls: walls().cloned().collect(), joined: under_one_roof(each).map(Arc::new), floors, faces: None }
             })
         })
+    }
+}
+
+impl floor::Prints for PrintsOf<'_> {
+    fn footprints(&mut self, level: u32) -> Arc<Vec<Footprint>> {
+        self.of(level).floors.clone()
+    }
+
+    fn faces(&mut self, level: u32) -> Arc<Vec<Vec<Vec2>>> {
+        if let Some(there) = &self.of(level).faces {
+            return there.clone();
+        }
+        let found = Arc::new(crate::room::detect_rooms_at_level(self.model, level).into_iter().map(|r| r.polygon).collect::<Vec<_>>());
+        if let Some(p) = self.now.made.get_mut(&level) {
+            p.faces = Some(found.clone());
+        }
+        found
     }
 }
 
@@ -547,7 +572,7 @@ fn floors_of(model: &ArchModel, timber: &Timber, (walls, prints): (&[WallAt], &m
         let made = before.filter(|b| b.settled == settled).map_or_else(|| Arc::new(floor::lay(&settled, timber)), |b| b.made);
         Some((id, FloorPart { input, settled, made }))
     };
-    floor::inputs(model, timber, &strips, &mut |level| prints.of(level).floors.clone()).into_iter().filter_map(made).collect()
+    floor::inputs(model, timber, &strips, prints).into_iter().filter_map(made).collect()
 }
 
 /// What the frame of every framed wall is laid out from, where the others end under a floor, and the stretches of every

@@ -498,6 +498,14 @@ cargo run -q -p cadcraft-cli -- run --metric \
     nothing under it is framed all the same, and `notes` names it, as it names a wall that stands beside the wall below,
     joists that run more than 6.1 m with nothing under them, and double boards that end in the air, as at the inner corner of an L-shaped
     stair: a post is needed there, and none is drawn.
+  - **Garages.** The floor of a garage is cement, concrete or gravel, never wood: no joists, rims, blocking or plates lie
+    in it, on any level and any foundation, and `room.framing` refuses it. A room of type `garage` is one. A room without
+    a type (`other`) counts as one when a garage door opens into it, and so does a part of the plan with a garage door
+    and no room; `notes` says so. Give such a room another type if it is none. The wooden floor beside a garage goes on
+    under the wall between the two and ends there with a rim, on a plate on a stem wall. The foundation has none under an
+    inside wall, so the frame shows one there, with its footing. Where the frame shows, the concrete of the garage also
+    goes out under the outside walls round it, lower at a door that stands lower. A storey over a garage has joists like
+    any other.
   - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
     (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
     `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two
@@ -1538,6 +1546,11 @@ stainless and others. The painter takes a material id, a finish, a `#rrggbb` col
 paints the class's first material (`glass` is `material:glass-clear`, `stone` is `material:stone-granite`, `metal` is
 `material:metal-stainless`, `laminate` is `material:laminate-grey-light`; the other classes take the first of their
 own). A painted drawing carries the materials it uses, so it opens the same on a machine without your catalog.
+
+The floor of a garage is concrete until you choose another one: `material:cement-smooth`, `material:gravel-grey`, a
+concrete, or the class words `cement` and `gravel`. Wood and laminate are refused there; when you paint all floors at
+once the garages keep theirs, and the reply lists them as `skipped`. A garage that has wood in an older drawing keeps it
+until you choose another floor.
 
 `material.new {"name", "class"?, "color"?, "texture"?, "size"?, "roughness"?, "metalness"?, "transparency"?,
 "glow"?, "pattern"?}` makes a material of your own in the user catalog (folder Materials) and replies with its id, such as
