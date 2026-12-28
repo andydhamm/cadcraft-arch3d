@@ -52,9 +52,9 @@ impl Scale {
     }
 
     /// That of a viewport of a layout built with `opts`, `mm` millimetres on the sheet for each metre behind it and
-    /// `units` units of the sheet.
+    /// `units` units of the sheet. The sheet itself can be plotted or shown at a scale.
     pub(crate) fn of_viewport(opts: &Options, plotting: bool, mm: f64, units: f64) -> Self {
-        let paper = usable(mm);
+        let paper = usable(units * opts.paper_mm).or_else(|| usable(mm));
         let screen = usable(2.0 * PIXEL_MM * units / opts.min_dash).filter(|_| !plotting);
         Scale { paper, seen: screen.map_or(paper, |s| Some(paper.map_or(s, |p| p.min(s)))) }
     }

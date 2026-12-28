@@ -616,3 +616,14 @@ fn patterns_thin_out_with_the_zoom() {
     }
     assert!(model(Options { min_dash: 0.002, ..Default::default() }).len() > 70, "close by, every course is drawn");
 }
+
+/// A sheet that is plotted or shown smaller than it is has fewer courses, as one of a smaller scale.
+#[test]
+fn patterns_thin_out_on_a_sheet_that_is_shown_small() {
+    let d = on_sheet(courses(), 50.0);
+    for shown in [1.0, 0.7, 0.35, 0.2] {
+        let opts = Options { paper_mm: shown, ..Default::default() };
+        let gaps = gaps(&cadcraft_render::build_plot(&d, &Space::Paper("Layout1".into()), &opts));
+        assert!(gaps.len() >= 4 && gaps.iter().all(|g| *g * shown >= 1.4 - 1e-9 && *g * shown < 5.7), "{shown}: {gaps:?}");
+    }
+}
