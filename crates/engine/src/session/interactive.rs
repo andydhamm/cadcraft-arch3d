@@ -706,10 +706,7 @@ impl Session {
         if let Some(m) = cmd::blocks::refedit::after_command(self, &run.started, &run.id) {
             self.echo(m);
         }
-        let bare = self.after_command(Some(&run.started), Some(run.doc_uid), true);
-        if !bare.is_empty() {
-            self.echo(cmd::arch::garage_floors::says(&bare));
-        }
+        self.after_command(Some(&run.started), Some(run.doc_uid), true);
         // The passes above can leave what the command did not: a dimension's cached measurement
         // with DIMLFAC applied can overflow. As in `execute`, the check runs on the drawing the
         // command leaves behind (a no-op when the first check already put the drawing back). Both
@@ -765,6 +762,9 @@ impl Session {
         if ok {
             cmd::arch::furnish::settle(self, before);
             bare = cmd::arch::garage_floors::settle(self, before, uid);
+            if !bare.is_empty() {
+                self.echo(cmd::arch::garage_floors::says(&bare));
+            }
             if !self.views_deferred {
                 cmd::arch::views::refresh_views(self);
             }

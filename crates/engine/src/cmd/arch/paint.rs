@@ -2455,7 +2455,8 @@ mod tests {
             }
             assert_eq!(floor_of(&s, 1), "finish:concrete", "{what}, painted {painted}");
             assert_eq!(reply["woodRemoved"], json!(["r1"]), "{what}: {reply}");
-            assert!(reply["note"].as_str().unwrap().contains("r1"), "{what}: {reply}");
+            let note = reply["note"].as_str().unwrap();
+            assert!(note.contains("r1") && s.log.iter().any(|l| l.contains(note)), "{what}: {reply}");
             assert_eq!(floor_of(&s, 0), wood, "{what}");
             s.undo().unwrap();
             assert_eq!(floor_of(&s, 1), wood, "{what}: one step back brings it back");
