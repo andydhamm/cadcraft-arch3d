@@ -48,7 +48,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         "lightset",
         &[&[
             must("name", "text", ""),
-            may("lights", "", "state of each light").by_label(&[&[may("on", "bool", ""), may("brightness", "0..1", "dimmed to")]]),
+            must("lights", "", "state of each light").by_label(&[&[may("on", "bool", ""), may("brightness", "0..1", "dimmed to")]]),
         ]],
         "",
     ),

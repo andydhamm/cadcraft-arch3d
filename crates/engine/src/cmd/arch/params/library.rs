@@ -63,7 +63,7 @@ pub(super) const TABLES: &[ParamTable] = &[
                 may("size", "[w,h]", "size of one picture"),
                 may("roughness", "0..1", ""),
                 may("metalness", "0..1", ""),
-                may("transparency", "0..1", ""),
+                may("transparency", "0..0.95", ""),
                 may("glow", "cd/m²", "own light"),
                 may("pattern", "null", "").of(&[&[
                     may("shape", "square|rectangle|hexagon|plank", ""),
@@ -172,7 +172,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("size", "[w,h]", "size of one picture"),
             may("roughness", "0..1", ""),
             may("metalness", "0..1", ""),
-            may("transparency", "0..1", ""),
+            may("transparency", "0..0.95", ""),
             may("glow", "cd/m²", "own light"),
             may("pattern", "", "").of(&[&[
                 must("shape", "square|rectangle|hexagon|plank", ""),
