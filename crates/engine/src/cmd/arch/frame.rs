@@ -140,6 +140,16 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let stored = (f != FrameSettings::default()).then_some(f);
     let doc = s.doc_mut()?;
     doc.arch.frame = stored;
+    // The layers its plans draw on are there from now on, and off where no framing plan is open.
+    if doc.arch.frame.is_some() {
+        for layer in cadcraft_doc::arch::FRAME_LAYERS {
+            if doc.ensure_layer(layer)
+                && let Some(l) = doc.layer_mut(layer)
+            {
+                l.on = false;
+            }
+        }
+    }
     doc.touch_arch();
     Ok(Value::Object(row(&doc.arch, &HouseFrame::make(&doc.arch, None))))
 }

@@ -202,7 +202,7 @@ impl Studs<'_> {
 
     /// The middles of the studs of the wall's own layout: measured from the start of its frame.
     pub fn layout(&self) -> impl Iterator<Item = f64> + use<> {
-        let step = super::own(&self.i.wall).and_then(|f| f.stud_spacing).unwrap_or(self.timber.layout.stud_spacing);
+        let step = super::spacing_of(&self.timber.layout, &self.i.wall);
         let (from, to) = (self.i.runs.from, self.i.runs.to);
         let count = (((to - from) / step.max(0.01)).floor().max(0.0) as usize).min(MOST);
         (1..=count).map(move |k| from + step * k as f64)

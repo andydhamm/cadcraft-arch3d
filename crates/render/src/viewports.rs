@@ -307,11 +307,14 @@ fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::V
     // `take_viewport_layers`), for PDF layers.
     let layer_of =
         |name: &str| d.layers.iter().position(|l| l.name.eq_ignore_ascii_case(name)).and_then(|i| u32::try_from(i).ok()).unwrap_or(NO_LAYER);
-    list.prims.extend(src.prims.into_iter().map(|mut p| {
+    let own = src.prim_layers;
+    list.prims.extend(src.prims.into_iter().enumerate().map(|(i, mut p)| {
         p.start += if matches!(p.kind, Kind::Tris | Kind::Mask) { tris } else { verts };
         if plotting {
             let h = p.handle;
-            let layer = if is_room_handle(h) {
+            let layer = if let Some(own) = own.get(i).filter(|l| **l != NO_LAYER) {
+                *own
+            } else if is_room_handle(h) {
                 layer_of("A-ROOM")
             } else if is_roof_handle(h) {
                 layer_of("A-ROOF")

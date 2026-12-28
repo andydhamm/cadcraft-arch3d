@@ -217,6 +217,7 @@ pub(super) fn parse_entities(
                 || crate::dxf_electrical::is_electrical_proxy(tags)
                 || crate::dxf_stair::is_stair_proxy(tags)
                 || crate::dxf_ceiling::is_ceiling_proxy(tags)
+                || crate::dxf_framing::is_framing_proxy(tags)
             {
                 rx.arch_proxies.insert(h);
             }

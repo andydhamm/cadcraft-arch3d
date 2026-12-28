@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES};
+use crate::{Layer, LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES, wildcard_match};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +11,25 @@ pub enum PlanKind {
     Floor,
     ReflectedCeiling,
     Roof,
+    /// The lumber of a level: studs, joists or rafters inside thin walls.
+    Framing,
+}
+
+/// The layers a plan draws the frame of the house on: its walls, its floors and its roofs, and the sizes and the
+/// arrows beside them.
+pub const LAYER_FRAME_WALL: &str = "S-FRAM-WALL";
+pub const LAYER_FRAME_FLOOR: &str = "S-FRAM-FLOR";
+pub const LAYER_FRAME_ROOF: &str = "S-FRAM-ROOF";
+pub const LAYER_FRAME_LABEL: &str = "S-FRAM-IDEN";
+pub const FRAME_LAYERS: [&str; 4] = [LAYER_FRAME_WALL, LAYER_FRAME_FLOOR, LAYER_FRAME_ROOF, LAYER_FRAME_LABEL];
+
+/// The names of the two templates of kind framing.
+pub const FRAMING_PLAN: &str = "Framing Plan";
+pub const ROOF_FRAMING_PLAN: &str = "Roof Framing Plan";
+
+/// Whether `layer` is one of [`FRAME_LAYERS`].
+pub fn is_frame_layer(layer: &str) -> bool {
+    FRAME_LAYERS.iter().any(|l| l.eq_ignore_ascii_case(layer))
 }
 
 impl PlanKind {
@@ -19,6 +38,7 @@ impl PlanKind {
             PlanKind::Floor => "floor",
             PlanKind::ReflectedCeiling => "reflectedCeiling",
             PlanKind::Roof => "roof",
+            PlanKind::Framing => "framing",
         }
     }
 
@@ -27,8 +47,33 @@ impl PlanKind {
             "floor" => Some(Self::Floor),
             "reflectedCeiling" | "reflected_ceiling" => Some(Self::ReflectedCeiling),
             "roof" => Some(Self::Roof),
+            "framing" => Some(Self::Framing),
             _ => None,
         }
+    }
+}
+
+/// How a view's kind is stored: a framing plan as a floor plan with `framing` beside it. A program that has no framing
+/// plans reads it as a floor plan; a kind it does not know would cost it the whole building.
+mod stored_kind {
+    use super::PlanKind;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Stored {
+        kind: PlanKind,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        framing: bool,
+    }
+
+    pub fn serialize<S: Serializer>(kind: &PlanKind, s: S) -> Result<S::Ok, S::Error> {
+        let framing = *kind == PlanKind::Framing;
+        Stored { kind: if framing { PlanKind::Floor } else { *kind }, framing }.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PlanKind, D::Error> {
+        Stored::deserialize(d).map(|v| if v.framing { PlanKind::Framing } else { v.kind })
     }
 }
 
@@ -96,6 +141,7 @@ pub struct PlanView {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    #[serde(flatten, with = "stored_kind")]
     pub kind: PlanKind,
     pub layers: LayerState,
     pub annotation: AnnotationSet,
@@ -117,6 +163,29 @@ impl Default for PlanView {
             labels: RoomLabelShow::default(),
             reference: None,
             zoom: None,
+        }
+    }
+}
+
+impl PlanView {
+    /// Whether opening this view turns `layer` off.
+    pub fn turns_off(&self, layer: &str) -> bool {
+        let saved = self.layers.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer));
+        let rule = || self.layers.rules.iter().rev().find(|r| wildcard_match(&r.pattern, layer));
+        saved.map_or_else(|| rule().is_some_and(|r| r.on == Some(false)), |l| !l.on)
+    }
+
+    /// Give `layers` the state this view keeps. Only a framing plan turns the frame of the house on by a rule for
+    /// every layer: in any other view a rule or a saved layer has to name it, or it is off.
+    pub fn apply_layers(&self, layers: &mut [Layer]) {
+        self.layers.apply(layers);
+        let named = |l: &Layer| {
+            let rule = self.layers.rules.iter().rev().find(|r| wildcard_match(&r.pattern, &l.name));
+            self.layers.layers.iter().any(|s| s.name.eq_ignore_ascii_case(&l.name))
+                || rule.is_some_and(|r| !r.pattern.trim().chars().all(|c| c == '*'))
+        };
+        if self.kind != PlanKind::Framing {
+            layers.iter_mut().filter(|l| is_frame_layer(&l.name) && !named(l)).for_each(|l| l.on = false);
         }
     }
 }
@@ -333,7 +402,26 @@ pub fn template_plan_views() -> Vec<PlanView> {
             reference: None,
             zoom: None,
         },
+        framing_template(FRAMING_PLAN, &[LAYER_FRAME_WALL, LAYER_FRAME_FLOOR, "S-COLS", "S-BEAM", "A-STAIR"]),
+        framing_template(ROOF_FRAMING_PLAN, &[LAYER_FRAME_ROOF]),
     ]
+}
+
+/// A framing plan that shows `parts` in the walls, with their sizes.
+fn framing_template(name: &str, parts: &[&str]) -> PlanView {
+    let on = |pattern: &str| rule(pattern, Some(true), Some(0));
+    // The elevations and the drawings of walls lie beside the plan.
+    let mut rules = vec![rule("*", Some(false), None), on("0"), on("A-WALL"), on("A-ELEV*"), on("A-SECT*")];
+    rules.extend(parts.iter().map(|l| on(l)));
+    rules.push(on(LAYER_FRAME_LABEL));
+    PlanView {
+        name: name.into(),
+        kind: PlanKind::Framing,
+        layers: LayerState { name: name.into(), layers: Vec::new(), rules, ..LayerState::default() },
+        annotation: AnnotationSet { layer: LAYER_FRAME_LABEL.into(), ..Default::default() },
+        labels: RoomLabelShow { name: false, ..Default::default() },
+        ..Default::default()
+    }
 }
 
 #[allow(clippy::ptr_arg)]
@@ -433,12 +521,22 @@ mod tests {
     }
 
     #[test]
-    fn seven_templates_in_order_with_their_rules_kinds_labels_and_annotation_layers() {
+    fn templates_in_order_with_their_rules_kinds_labels_and_annotation_layers() {
         let views = template_plan_views();
-        assert_eq!(views.len(), 7);
+        assert_eq!(views.len(), 9);
         assert_eq!(
             views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
-            vec!["Working", "Floor Plan", "Electrical", "Reflected Ceiling", "Roof Plan", "Kitchen & Bath", "Site"]
+            vec![
+                "Working",
+                "Floor Plan",
+                "Electrical",
+                "Reflected Ceiling",
+                "Roof Plan",
+                "Kitchen & Bath",
+                "Site",
+                "Framing Plan",
+                "Roof Framing Plan"
+            ]
         );
         assert_eq!(views[0].kind, PlanKind::Floor);
         assert_eq!(views[1].annotation.layer, "A-ANNO-NOTE");
@@ -469,7 +567,52 @@ mod tests {
     fn old_payload_loads_the_templates() {
         let json = json!({ "levels": [], "walls": [] });
         let model: super::super::ArchModel = serde_json::from_value(json).unwrap();
-        assert_eq!(model.plan_views.len(), 7);
+        assert_eq!(model.plan_views.len(), 9);
+    }
+
+    #[test]
+    fn a_framing_plan_is_stored_with_a_kind_that_programs_without_one_can_read() {
+        let mut model = super::super::ArchModel::default();
+        model.plan_views.push(PlanView { name: "Mine".into(), ..Default::default() });
+        let json = serde_json::to_value(&model).unwrap();
+        let stored = json["plan_views"].as_array().unwrap();
+        for v in stored {
+            let framing = [FRAMING_PLAN, ROOF_FRAMING_PLAN].contains(&v["name"].as_str().unwrap());
+            assert!(["floor", "reflectedCeiling", "roof"].contains(&v["kind"].as_str().unwrap()), "{v}");
+            assert_eq!(v.get("framing"), framing.then_some(&json!(true)), "{v}");
+        }
+        assert_eq!(serde_json::from_value::<super::super::ArchModel>(json).unwrap().plan_views, model.plan_views);
+        // The kind itself is read too, and a view that says nothing is a floor plan.
+        let kind = |v: serde_json::Value| serde_json::from_value::<PlanView>(v).map(|v| v.kind);
+        assert_eq!(kind(json!({ "name": "A", "kind": "framing" })).unwrap(), PlanKind::Framing);
+        assert_eq!(kind(json!({ "name": "A" })).unwrap(), PlanKind::Floor);
+        assert_eq!(kind(json!({ "name": "A", "kind": "roof", "framing": false })).unwrap(), PlanKind::Roof);
+        assert!(kind(json!({ "name": "A", "kind": "basement" })).is_err());
+    }
+
+    #[test]
+    fn only_a_framing_plan_or_a_rule_that_names_the_frame_turns_its_layers_on() {
+        let on = |view: &PlanView| {
+            let mut layers: Vec<Layer> = FRAME_LAYERS.iter().chain(&["A-WALL"]).map(|l| Layer::new(*l)).collect();
+            view.apply_layers(&mut layers);
+            layers.iter().filter(|l| l.on && is_frame_layer(&l.name)).map(|l| l.name.clone()).collect::<Vec<_>>()
+        };
+        for view in template_plan_views() {
+            let want: &[&str] = match view.name.as_str() {
+                FRAMING_PLAN => &[LAYER_FRAME_WALL, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL],
+                ROOF_FRAMING_PLAN => &[LAYER_FRAME_ROOF, LAYER_FRAME_LABEL],
+                _ => &[],
+            };
+            assert_eq!(on(&view), want, "{}", view.name);
+        }
+        // A view of one's own that says nothing about it, one that names it, and one that kept its state.
+        assert!(on(&PlanView::default()).is_empty());
+        let mut view = PlanView::default();
+        view.layers.rules = vec![rule("*", Some(true), None), rule("s-fram-r*", Some(true), None)];
+        assert_eq!(on(&view), [LAYER_FRAME_ROOF]);
+        view.layers.rules.clear();
+        view.layers.layers = vec![Layer::new(LAYER_FRAME_WALL)];
+        assert_eq!(on(&view), [LAYER_FRAME_WALL]);
     }
 
     #[test]
@@ -789,7 +932,7 @@ mod tests {
         assert_eq!(PlanKind::ReflectedCeiling.key(), "reflectedCeiling");
         assert_eq!(PlanKind::Roof.key(), "roof");
         assert_eq!(PlanKind::default(), PlanKind::Floor);
-        for k in [PlanKind::Floor, PlanKind::ReflectedCeiling, PlanKind::Roof] {
+        for k in [PlanKind::Floor, PlanKind::ReflectedCeiling, PlanKind::Roof, PlanKind::Framing] {
             assert_eq!(PlanKind::from_key(k.key()), Some(k), "{k:?}");
         }
         assert_eq!(PlanKind::from_key("reflected_ceiling"), Some(PlanKind::ReflectedCeiling));

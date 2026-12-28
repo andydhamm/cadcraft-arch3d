@@ -54,6 +54,11 @@ fn stud_of(f: &FrameSettings, layout: &FrameLayout, w: &Wall) -> Option<LumberSi
     meet::stud_size(w, asked, f.standard)
 }
 
+/// The distance between the studs `w` gets.
+fn spacing_of(layout: &FrameLayout, w: &Wall) -> f64 {
+    own(w).and_then(|f| f.stud_spacing).unwrap_or(layout.stud_spacing)
+}
+
 /// Why `w` has no studs, in one word; `None` when it has.
 pub fn unframed(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     let thin = || {
@@ -100,6 +105,20 @@ pub fn floor_shows(model: &ArchModel, room: &Room) -> bool {
 /// lie on the ground.
 pub fn level_has_joists(model: &ArchModel, level: u32) -> bool {
     floor::is_framed(model, level)
+}
+
+/// Whether the wall `w` reaches up to the joists of the floor of `level` from a storey under it.
+pub fn carries_floor(model: &ArchModel, w: &Wall, level: &Level) -> bool {
+    crate::wall_top::wall_span(model, w).is_some_and(|span| storeys::carries(model, w, span, level))
+}
+
+/// Whether the beam `b` lies under the floor of `level` as high as its joists: a girder under the lowest floor is of
+/// that level itself.
+pub fn beam_under(model: &ArchModel, b: &cadcraft_doc::arch::Beam, level: &Level) -> bool {
+    let Some(on) = model.level(b.level) else { return false };
+    let top = on.elevation + model.beam_bottom(b) + b.depth;
+    let from_under = b.level == level.index || on.elevation < level.elevation - storeys::OVER;
+    from_under && top > level.elevation - level.structure - storeys::OVER && top <= level.elevation
 }
 
 /// Whether the floor of `level`, one without rooms, shows its frame round `at`.
@@ -349,6 +368,11 @@ impl HouseFrame {
     /// The size of the studs of the wall `id`, when it has a frame.
     pub fn stud(&self, id: ArchId) -> Option<&LumberSize> {
         self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.input.stud)
+    }
+
+    /// The distance the studs of the wall `id` are laid out at (m), when it has a frame.
+    pub fn stud_spacing(&self, id: ArchId) -> Option<f64> {
+        self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| spacing_of(&self.timber.layout, &p.input.wall))
     }
 }
 

@@ -275,7 +275,7 @@ are keywords.
 - **Auto Exterior Dimensions:** runs at once.
 - **Schedule:** click where the table goes, Enter. [Door/Window/Cabinet/Room/Electrical/Fixture]
 - **Drive Dimension:** click a dimension, type the new value, Enter.
-- **New Plan View:** Enter takes the default name. [Floor/Ceiling/Roof]
+- **New Plan View:** Enter takes the default name. [Floor/Ceiling/Roof/Framing]
 
 **Views and Sheets**
 
@@ -289,6 +289,8 @@ are keywords.
 - **Walkthrough:** no click mode; the click is refused and the command line says why, without the
   words "invalid parameters".
 - **Sheet:** Enter. [Number/Name/Size/Scale/Views]
+- **Framing Plan:** runs at once and opens the framing plan of the shown level as a tab.
+- **Wall Framing Drawings:** click a wall, or Enter for all walls; the drawings lie below the plan.
 
 **Render**
 
@@ -350,7 +352,7 @@ step and read the reply in the failure message):
 | Electrical and Lighting | Light Fixture (`lightfixture`), Outlet (`outlet`), Switch (`switch`), Light Set (`lightset`), Connection (`connection`), Auto Outlets (`outlets.auto`) |
 | Site and Terrain | Site Location (`site`), Terrain (`terrain`), Plant (`plant`), Contours (`terrain.contours`), Cut and Fill (`terrain.volumes`) |
 | Dimensions and Schedules | Auto Exterior Dimensions (`dimauto`), Schedule (`schedule`), Drive Dimension (`dimdrive`), New Plan View (`planview`) |
-| Views and Sheets | Elevation (`elevation`), Section (`section`), Camera (`camera`), 3D View (`view3d`), Walkthrough (`walkthrough`), Sheet (`sheet`) |
+| Views and Sheets | Elevation (`elevation`), Section (`section`), Camera (`camera`), 3D View (`view3d`), Walkthrough (`walkthrough`), Sheet (`sheet`), Framing Plan (`framing.plan`), Wall Framing Drawings (`framing.walls`) |
 | Render | Render 3D (`render`), Render Look (`look`), Sun (`sun`), Sun Study (`sunstudy`), Realism Ladder (`render.ladder`), Material Painter (`paint.material`) |
 
 Some labels appear twice (a tool and a menu entry, for example **Window**): give `"in"`. A group

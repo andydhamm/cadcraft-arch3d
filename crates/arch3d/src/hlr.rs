@@ -17,7 +17,7 @@
 
 use crate::edges::{CREASE_DEG, cross, dot, sub, unit, weld, welded_edges};
 use crate::section::Plane;
-use crate::{ArchId, Scene3d};
+use crate::{ArchId, Mesh, Scene3d};
 use cadcraft_doc::arch::{ArchKind, MAX_VIEW_LINES};
 
 /// Points this close to a triangle's outline on the sheet (metres) count as covered by it.
@@ -341,15 +341,29 @@ fn cap_hides(e0: [f64; 3], e1: [f64; 3], cap: &Cap, out: &mut Vec<(f64, f64)>) {
 
 /// The visible lines of the scene in `view`, merged per object.
 pub fn visible_lines(scene: &Scene3d, view: &OrthoView) -> Vec<Line2> {
-    visible_lines_beyond(scene, view, None, &[])
+    visible_lines_beyond(scene, view, None, &Before::default())
 }
 
-/// The visible lines of the part of the scene on the kept side of `keep` (all of it when `None`), with `caps` (a
-/// section's cut faces) hiding what is behind them. Merged per object, in a fixed order.
-pub(crate) fn visible_lines_beyond(scene: &Scene3d, view: &OrthoView, keep: Option<&Plane>, caps: &[Cap]) -> Vec<Line2> {
+/// What hides lines of a scene and has none of its own there: a section's cut faces, and solids.
+#[derive(Default)]
+pub(crate) struct Before<'a> {
+    pub caps: Vec<Cap>,
+    pub solids: &'a [Mesh],
+}
+
+impl<'a> Before<'a> {
+    pub(crate) const fn new(caps: Vec<Cap>, solids: &'a [Mesh]) -> Self {
+        Before { caps, solids }
+    }
+}
+
+/// The visible lines of the part of the scene on the kept side of `keep` (all of it when `None`), with `before` hiding
+/// what is behind it. Merged per object, in a fixed order.
+pub(crate) fn visible_lines_beyond(scene: &Scene3d, view: &OrthoView, keep: Option<&Plane>, before: &Before) -> Vec<Line2> {
     let mut tris: Vec<Tri> = Vec::new();
     let mut edges: Vec<([f64; 3], [f64; 3], ArchKind, ArchId)> = Vec::new();
-    for mesh in &scene.meshes {
+    let own = scene.meshes.iter().map(|m| (m, true));
+    for (mesh, lines) in own.chain(before.solids.iter().map(|m| (m, false))) {
         let kind = crate::probe::arch_kind(mesh);
         let w = weld(mesh);
         for t in &w.tris {
@@ -359,6 +373,9 @@ pub(crate) fn visible_lines_beyond(scene: &Scene3d, view: &OrthoView, keep: Opti
                 Some(pl) => clip_triangle(c, pl),
             };
             tris.extend(pieces.into_iter().filter_map(|p| Tri::new(p.map(|q| view.project(q)))));
+        }
+        if !lines {
+            continue;
         }
         for e in welded_edges(&w, CREASE_DEG, Some(view.dir()), mesh.object) {
             let kept = match keep {
@@ -370,7 +387,7 @@ pub(crate) fn visible_lines_beyond(scene: &Scene3d, view: &OrthoView, keep: Opti
             }
         }
     }
-    runs_of(&tris, &edges, caps)
+    runs_of(&tris, &edges, &before.caps)
 }
 
 /// A 3D segment to test against the scene (an extra such as a door swing), tagged with its owner.

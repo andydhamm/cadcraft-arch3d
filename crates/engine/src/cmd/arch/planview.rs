@@ -11,7 +11,10 @@
 //! changes nothing and pushes no undo step. Nothing here calls `touch_arch`: the 2D plan is
 //! rebuilt on every build, exactly as `level.show` leaves it.
 
-use cadcraft_doc::arch::{AnnotationSet, MAX_PLAN_VIEWS, PlanKind, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom, validate_plan_view};
+use cadcraft_doc::arch::{
+    AnnotationSet, FRAMING_PLAN, MAX_PLAN_VIEWS, PlanKind, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom, template_plan_views,
+    validate_plan_view,
+};
 use cadcraft_doc::{Drawing, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
 use serde_json::{Map, Value, json};
 
@@ -23,7 +26,7 @@ const MENU: &str = "Plan Views";
 /// The plan view commands.
 macro_rules! view_fields {
     () => {
-        "level?: name|index|\"any\"|null, kind?: \"floor\"|\"reflectedCeiling\"|\"roof\", layers?: {rules?: [{pattern, on?: bool, transparency?: 0..90}], capture?: bool}, annotation?: {layer?, textStyle?, dimStyle?}, labels?: {name?, area?, dimensions?, ceiling?, numbers?: bool, marks?: bool}, reference?: {level, color?: \"#rrggbb\", transparency?: 0..90}|null, zoom?: \"current\"|{center: [x, y], width, height}|null"
+        "level?: name|index|\"any\"|null, kind?: \"floor\"|\"reflectedCeiling\"|\"roof\"|\"framing\", layers?: {rules?: [{pattern, on?: bool, transparency?: 0..90}], capture?: bool}, annotation?: {layer?, textStyle?, dimStyle?}, labels?: {name?, area?, dimensions?, ceiling?, numbers?: bool, marks?: bool}, reference?: {level, color?: \"#rrggbb\", transparency?: 0..90}|null, zoom?: \"current\"|{center: [x, y], width, height}|null"
     };
 }
 
@@ -78,7 +81,7 @@ pub(crate) fn ensure_plan_layers(d: &mut Drawing, v: &PlanView) {
 /// tab (opening the tab when absent). Pure on the drawing; the zoom is the session's.
 pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
     ensure_plan_layers(d, v);
-    v.layers.apply(&mut d.layers);
+    v.apply_layers(&mut d.layers);
     if let Some(l) = v.level
         && (l as usize) < d.arch.levels.len()
     {
@@ -241,7 +244,7 @@ fn parse_fields(cmd: &str, p: &Map<String, Value>, view: &mut PlanView, d: &Draw
     }
     if let Some(v) = p.get("kind") {
         let k = string(cmd, "kind", v)?;
-        view.kind = PlanKind::from_key(&k).ok_or_else(|| bad(cmd, "`kind` must be floor, reflectedCeiling or roof"))?;
+        view.kind = PlanKind::from_key(&k).ok_or_else(|| bad(cmd, "`kind` must be floor, reflectedCeiling, roof or framing"))?;
     }
     if let Some(v) = p.get("layers") {
         let m = object(cmd, "layers", v, &["rules", "capture"])?;
@@ -405,6 +408,10 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
             let f = string(CMD, "from", f)?;
             d.arch.plan_view(&f).cloned().ok_or_else(|| bad(CMD, format!("`from`: no plan view `{}`", f.trim())))?
         }
+        // The layers of a framing plan are off anywhere else: a new one starts with those of its template.
+        None if m.get("kind").and_then(Value::as_str) == Some(PlanKind::Framing.key()) => {
+            template_plan_views().into_iter().find(|v| v.name == FRAMING_PLAN).unwrap_or_default()
+        }
         None => PlanView::default(),
     };
     let mut view = base;
@@ -481,9 +488,10 @@ impl Interactive for NewView {
             Some(PlanKind::Floor) => "Enter a floor plan view name",
             Some(PlanKind::ReflectedCeiling) => "Enter a reflected ceiling view name",
             Some(PlanKind::Roof) => "Enter a roof plan view name",
+            Some(PlanKind::Framing) => "Enter a framing plan view name",
         };
         let name = s.doc().map(default_name).unwrap_or_else(|_| "View 1".into());
-        Prompt::new(message, Accept::TEXT).kw(&["Floor", "Ceiling", "Roof"]).default(name)
+        Prompt::new(message, Accept::TEXT).kw(&["Floor", "Ceiling", "Roof", "FRaming"]).default(name)
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -495,6 +503,7 @@ impl Interactive for NewView {
                     "Floor" => Some(PlanKind::Floor),
                     "Ceiling" => Some(PlanKind::ReflectedCeiling),
                     "Roof" => Some(PlanKind::Roof),
+                    "FRaming" => Some(PlanKind::Framing),
                     _ => self.kind,
                 };
                 Ok(Step::Continue)
@@ -627,7 +636,7 @@ fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadcraft_doc::arch::{MAX_PLAN_VIEWS, template_plan_views};
+    use cadcraft_doc::arch::MAX_PLAN_VIEWS;
     use serde_json::json;
 
     fn session_with_house() -> Session {
@@ -944,7 +953,7 @@ mod tests {
         let mut s = Session::new();
         let v = s.execute("planview.list", &json!({})).unwrap();
         let views = v["planViews"].as_array().unwrap();
-        assert_eq!(views.len(), 7, "fresh drawing has the seven template views");
+        assert_eq!(views.len(), template_plan_views().len(), "fresh drawing has the template views");
         assert!(v["open"].as_array().unwrap().is_empty());
         assert!(v["active"].is_null());
     }
@@ -1021,7 +1030,7 @@ mod tests {
     fn planview_max_views_cap() {
         let mut s = session_with_house();
         // A fresh drawing has 7 template plan views; leave room for them.
-        for i in 0..(MAX_PLAN_VIEWS - 7) {
+        for i in 0..(MAX_PLAN_VIEWS - template_plan_views().len()) {
             s.execute("planview", &json!({ "name": format!("V{i}"), "open": false })).unwrap();
         }
         let err = s.execute("planview", &json!({ "name": "One More", "open": false })).unwrap_err();
@@ -1244,6 +1253,7 @@ mod menu_group_tests {
             ("elevation", three(VS, "Elevation")),
             ("section", three(VS, "Section")),
             ("view.delete", three(VS, "Delete View")),
+            ("view.edit", three(VS, "Edit View")),
             ("viewsheet", three(VS, "View Sheet")),
             ("view3d", three(VS, "3D View")),
             ("walkthrough", three(VS, "Walkthrough")),
@@ -1259,6 +1269,7 @@ mod menu_group_tests {
             ("planview.open", vec!["Architecture", VS, "Plan Views", "Open Plan View"]),
             ("planview.close", vec!["Architecture", VS, "Plan Views", "Close Plan View"]),
             ("planview.list", vec!["Architecture", VS, "Plan Views", "List Plan Views"]),
+            ("framing.plan", vec!["Architecture", VS, "Plan Views", "Framing Plan"]),
         ];
         let specs = crate::cmd::command_specs();
         for (id, expected) in &table {
@@ -1271,12 +1282,12 @@ mod menu_group_tests {
     }
 
     #[test]
-    fn views_and_sheets_level_holds_fourteen_commands_and_the_plan_views_submenu() {
+    fn views_and_sheets_level_holds_fifteen_commands_and_the_plan_views_submenu() {
         let specs = crate::cmd::command_specs();
         let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
         let submenus: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
-        assert_eq!(direct.len(), 14, "the Views and Sheets level should hold 14 commands");
+        assert_eq!(direct.len(), 15, "the Views and Sheets level should hold 15 commands");
         assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
         assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
         assert_eq!(
@@ -1284,8 +1295,8 @@ mod menu_group_tests {
                 .iter()
                 .filter(|c| { c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets" && c.menu[2] == "Plan Views" })
                 .count(),
-            6,
-            "the Plan Views submenu should hold 6 commands"
+            7,
+            "the Plan Views submenu should hold 7 commands"
         );
         let immediate_children = direct.len() + submenus.len();
         assert!(immediate_children <= 16, "Views and Sheets must stay within its 16-child limit");
@@ -1301,6 +1312,7 @@ mod menu_group_tests {
             "All Elevations",
             "Section",
             "Delete View",
+            "Edit View",
             "View Sheet",
             "3D View",
             "Walkthrough",

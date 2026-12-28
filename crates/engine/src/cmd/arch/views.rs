@@ -46,6 +46,7 @@ pub(crate) const DEFER_SAFE: &[&str] = &[
     "fixture",
     "foundation",
     "framing",
+    "framing.plan",
     "level",
     "level.edit",
     "library.place",
@@ -101,7 +102,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("elevation", "Elevation", run_elevation)
             .menu(&["Architecture", "Views and Sheets", "Elevation"])
             .alias(&["elev"])
-            .params("{side?: south|north|east|west, look?: [dx,dy], name?, insert?: [x,y], scale?, scope?: [[x0,y0],[x1,y1]], dimensions?: bool, room?: \"r0\"|name, level?: name|index, wall?: \"w5\"}")
+            .params("{side?: south|north|east|west, look?: [dx,dy], name?, insert?: [x,y], scale?, scope?: [[x0,y0],[x1,y1]], dimensions?: bool, room?: \"r0\"|name, level?: name|index, wall?: \"w5\", framing?: bool (the frame in place of the finish; with a wall and no room the drawing of its studs)}")
             .interactive(|_| Ok(Box::new(ElevationM::default()))),
         CommandSpec::new("elevations", "All Elevations", run_elevations)
             .menu(&["Architecture", "Views and Sheets", "All Elevations"])
@@ -109,14 +110,14 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("section", "Section", run_section)
             .menu(&["Architecture", "Views and Sheets", "Section"])
             .alias(&["sect"])
-            .params("{from: [x,y], to: [x,y], look?, depth?, name?, insert?, scale?, scope?, dimensions?}")
+            .params("{from: [x,y], to: [x,y], look?, depth?, name?, insert?, scale?, scope?, dimensions?, framing?: bool (the frame inside what is cut)}")
             .interactive(|_| Ok(Box::new(SectionM::default()))),
         CommandSpec::new("view.delete", "Delete View", run_view_delete).menu(&["Architecture", "Views and Sheets", "Delete View"]).params("{view: \"v0\"}"),
     ]
 }
 
 /// The value of `key` unless it is absent or null.
-fn present<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
+pub(super) fn present<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
     match p.get(key) {
         None | Some(Value::Null) => None,
         Some(v) => Some(v),
@@ -124,7 +125,7 @@ fn present<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 /// A `[x, y]` pair of finite numbers.
-fn pair(cmd: &str, key: &str, v: &Value) -> Result<[f64; 2]> {
+pub(super) fn pair(cmd: &str, key: &str, v: &Value) -> Result<[f64; 2]> {
     let err = || bad(cmd, format!("`{key}` must be [x, y] with two finite numbers"));
     let a = v.as_array().filter(|a| a.len() == 2).ok_or_else(err)?;
     let x = a.first().and_then(Value::as_f64).filter(|n| n.is_finite()).ok_or_else(err)?;
@@ -153,7 +154,7 @@ fn unit_look(cmd: &str, v: [f64; 2]) -> Result<[f64; 2]> {
 }
 
 /// The options both commands share, parsed into a view on `base` (kind, look, cut and depth are set by the caller).
-fn common(cmd: &str, p: &Value, base: &mut ArchView) -> Result<()> {
+pub(super) fn common(cmd: &str, p: &Value, base: &mut ArchView) -> Result<()> {
     if let Some(v) = present(p, "name") {
         base.name = v.as_str().ok_or_else(|| bad(cmd, "`name` must be a string"))?.to_string();
     }
@@ -172,11 +173,14 @@ fn common(cmd: &str, p: &Value, base: &mut ArchView) -> Result<()> {
     if let Some(v) = present(p, "dimensions") {
         base.dimensions = v.as_bool().ok_or_else(|| bad(cmd, "`dimensions` must be true or false"))?;
     }
+    if let Some(v) = present(p, "framing") {
+        base.framing = v.as_bool().ok_or_else(|| bad(cmd, "`framing` must be true or false"))?;
+    }
     Ok(())
 }
 
 /// Validate `view`, store it, generate its geometry at once and describe it.
-fn create(s: &mut Session, cmd: &str, view: ArchView, layers: &[&str]) -> Result<Value> {
+pub(super) fn create(s: &mut Session, cmd: &str, view: ArchView, layers: &[&str]) -> Result<Value> {
     view.validate().map_err(|e| bad(cmd, format!("invalid view: {e}")))?;
     let doc = s.doc_mut()?;
     let id = doc.arch.push_view(view).map_err(|e| bad(cmd, format!("{e}")))?;
@@ -188,17 +192,21 @@ fn create(s: &mut Session, cmd: &str, view: ArchView, layers: &[&str]) -> Result
     cadcraft_arch3d::views::refresh(&mut doc.arch, rev);
     let v = doc.arch.view(id).ok_or_else(|| EngineError::Other("the new view vanished".into()))?;
     let (lines, rings) = v.generated.as_ref().map_or((0, 0), |g| (g.lines.len(), g.rings.len()));
-    Ok(json!({ "view": view_label(id), "handle": handle_json(view_handle(id)), "name": v.name, "lines": lines, "rings": rings }))
+    let mut out = json!({ "view": view_label(id), "handle": handle_json(view_handle(id)), "name": v.name, "lines": lines, "rings": rings });
+    if let Some(note) = super::framing_views::without_frame(&doc.arch, v) {
+        out["note"] = json!(note);
+    }
+    Ok(out)
 }
 
 /// The id of a label such as `r3` (prefix `r`), case-insensitive.
-fn label_id(raw: &str, prefix: char) -> Option<ArchId> {
+pub(super) fn label_id(raw: &str, prefix: char) -> Option<ArchId> {
     let t = raw.trim().to_ascii_lowercase();
     t.strip_prefix(prefix)?.parse::<u32>().ok().map(ArchId)
 }
 
 /// A level index from a name or an index.
-fn level_of(cmd: &str, arch: &ArchModel, v: &Value) -> Result<u32> {
+pub(super) fn level_of(cmd: &str, arch: &ArchModel, v: &Value) -> Result<u32> {
     let found = match v {
         Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| arch.level(*i).is_some()),
         Value::String(n) => arch.levels.iter().find(|l| l.name.trim().eq_ignore_ascii_case(n.trim())).map(|l| l.index),
@@ -241,6 +249,9 @@ fn run_interior_elevation(s: &mut Session, p: &Value, room_v: &Value) -> Result<
     }
     if present(p, "scope").is_some() {
         return Err(bad(CMD, "`scope` cannot be given with `room`"));
+    }
+    if present(p, "framing").is_some_and(|v| v.as_bool() != Some(false)) {
+        return Err(bad(CMD, "`framing` cannot be given with `room`; give the `wall` alone for the drawing of its frame"));
     }
     let raw = room_v.as_str().ok_or_else(|| bad(CMD, "`room` must be a room label or name"))?;
     let (wall_v, side_v) = (present(p, "wall"), present(p, "side"));
@@ -294,10 +305,13 @@ fn run_interior_elevation(s: &mut Session, p: &Value, room_v: &Value) -> Result<
     create(s, CMD, v, &["A-ELEV"])
 }
 
-fn run_elevation(s: &mut Session, p: &Value) -> Result<Value> {
+pub(super) fn run_elevation(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "elevation";
     if let Some(room) = present(p, "room") {
         return run_interior_elevation(s, p, room);
+    }
+    if present(p, "wall").is_some() {
+        return super::framing_views::run_wall_elevation(s, p);
     }
     let side = present(p, "side");
     let look = pair_opt(CMD, p, "look")?;
@@ -341,7 +355,7 @@ fn run_elevations(s: &mut Session, p: &Value) -> Result<Value> {
     let left = corners.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
     let below = corners.iter().map(|p| p.y).chain(m.views.iter().map(|v| v.insert[1])).fold(f64::INFINITY, f64::min);
     let looks_so = |look: [f64; 2]| {
-        let outside = |v: &&ArchView| v.kind == ViewKind::Elevation && v.room.is_none();
+        let outside = |v: &&ArchView| v.kind == ViewKind::Elevation && v.room.is_none() && v.wall.is_none();
         m.views.iter().filter(outside).any(|v| (v.look[0] - look[0]).hypot(v.look[1] - look[1]) < 1e-6)
     };
     let sides: Vec<&str> = [("south", [0.0, 1.0]), ("east", [-1.0, 0.0]), ("north", [0.0, -1.0]), ("west", [1.0, 0.0])]
@@ -656,7 +670,7 @@ pub(crate) fn views_json(arch: &ArchModel) -> Value {
                             .map(|r| {
                                 json!({
                                     "kind": r.kind.key(), "id": r.kind.label(r.object), "material": r.material,
-                                    "points": r.points.iter().map(|p| pt(*p)).collect::<Vec<_>>(), "area": r.area(),
+                                    "points": r.points.iter().map(|p| pt(*p)).collect::<Vec<_>>(), "area": r.area(), "hollow": r.hollow,
                                 })
                             })
                             .collect()
@@ -691,7 +705,7 @@ pub(crate) fn views_json(arch: &ArchModel) -> Value {
                     .map(|g| {
                         g.labels
                             .iter()
-                            .map(|l| json!({ "text": l.text, "at": pt(l.at), "height": l.height, "layer": l.layer, "id": l.kind.label(l.object) }))
+                            .map(|l| json!({ "text": l.text, "at": pt(l.at), "height": l.height, "rotation": l.rotation, "layer": l.layer, "id": l.kind.label(l.object) }))
                             .collect()
                     })
                     .unwrap_or_default();
@@ -725,6 +739,7 @@ pub(crate) fn views_json(arch: &ArchModel) -> Value {
                     "scale": v.scale,
                     "insert": pt(v.insert),
                     "dimensions": v.dimensions,
+                    "framing": v.framing,
                     "layer": v.layer,
                     "revision": g.map(|g| g.revision),
                     "extent": g.map_or(json!([0.0, 0.0, 0.0, 0.0]), |g| json!(g.extent)),

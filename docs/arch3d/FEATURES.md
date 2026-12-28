@@ -27,6 +27,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `room.wainscot` | Wainscot |  |
 | `framing` | Framing |  |
 | `wall.framing` | Wall Framing |  |
+| `framing.walls` | Wall Framing Drawings |  |
 | `post` | Post |  |
 | `post.edit` | Edit Post |  |
 | `post.delete` | Delete Post |  |
@@ -196,6 +197,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `sheet.open` | Open Sheet |  |
 | `sheetset` | Sheet Set |  |
 | `view.delete` | Delete View |  |
+| `view.edit` | Edit View |  |
 | `view3d` | 3D View |  |
 | `viewsheet` | View Sheet |  |
 | `walkthrough` | Walkthrough |  |

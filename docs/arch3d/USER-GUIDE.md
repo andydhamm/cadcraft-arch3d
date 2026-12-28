@@ -519,7 +519,26 @@ cargo run -q -p cadcraft-cli -- run --metric \
     finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its
     place.
   - The frame is a drawing aid. Its sizes are common starting points and are not calculated: a builder, an engineer or
-    the local code has to confirm them. Plans keep showing the walls.
+    the local code has to confirm them.
+  - **Framing plan** (`framing.plan`): opens the framing plan of the shown level, `{"level":"Upper"}` that of another one
+    and `{"roof":true}` that of the roofs, seen from above: what lies under another roof does not show. With a `level`
+    beside it, it is the plan of the roofs of that level alone, all of them to be seen. Walls are thin lines, bearing walls are shaded, studs are filled, headers are
+    dashed, joists and rafters are double lines, and bearing walls and beams below that carry the floor are dashed
+    outlines. Each field of joists has its size and distance with an arrow along them (`Joists 2x10 @ 406`), each header
+    its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"kind":"framing"}` makes one of your own), so it
+    goes on a sheet and into `export {"planView":...}`. The text can be read at 1:50 and at 1:100.
+  - **Layers:** `S-FRAM-WALL`, `S-FRAM-FLOR`, `S-FRAM-ROOF`, and `S-FRAM-IDEN` for the sizes and arrows. They are off in every
+    other plan view until a layer rule names them (`{"pattern":"S-FRAM-*","on":true}`) or you turn them on. DXF files
+    hold what is on: the pieces as lines, the sizes as text.
+  - **Drawing of a wall** (`elevation {"wall":"w0","framing":true}`): the studs of one wall, from outside or from the side
+    `look` gives, with the size over each opening, the hole left for it, and under each stud its distance from the left
+    end. `framing.walls {"ids":["w0","w4"]}` or `"all"` makes several in rows under the plan and passes over the walls
+    that have one. An opening too small for its mark is given in the notes by its distance from the left. The drawing of
+    a wall that is deleted says so and stays until you delete it. **Wall Framing Drawings** in the Views and Sheets group of the tool set does it with a click on a wall.
+  - **Sections and elevations** take `"framing":true`, or **View framing** in Properties (`view.edit {"id":"v0","framing":true}`).
+    A section then shows the finish as an outline with the cut pieces inside it, a cross in those cut across, and the ones
+    just beyond the cut; concrete stays filled. An elevation shows the frame in place of the finish. Without it a view
+    always shows the finish, also while the 3D view shows the frame.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
   `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
   each form board (`boardWidth`).

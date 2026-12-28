@@ -1703,6 +1703,8 @@ pub struct ViewRing {
     pub material: String,
     /// Points (u, v) in view coordinates (metres).
     pub points: Vec<[f64; 2]>,
+    /// Drawn as its outline alone.
+    pub hollow: bool,
 }
 
 impl ViewRing {
@@ -1814,6 +1816,10 @@ pub struct ArchView {
     /// The level the view shows, when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    /// Shows the frame of the house: in a section inside the outlines of what is cut, in an elevation in place of the
+    /// finish. An elevation with a `wall` is the drawing of that wall's frame alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub framing: bool,
     /// Notes drawn on the view.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<ViewNote>,
@@ -1843,6 +1849,7 @@ impl Default for ArchView {
             room_point: None,
             wall: None,
             level: None,
+            framing: false,
             notes: Vec::new(),
             next_note_id: 0,
             generated: None,
@@ -1851,6 +1858,11 @@ impl Default for ArchView {
 }
 
 impl ArchView {
+    /// The wall whose frame alone this view shows, when it is such a drawing.
+    pub fn framed_wall(&self) -> Option<ArchId> {
+        self.wall.filter(|_| self.framing && self.kind == ViewKind::Elevation)
+    }
+
     /// Place a view-space point into model space using the generated extent.
     pub fn placed(&self, p: [f64; 2]) -> [f64; 2] {
         if let Some(g) = &self.generated {
