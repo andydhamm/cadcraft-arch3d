@@ -6,7 +6,7 @@ use super::{PlanAnnotation, PlanLabelKind, PlanLineKind};
 use crate::frame::{HouseFrame, MemberRole};
 use cadcraft_doc::arch::{
     ArchModel, Beam, FrameSettings, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, Level, Opening, OpeningKind, PlanView,
-    Roof, RoofPlane, Room, RoomType, Wall, template_plan_views,
+    Roof, RoofPlane, Room, RoomFraming, RoomType, Wall, template_plan_views,
 };
 use cadcraft_geom::Vec2;
 
@@ -302,12 +302,105 @@ fn the_floor_round_a_stair_at_a_slant_can_be_read() {
     }
 }
 
+/// What every size with a distance says is there: joists of that size and as many boards, and no distance but those the
+/// rooms and the level are set to; where it stands between two joists, these are as far apart.
+fn assert_true(m: &ArchModel, p: &PlanAnnotation, level: u32, what: &str) -> Vec<String> {
+    let house = HouseFrame::make(m, None);
+    let rooms = m.rooms.iter().filter(|r| r.level == level).filter_map(|r| house.joists_under(r.id));
+    let set: Vec<String> = rooms.chain(house.joists(level)).map(|j| format!("{} @ {:.0}", j.size, j.spacing * 1000.0)).collect();
+    let here = |x: &&crate::frame::Member| x.key.role == MemberRole::Joist && crate::frame::floor_level(m, x) == Some(level);
+    let joists: Vec<_> = house.members().filter(here).collect();
+    let mut out = Vec::new();
+    for (text, spot, _) in texts(p).into_iter().filter(|t| t.0.contains('@')) {
+        let size = text.trim_start_matches("Joists ").to_string();
+        assert!(set.contains(&size), "{what}: {text}, but the joists are {set:?}");
+        // The middles of the joists on both sides of it, off its own.
+        let beside = |x: &&&crate::frame::Member| {
+            let (u, v) = crate::panelling::extent(&x.board.ring, spot.along);
+            x.board.along.cross(spot.along).abs() < 1e-6 && u < spot.at.dot(spot.along) && v > spot.at.dot(spot.along)
+        };
+        let off = |x: &&crate::frame::Member| (crate::poly::centre(&x.board.ring) - spot.at).dot(spot.along.perp());
+        let all: Vec<f64> = joists.iter().filter(beside).map(off).collect();
+        let (low, high) =
+            (all.iter().filter(|v| **v < 0.0).fold(-9.0, |a: f64, b| a.max(*b)), all.iter().filter(|v| **v > 0.0).fold(9.0, |a: f64, b| a.min(*b)));
+        let gap: f64 = size.split(" @ ").nth(1).unwrap().parse().unwrap();
+        assert!(high - low > 8.0 || (high - low - gap / 1000.0).abs() < 2e-3, "{what}: {text} in a bay of {:.3}", high - low);
+        out.push(size);
+    }
+    out
+}
+
+/// Two storeys with the outline `corners`, the way every one of `bearing` goes under the upper floor, and one room on that.
+fn over_walls(corners: &[(f64, f64)], bearing: &[[f64; 4]]) -> ArchModel {
+    let mut m = open_house();
+    m.walls.clear();
+    m.rooms.clear();
+    let c: Vec<Vec2> = corners.iter().map(|(x, y)| Vec2::new(*x, *y)).collect();
+    for base_level in 0..2 {
+        (0..c.len()).for_each(|k| drop(m.push_wall(Wall { base_level, height: 2.7, ..Wall::new(c[k], c[(k + 1) % c.len()], 0.2) })));
+    }
+    for [x0, y0, x1, y1] in bearing {
+        m.push_wall(Wall { exterior: false, height: 2.7, ..Wall::new(Vec2::new(*x0, *y0), Vec2::new(*x1, *y1), 0.12) });
+    }
+    let polygon = crate::poly::offset_polygon(&c, &vec![0.1; c.len()], false).unwrap();
+    m.push_room(Room { polygon, level: 1, room_type: RoomType::Living, ..Default::default() });
+    m
+}
+
+/// Two areas open to the floor below, and what is left of a bay beside one of them: the joists between their double
+/// boards stand no further apart than elsewhere.
+#[test]
+fn double_boards_beside_a_hole_make_no_wider_bay() {
+    let mut m = over_walls(&[(0.0, 0.0), (10.74, 0.0), (10.74, 9.98), (0.0, 9.98)], &[[7.38, 0.0, 7.38, 9.98], [4.63, 1.61, 4.63, 6.63]]);
+    let bearing = m.walls[8].id;
+    let own = Some(Box::new(cadcraft_doc::arch::WallFraming { bearing: Some(true), ..Default::default() }));
+    m.walls.iter_mut().filter(|w| w.id == bearing).for_each(|w| w.framing = own.clone());
+    for (x0, y0, x1, y1) in [(3.17, 8.4, 4.88, 9.24), (7.5, 6.02, 10.64, 8.1)] {
+        let polygon = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.push_room(Room { polygon, level: 1, room_type: RoomType::OpenBelow, ..Default::default() });
+    }
+    for spacing in [0.4064, 0.4, 0.3, 0.6] {
+        m.frame.as_mut().unwrap().joist_spacing = Some(spacing);
+        let p = plan(&m, 1, ALL);
+        assert!(!assert_true(&m, &p, 1, &format!("{spacing} apart")).is_empty());
+    }
+}
+
+/// Rooms side by side at different distances have a label each.
+#[test]
+fn every_room_has_the_distance_of_its_own_joists() {
+    for (x, spacing) in [(5.0, 0.3), (5.0, 0.6), (4.0, 0.6096), (7.0, 0.3048), (5.0, 0.25)] {
+        for metric in [false, true] {
+            let mut m = open_house();
+            m.push_wall(Wall { base_level: 1, exterior: false, height: 2.4, ..Wall::new(Vec2::new(x, 0.0), Vec2::new(x, 8.0), 0.12) });
+            m.rooms.clear();
+            for (a, b) in [(0.1, x - 0.06), (x + 0.06, 9.9)] {
+                let polygon = [(a, 0.1), (b, 0.1), (b, 7.9), (a, 7.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+                m.push_room(Room { polygon, level: 1, room_type: RoomType::Living, ..Default::default() });
+            }
+            if metric {
+                m.frame.as_mut().unwrap().standard = cadcraft_doc::arch::LumberStandard::Metric;
+            }
+            m.rooms[1].framing = Some(Box::new(RoomFraming { joist_spacing: Some(spacing), ..Default::default() }));
+            let p = plan(&m, 1, ALL);
+            assert_clear(&m, &p, "two rooms");
+            let said = assert_true(&m, &p, 1, "two rooms");
+            let usual = m.frame.as_ref().unwrap().layout().joist_spacing;
+            for (mm, on_the_left) in [(usual, true), (spacing, false)] {
+                let mm = format!("@ {:.0}", mm * 1000.0);
+                assert!(said.iter().any(|t| t.ends_with(&mm)), "{x} {spacing}: {said:?} without {mm}");
+                assert!(texts(&p).iter().filter(|t| t.0.ends_with(&mm)).all(|t| (t.1.at.x < x) == on_the_left), "{x} {spacing}");
+            }
+        }
+    }
+}
+
 /// Joists at a slant to the walls end further on one after the other, and are one field all the same.
 #[test]
 fn joists_at_a_slant_to_the_walls_have_one_size() {
     for degrees in [45.0, 30.0, 70.0] {
         let mut m = open_house();
-        m.rooms[0].framing = Some(Box::new(cadcraft_doc::arch::RoomFraming { joist_direction: Some(degrees), ..Default::default() }));
+        m.rooms[0].framing = Some(Box::new(RoomFraming { joist_direction: Some(degrees), ..Default::default() }));
         let p = plan(&m, 1, ALL);
         let sizes: Vec<String> = texts(&p).into_iter().map(|t| t.0).filter(|t| t.contains('@')).collect();
         assert!((1..=3).contains(&sizes.len()) && sizes.iter().any(|t| t.starts_with("Joists")), "{degrees}: {sizes:?}");
@@ -330,4 +423,21 @@ fn a_wall_the_joists_rest_on_is_shown_on_both_levels() {
     m.levels[0].index = 5;
     m.walls.iter_mut().filter(|w| w.base_level == 0).for_each(|w| w.base_level = 5);
     assert_eq!(dashed(&m), 4);
+}
+
+/// A beam is shown under the floor when the joists lie on it, also with a plate between them.
+#[test]
+fn a_beam_that_lies_under_the_joists_without_touching_them_is_not_outlined() {
+    let mut m = open_house();
+    m.walls.truncate(8);
+    let z = HouseFrame::make(&m, None).joists(1).unwrap().z;
+    m.push_beam(Beam { start: Vec2::new(0.1, 4.0), end: Vec2::new(9.9, 4.0), width: 0.14, depth: 0.24, ..Default::default() });
+    for (top, shown) in [(z.0, true), (z.0 - 0.08, true), (z.0 + 0.1, true), (z.0 - 0.1, false), (z.0 - 0.2, false)] {
+        m.beams[0].bottom = Some(top - 0.24);
+        let house = HouseFrame::make(&m, None);
+        assert_eq!(house.floor_notes().any(|n| n.text.contains("below the joists")), !shown, "{top}");
+        let p = framing_plan(&m, &house, Some(1), ALL);
+        assert_eq!(p.lines.iter().filter(|l| l.kind == PlanLineKind::Support).count(), if shown { 4 } else { 0 }, "{top}");
+        assert_eq!(p.labels.iter().any(|l| l.text.contains("beams below")), shown, "{top}");
+    }
 }

@@ -15,7 +15,7 @@ use cadcraft_geom::Vec2;
 
 use super::place::{Drawn, Spot, text_height, text_width, upright};
 use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
-use crate::frame::{Framed, HouseFrame, Member, MemberRole};
+use crate::frame::{Framed, HouseFrame, Member, MemberRole, floor_level};
 
 /// What every drawing of the frame says.
 pub const NOTICE: &str = "Drawing aid. Sizes are not calculated.";
@@ -34,6 +34,8 @@ const FIELD: usize = 3;
 const OTHER_ROOM: f64 = 0.3;
 /// How evenly the ends of joists move along an edge at a slant to them (m).
 const STEADY: f64 = 0.05;
+/// Joists this near to a distance stand at it (m).
+const EVEN: f64 = 2e-3;
 /// Shorter joists get no label while longer ones of their size have one (m).
 const STUB: f64 = 0.6;
 /// The length of the head of an arrow, and the shortest arrow; one that a text stands in has half of it on each side (m).
@@ -272,11 +274,25 @@ struct Bay {
     along: (f64, f64),
 }
 
-/// Joists at one distance beside each other.
+/// Joists beside each other, those of them that stand at one distance with nothing between them that far apart.
 #[derive(Clone, Debug, Default)]
 struct Field {
     sticks: Vec<usize>,
+    /// The bays of that width: none where no two stand at a distance they were laid at.
     bays: Vec<Bay>,
+}
+
+/// The distances the joists of `list` were laid at. Those of a floor are `set` for it; the rafters of a roof are spread
+/// evenly, at the distance that is there more than once.
+fn distances(list: &[Stick], set: &[f64]) -> Vec<f64> {
+    if list.first().is_none_or(|s| s.framed != Framed::Roof) {
+        return set.to_vec();
+    }
+    let mut gaps: Vec<f64> = neighbours(list).into_iter().map(|(_, _, b)| b.gap).collect();
+    gaps.sort_by(f64::total_cmp);
+    let mut out: Vec<f64> = gaps.windows(2).filter(|g| g[1] - g[0] < EVEN).map(|g| g[0]).collect();
+    out.dedup_by(|b, a| *b - *a < EVEN);
+    out
 }
 
 /// Whether the ends of the joists `i` and `j`, `gap` apart, move as those of the pair before or after them do.
@@ -290,16 +306,9 @@ fn goes_on(list: &[Stick], (i, j): (usize, usize), gap: f64) -> bool {
     after.is_some_and(|s| same(moved(&list[j], s))) || before.is_some_and(|s| same(moved(s, &list[i])))
 }
 
-fn fields(list: &[Stick]) -> Vec<Field> {
-    let mut of: Vec<usize> = (0..list.len()).collect();
-    fn root(of: &mut [usize], mut k: usize) -> usize {
-        while of[k] != k {
-            of[k] = of[of[k]];
-            k = of[k];
-        }
-        k
-    }
-    let mut bays: Vec<(usize, Bay)> = Vec::new();
+/// The bays between every two of `list` that stand beside each other and are of one floor, with those two.
+fn neighbours(list: &[Stick]) -> Vec<(usize, usize, Bay)> {
+    let mut bays = Vec::new();
     for (i, a) in list.iter().enumerate() {
         let mut next = WIDEST_BAY;
         for (j, b) in list.iter().enumerate().skip(i + 1) {
@@ -315,11 +324,48 @@ fn fields(list: &[Stick]) -> Vec<Field> {
                 continue;
             }
             let clear = gap - (a.width + b.width) / 2.0;
-            bays.push((i, Bay { across: a.across + a.width / 2.0 + clear / 2.0, clear, gap, along }));
-            let (x, y) = (root(&mut of, i), root(&mut of, j));
-            of[x.max(y)] = x.min(y);
+            bays.push((i, j, Bay { across: a.across + a.width / 2.0 + clear / 2.0, clear, gap, along }));
         }
     }
+    bays
+}
+
+/// Whether one of `others`, boards of another kind that run the same way, lies in `bay` for most of its length.
+fn is_parted(bay: &Bay, others: &[&Stick]) -> bool {
+    let within = |o: &&&Stick| (o.across - bay.across).abs() < bay.clear / 2.0;
+    let long = |o: &Stick| o.along.1.min(bay.along.1) - o.along.0.max(bay.along.0);
+    others.iter().filter(within).any(|o| long(o) > (bay.along.1 - bay.along.0) / 2.0)
+}
+
+/// The fields in `list`, whose joists were laid at one of the distances `laid`. Those of two rooms at different ones are
+/// two; one goes on past the boards beside a hole, but what is between the joists there is no bay.
+fn fields(list: &[Stick], others: &[&Stick], laid: &[f64]) -> Vec<Field> {
+    let mut of: Vec<usize> = (0..list.len()).collect();
+    fn root(of: &mut [usize], mut k: usize) -> usize {
+        while of[k] != k {
+            of[k] = of[of[k]];
+            k = of[k];
+        }
+        k
+    }
+    // The distance of each field, by its first joist.
+    let mut at: Vec<Option<usize>> = vec![None; list.len()];
+    let mut join = |i: usize, j: usize, distance: Option<usize>| {
+        let (x, y) = (root(&mut of, i), root(&mut of, j));
+        let known: Vec<usize> = [at[x], at[y], distance].into_iter().flatten().collect();
+        let one = known.windows(2).all(|k| k[0] == k[1]);
+        if one {
+            of[x.max(y)] = x.min(y);
+            at[x.min(y)] = known.first().copied();
+        }
+        one
+    };
+    let (even, uneven): (Vec<_>, Vec<_>) = neighbours(list)
+        .into_iter()
+        .map(|(i, j, bay)| (i, j, bay, laid.iter().position(|d| (d - bay.gap).abs() < EVEN).filter(|_| !is_parted(&bay, others))))
+        .partition(|b| b.3.is_some());
+    let bays: Vec<(usize, Bay)> = even.into_iter().filter(|(i, j, _, d)| join(*i, *j, *d)).map(|(i, _, bay, _)| (i, bay)).collect();
+    uneven.into_iter().for_each(|(i, j, ..)| drop(join(i, j, None)));
     let mut out: BTreeMap<usize, Field> = BTreeMap::new();
     for i in 0..list.len() {
         let r = root(&mut of, i);
@@ -390,13 +436,12 @@ impl Labels<'_> {
     }
 
     /// The size and the distance of the joists of `field`, in a bay near its middle, with an arrow along them. One with no
-    /// room for it goes without where another field says the same.
-    fn field(&mut self, list: &[Stick], field: &Field) {
-        let Some(first) = field.sticks.first().and_then(|k| list.get(*k)) else { return };
-        let mut gaps: Vec<f64> = field.bays.iter().map(|b| b.gap).collect();
-        gaps.sort_by(f64::total_cmp);
-        let Some(gap) = gaps.get(gaps.len() / 2) else { return };
-        let short = format!("{} @ {:.0}", first.text(), gap * 1000.0);
+    /// room for it goes without where another field says the same. `all` are the bays of every field, by their width.
+    fn field(&mut self, list: &[Stick], field: &Field, all: &[(f64, Spot)]) {
+        // Of boards that lap some lie side by side: a double one is where they all do.
+        let Some(first) = field.sticks.iter().filter_map(|k| list.get(*k)).min_by_key(|s| s.boards) else { return };
+        // No distance where they stand at none.
+        let short = field.bays.first().map_or_else(|| first.text(), |bay| format!("{} @ {:.0}", first.text(), bay.gap * 1000.0));
         let long = format!("{}s {short}", word(first.role));
         let mid = (gaps_middle(&field.bays, |b| b.across), gaps_middle(&field.bays, |b| (b.along.0 + b.along.1) / 2.0));
         let mut bays: Vec<Bay> = field.bays.iter().filter(|b| b.clear > TEXT + 0.02).copied().collect();
@@ -419,13 +464,22 @@ impl Labels<'_> {
         let free = |text: &str, drawn: &Drawn| spots(text).into_iter().find(|(_, s)| drawn.hits(s) == 0);
         let found = free(&long, &self.drawn).map(|f| (f, &long)).or_else(|| free(&short, &self.drawn).map(|f| (f, &short)));
         let Some(((bay, spot), text)) = found else {
-            if self.out.labels.iter().any(|l| l.kind == PlanLabelKind::FrameSize && l.text.ends_with(&short)) {
+            let says = |text: &str| if field.bays.is_empty() { text.contains(&format!("{short} @")) } else { text.ends_with(&short) };
+            if self.out.labels.iter().any(|l| l.kind == PlanLabelKind::FrameSize && says(&l.text)) {
                 return;
             }
             // No bay takes it: beside the piece in the middle.
             let middle = field.sticks.get(field.sticks.len() / 2).and_then(|k| list.get(*k));
             if let Some(s) = middle {
-                self.beside(s, &short, None);
+                // Not in a bay of another width, which it would seem to be about.
+                let gap = field.bays.first().map(|b| b.gap);
+                let drawn = self.drawn.clone();
+                all.iter().filter(|(wide, _)| gap.is_some_and(|gap| (gap - wide).abs() > EVEN)).for_each(|(_, bay)| self.drawn.take(bay));
+                let tied = self.tied(s, &short, None);
+                self.drawn = drawn;
+                if let Some(tied) = tied {
+                    self.tie(s, &short, &tied);
+                }
             }
             return;
         };
@@ -567,11 +621,6 @@ fn gaps_middle(bays: &[Bay], of: impl Fn(&Bay) -> f64) -> f64 {
     (lo + hi) / 2.0
 }
 
-/// The level a member of a floor belongs to.
-fn floor_level(model: &ArchModel, m: &Member) -> Option<u32> {
-    if m.key.host.framed == Framed::Level { Some(m.key.host.id.0) } else { model.room(m.key.host.id).map(|r| r.level) }
-}
-
 fn on_level(model: &ArchModel, w: &Wall, level: Option<u32>) -> bool {
     level.is_none_or(|shown| model.level(shown).map_or(w.base_level == shown, |l| w.spans_level(l, &model.levels)))
 }
@@ -600,11 +649,8 @@ fn below(model: &ArchModel, house: &HouseFrame, level: Option<u32>) -> Vec<(Vec<
         let side = (w.end - w.start).normalized().perp() * (w.thickness / 2.0);
         (vec![w.start - side, w.end - side, w.end + side, w.start + side], arch_handle(w.id))
     };
-    let beams = model
-        .beams
-        .iter()
-        .filter(|b| crate::frame::beam_under(model, b, floor) && under_floor(b.start, b.end))
-        .map(|b| (b.outline(), beam_handle(b.id)));
+    let beams =
+        model.beams.iter().filter(|b| house.rests_on(model, b, floor) && under_floor(b.start, b.end)).map(|b| (b.outline(), beam_handle(b.id)));
     walls.map(wall).chain(beams).filter(|(ring, _)| ring.len() >= 3 && ring.iter().all(|p| p.is_finite())).collect()
 }
 
@@ -765,7 +811,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
     let mut labels = Labels { drawn, pieces, out: &mut out };
     let sizes = named_sizes(sticks.iter().map(|s| &s.size));
-    size_labels(model, level, sticks, &mut labels);
+    size_labels((model, house), level, sticks, &mut labels);
     if parts.floors {
         for b in beams.iter().filter(|b| b.curve.is_none() && b.check().is_ok()) {
             let dir = Vec2::from_angle(upright((b.end - b.start).angle()));
@@ -804,8 +850,18 @@ pub fn is_shaded(house: &HouseFrame, w: &Wall) -> bool {
     bears(house, w) && house.wall(w.id).is_some()
 }
 
+/// The distances the joists of the floors of `level` are set to.
+fn set_distances(model: &ArchModel, house: &HouseFrame, level: Option<u32>) -> Vec<f64> {
+    let levels = model.levels.iter().filter(|l| level.is_none_or(|k| l.index == k)).filter_map(|l| house.joists(l.index));
+    let rooms = model.rooms.iter().filter(|r| level.is_none_or(|k| r.level == k)).filter_map(|r| house.joists_under(r.id));
+    let mut out: Vec<f64> = levels.chain(rooms).map(|j| j.spacing).collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|b, a| *b - *a < 1e-6);
+    out
+}
+
 /// The sizes of the headers and the ridges beside them, then those of the joists and rafters between them.
-fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels: &mut Labels) {
+fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, sticks: Vec<Stick>, labels: &mut Labels) {
     let out = outward(model, model.walls.iter().filter(|w| on_level(model, w, level)));
     let all = bundled(sticks);
     let usual: Vec<(Framed, String)> = all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(k, _)| (k.0, k.2.clone())).collect();
@@ -841,15 +897,25 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
     }
     // The pieces between joists go without a word.
     let lists: Vec<(&Kind, &Vec<Stick>)> = all.iter().filter(|((_, role, ..), _)| in_fields(*role) && *role != MemberRole::Blocking).collect();
-    let found: Vec<Vec<Field>> = lists.iter().map(|(_, list)| fields(list)).collect();
+    let set = set_distances(model, house, level);
+    let found: Vec<Vec<Field>> = lists
+        .iter()
+        .map(|(kind, list)| {
+            let others = all.iter().filter(|(k, _)| k != kind && (k.0, k.3) == (kind.0, kind.3) && k.1 != MemberRole::Blocking);
+            fields(list, &others.flat_map(|(_, o)| o).collect::<Vec<_>>(), &distances(list, &set))
+        })
+        .collect();
     // Stubs beside a hole are of the field they were cut from.
     let long = |list: &[Stick], f: &Field| f.sticks.iter().filter_map(|k| list.get(*k)).any(|s| s.along.1 - s.along.0 > STUB);
     // The largest first: a small one that says the same can do without.
     let mut large: Vec<(usize, &Field)> = found.iter().enumerate().flat_map(|(k, of)| of.iter().map(move |f| (k, f))).collect();
     large.retain(|(k, f)| f.sticks.len() >= FIELD && long(lists[*k].1, f));
     large.sort_by_key(|(_, f)| std::cmp::Reverse(f.sticks.len()));
+    let bay = |s: &Stick, b: &Bay| (b.gap, Spot::new(s.at((b.along.0 + b.along.1) / 2.0, b.across), s.dir, (b.along.1 - b.along.0, b.clear)));
+    let bays_of = |(k, f): &(usize, &Field)| lists[*k].1.first().map(|s| f.bays.iter().map(|b| bay(s, b)).collect::<Vec<_>>());
+    let bays: Vec<(f64, Spot)> = large.iter().filter_map(bays_of).flatten().collect();
     for (k, f) in &large {
-        labels.field(lists[*k].1, f);
+        labels.field(lists[*k].1, f, &bays);
     }
     for (k, ((framed, ..), list)) in lists.iter().enumerate().filter(|(k, _)| !large.iter().any(|l| l.0 == *k)) {
         let Some(s) = list.first() else { continue };
@@ -888,7 +954,32 @@ mod tests {
         // Joists side by side: 8 m long, some cut short by a hole, then those of a room 6 m deep.
         let spans = [(0.0, 8.0), (0.0, 8.0), (3.0, 8.0), (3.0, 8.0), (0.0, 8.0), (0.7, 7.0), (0.7, 7.0), (0.7, 7.0)];
         let sticks: Vec<Stick> = spans.iter().enumerate().filter_map(|(k, s)| Stick::new(&with(0.4 * k as f64, *s, 0.038, (2.4, 2.64)))).collect();
-        let counts: Vec<usize> = bundled(sticks).values().flat_map(|list| fields(list)).map(|f| f.sticks.len()).collect();
+        let counts: Vec<usize> = bundled(sticks).values().flat_map(|list| fields(list, &[], &[0.4])).map(|f| f.sticks.len()).collect();
         assert_eq!(counts, [3, 5]);
+    }
+
+    /// A short piece that laps beside the first joist over a wall at a slant makes no double joists of the others.
+    #[test]
+    fn a_field_with_one_lap_in_it_is_of_single_joists() {
+        let joist = joist();
+        let one = |x: f64, (y0, y1): (f64, f64)| {
+            let ring = [(x, y0), (x + 0.038, y0), (x + 0.038, y1), (x, y1)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+            Member { board: crate::boards::Board { ring, z: (2.4, 2.64), along: Vec2::new(0.0, 1.0), ..Default::default() }, ..joist.clone() }
+        };
+        let laid = [
+            one(0.0, (0.0, 4.0)),
+            one(0.038, (3.7, 4.3)),
+            one(-0.4, (0.0, 4.1)),
+            one(-0.8, (0.0, 4.2)),
+            one(-1.2, (0.0, 4.3)),
+            one(-1.6, (0.0, 4.4)),
+        ];
+        let all = bundled(laid.iter().filter_map(Stick::new).collect());
+        let list = all.values().next().unwrap();
+        let field = fields(list, &[], &[0.4]).into_iter().max_by_key(|f| f.sticks.len()).unwrap();
+        let mut out = PlanAnnotation::default();
+        Labels { drawn: Drawn::default(), pieces: Drawn::default(), out: &mut out }.field(list, &field, &[]);
+        let texts: Vec<&str> = out.labels.iter().map(|l| l.text.as_str()).collect();
+        assert!(matches!(texts.as_slice(), [one] if one.starts_with("Joists 2x") && one.ends_with(" @ 400")), "{texts:?}");
     }
 }

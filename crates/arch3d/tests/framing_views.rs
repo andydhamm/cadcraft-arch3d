@@ -351,3 +351,25 @@ fn the_drawing_of_a_wall_gives_its_named_sizes_in_millimetres_once() {
     m.frame.as_mut().unwrap().standard = LumberStandard::Metric;
     assert!(made(&mut m, wall_view(0, [0.0, 1.0], 50.0)).labels.iter().all(|l| !l.text.contains(" = ")), "their names say it");
 }
+
+/// Two storeys on a slab, the rooms of the upper one not found yet.
+#[test]
+fn the_floor_of_a_storey_without_rooms_is_no_room_of_the_storey_under_it() {
+    let mut m = house();
+    m.openings.clear();
+    m.levels.push(Level { index: 1, elevation: 2.7, ..Default::default() });
+    let up: Vec<Wall> = m.walls.iter().map(|w| Wall { base_level: 1, ..w.clone() }).collect();
+    up.into_iter().for_each(|w| drop(m.push_wall(w)));
+    // The second room has the number of the upper level.
+    m.push_room(Room { polygon: m.rooms[0].polygon.iter().map(|p| *p + Vec2::new(0.0, 10.0)).collect(), ..m.rooms[0].clone() });
+    m.foundations.push(cadcraft_doc::arch::Foundation { kind: cadcraft_doc::arch::FoundationKind::Slab, ..Default::default() });
+    let g = made(&mut m, section(true, 5.0));
+    let (members, finish): (Vec<_>, Vec<_>) = g.rings.iter().partition(|r| r.material.starts_with("frame-"));
+    let slabs: Vec<_> = finish.iter().filter(|r| r.kind == ArchKind::Room && r.points.iter().all(|p| p[1] < 0.01)).collect();
+    assert!(!slabs.is_empty() && slabs.iter().all(|r| !r.hollow), "concrete is filled: {slabs:?}");
+    let floor: Vec<_> = members.iter().filter(|r| !matches!(r.kind, ArchKind::Wall)).collect();
+    assert!(floor.len() >= 2 && floor.iter().all(|r| (r.kind, r.object) == (ArchKind::Level, ArchId(1))), "{floor:?}");
+    // Nor in an elevation.
+    let g = made(&mut m, view(true));
+    assert!(g.lines.iter().any(|l| l.kind == ArchKind::Level) && !g.lines.iter().any(|l| l.kind == ArchKind::Room && l.a[1] > 2.0));
+}

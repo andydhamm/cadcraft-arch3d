@@ -876,3 +876,96 @@ fn plates_on_concrete_end_at_a_framed_wall_beside_it() {
         assert_eq!(overlaps("garage", &high), Vec::<String>::new(), "{front} {thick}");
     }
 }
+
+/// A garage in line with the front of a house, and a storey over the house alone: the plate on the concrete ends where
+/// those of the front do.
+#[test]
+fn plates_on_concrete_in_line_with_a_framed_wall_do_not_lie_in_it() {
+    for thick in [0.2, 0.25, 0.3] {
+        let mut m = round(&[(0.0, 0.0), (-6.44, 0.0), (-6.44, -7.82), (0.0, -7.82)]);
+        m.levels = vec![
+            Level { name: "Main".into(), ..Default::default() },
+            Level { index: 1, name: "Garage".into(), elevation: -0.3, ..Default::default() },
+            Level { index: 2, name: "Upper".into(), elevation: 2.7, ..Default::default() },
+        ];
+        for (a, b) in [((-6.44, 0.0), (-12.82, 0.0)), ((-12.82, 0.0), (-12.82, -6.08)), ((-12.82, -6.08), (-6.44, -6.08))] {
+            let line = Wall::new(at(a.0, a.1), at(b.0, b.1), thick);
+            m.push_wall(Wall { height: 2.7, base_level: 1, wall_type: CONCRETE_WALL_TYPE.into(), ..line });
+        }
+        let ring = [(0.0, 0.0), (-6.44, 0.0), (-6.44, -6.32), (0.0, -6.32)].map(|(x, y)| at(x, y));
+        for k in 0..4 {
+            m.push_wall(Wall { height: 2.4, base_level: 2, ..Wall::new(ring[k], ring[(k + 1) % 4], thick) });
+        }
+        m.walls.iter_mut().for_each(|w| w.thickness = thick);
+        stem(&mut m, 0);
+        for standard in [LumberStandard::NorthAmerican, LumberStandard::Metric] {
+            m.frame = Some(FrameSettings { enabled: true, standard, ..Default::default() });
+            let high: Vec<Member> = members(&m).into_iter().filter(|x| matches!(x.key.role, SillPlate | Plate) && z_of(x).0 > 1.0).collect();
+            assert!(!of(&high, Plate).is_empty());
+            assert_eq!(overlaps("garage", &high), Vec::<String>::new(), "{thick}");
+        }
+    }
+}
+
+/// The hole of a stair that is turned a little against the joists has the boards of one that is not.
+#[test]
+fn a_hole_turned_by_a_degree_is_framed_like_a_square_one() {
+    let l_shaped = [(0.0, 0.0), (3.2, 0.0), (3.2, 2.0), (2.2, 2.0), (2.2, 1.0), (0.0, 1.0)];
+    let plain = rect(0.0, 0.0, 3.2, 1.0);
+    let boards = |m: &ArchModel| [Header, Trimmer].map(|role| count(m, 1, role));
+    for (hole, notes) in [(&plain[..], 0), (&l_shaped[..], 1)] {
+        for open in [false, true] {
+            let house = |degrees: f64| {
+                let mut m = stacked(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]);
+                inside(&mut m, (0.0, 4.0), (10.0, 4.0));
+                let way = Vec2::from_angle(degrees.to_radians());
+                let ring: Vec<Vec2> = hole.iter().map(|p| at(4.0, 1.7) + way * p.0 + way.perp() * p.1).collect();
+                if open {
+                    m.push_room(Room { level: 1, polygon: ring, room_type: RoomType::OpenBelow, ..Default::default() });
+                } else {
+                    m.stairs.push(Stair { well: ring, from_level: 0, to_level: 1, ..Default::default() });
+                }
+                m
+            };
+            let square = boards(&house(0.0));
+            for degrees in [1e-4, 0.005, 0.05, 0.3, 1.0, 1.1, -0.02, -1.0] {
+                let m = house(degrees);
+                assert_eq!((boards(&m), posts(&m)), (square, notes), "{degrees}");
+                let what = format!("turned by {degrees}");
+                assert_eq!(overlaps(&what, &members(&m)), Vec::<String>::new());
+                // The inner corner of the other one hangs in the air.
+                assert!(notes > 0 || loose(&what, &m).is_empty(), "{:?}", loose(&what, &m));
+            }
+        }
+    }
+}
+
+/// A house at an angle whose corners are rounded: its floors are those of the house before.
+#[test]
+fn a_house_at_an_angle_drawn_to_the_millimetre_has_the_same_floors() {
+    let mut stairs = stacked(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]);
+    inside(&mut stairs, (0.0, 4.0), (10.0, 4.0));
+    stairs.stairs.push(Stair { well: rect(4.0, 1.7, 7.2, 2.7).map(|(x, y)| at(x, y)).to_vec(), from_level: 0, to_level: 1, ..Default::default() });
+    let mut rooms = stacked(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]);
+    inside(&mut rooms, (0.0, 4.0), (10.0, 4.0));
+    rooms.rooms.clear();
+    let wall = Wall { base_level: 1, exterior: false, height: 2.4, ..Wall::new(at(5.0, 0.0), at(5.0, 8.0), 0.12) };
+    rooms.push_wall(wall);
+    let left = room(&mut rooms, 1, &rect(0.1, 0.1, 4.94, 7.9));
+    room(&mut rooms, 1, &rect(5.06, 0.1, 9.9, 7.9));
+    set(&mut rooms, left, spaced(0.3));
+    for (name, plain) in [("stairs", stairs), ("two rooms", rooms)] {
+        let boards = |m: &ArchModel| [Header, Trimmer, Rim].map(|role| count(m, 1, role));
+        for degrees in [7.0, 12.0, 17.0, 33.0, 41.0, 52.0, 71.0, 83.0] {
+            for digits in [1e2, 1e3, 1e4] {
+                let mut m = turned(&plain, degrees);
+                let to = |p: &mut Vec2| *p = at((p.x * digits).round() / digits, (p.y * digits).round() / digits);
+                m.walls.iter_mut().flat_map(|w| [&mut w.start, &mut w.end]).for_each(to);
+                m.rooms.iter_mut().flat_map(|r| &mut r.polygon).for_each(to);
+                let what = format!("{name} at {degrees}, 1/{digits} m");
+                assert_eq!((boards(&m), posts(&m)), (boards(&plain), 0), "{what}");
+                sound(&what, &m);
+            }
+        }
+    }
+}

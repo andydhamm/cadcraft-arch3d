@@ -156,7 +156,8 @@ impl Drawn {
         };
         found.sort_unstable();
         found.dedup();
-        found.len() + 100 * self.solids.iter().filter(|s| point_in_polygon(s, spot.at)).count()
+        let met = |s: &&Vec<Vec2>| point_in_polygon(s, spot.at) || s.iter().zip(s.iter().cycle().skip(1)).any(|(a, b)| spot.crossed(*a, *b));
+        found.len() + 100 * self.solids.iter().filter(met).count()
     }
 
     /// The first of `spots` nothing runs through, else the one with the fewest lines in it, and how many those are.
@@ -213,6 +214,11 @@ mod tests {
         assert!(d.hits(&spot(0.0, 0.0, Vec2::X)) > 0);
         let free = spot(0.0, 3.0, Vec2::X);
         assert_eq!(d.best([spot(0.0, 0.0, Vec2::X), free]), Some((free, 0)));
+        // Rather over lines than over a part of a label.
+        let over = spot(5.0, 0.0, Vec2::X);
+        let lines = spot(20.0, 0.0, Vec2::X);
+        (0..6).for_each(|k| d.line(Vec2::new(19.5 + 0.2 * f64::from(k), -1.0), Vec2::new(19.5 + 0.2 * f64::from(k), 1.0)));
+        assert_eq!(d.best([over, lines]), Some((lines, 6)));
         // Lines past counting cells are met too.
         d.line(Vec2::new(-1e6, 20.0), Vec2::new(1e6, 20.0));
         d.line(Vec2::new(f64::NAN, 20.0), Vec2::new(1e6, 20.0));

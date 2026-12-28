@@ -16,7 +16,7 @@ use super::member::{Framed, Laid, MemberRole, Members, Place};
 use crate::boards::Board;
 use area::{Along, Band, Edge, Plan, Rings, along_edge, combined, inset, sides, spread, without};
 use field::{Bay, Carrier, Field, Piece};
-use slant::Boxed;
+use slant::{Boxed, squared};
 
 mod area;
 mod field;
@@ -43,8 +43,16 @@ const LEVEL: f64 = 0.005;
 const ALONGSIDE: f64 = 0.02;
 /// Two double boards in one line this near each other are one (m).
 const SPLICE: f64 = 0.02;
+/// How far an edge of a room is moved to be square to the joists of the level (m).
+const NEARLY: f64 = 0.02;
 /// The least corner of floor beside a hole at a slant that is framed (square metres).
 const LEAST_CORNER: f64 = 0.02;
+
+/// Whether a beam with its top at `top` carries joists with their underside at `z`: on a plate where it lies a little
+/// under them.
+pub(super) fn reaches(top: f64, z: f64) -> bool {
+    top >= z - FURRING - 1e-6
+}
 
 /// What is under an edge of a floor, by what the one who asks has to know.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -106,11 +114,17 @@ impl Below {
         vec![self.a - side, self.b - side, self.b + side, self.a + side]
     }
 
-    /// The same with its ends drawn back out of the bodies `solid`.
+    /// The same with its ends drawn back out of the bodies `solid`. Where the only one of those is in line with it, both
+    /// go on over the corner between them: it ends in the middle of that.
     fn short_of(&self, solid: &[Vec<Vec2>]) -> Below {
         let (dir, len) = ((self.b - self.a).normalized(), self.a.dist(self.b));
+        let in_line = |s: &Vec<Vec2>| (s[1] - s[0]).normalized().cross(dir).abs() < ALONGSIDE;
         let back = |from: Vec2, way: Vec2| {
             let on = |k: u32| from + way * (f64::from(k) * 0.01);
+            let met = |s: &&Vec<Vec2>| (0..15).any(|k| cadcraft_geom::point_in_polygon(s, on(k)));
+            if solid.iter().any(|s| met(&s)) && solid.iter().filter(met).all(in_line) {
+                return from + way * self.half.min(len / 2.0);
+            }
             let within = |k: &u32| solid.iter().any(|s| cadcraft_geom::point_in_polygon(s, on(*k)));
             // It begins within a hand's width of the end, and goes on for half a metre at most.
             let out = (0..15).find(within).and_then(|k| (k..k + 50).find(|k| !within(k)));
@@ -498,6 +512,8 @@ impl Laying<'_> {
             }
             // Out to the walls round it, unless it lies lower or higher: then it hangs in the floor beside it.
             let ring = if r.offset == 0.0 { spread(&r.ring, &r.out) } else { None }.unwrap_or_else(|| r.ring.clone());
+            // Square to the boards round it.
+            let ring = squared(&ring, way, NEARLY).unwrap_or(ring);
             match own.iter_mut().find(|p| p.like(&part)) {
                 Some(p) => {
                     p.rings.push(ring);
@@ -575,7 +591,7 @@ impl Laying<'_> {
         let mut corners = Vec::new();
         self.holes = i.wells.clone();
         self.open = i.wells.clone();
-        for (k, well) in i.wells.iter().enumerate().filter(|(k, w)| *k < i.stairs || w.len() == 4) {
+        for (k, well) in i.wells.iter().enumerate() {
             let mid = crate::poly::centre(well);
             // The room it is in, or that is round most of it.
             let within = |p: &&Part| {
@@ -583,7 +599,14 @@ impl Laying<'_> {
                 2 * well.iter().filter(beside).count() >= well.len()
             };
             let round = own.iter().find(within).unwrap_or(level);
-            let Some(boxed) = Boxed::new(well, round.direction.map_or(way, direction_of), round.spacing) else { continue };
+            let way = round.direction.map_or(way, direction_of);
+            let Some(boxed) = (k < i.stairs || well.len() == 4).then(|| Boxed::new(well, way, round.spacing)).flatten() else {
+                if let Some(square) = squared(well, way, f64::INFINITY) {
+                    self.open[k].clone_from(&square);
+                    self.holes[k] = square;
+                }
+                continue;
+            };
             (self.holes[k], self.open[k]) = (boxed.square, boxed.hole);
             let direction = Some(angle_of(boxed.way));
             corners.extend(boxed.between.into_iter().map(|rings| Part { rings, is: For::Corner(k), direction, ..round.clone() }));
@@ -617,7 +640,7 @@ impl Laying<'_> {
         for b in &self.i.below {
             if b.through || (b.beam.is_some() && b.z.1 > z.0 + LEVEL && b.z.0 < z.1) {
                 field.solid.push((Carrier::new((b.a, b.b), b.half, None), b.through));
-            } else if b.beam.is_none() || (b.z.1 >= z.0 - FURRING - 1e-6 && b.z.1 <= z.0 + LEVEL) {
+            } else if b.beam.is_none() || (reaches(b.z.1, z.0) && b.z.1 <= z.0 + LEVEL) {
                 field.carriers.push(b.carrier(z.0, self.sill.depth));
                 walls.push(b.wall);
             }
@@ -821,7 +844,7 @@ impl Laying<'_> {
         let z = level.z();
         let walls = self.i.below.iter().filter(|b| b.wall.is_some());
         // A beam carries them where it lies right under them, and holds them at its side where it stands between them.
-        let beams = self.i.below.iter().filter(|b| b.beam.is_some() && b.z.1 >= z.0 - FURRING - 1e-6 && b.z.0 < z.1);
+        let beams = self.i.below.iter().filter(|b| b.beam.is_some() && reaches(b.z.1, z.0) && b.z.0 < z.1);
         walls.map(|b| (b.body(), b.through)).chain(beams.map(|b| (b.body(), b.z.1 > z.0 + LEVEL))).collect()
     }
 

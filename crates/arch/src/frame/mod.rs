@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming,
+    ArchId, ArchModel, Beam, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming,
 };
 use cadcraft_geom::Vec2;
 
@@ -112,13 +112,13 @@ pub fn carries_floor(model: &ArchModel, w: &Wall, level: &Level) -> bool {
     crate::wall_top::wall_span(model, w).is_some_and(|span| storeys::carries(model, w, span, level))
 }
 
-/// Whether the beam `b` lies under the floor of `level` as high as its joists: a girder under the lowest floor is of
-/// that level itself.
-pub fn beam_under(model: &ArchModel, b: &cadcraft_doc::arch::Beam, level: &Level) -> bool {
-    let Some(on) = model.level(b.level) else { return false };
-    let top = on.elevation + model.beam_bottom(b) + b.depth;
-    let from_under = b.level == level.index || on.elevation < level.elevation - storeys::OVER;
-    from_under && top > level.elevation - level.structure - storeys::OVER && top <= level.elevation
+/// The level of the floor `m` is a member of; `None` for one of a wall or a roof.
+pub fn floor_level(model: &ArchModel, m: &Member) -> Option<u32> {
+    match m.key.host.framed {
+        Framed::Level => Some(m.key.host.id.0),
+        Framed::Floor => model.room(m.key.host.id).map(|r| r.level),
+        Framed::Wall | Framed::Roof => None,
+    }
 }
 
 /// Whether the floor of `level`, one without rooms, shows its frame round `at`.
@@ -330,6 +330,22 @@ impl HouseFrame {
     /// Whether joists rest on the inside wall `id`: because it was said, or because they would run free too far.
     pub fn bears(&self, id: ArchId) -> bool {
         self.floors.values().any(|f| f.made.bears.contains(&id))
+    }
+
+    /// Whether joists of the floor of `level` lie on the beam `b` or end at it: a girder under the lowest floor is of
+    /// that level itself.
+    pub fn rests_on(&self, model: &ArchModel, b: &Beam, level: &Level) -> bool {
+        let Some(on) = model.level(b.level) else { return false };
+        let foot = on.elevation + model.beam_bottom(b);
+        let top = foot + b.depth;
+        let from_under = b.level == level.index || on.elevation < level.elevation - storeys::OVER;
+        // The joists over a point of it: those of the room there, or of the level.
+        let over = |p: Vec2| {
+            let room = model.rooms.iter().find(|r| r.level == level.index && cadcraft_geom::point_in_polygon(&r.polygon, p));
+            room.and_then(|r| self.joists_under(r.id)).or_else(|| self.joists(level.index))
+        };
+        let meets = |j: &Joists| floor::reaches(top, j.z.0) && foot < j.z.1 && top <= level.elevation;
+        from_under && [0.02, 0.25, 0.5, 0.75, 0.98].iter().filter_map(|t| over(b.start.lerp(b.end, *t))).any(meets)
     }
 
     /// Where the wall `id`, one without studs, ends in the frame; `None` where it stands as it is drawn.

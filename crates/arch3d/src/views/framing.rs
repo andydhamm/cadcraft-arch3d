@@ -68,7 +68,8 @@ fn kind_of(m: &Member) -> ArchKind {
     match m.key.host.framed {
         Framed::Wall => ArchKind::Wall,
         Framed::Roof => ArchKind::Roof,
-        _ => ArchKind::Room,
+        Framed::Floor => ArchKind::Room,
+        Framed::Level => ArchKind::Level,
     }
 }
 
@@ -123,18 +124,18 @@ struct Hollow<'a> {
     model: &'a ArchModel,
     house: &'a HouseFrame,
     /// The levels whose floors have joists.
-    floors: BTreeSet<Option<u32>>,
+    floors: BTreeSet<u32>,
 }
 
 impl Hollow<'_> {
     fn holds(&self, r: &CutRing) -> bool {
-        let level = |id: ArchId| self.model.room(id).map(|r| r.level);
+        let framed = |id: ArchId| self.model.room(id).is_some_and(|r| self.floors.contains(&r.level));
         match r.kind {
             ArchKind::Wall => self.house.wall(r.object).is_some(),
             ArchKind::Roof => self.house.roof(r.object).is_some_and(|m| !m.is_empty()),
             ArchKind::Dormer => self.model.roofs.iter().any(|r| self.house.roof(r.id).is_some_and(|m| !m.is_empty())),
             // The board of a ceiling is thinner than its line.
-            ArchKind::Room => !r.material.starts_with("ceiling") && self.floors.contains(&level(r.object)),
+            ArchKind::Room => !r.material.starts_with("ceiling") && framed(r.object),
             _ => false,
         }
     }
@@ -199,7 +200,7 @@ pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, pl
     }
     let hides = Before::new(hides.caps, &members.meshes);
     let SectionView { cut, beyond, .. } = section_view_behind(scene, plane, up, hides)?;
-    let floors = house.members().filter(|m| kind_of(m) == ArchKind::Room).map(|m| model.room(m.key.host.id).map(|r| r.level)).collect();
+    let floors = house.members().filter_map(|m| cadcraft_arch::frame::floor_level(model, m)).collect();
     let hollow = Hollow { model, house, floors };
     rings.extend(cut.rings.into_iter().map(|r| {
         let hollow = hollow.holds(&r);

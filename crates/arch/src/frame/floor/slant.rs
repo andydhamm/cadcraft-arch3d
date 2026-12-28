@@ -41,6 +41,35 @@ fn is_slanted(e: Vec2, d: Vec2) -> bool {
     e.dot(d).abs() > STRAIGHT && e.cross(d).abs() > STRAIGHT
 }
 
+/// `ring` (counter-clockwise) with every edge that is nearly square to `d` brought out to where it is, when that takes it
+/// no further than `most`: in a house drawn at an angle the last digits of its corners turn them a little. `None` when
+/// nothing is to be done.
+pub(super) fn squared(ring: &[Vec2], d: Vec2, most: f64) -> Option<Vec<Vec2>> {
+    let edges: Vec<(Vec2, Vec2)> = sides(ring).filter(|(a, b)| a.dist(*b) > 1e-6).collect();
+    // The line of each: a point of it, and its way.
+    let line = |(a, b): &(Vec2, Vec2)| {
+        let way = (*b - *a).normalized();
+        let square = [d, -d, d.perp(), -d.perp()].into_iter().find(|s| s.dot(way) > 0.0 && s.cross(way).abs() <= STRAIGHT);
+        // The hole is on its left.
+        square.filter(|s| s.cross(*b - *a).abs() <= most).map_or((*a, way), |s| (if s.cross(way) > 0.0 { *a } else { *b }, s))
+    };
+    let lines: Vec<(Vec2, Vec2)> = edges.iter().map(line).collect();
+    let mut out: Vec<Vec2> = Vec::with_capacity(edges.len() + 2);
+    for (k, (corner, _)) in edges.iter().enumerate() {
+        let ((p, before), (q, after)) = (lines[(k + lines.len() - 1) % lines.len()], lines[k]);
+        let turn = before.cross(after);
+        if turn.abs() > STRAIGHT {
+            out.push(p + before * ((q - p).cross(after) / turn));
+        } else {
+            // Two that go on in one another.
+            out.extend([(p, before), (q, after)].map(|(on, way)| on + way * (*corner - on).dot(way)));
+        }
+    }
+    out.dedup_by(|a, b| a.dist(*b) < 1e-6);
+    let moved = |p: &Vec2| ring.iter().all(|q| p.dist(*q) > 1e-6);
+    (out.iter().any(moved) && is_simple(&out)).then_some(out)
+}
+
 impl Boxed {
     /// The frame of `well` (counter-clockwise) in a floor whose joists run along `d`, `spacing` apart; `None` for one
     /// that is square to them.
@@ -216,6 +245,31 @@ mod tests {
             assert!(well.iter().all(|p| on(*p) < 1e-6 || point_in_polygon(&few, *p)), "{radius}");
             assert!(along(std::slice::from_ref(&few)).all(|p| sides(&well).any(|(a, b)| point_segment_dist(p, a, b) < 0.31)), "{radius}");
         }
+    }
+
+    #[test]
+    fn a_hole_nearly_square_to_the_joists_is_brought_out_to_square() {
+        let l_shaped = [(0.0, 0.0), (4.0, 0.0), (4.0, 1.0), (2.0, 1.0), (2.0, 3.0), (0.0, 3.0)].map(|(x, y)| Vec2::new(x, y));
+        for turn in [1e-5, -1e-4, 3e-3, -0.019] {
+            for d in [Vec2::X, Vec2::Y] {
+                let well = l_shaped.map(|p| p.rotate(turn));
+                let square = squared(&well, d, 1.0).expect("nearly square");
+                assert_eq!(square.len(), 6);
+                assert!(sides(&square).all(|(a, b)| (b - a).dot(d).abs().min((b - a).cross(d).abs()) < 1e-12), "{square:?}");
+                // It lies round the hole, and no further out than that is turned.
+                assert!(well.iter().zip(&square).all(|(p, q)| p.dist(*q) < 6.0 * turn.abs()));
+                let on = |p: Vec2| sides(&square).any(|(a, b)| point_segment_dist(p, a, b) < 1e-9);
+                assert!(along(std::slice::from_ref(&well.to_vec())).all(|p| on(p) || point_in_polygon(&square, p)), "{turn}");
+            }
+        }
+        assert!(squared(&l_shaped, Vec2::X, 1.0).is_none(), "it is square");
+        let turned = l_shaped.map(|p| p.rotate(0.01));
+        assert!(squared(&turned, Vec2::X, 5e-3).is_none(), "too far");
+        assert!(squared(&l_shaped.map(|p| p.rotate(0.1)), Vec2::X, 1.0).is_none(), "at a slant");
+        // One edge at a slant stays in its line.
+        let cut = [(0.0, 0.0), (4.0, 0.004), (4.0, 1.0), (2.0, 3.0), (0.0, 3.0)].map(|(x, y)| Vec2::new(x, y));
+        let square = squared(&cut, Vec2::X, 1.0).expect("one edge is moved");
+        assert!(square.len() == 5 && square[1].dist(Vec2::new(4.0, 0.0)) < 1e-9 && square[3].dist(cut[3]) < 1e-9, "{square:?}");
     }
 
     #[test]

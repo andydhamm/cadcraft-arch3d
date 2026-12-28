@@ -373,7 +373,9 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
             _ => {}
         }
     }
-    if crate::roof_skin::is_dormer(&m) {
+    if m.starts_with("frame-level-") {
+        ArchKind::Level
+    } else if crate::roof_skin::is_dormer(&m) {
         ArchKind::Dormer
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         ArchKind::Wall
