@@ -85,6 +85,13 @@ for bad in (cmd('material', {"rooms": [GARAGE], "finish": "wood"}), cmd('paint.m
 for floor_of in ('concrete', 'cement', 'gravel'):
     run(house('garage') + [cmd('paint.material', {"material": floor_of, "target": f"room/{GARAGE}/floor", "scope": "component"})])
 print("ok: joists and wood are refused, cement, concrete and gravel are taken")
+WOOD = cmd('material', {"rooms": "all", "finish": "wood"})
+for door in ([cmd('garagedoor', {"wall": "w0", "offset": 9.5, "width": 2.6, "height": 2.0})], [cmd('room.edit', {"id": GARAGE, "type": "garage"})]):
+    rr = run(house('utility') + [cmd('room.edit', {"id": GARAGE, "type": "other"}), WOOD] + door + [cmd('arch.inspect', {"surfaces": True})])[1]
+    floors = {f['surface']: f['material'] for f in reply_with(rr, 'surfaces')['surfaces'] if f['surface'].endswith('/floor')}
+    if rr[-2].get('woodRemoved') != [GARAGE] or 'wood' in floors[f"room/{GARAGE}/floor"] or sum('wood' in m for m in floors.values()) != len(floors) - 1:
+        fail(f"a room that becomes a garage loses its wood, and the reply names it: {rr[-2]} {floors}")
+print("ok: a room that becomes a garage loses the wood on its floor")
 
 # 3. The stem wall under the wall between the two shows with the frame and never without it.
 with tempfile.TemporaryDirectory() as tmp:
