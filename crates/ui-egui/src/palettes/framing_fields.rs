@@ -148,6 +148,33 @@ mod tests {
         assert_eq!(made() - before, 2);
     }
 
+    /// A garage has no joists to set, and its floor takes no wood.
+    #[test]
+    fn a_garage_shows_no_joists() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true })).unwrap();
+        app.run("roomdetect", json!({})).unwrap();
+        app.run("framing", json!({ "enabled": true })).unwrap();
+        let room = cadcraft_doc::arch::room_handle(ArchId(0));
+        let of = |app: &CadApp| describe(&app.session.doc().unwrap().arch, room).unwrap();
+        let joists = |app: &CadApp| of(app).fields.iter().filter(|f| f.key.starts_with("framing:")).count();
+        assert_eq!(joists(&app), 4);
+        app.run("room.edit", json!({ "id": "r0", "type": "garage" })).unwrap();
+        assert_eq!(joists(&app), 0);
+        let floors = |app: &CadApp| {
+            let row = of(app).fields.into_iter().find(|f| f.key == "floorFinish").unwrap();
+            let super::super::arch_fields::Input::ChoiceDynamic(list) = row.input else { panic!("a choice") };
+            list
+        };
+        assert!(floors(&app).contains(&"concrete".to_string()) && !floors(&app).contains(&"wood".to_string()));
+        for (floor, taken) in [("wood", false), ("concrete", true)] {
+            let (cmd, params) = edit_call(&of(&app), "floorFinish", json!(floor)).unwrap();
+            assert_eq!(app.run(cmd, params).is_ok(), taken, "{floor}");
+        }
+        app.run("room.edit", json!({ "id": "r0", "type": "utility" })).unwrap();
+        assert!(floors(&app).contains(&"wood".to_string()));
+    }
+
     #[test]
     fn a_wall_and_an_opening_show_their_framing_once_the_house_has_a_frame() {
         let mut app = CadApp::new(Session::default(), Services::default());
