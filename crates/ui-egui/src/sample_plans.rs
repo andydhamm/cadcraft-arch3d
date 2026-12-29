@@ -338,7 +338,9 @@ pub fn cards(ui: &mut egui::Ui) -> Option<&'static SamplePlan> {
 pub fn small_cards(ui: &mut egui::Ui) -> Option<&'static SamplePlan> {
     const GAP: f32 = 12.0;
     let room = ui.available_width();
-    let beside = ((room + GAP) / (136.0 + GAP)).floor().clamp(1.0, PLANS.len() as f32);
+    let fit = |least: f32| ((room + GAP) / (least + GAP)).floor().clamp(1.0, PLANS.len() as f32);
+    // Smaller ones where only one would fit.
+    let beside = if fit(136.0) > 1.0 { fit(136.0) } else { fit(100.0) };
     let width = ((room - GAP * (beside - 1.0)) / beside).clamp(60.0, 200.0);
     let mut picked = None;
     for row in PLANS.chunks(beside as usize) {

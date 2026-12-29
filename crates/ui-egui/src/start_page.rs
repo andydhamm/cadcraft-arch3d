@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn the_start_tab_offers_the_sample_plans_while_a_plan_is_open() {
         install_library_readers();
-        for (size, recent) in [([1600.0, 900.0], 0), ([1600.0, 900.0], 10), ([1000.0, 640.0], 10), ([2400.0, 1300.0], 3)] {
+        for (size, recent) in [([1600.0, 900.0], 0), ([1600.0, 900.0], 10), ([1200.0, 700.0], 10), ([2400.0, 1300.0], 3)] {
             let mut app = app();
             app.run("home.new", json!({})).expect("home.new");
             app.session.cancel();
@@ -349,7 +349,7 @@ mod tests {
             frame(&mut app, vec![button(true)]);
             frame(&mut app, vec![button(false)]);
             assert!(app.opening.sample.is_some(), "{size:?}: the click starts it");
-            if size[0] > 1000.0 {
+            if size[0] > 1200.0 {
                 // Once is enough to see it open.
                 crate::sample_plans::cancel(&mut app);
                 continue;

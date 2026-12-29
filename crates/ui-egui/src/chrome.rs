@@ -934,7 +934,7 @@ pub fn status_items() -> Vec<(String, [f32; 4])> {
 /// Width of the Start page's column with the buttons.
 const START_COLUMN: f32 = 300.0;
 /// Space the Start page leaves at its sides.
-const START_MARGIN: f32 = 36.0;
+const START_MARGIN: f32 = 34.0;
 /// What the Start page needs beside that column to show its lists there; with less they go under the buttons.
 const START_LISTS: f32 = 320.0;
 
