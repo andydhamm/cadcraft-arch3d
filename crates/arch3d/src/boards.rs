@@ -85,6 +85,17 @@ pub(crate) fn loose_floors(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId
     out
 }
 
+/// The joists over the ceilings under roofs of the rooms that show the frame over them.
+pub(crate) fn ceilings(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, BoardsIn)> {
+    let open = model.rooms.iter().filter(|r| cadcraft_arch::frame::room_open(model, r));
+    let one = |room: &cadcraft_doc::arch::Room| {
+        let boards = house.ceiling(room.id)?.iter().map(|m| m.board.clone()).collect();
+        let level = crate::level_for(model, room.level).elevation;
+        Some((room.id, BoardsIn { base: "frame", object: room.id, level, boards, ..Default::default() }))
+    };
+    open.filter_map(one).collect()
+}
+
 /// The concrete round the garages of framed levels, all of it or only where the frame is `shown`.
 pub(crate) fn concrete(model: &ArchModel, house: &HouseFrame, shown: bool) -> Vec<(ArchId, BoardsIn)> {
     let shows = |level: u32, c: &Concrete| match c.part {

@@ -7,8 +7,8 @@
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize, PlanView, Roof, RoofPlane,
-    Side, Wall, arch_handle, beam_handle, roof_handle, room_handle,
+    ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_CEILING, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize,
+    PlanView, Roof, RoofPlane, Side, Wall, arch_handle, beam_handle, roof_handle, room_handle,
 };
 use cadcraft_doc::{Handle, Layer};
 use cadcraft_geom::Vec2;
@@ -59,6 +59,8 @@ const MOST_BAYS: usize = 80;
 pub struct FrameParts {
     pub walls: bool,
     pub floors: bool,
+    /// The joists over the ceilings under a roof.
+    pub ceilings: bool,
     pub roofs: bool,
     pub labels: bool,
     /// The level whose roofs are shown; those of every level without one.
@@ -66,13 +68,15 @@ pub struct FrameParts {
 }
 
 impl FrameParts {
-    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, roofs: true, labels: true, roof_level: None };
+    /// All that one plan can show together: the joists over the ceilings lie over those of the floor.
+    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, ceilings: false, roofs: true, labels: true, roof_level: None };
 
     /// The parts whose layers are `on`.
     pub fn of(on: impl Fn(&str) -> bool) -> FrameParts {
         FrameParts {
             walls: on(LAYER_FRAME_WALL),
             floors: on(LAYER_FRAME_FLOOR),
+            ceilings: on(LAYER_FRAME_CEILING),
             roofs: on(LAYER_FRAME_ROOF),
             labels: on(LAYER_FRAME_LABEL),
             roof_level: None,
@@ -94,12 +98,13 @@ impl FrameParts {
 
     /// Whether any piece of the frame is drawn.
     pub fn any(self) -> bool {
-        self.walls || self.floors || self.roofs
+        self.walls || self.floors || self.ceilings || self.roofs
     }
 
     fn shows(self, framed: Framed) -> bool {
         match framed {
             Framed::Wall => self.walls,
+            Framed::Ceiling => self.ceilings,
             Framed::Roof => self.roofs,
             _ => self.floors,
         }
@@ -110,6 +115,7 @@ impl FrameParts {
 pub fn layer_of(framed: Framed) -> &'static str {
     match framed {
         Framed::Wall => LAYER_FRAME_WALL,
+        Framed::Ceiling => LAYER_FRAME_CEILING,
         Framed::Roof => LAYER_FRAME_ROOF,
         _ => LAYER_FRAME_FLOOR,
     }
@@ -156,6 +162,8 @@ fn look(m: &Member) -> Look {
         (Framed::Wall, MemberRole::Header) => Look::Dashed,
         (Framed::Wall, _) if upright => Look::Cut,
         (Framed::Wall, _) => Look::Hidden,
+        // The plates of the upright end of a roof lie under its rafters.
+        (Framed::Roof, MemberRole::Plate) => Look::Hidden,
         _ if upright || lies_flat(m) => Look::Hidden,
         _ => Look::Lines,
     }
@@ -163,8 +171,8 @@ fn look(m: &Member) -> Look {
 
 /// Whether pieces of this role lie side by side at one distance: they share a label. The others have one each.
 fn in_fields(role: MemberRole) -> bool {
-    use MemberRole::{Header, Hip, Purlin, Ridge, Rim, Trimmer, Valley};
-    !matches!(role, Header | Trimmer | Rim | Ridge | Hip | Valley | Purlin)
+    use MemberRole::{FlyRafter, Header, Hip, Ledger, Purlin, Ridge, Rim, SubFascia, Trimmer, Valley};
+    !matches!(role, Header | Trimmer | Rim | Ridge | Hip | Valley | Purlin | Ledger | SubFascia | FlyRafter)
 }
 
 /// A piece as the labels see it: along its own line, and how far that lies from the drawing's zero.
@@ -773,6 +781,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         let here = match host.framed {
             Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
             Framed::Roof => roofs.iter().any(|r| r.id == host.id),
+            Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
             _ => level.is_none() || floor_level(model, m) == level,
         };
         let look = look(m);
@@ -866,11 +875,12 @@ pub fn is_shaded(house: &HouseFrame, w: &Wall) -> bool {
     bears(house, w) && house.wall(w.id).is_some()
 }
 
-/// The distances the joists of the floors of `level` are set to.
+/// The distances the joists of the floors and over the ceilings of `level` are set to.
 fn set_distances(model: &ArchModel, house: &HouseFrame, level: Option<u32>) -> Vec<f64> {
+    let over = model.rooms.iter().filter(|r| level.is_none_or(|k| r.level == k)).filter_map(|r| house.joists_over(r.id));
     let levels = model.levels.iter().filter(|l| level.is_none_or(|k| l.index == k)).filter_map(|l| house.joists(l.index));
     let rooms = model.rooms.iter().filter(|r| level.is_none_or(|k| r.level == k)).filter_map(|r| house.joists_under(r.id));
-    let mut out: Vec<f64> = levels.chain(rooms).map(|j| j.spacing).collect();
+    let mut out: Vec<f64> = levels.chain(rooms).chain(over).map(|j| j.spacing).collect();
     out.sort_by(f64::total_cmp);
     out.dedup_by(|b, a| *b - *a < 1e-6);
     out
@@ -894,9 +904,9 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     let mut doubles: BTreeMap<String, Vec<&Stick>> = BTreeMap::new();
     for ((framed, role, ..), list) in all.iter().filter(|((_, role, ..), _)| !in_fields(*role)) {
         for s in list {
-            use MemberRole::{Header, Hip, Purlin, Ridge, Valley};
+            use MemberRole::{FlyRafter, Header, Hip, Ledger, Purlin, Ridge, SubFascia, Valley};
             let text = s.text();
-            let named = matches!(role, Ridge | Hip | Valley | Purlin);
+            let named = matches!(role, Ridge | Hip | Valley | Purlin) || (*framed == Framed::Roof && matches!(role, Ledger | SubFascia | FlyRafter));
             let odd = s.boards > 1 || (*role == Header && !usual.contains(&(*framed, s.size.to_string())));
             let once = (*framed, *role, text.clone());
             if *framed == Framed::Wall {
@@ -927,7 +937,9 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     let found: Vec<Vec<Field>> = lists
         .iter()
         .map(|(kind, list)| {
-            let others = all.iter().filter(|(k, _)| k != kind && (k.0, k.3) == (kind.0, kind.3) && k.1 != MemberRole::Blocking);
+            // A tie lies on the side of a rafter.
+            let between = |role: MemberRole| !matches!(role, MemberRole::Blocking | MemberRole::Tie);
+            let others = all.iter().filter(|(k, _)| k != kind && (k.0, k.3) == (kind.0, kind.3) && between(k.1));
             let own = under_walls.iter().filter(|(k, _)| (k.0, k.3) == (kind.0, kind.3)).map(|(_, s)| s);
             fields(list, &others.flat_map(|(_, o)| o).chain(own).collect::<Vec<_>>(), &distances(list, &set))
         })

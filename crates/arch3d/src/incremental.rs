@@ -1221,6 +1221,7 @@ impl Sections {
 
         let mut board_items = crate::boards::inputs(model, &house);
         board_items.extend(crate::boards::loose_floors(model, &house));
+        board_items.extend(crate::boards::ceilings(model, &house));
         board_items.extend(crate::boards::concrete(model, &house, true));
         let boards = parts(pbd, board_items, |i| laid(model, crate::boards::meshes(i)));
 

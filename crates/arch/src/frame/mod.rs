@@ -24,6 +24,8 @@ mod meet;
 mod member;
 mod opening;
 mod roof;
+#[cfg(test)]
+mod roof_tests;
 mod storeys;
 mod wall;
 #[cfg(test)]

@@ -104,7 +104,11 @@ pub(super) const TABLES: &[ParamTable] = &[
     ),
     table(
         "framing.plan",
-        &[&[may("level", "name|index", "default: the shown one"), may("roof", "bool", "the rafters: of every roof, or of those of the level")]],
+        &[&[
+            may("level", "name|index", "default: the shown one"),
+            may("roof", "bool", "the rafters: of every roof, or of those of the level"),
+            may("ceiling", "bool", "the joists over the ceilings under a roof"),
+        ]],
         "",
     ),
     table(

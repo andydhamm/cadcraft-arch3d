@@ -7,7 +7,7 @@ use cadcraft_arch3d::views::framing::no_frame;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, ArchView, FRAMING_PLAN, MAX_PLAN_VIEWS, MAX_VIEWS, PlanKind, PlanView, ROOF_FRAMING_PLAN, Side, ViewKind, Wall,
-    template_plan_views, view_label, wall_label,
+    ceiling_framing_plan, template_plan_views, view_label, wall_label,
 };
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
@@ -40,18 +40,38 @@ fn flag(cmd: &str, p: &Value, key: &str) -> Result<bool> {
     present(p, key).map_or(Ok(false), |v| v.as_bool().ok_or_else(|| bad(cmd, format!("`{key}` must be true or false"))))
 }
 
-/// The framing plan of `level`, or that of the roofs of it or of every level: one the drawing has, else a new one from
-/// the template.
-fn framing_view(model: &ArchModel, level: Option<u32>, roof: bool) -> Option<(PlanView, bool)> {
+/// What a framing plan is of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Of {
+    /// The walls and the floor of a level.
+    Floor,
+    /// The joists over its ceilings.
+    Ceiling,
+    /// The roofs of it, or of every level.
+    Roof,
+}
+
+/// The framing plan of `level`: one the drawing has, else a new one from the template.
+fn framing_view(model: &ArchModel, level: Option<u32>, of: Of) -> Option<(PlanView, bool)> {
     let shows = |v: &&PlanView| {
         let parts = FrameParts::of_view(v);
-        v.kind == PlanKind::Framing && v.level == level && if roof { parts.roofs } else { parts.floors || parts.walls }
+        let is = match of {
+            Of::Floor => parts.floors || parts.walls,
+            Of::Ceiling => parts.ceilings,
+            Of::Roof => parts.roofs,
+        };
+        v.kind == PlanKind::Framing && v.level == level && is
     };
     if let Some(v) = model.plan_views.iter().find(shows) {
         return Some((v.clone(), false));
     }
-    let template = if roof { ROOF_FRAMING_PLAN } else { FRAMING_PLAN };
-    let mut view = template_plan_views().into_iter().find(|v| v.name == template)?;
+    let named = |name: &str| template_plan_views().into_iter().find(|v| v.name == name);
+    let mut view = match of {
+        Of::Floor => named(FRAMING_PLAN)?,
+        Of::Ceiling => ceiling_framing_plan(),
+        Of::Roof => named(ROOF_FRAMING_PLAN)?,
+    };
+    let template = view.name.clone();
     let base = level.and_then(|l| model.level(l)).map_or_else(|| template.to_string(), |l| format!("{} {template}", l.name.trim()));
     view.name = (1..=MAX_PLAN_VIEWS + 1)
         .map(|n| if n == 1 { base.clone() } else { format!("{base} ({n})") })
@@ -63,7 +83,13 @@ fn framing_view(model: &ArchModel, level: Option<u32>, roof: bool) -> Option<(Pl
 
 fn run_plan(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
-    let roof = flag(PLAN, p, "roof")?;
+    let of = match (flag(PLAN, p, "roof")?, flag(PLAN, p, "ceiling")?) {
+        (true, true) => return Err(bad(PLAN, "give `roof` or `ceiling`, not both: each is a plan of its own")),
+        (true, _) => Of::Roof,
+        (_, true) => Of::Ceiling,
+        _ => Of::Floor,
+    };
+    let roof = of == Of::Roof;
     let level = match given_level(PLAN, "level", model, p)? {
         Some(l) => Some(l),
         None if roof => None,
@@ -72,7 +98,10 @@ fn run_plan(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(l) = level.and_then(|l| model.level(l)).filter(|l| roof && !model.roofs.iter().any(|r| r.level == l.index)) {
         return Err(bad(PLAN, format!("no roof belongs to {}: leave out `level` for the roofs of the whole house", l.name.trim())));
     }
-    let (view, new) = framing_view(model, level, roof).ok_or_else(|| bad(PLAN, "no name is left for the plan"))?;
+    if let Some(l) = level.and_then(|l| model.level(l)).filter(|l| of == Of::Ceiling && !model.roofs.iter().any(|r| r.level == l.index)) {
+        return Err(bad(PLAN, format!("no roof belongs to {}: the joists of the floor over it carry its ceilings", l.name.trim())));
+    }
+    let (view, new) = framing_view(model, level, of).ok_or_else(|| bad(PLAN, "no name is left for the plan"))?;
     if new {
         if model.plan_views.len() >= MAX_PLAN_VIEWS {
             return Err(bad(PLAN, format!("a drawing holds at most {MAX_PLAN_VIEWS} plan views")));

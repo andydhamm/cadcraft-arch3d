@@ -25,7 +25,7 @@ const ONE_EAVE: f64 = 5e-3;
 const STRETCH: f64 = 0.3;
 
 /// What is left of a wall beside such a stretch does not get plates of its own below this (m).
-const REST: f64 = 0.35;
+const REST: f64 = 0.5;
 
 /// The slopes of one roof with the level it is on.
 pub(in crate::frame) type Slopes = (u32, Vec<Slope>);
