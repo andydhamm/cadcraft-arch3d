@@ -385,6 +385,33 @@ impl Copies {
         Finder::default().find(scene, worth)
     }
 
+    /// These copies in the scene without the meshes `kept` is false for. An object is kept whole or not at all.
+    pub fn among(&self, kept: &[bool]) -> Copies {
+        let mut out = Copies::default();
+        let mut now: Vec<usize> = Vec::with_capacity(kept.len());
+        for (copy, kept) in self.of_mesh.iter().zip(kept) {
+            now.push(out.of_mesh.len());
+            if *kept {
+                out.of_mesh.push(copy.map(|_| usize::MAX));
+            }
+        }
+        for (s, source) in self.sources.iter().enumerate() {
+            let first = out.copies.len();
+            for c in self.copies.iter().filter(|c| c.source == s && kept.get(c.meshes.start) == Some(&true)) {
+                let start = now.get(c.meshes.start).copied().unwrap_or(0);
+                let meshes = start..start + c.meshes.len();
+                if let Some(slots) = out.of_mesh.get_mut(meshes.clone()) {
+                    slots.fill(Some(out.copies.len()));
+                }
+                out.copies.push(Copy { source: out.sources.len(), meshes, place: c.place });
+            }
+            if out.copies.len() > first {
+                out.sources.push(Source { parts: source.parts.clone(), first });
+            }
+        }
+        out
+    }
+
     /// The copy mesh `mesh` of the scene belongs to, and the part of its source it is.
     pub fn of_mesh(&self, mesh: usize) -> Option<(usize, usize)> {
         let copy = self.of_mesh.get(mesh).copied().flatten()?;
@@ -476,6 +503,44 @@ mod tests {
         assert_eq!(c.of_mesh(3), Some((1, 1)));
         let kept: usize = scene.meshes.iter().enumerate().map(|(i, m)| c.kept_triangles(i, m)).sum();
         assert_eq!(kept, 8);
+    }
+
+    /// What a finder saw before never shows in what it finds: moves, erased and added objects, and a new largest copy.
+    #[test]
+    fn a_finder_that_saw_other_scenes_finds_the_same() {
+        let mut finder = Finder::default();
+        let mut m = garden();
+        let (mut cache, _) = crate::SceneCache::new(&m);
+        for step in 0..8 {
+            match step {
+                1 => m.furnishings[1].at[0] += 3.0,
+                2 => drop(m.furnishings.remove(0)),
+                3 => m.furnishings[0].size = [9.0, 3.0, 9.0],
+                4 => drop(m.push_furnishing(placed(9, [100.0, 0.0], 45.0, [1.0, 1.0, 1.0], false))),
+                5 => m.furnishings.reverse(),
+                6 => m.furnishings.truncate(1),
+                _ => {}
+            }
+            cache.update(&m);
+            let found = finder.find(cache.scene(), 1);
+            assert_eq!(found, Copies::of(cache.scene(), 1), "step {step}");
+            assert_eq!(found, finder.find(cache.scene(), 1), "step {step}, again");
+        }
+    }
+
+    #[test]
+    fn the_copies_among_some_meshes_are_those_objects() {
+        let scene = Scene3d::build(&garden());
+        let all = Copies::of(&scene, 1);
+        // Without the second object.
+        let kept: Vec<bool> = (0..8).map(|i| !(2..4).contains(&i)).collect();
+        let some = all.among(&kept);
+        assert_eq!((some.sources.len(), some.copies.len()), (1, 3));
+        let places: Vec<Place> = some.copies.iter().map(|c| c.place).collect();
+        assert_eq!(places, [0, 2, 3].map(|i| all.copies[i].place));
+        assert_eq!((some.of_mesh(2), some.of_mesh(5), some.of_mesh(6)), (Some((1, 0)), Some((2, 1)), None));
+        assert_eq!(all.among(&[true; 8]), all);
+        assert_eq!(all.among(&[false; 8]), Copies::default());
     }
 
     #[test]

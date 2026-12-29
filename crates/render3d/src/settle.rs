@@ -1,0 +1,427 @@
+//! A scene brought onto the card while the window goes on. The house itself, and what an edit changed, are small and go
+//! at once. Models by the hundred and the pictures of materials take seconds: they are made beside the window, on a
+//! thread where there are threads, else a little in every frame. Until they are there a frame draws the scene without
+//! them ([`Settled::scene`]), so a picture never shows anything but the scene as it is now.
+//!
+//! Whoever needs the whole scene at once (a render, an export, a test) draws it as ever: only [`Offscreen::settle`]
+//! leaves anything out, and only for a renderer that was told to work beside the window ([`Offscreen::work_beside`]).
+
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use cadcraft_arch3d::ArchId;
+use cadcraft_arch3d::pick::field::Field;
+use web_time::Instant as Clock;
+
+use crate::faults::Fault;
+use crate::frame_look::MeterView;
+use crate::offscreen::{NoRoom, Offscreen, extra_meshes};
+use crate::pipeline::Plan;
+use crate::slabs::{self, Key, Lists, Spot};
+use crate::textures::{Making, MaterialLayers, MaterialTextures};
+use crate::types::Scene3d;
+
+/// What a frame does itself before it leaves the rest for later.
+#[derive(Clone, Copy, Debug)]
+pub struct FrameShare {
+    /// Bytes of geometry that go onto the card while the frame waits.
+    pub geometry: u64,
+    /// Bytes of the house itself that do: it comes first, whatever it takes.
+    pub house: u64,
+    /// Bytes of pictures that are made while the frame waits.
+    pub pictures: u64,
+    /// Corners under the light meter's rays that are looked at while the frame waits.
+    pub corners: usize,
+    /// Seconds between two frames that show more than the one before: every one of them lights the scene anew.
+    pub pause: f64,
+    /// Seconds of a frame that go into the work where there are no threads.
+    pub seconds: f64,
+}
+
+impl Default for FrameShare {
+    /// Each takes some hundredths of a second at most.
+    fn default() -> Self {
+        FrameShare { geometry: 24 << 20, house: 96 << 20, pictures: 12 << 20, corners: 200_000, pause: 0.4, seconds: 0.012 }
+    }
+}
+
+impl FrameShare {
+    /// Everything but the house itself is left for later, for tests.
+    pub fn none() -> Self {
+        FrameShare { geometry: 0, pictures: 0, corners: 0, pause: 0.0, seconds: 0.0, ..Default::default() }
+    }
+}
+
+/// Told from any thread that there is something new to draw.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Something to be made for the card.
+enum Job {
+    Slabs(VecDeque<Vec<Lists>>),
+    Pictures(Box<Making>, MaterialLayers, Arc<Scene3d>, wgpu::BindGroupLayout),
+    /// The trees under the light meter's rays, then the others.
+    Field(Arc<Field>, Option<MeterView>),
+}
+
+/// What came of it.
+enum Parcel {
+    Slab(Vec<Key>, Result<Vec<Spot>, Fault>),
+    Pictures(MaterialLayers, MaterialTextures),
+    Field(Arc<Field>),
+    /// The thread that made it failed.
+    Lost,
+}
+
+impl Job {
+    /// Do some of it: what is finished, and whether there is more to do.
+    fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> (Option<Parcel>, bool) {
+        match self {
+            Job::Slabs(left) => {
+                let Some(lists) = left.pop_front() else { return (None, false) };
+                let keys = lists.iter().map(Lists::key).collect();
+                (Some(Parcel::Slab(keys, slabs::make(device, lists))), !left.is_empty())
+            }
+            Job::Pictures(making, layers, scene, layout) => {
+                if !making.step(device, queue, scene) {
+                    return (None, true);
+                }
+                let layers = std::mem::take(layers);
+                let empty = Box::new(Making::new(device, MaterialLayers::default()));
+                let made = std::mem::replace(making, empty).finish(device, layout, scene);
+                (Some(Parcel::Pictures(layers, made)), false)
+            }
+            Job::Field(field, view) => match view.take() {
+                Some(view) => {
+                    view.warm(field);
+                    (Some(Parcel::Field(field.clone())), true)
+                }
+                None => {
+                    field.grow();
+                    (None, false)
+                }
+            },
+        }
+    }
+}
+
+/// The work beside the window.
+pub(crate) struct Beside {
+    wake: Wake,
+    share: FrameShare,
+    /// Work on threads; else in [`Offscreen::settle`], a little in every frame.
+    threads: bool,
+    jobs: VecDeque<Job>,
+    sender: Sender<Parcel>,
+    parcels: Receiver<Parcel>,
+    /// Tells the threads that nobody waits for them any more.
+    given_up: Arc<AtomicBool>,
+    /// The geometry that is being made, held so that its addresses stay its own.
+    on_the_way: HashMap<Key, Lists>,
+    /// Pictures are being made, or trees.
+    pictures: bool,
+    field: bool,
+    /// Counts what arrived, so that a frame that shows more has a key of its own.
+    arrived: u64,
+    /// Something arrived that no frame shows yet, and when the last one took in anything.
+    news: bool,
+    last: Option<Clock>,
+    /// Something went wrong for this scene: it is drawn as it would be without this, which says what.
+    failed: Option<(u64, bool)>,
+    settled: Option<((u64, bool), Settled)>,
+}
+
+/// A scene as far as it can be drawn.
+#[derive(Clone)]
+pub struct Settled {
+    /// The scene, or what of it is on the card.
+    pub scene: Arc<Scene3d>,
+    /// The key to draw it with.
+    pub key: u64,
+    /// How many furnishings it lacks; pictures of the house may be missing with none.
+    pub lacks: usize,
+    /// Nothing is missing.
+    pub whole: bool,
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        self.given_up.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Beside {
+    fn new(wake: Wake, threads: bool, share: FrameShare) -> Self {
+        let (sender, parcels) = channel();
+        Beside {
+            wake,
+            share,
+            threads,
+            jobs: VecDeque::new(),
+            sender,
+            parcels,
+            given_up: Arc::new(AtomicBool::new(false)),
+            on_the_way: HashMap::new(),
+            pictures: false,
+            field: false,
+            arrived: 0,
+            news: false,
+            last: None,
+            failed: None,
+            settled: None,
+        }
+    }
+
+    /// Draw the last scene as it would be without this: that does all of it at once, or says what is wrong and when it is
+    /// tried again.
+    fn fail(&mut self) {
+        self.failed = self.settled.take().map(|(asked, _)| asked);
+        (self.pictures, self.field) = (false, false);
+        self.on_the_way.clear();
+    }
+
+    /// Begin `job`. Without a thread for it, it is done in the frames.
+    fn begin(&mut self, job: Job, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if !self.threads {
+            self.jobs.push_back(job);
+            return (self.wake)();
+        }
+        let (device, queue, sender, wake, given_up) = (device.clone(), queue.clone(), self.sender.clone(), self.wake.clone(), self.given_up.clone());
+        let job = Arc::new(std::sync::Mutex::new(Some(job)));
+        let handed = job.clone();
+        let work = move || {
+            let Some(mut job) = handed.lock().ok().and_then(|mut j| j.take()) else { return };
+            let mut more = true;
+            while more && !given_up.load(Ordering::Relaxed) {
+                let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.step(&device, &queue)));
+                let (parcel, left) = step.unwrap_or((Some(Parcel::Lost), false));
+                more = left;
+                if let Some(parcel) = parcel {
+                    if sender.send(parcel).is_err() {
+                        return;
+                    }
+                    wake();
+                }
+            }
+        };
+        if std::thread::Builder::new().name("cadcraft-view3d".into()).spawn(work).is_err() {
+            self.threads = false;
+            self.jobs.extend(job.lock().ok().and_then(|mut j| j.take()));
+            (self.wake)();
+        }
+    }
+
+    /// Without threads: work for a little while.
+    fn work(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let start = Clock::now();
+        while let Some(job) = self.jobs.front_mut() {
+            let (parcel, more) = job.step(device, queue);
+            if !more {
+                self.jobs.pop_front();
+            }
+            if let Some(parcel) = parcel {
+                let _ = self.sender.send(parcel);
+            }
+            if start.elapsed().as_secs_f64() > self.share.seconds {
+                break;
+            }
+        }
+        if !self.jobs.is_empty() {
+            (self.wake)();
+        }
+    }
+}
+
+impl Offscreen {
+    /// Make what takes long beside the window from now on ([`Offscreen::settle`]); `wake` is told when there is more to
+    /// draw. With `threads` false the frames do the work, as in a browser. `share` is what a frame does itself.
+    pub fn work_beside(&mut self, wake: Wake, threads: bool, share: FrameShare) {
+        self.beside = Some(Beside::new(wake, threads && !cfg!(target_arch = "wasm32"), share));
+    }
+
+    /// Give up what is being made and what is on the card: another drawing is shown.
+    pub fn forget_scene(&mut self) {
+        if let Some(b) = &self.beside {
+            self.beside = Some(Beside::new(b.wake.clone(), b.threads, b.share));
+        }
+        self.meshes = None;
+        self.stock.clear();
+        self.finder = Default::default();
+        self.meter = Default::default();
+    }
+
+    /// `scene` as far as it can be drawn now, for a frame with the ground quad when `ground`. What is missing is on its
+    /// way. `metered` when the frame sets its exposure by what it sees ([`MeterView::of`]): the scene is not whole before the
+    /// meter has looked at it.
+    pub fn settle(&mut self, scene: &Arc<Scene3d>, key: u64, ground: bool, metered: Option<MeterView>) -> Settled {
+        let whole = Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+        let Some(mut beside) = self.beside.take() else { return whole };
+        beside.work(&self.device, &self.queue);
+        self.take_in(&mut beside);
+        let settled = if beside.failed == Some((key, ground)) || crate::faults::lost(&self.device).is_some() {
+            whole
+        } else {
+            self.settle_with(&mut beside, scene, key, ground, metered)
+        };
+        self.beside = Some(beside);
+        settled
+    }
+
+    /// Put away what arrived.
+    fn take_in(&mut self, beside: &mut Beside) {
+        while let Ok(parcel) = beside.parcels.try_recv() {
+            beside.news = true;
+            match parcel {
+                Parcel::Slab(keys, made) => {
+                    keys.iter().for_each(|k| drop(beside.on_the_way.remove(k)));
+                    match made {
+                        Ok(spots) => self.stock.add(spots),
+                        Err(_) => beside.fail(),
+                    }
+                }
+                Parcel::Lost => beside.fail(),
+                Parcel::Pictures(layers, made) => {
+                    beside.pictures = false;
+                    self.gpu.take_textures(layers, made);
+                }
+                Parcel::Field(field) => {
+                    beside.field = false;
+                    self.meter.take_field(&field);
+                }
+            }
+        }
+    }
+
+    fn settle_with(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, key: u64, ground: bool, metered: Option<MeterView>) -> Settled {
+        let asked = (key, ground);
+        let since = beside.last.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64());
+        if let Some((_, settled)) = beside.settled.as_ref().filter(|(a, _)| *a == asked) {
+            let all_here = beside.on_the_way.is_empty() && !beside.pictures && !beside.field;
+            if settled.whole || !beside.news || (since < beside.share.pause && !all_here) {
+                return settled.clone();
+            }
+        }
+        beside.failed = None;
+        beside.news = false;
+        beside.arrived += 1;
+        let extra = extra_meshes(scene, ground);
+        let copies = self.finder.find(scene, self.worth_sharing);
+        if crate::pipeline::fits(scene, &extra, &copies, self.device.limits().max_buffer_size).is_err() {
+            beside.settled = None;
+            return Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+        }
+        let plan = Plan::of(scene, &extra, &copies);
+        self.stock.keep(plan.wanted());
+        let pictures = self.settle_pictures(beside, scene);
+        if self.settle_geometry(beside, &plan, scene).is_err() {
+            beside.failed = Some((key, ground));
+            return Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+        }
+
+        // What can be drawn: a copy of a model with its geometry and its pictures, and all of the house, which shows
+        // plain colours until its pictures are there.
+        let shown = |i: usize, m: &crate::types::Mesh| {
+            let pictured = m.copy_of.is_none() || pictures.as_ref().is_none_or(|all| self.gpu.layers().show(all, scene, &m.material));
+            pictured && plan.needs(i).is_none_or(|k| self.stock.get(k).is_some())
+        };
+        // A model comes with all its parts.
+        let mut lacking: BTreeSet<ArchId> = BTreeSet::new();
+        let mut all_drawn = true;
+        for (_, m) in scene.meshes.iter().enumerate().filter(|(i, m)| !shown(*i, m)) {
+            all_drawn = false;
+            if m.copy_of.is_some() {
+                lacking.insert(m.object);
+            }
+        }
+        let ready = metered.is_none_or(|view| all_drawn && self.settle_meter(beside, scene, asked, &view));
+        let whole = all_drawn && pictures.is_none() && ready;
+        let (shown, copies, plan) = if lacking.is_empty() {
+            (scene.clone(), copies, plan)
+        } else {
+            let keep = |m: &crate::types::Mesh| m.copy_of.is_none() || !lacking.contains(&m.object);
+            let kept: Vec<bool> = scene.meshes.iter().map(keep).collect();
+            let (shown, copies) = (scene.with_meshes_of(|_, m| keep(m)), copies.among(&kept));
+            let plan = Plan::of(&shown, &extra, &copies);
+            (Arc::new(shown), copies, plan)
+        };
+        let shown_key = if whole { key } else { part_key(key, beside.arrived) };
+        match self.assemble(&shown, &extra, &plan) {
+            Ok(meshes) => self.now_resident((shown_key, ground), meshes, copies),
+            Err(_) => {
+                beside.failed = Some((key, ground));
+                return Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+            }
+        }
+        // Until the whole scene is there, the exposure is that of what the meter knows.
+        self.meter.hold = !whole;
+        beside.last = Some(Clock::now());
+        let settled = Settled { scene: shown, key: shown_key, lacks: lacking.len(), whole };
+        beside.settled = Some((asked, settled.clone()));
+        settled
+    }
+
+    /// Send the geometry of `plan` that is not on the card: at once what is little, or belongs to the house.
+    fn settle_geometry(&mut self, beside: &mut Beside, plan: &Plan, scene: &Scene3d) -> Result<(), NoRoom> {
+        let mut missing = plan.missing(&self.stock);
+        missing.retain(|l| !beside.on_the_way.contains_key(&l.key()));
+        let bytes = |of: &[Lists]| of.iter().map(Lists::bytes).sum::<u64>();
+        let mut later = Vec::new();
+        if bytes(&missing) > beside.share.geometry {
+            let own = |(i, m): (usize, &crate::types::Mesh)| m.copy_of.is_none().then(|| plan.needs(i)).flatten().copied();
+            let mut house: HashSet<Key> = scene.meshes.iter().enumerate().filter_map(own).collect();
+            house.extend((scene.meshes.len()..).map_while(|i| plan.needs(i).copied()));
+            (missing, later) = missing.into_iter().partition(|l| house.contains(&l.key()));
+            if bytes(&missing) > beside.share.house {
+                later.append(&mut missing);
+            }
+        }
+        for lists in slabs::in_slabs(missing) {
+            self.stock.add(slabs::make(&self.device, lists).map_err(NoRoom::Now)?);
+        }
+        if !later.is_empty() {
+            beside.on_the_way.extend(later.iter().map(|l| (l.key(), l.clone())));
+            beside.begin(Job::Slabs(slabs::in_slabs(later).into()), &self.device, &self.queue);
+        }
+        Ok(())
+    }
+
+    /// Have the pictures of `scene` made. What they will be, while some are missing.
+    fn settle_pictures(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>) -> Option<MaterialLayers> {
+        let all = MaterialLayers::of(scene);
+        if all == *self.gpu.layers() {
+            return None;
+        }
+        // A picture that became another one under the same name must not show as it was.
+        if all.bytes() <= beside.share.pictures || all.differ_in(self.gpu.layers()) {
+            self.gpu.prepare_textures(&self.device, &self.queue, scene);
+            return None;
+        }
+        if !beside.pictures {
+            beside.pictures = true;
+            let making = Box::new(Making::new(&self.device, all.clone()));
+            let without = Arc::new(scene.without_meshes());
+            beside.begin(Job::Pictures(making, all.clone(), without, self.gpu.tex_bgl.clone()), &self.device, &self.queue);
+        }
+        Some(all)
+    }
+
+    /// Whether the light meter knows the whole `scene`; else it is on its way.
+    fn settle_meter(&mut self, beside: &mut Beside, scene: &Scene3d, (key, ground): (u64, bool), view: &MeterView) -> bool {
+        if beside.field {
+            return false;
+        }
+        let Some(field) = self.meter.look_at(scene, key, ground, beside.share.corners) else { return true };
+        beside.field = true;
+        beside.begin(Job::Field(field, Some(*view)), &self.device, &self.queue);
+        false
+    }
+}
+
+/// The key of the part of scene `key` that is there after `arrived` arrivals.
+fn part_key(key: u64, arrived: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ("a part", key, arrived).hash(&mut h);
+    h.finish()
+}

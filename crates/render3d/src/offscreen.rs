@@ -364,6 +364,8 @@ pub struct Offscreen {
     /// The copies in the scene that is resident, and what finds them.
     pub(crate) copies: Copies,
     pub(crate) finder: Finder,
+    /// The work beside the window ([`Offscreen::work_beside`]).
+    pub(crate) beside: Option<crate::settle::Beside>,
     /// The triangles sharing a geometry must save ([`Copies::of`]).
     pub(crate) worth_sharing: usize,
     edges: Option<EdgePass>,
@@ -382,7 +384,7 @@ pub struct Offscreen {
     pub(crate) lit_state: crate::lit_frame::LitState,
     pub(crate) final_renders: u64,
     /// Phase 19: exposure metering state and the look of the last encoded frame.
-    meter: crate::frame_look::Meter,
+    pub(crate) meter: crate::frame_look::Meter,
     last_look: crate::frame_look::FrameLook,
     /// The clip box the next sun shadow map is built with (set by the lit frame before it builds one;
     /// `None` = no box, the fragment-free depth pipeline).
@@ -471,6 +473,7 @@ impl Offscreen {
             stock: Stock::default(),
             copies: Copies::default(),
             finder: Finder::default(),
+            beside: None,
             worth_sharing: WORTH_SHARING,
             edges: None,
             backdrop: None,
@@ -554,6 +557,14 @@ impl Offscreen {
                 self.refused = Some(Refusal::passing(key, fault.explain(Some(scene)), last));
             }
         }
+    }
+
+    /// Draw from now on what was assembled for the scene and ground of `key`.
+    pub(crate) fn now_resident(&mut self, key: (u64, bool), meshes: GpuMeshes, copies: Copies) {
+        self.refused = None;
+        self.meshes = Some((key, meshes));
+        self.copies = copies;
+        self.uploads += 1;
     }
 
     /// Bring the meshes of `scene` and `extra` onto the card, the geometry `copies` share once and what is there already

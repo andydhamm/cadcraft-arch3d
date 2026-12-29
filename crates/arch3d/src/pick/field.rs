@@ -108,6 +108,13 @@ impl Field {
         nearest(&self.meshes, origin, dir, max_t, |d, strike| self.strikes(origin, d, max_t, strike))
     }
 
+    /// The corners of the meshes no ray came near yet.
+    pub fn corners_ahead(&self) -> usize {
+        let ahead: HashMap<_, _> =
+            self.stands.iter().filter(|s| s.tree.tree.get().is_none()).map(|s| (Arc::as_ptr(&s.tree), s.tree.positions.len())).collect();
+        ahead.values().sum()
+    }
+
     /// Make the tree of every mesh now, on several threads.
     pub fn grow(&self) {
         let corners: usize = self.stands.iter().map(|s| s.tree.positions.len()).sum();

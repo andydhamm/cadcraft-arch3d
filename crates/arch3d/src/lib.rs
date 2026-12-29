@@ -454,6 +454,32 @@ impl Scene3d {
         self.image_file(key).map(|f| f.size).or_else(|| self.textures.get(key).filter(|i| i.is_valid()).map(|i| [i.width, i.height]))
     }
 
+    /// The scene without its meshes.
+    pub fn without_meshes(&self) -> Scene3d {
+        self.with_meshes_of(|_, _| false)
+    }
+
+    /// The scene with those of its meshes `keep` says, by their number. Everything else is as it was, its bounds too.
+    pub fn with_meshes_of(&self, keep: impl Fn(usize, &Mesh) -> bool) -> Scene3d {
+        let kept = self.meshes.iter().enumerate().filter(|(i, m)| keep(*i, m)).map(|(_, m)| m.clone()).collect();
+        Scene3d {
+            meshes: kept,
+            horizon: self.horizon.clone(),
+            bounds: self.bounds,
+            revision: self.revision,
+            lights: self.lights.clone(),
+            lamps_off: self.lamps_off.clone(),
+            materials: self.materials.clone(),
+            textures: self.textures.clone(),
+            image_files: self.image_files.clone(),
+            backdrop: self.backdrop.clone(),
+            spaces: self.spaces.clone(),
+            exits: self.exits.clone(),
+            bays: self.bays.clone(),
+            ..Default::default()
+        }
+    }
+
     /// Number of meshes in the scene.
     pub fn mesh_count(&self) -> usize {
         self.meshes.len()

@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn layers_arrive_in_order() {
         let mut seen = Vec::new();
-        for_each_layer(21, &|l| vec![vec![l as u8]], &mut |l, levels| seen.push((l, levels[0][0])));
+        for_each_layer(0..21, &|l| vec![vec![l as u8]], &mut |l, levels| seen.push((l, levels[0][0])));
         assert_eq!(seen, (0..21).map(|l| (l, l as u8)).collect::<Vec<_>>());
     }
 

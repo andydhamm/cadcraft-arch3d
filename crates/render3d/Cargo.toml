@@ -17,6 +17,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 thiserror = { workspace = true }
 serde_json = { workspace = true }
 futures = "0.3"
+web-time = { workspace = true }
 bytemuck = { version = "1.24", features = ["derive"] }
 
 [lints]
