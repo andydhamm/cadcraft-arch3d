@@ -590,19 +590,22 @@ cargo run -q -p cadcraft-cli -- run --metric \
     skylights stand two rafters on each side with double headers, and over the roof of a gable or hip dormer the shorter
     rafters end on boards along the edges of its hole. A roof that ends at a higher storey ends on a board on that wall. Gable, hip, shed,
     gambrel, mansard, Dutch gable, half hip and flat roofs are framed, and planes drawn by hand. A curved roof is not, nor
-    one thinner than 0.1 m, nor many roofs in one place: these stay the finished roof where the frame shows.
+    one thinner than 0.1 m, nor narrow strips that only cover the tops of walls, nor many roofs in one place: these stay
+    the finished roof where the frame shows. The slopes of one roof can have rafters of unlike sizes; the ridge is as deep
+    as the deepest ask.
   - **Ceilings under a roof.** A flat ceiling has joists of 2x6, 16 inches between their middles, across the ridge or the
     way that is much shorter. Where the plates lie less than 89 mm over the ceiling the joists lie on them and the space
     under them is filled out; where the plates are higher they hang on a board on the studs, and where they are lower, as
-    in a storey and a half, they are nailed to the rafters. Inside walls end under them and carry them. Beside a hipped
+    in a storey and a half, they are nailed to the rafters, and under a dormer run on to its front. Inside walls end under them and carry them. Beside a hipped
     end short joists go the other way, up to the first long one, and at an inner corner under a low roof the long ones end
     at a header between their neighbours. Where the ceiling joists do not lie on the plates, ties of 2x6 from plate to plate
     stand beside every second pair of rafters. A vaulted room has neither.
   - What cannot be framed cleanly is left out, and `notes` says so with the roof or the room it is about: pieces with
     nothing to rest on, slopes that lie beside each other at different heights, the walls and the roof of a dormer, joists
-    longer than a board. It also names rafters with no wall or beam under an end, as in a porch without posts, how far a
+    longer than a board. It also names rafters with no wall or beam under an end, as in a porch without posts, or that hang on the edge of
+    another roof, how far a
     hip between slopes of unlike pitch hangs under them, and rafters or joists that stand further apart than asked for.
-    In the window each note is said once on the command line and stands in the Properties of the roof or the room.
+    In the window each note is said on the command line when it comes up and stands in the Properties of the roof or the room.
   - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
     (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
     `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two
@@ -643,7 +646,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
     (`framing.roofs`, `framing.ceilings`). Walls are thin lines, bearing walls are shaded, studs are filled, headers are
     dashed, joists and rafters are double lines, and bearing walls and beams below that carry the floor are dashed
     outlines. Each field of joists has its size and distance with an arrow along them (`Joists 2x10 @ 406`, in inches where the drawing's
-    lengths are in feet or inches: `@ 16"`), each header
+    lengths or units are feet or inches: `@ 16"`), each header
     its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"name":"My framing","kind":"framing"}` makes one of your own), so it
     goes on a sheet and into `export {"planView":...}`. The text can be read at 1:50 and at 1:100.
   - **Layers:** `S-FRAM-WALL`, `S-FRAM-FLOR`, `S-FRAM-CLNG` for the joists over ceilings, `S-FRAM-ROOF`, and `S-FRAM-IDEN` for the sizes and arrows. They are off in every

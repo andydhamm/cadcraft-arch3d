@@ -4,9 +4,9 @@
 use cadcraft_doc::arch::{LUMBER, LumberSize, LumberStandard};
 use cadcraft_geom::Vec2;
 
-use super::Ceiling;
 use super::cut::{common, left_of};
 use super::slope::{Fold, Meeting, ONE_CORNER, SAME_WAY, Side, Slope, What};
+use super::{Ceiling, SHEATHING};
 use crate::frame::member::MemberRole;
 
 /// A line shorter than this gets no board (m).
@@ -237,17 +237,25 @@ pub(super) fn beam(
             beside.push((s, (side.dir().perp().dot(dir.perp())).signum()));
         }
     }
-    let shallow = beside.iter().map(|(s, _)| *s).min_by(|p, q| p.deep().total_cmp(&q.deep()))?;
-    let w = shallow.size.width;
-    // Flush with the tops of the rafters that end at its two faces.
+    // As deep as the deepest rafters that end at it, where the thinnest of the slopes has room for that.
+    let deepest = beside.iter().map(|(s, _)| &s.size).max_by(|p, q| p.depth.total_cmp(&q.depth))?;
+    let room = beside.iter().map(|(s, _)| (s.thickness - SHEATHING).max(s.size.depth)).fold(f64::INFINITY, f64::min);
+    let board = deepest.fitting(own.1, room)?;
+    let w = board.width;
+    // Flush with the tops of rafters of that size that end at its two faces.
     // One with a slope on one side alone lies all in that.
     if let [(s, side)] = beside.as_slice() {
         beside = vec![(*s, *side), (*s, -*side)];
     }
-    let top_at = |p: Vec2| beside.iter().map(|(s, side)| s.under(p + dir.perp() * (side * w / 2.0)) + s.deep()).fold(f64::INFINITY, f64::min);
+    let top_at = |p: Vec2| {
+        beside
+            .iter()
+            .map(|(s, side)| s.under(p + dir.perp() * (side * w / 2.0)) + board.depth * s.grad.len().hypot(1.0))
+            .fold(f64::INFINITY, f64::min)
+    };
     let (za, zb) = (top_at(a), top_at(b));
     let rise = if (zb - za).abs() / len < 1e-6 { 0.0 } else { (zb - za) / len };
-    let mut size = LumberSize { plies: 1, ..shallow.size.clone() };
+    let mut size = LumberSize { plies: 1, ..board.clone() };
     if line.fold == Fold::Ridge {
         let deep = beside.iter().map(|(s, _)| s.deep()).fold(0.0, f64::max);
         size = own.0.cloned().map_or_else(|| named(own.1, w, deep), |s| LumberSize { plies: 1, ..s });

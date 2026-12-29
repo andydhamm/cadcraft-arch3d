@@ -66,17 +66,26 @@ pub(in crate::frame) fn caps(
             }
         }
     }
-    let mut out: BTreeMap<ArchId, Vec<Cap>> = BTreeMap::new();
     let level = |id: ArchId| model.wall(id).map_or(0, |w| w.base_level);
-    for h in &heads {
+    let asked = |h: &Head| {
         let same = |o: (usize, f64)| o.0 == h.eave.0 && (o.1 - h.eave.1).abs() < ONE_EAVE;
         let alike = || heads.iter().filter(|o| same(o.eave));
         let (lo, hi) = (alike().map(|o| o.lo).fold(f64::NEG_INFINITY, f64::max), alike().map(|o| o.hi).fold(f64::INFINITY, f64::min));
         let ceiling = under.iter().filter(|(r, z, c)| same((*r, *z)) && *c <= hi).map(|(.., c)| *c).fold(f64::NEG_INFINITY, f64::max);
         // Low enough for the ceiling joists to stand on it, where that can be.
         let one = if hi > ceiling + ON_PLATES && lo <= ceiling + ON_PLATES { lo.max(ceiling + ON_PLATES) } else { hi };
-        out.entry(h.wall).or_default().push(Cap::new(h.u, one.clamp(h.lo, h.hi), level(h.wall)));
+        (one.clamp(h.lo, h.hi), ceiling)
+    };
+    let tops: Vec<(f64, f64)> = heads.iter().map(asked).collect();
+    let mut out: BTreeMap<ArchId, Vec<Cap>> = BTreeMap::new();
+    for (h, (top, ceiling)) in heads.iter().zip(&tops) {
+        // The plates under slopes of unlike pitch lie at one height where the notches of all allow it.
+        let others = heads.iter().zip(&tops).filter(|(o, _)| o.eave.0 == h.eave.0).map(|(_, t)| t.0);
+        let one = others.filter(|z| *z >= h.lo && *z >= *ceiling).fold(*top, f64::min);
+        out.entry(h.wall).or_default().push(Cap::new(h.u, one, level(h.wall)));
     }
+    // Under two roofs a wall ends at the lower one.
+    out.values_mut().for_each(Cap::part);
     out
 }
 

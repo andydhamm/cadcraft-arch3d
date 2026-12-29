@@ -21,8 +21,10 @@ use super::roof::seat::{ON_PLATES, Slopes};
 use super::roof::slope::Slope;
 use super::storeys::Cap;
 use super::{Joists, Timber, WallAt};
-use crate::boards::{Board, Trim};
+use crate::boards::{Board, Seat, Trim};
 
+/// The least stretch of an outside wall with rooms on both sides that makes it an inside one (m).
+const AT_A_CORNER: f64 = 0.3;
 /// Ceilings nearer than this in height are one (m).
 const ONE_HEIGHT: f64 = 2e-3;
 /// A side of a room this near to the face of a wall lies on it (m).
@@ -39,6 +41,8 @@ const FREE_SPAN: f64 = 4.9;
 const SAME_WAY: f64 = 0.02;
 /// A roof that rises less than this lies level over the joists.
 const FLAT: f64 = 0.06;
+/// How much higher than the lowest plate another one can lie for the joists to be notched over it (m).
+const NOTCH: f64 = 0.03;
 /// The least height of the end of a joist cut along a rafter (m).
 const LEAST_END: f64 = 0.05;
 /// How far behind the face of a wall the rim of the floor it stands on lies at most (m).
@@ -96,6 +100,15 @@ pub(super) struct CeilingIn {
     rests: Vec<Rest>,
     /// The boards of the roof, which the joists go beside.
     pub roofs: Vec<Members>,
+    dormers: Vec<DormerIn>,
+}
+
+/// The room in a dormer over a ceiling, how high it is at least, and the wall at its front.
+#[derive(Clone, Debug, PartialEq)]
+struct DormerIn {
+    inside: Vec<Vec2>,
+    low: f64,
+    front: Rest,
 }
 
 /// The timber of a wall that goes up past the joists.
@@ -163,6 +176,7 @@ pub(super) struct Plan {
 struct Ceiled<'a> {
     room: &'a Room,
     height: f64,
+    ring: Vec<Vec2>,
     /// What each of its sides lies on.
     sides: Vec<Option<OnWall<'a>>>,
     part: usize,
@@ -175,7 +189,8 @@ impl Inner {
     fn of(rooms: &[Ceiled]) -> Inner {
         let mut on: BTreeMap<ArchId, Vec<&OnWall>> = BTreeMap::new();
         rooms.iter().flat_map(|c| c.sides.iter().flatten()).for_each(|s| on.entry(s.wall.wall.id).or_default().push(s));
-        let both = |l: &Vec<&OnWall>| l.iter().any(|s| l.iter().any(|t| t.left != s.left && t.u.0 < s.u.1 - 0.3 && t.u.1 > s.u.0 + 0.3));
+        let share = |s: &OnWall, t: &OnWall| t.left != s.left && s.u.1.min(t.u.1) - s.u.0.max(t.u.0) > AT_A_CORNER.max(1.1 * s.wall.wall.thickness);
+        let both = |l: &[&OnWall]| l.iter().any(|s| l.iter().any(|t| share(s, t)));
         Inner(on.into_iter().filter(|(_, l)| !l[0].wall.wall.exterior || both(l)).map(|(id, _)| id).collect())
     }
 
@@ -213,6 +228,31 @@ fn wall_at<'a>(walls: &[(&'a WallAt<'a>, Box2)], level: u32, (a, b): (Vec2, Vec2
     walls.iter().filter(|w| beside(&w.1)).filter_map(|w| on(w.0)).max_by(|x, y| (x.u.1 - x.u.0).total_cmp(&(y.u.1 - y.u.0)))
 }
 
+/// The outline `ring` of a room without what of it lies in the corner of walls of unlike thickness: the short sides whose
+/// inner side is in a wall.
+fn clear(walls: &[(&WallAt, Box2)], level: u32, ring: Vec<Vec2>) -> Vec<Vec2> {
+    let in_a_wall = |a: Vec2, b: Vec2| {
+        let p = a.mid(b) + (b - a).normalized().perp() * 0.01;
+        walls.iter().filter(|(_, o)| p.x > o[0].0 && p.x < o[0].1 && p.y > o[1].0 && p.y < o[1].1).any(|(w, _)| {
+            let (wall, d) = (w.wall, w.wall.end - w.wall.start);
+            let (len, off) = (d.len(), p - wall.start);
+            let u = off.dot(d.normalized());
+            !wall.is_curved()
+                && !wall.divider
+                && wall.base_level == level
+                && a.dist(b) < 2.0 * wall.thickness
+                && u > 0.0
+                && u < len
+                && off.dot(d.normalized().perp()).abs() < wall.thickness / 2.0 - ON_FACE
+        })
+    };
+    let n = ring.len();
+    let gone: Vec<bool> = (0..n).map(|k| in_a_wall(ring[k], ring[(k + 1) % n])).collect();
+    // A corner between two of them goes, the others stay.
+    let left: Vec<Vec2> = (0..n).filter(|k| !(gone[*k] && gone[(*k + n - 1) % n])).map(|k| ring[k]).collect();
+    if left.len() < 3 { ring } else { left }
+}
+
 /// The slopes over `level`.
 fn over(roofs: &[Slopes], level: u32) -> impl Iterator<Item = &Slope> {
     roofs.iter().filter(move |(l, _)| *l == level).flat_map(|(_, s)| s)
@@ -239,7 +279,10 @@ fn ceiled<'a>(
         let holds = |o: &Room| o.id != r.id && o.level == r.level && o.room_type.has_ceiling() && cadcraft_geom::point_in_polygon(&o.polygon, mid);
         r.room_type == RoomType::OpenBelow && model.rooms.iter().any(holds)
     };
-    for room in model.rooms.iter().filter(|r| r.flat_ceiling && levels.contains_key(&r.level) && r.polygon.len() >= 3 && !in_another(r)) {
+    // By number: the frame is the same in whatever order the rooms are listed.
+    let mut listed: Vec<&Room> = model.rooms.iter().collect();
+    listed.sort_by_key(|r| r.id);
+    for room in listed.into_iter().filter(|r| r.flat_ceiling && levels.contains_key(&r.level) && r.polygon.len() >= 3 && !in_another(r)) {
         let Some(height) = crate::ceiling::flat_ceiling_z(model, room) else { continue };
         // Over a tray the joists lie at its top.
         let lifts = room.polygon.iter().copied().chain([crate::poly::centre(&room.polygon)]).map(|p| crate::ceiling::tray::lift(model, room, p));
@@ -259,9 +302,9 @@ fn ceiled<'a>(
             bare.push(room.id);
         }
         if covered && room.polygon.iter().all(|p| p.is_finite()) {
-            let ring = crate::poly::ensure_ccw(&room.polygon);
+            let ring = clear(&boxed, room.level, crate::poly::ensure_ccw(&room.polygon));
             let on = sides(&ring).map(|s| wall_at(&boxed, room.level, s)).collect();
-            out.push(Ceiled { room, height, sides: on, part: out.len() });
+            out.push(Ceiled { room, height, ring, sides: on, part: out.len() });
         }
     }
     let inner = Inner::of(&out);
@@ -406,15 +449,14 @@ fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under:
     let mut tags: Vec<Tag> = Vec::new();
     let mut wide: Vec<Vec<Vec2>> = Vec::with_capacity(alike.len());
     for c in alike {
-        let ring = crate::poly::ensure_ccw(&c.room.polygon);
-        let mut out: Vec<f64> = Vec::with_capacity(ring.len());
-        for ((a, b), on) in sides(&ring).zip(&c.sides) {
+        let mut out: Vec<f64> = Vec::with_capacity(c.ring.len());
+        for ((a, b), on) in sides(&c.ring).zip(&c.sides) {
             let (by, along, held) = on.as_ref().map_or((0.0, Along::Nothing, false), |s| ends(s, foot, held, under));
             let off = (b - a).normalized().perp() * -by;
             tags.push(Tag { a: a + off, b: b + off, along, held });
             out.push(by);
         }
-        wide.push(spread(&ring, &out)?);
+        wide.push(spread(&c.ring, &out)?);
     }
     let mut outline = match wide.split_at(1) {
         (one, []) => one.to_vec(),
@@ -503,7 +545,7 @@ fn ends(s: &OnWall, foot: f64, held: Held, (inner, heads, caps): Under) -> (f64,
     if !inner.has(w) || w.stud.is_none() {
         let plate = head(heads, s).filter(|_| w.stud.is_some());
         return match plate {
-            Some(z) if (z - foot).abs() < ONE_HEIGHT => (far, Along::Nothing, true),
+            Some(z) if z > foot - ONE_HEIGHT && z < foot + NOTCH => (far, Along::Nothing, true),
             // Past the plates they end beside the rafters.
             Some(z) if z < foot && held == Held::Rafters => (far, Along::Nothing, true),
             None if w.span.is_some_and(|(_, top)| (top - foot).abs() < ONE_HEIGHT) && w.stud.is_none() => (far, Along::Nothing, true),
@@ -547,7 +589,8 @@ fn blocks(walls: &[WallAt], c: &CeilingIn, (inner, heads, caps): Under) -> Vec<B
         let (a, b, half) = strip.timber();
         let (d, len) = ((b - a).normalized(), a.dist(b));
         let ends = stretches(caps.get(&w.wall.id).map_or(&[][..], Vec::as_slice), top, len);
-        for (u, v) in ends.into_iter().filter(|(_, z)| *z > c.foot + CLEAR && base < c.foot).map(|(u, _)| u) {
+        let low = if inner.has(w) { CLEAR } else { NOTCH };
+        for (u, v) in ends.into_iter().filter(|(_, z)| *z > c.foot + low && base < c.foot).map(|(u, _)| u) {
             let n = d.perp() * half;
             // At a corner its last studs stand in the wall it meets.
             let past = w.wall.thickness / 2.0;
@@ -586,6 +629,18 @@ impl CeilingIn {
         self.rests = rests.iter().filter(there).cloned().collect();
     }
 
+    /// Keeps those of `dormers` its joists can go into: nailed to rafters they run on to the front wall.
+    pub fn under(&mut self, dormers: &[&crate::dormer::Built]) {
+        let rooms = dormers.iter().filter(|_| self.held == Held::Rafters).filter_map(|b| b.room());
+        let rooms = rooms.filter(|(inside, ..)| self.outline.iter().any(|o| near(o, inside)));
+        let one = |(inside, low, wall): (&[Vec2], f64, Vec<Vec2>)| DormerIn {
+            inside: inside.to_vec(),
+            low,
+            front: Rest::new(wall, [0.0, 0.0, low], self.foot - 0.5),
+        };
+        self.dormers = rooms.map(one).collect();
+    }
+
     /// The size its joists are asked to have.
     fn size(&self, timber: &Timber) -> LumberSize {
         LumberSize { plies: 1, ..self.own.ceiling_joist.clone().unwrap_or_else(|| timber.layout.ceiling_joist.clone()) }
@@ -599,9 +654,16 @@ impl CeilingIn {
         self.size(timber).fitting(timber.standard, (least - self.foot).max(0.0))
     }
 
-    /// Its outline and the height its joists go up to; `None` where it gets none.
+    /// The outline of its joists and the height they go up to; `None` where it gets none.
     pub fn place(&self, timber: &Timber) -> Option<(Vec<Vec<Vec2>>, f64)> {
-        Some((self.outline.clone(), self.foot + self.fitting(timber)?.depth))
+        let top = self.foot + self.fitting(timber)?.depth;
+        if self.held != Held::Rafters {
+            return Some((self.outline.clone(), top));
+        }
+        // No joist stands where the rafters beside it are lower.
+        let high = self.slopes.iter().flat_map(|s| s.part(top - s.deep, true));
+        let within = |part: Vec<Vec2>| combined(&self.outline, &[part], BoolOp::Intersect).map(|r| r.concat());
+        Some((high.filter_map(within).flatten().collect(), top))
     }
 }
 
@@ -619,7 +681,7 @@ pub(super) fn lay(c: &CeilingIn, timber: &Timber) -> CeilingMade {
     let size = c.size(timber);
     let spacing = c.own.ceiling_joist_spacing.unwrap_or(layout.ceiling_joist_spacing);
     let mut made =
-        Made { c, timber, size, spacing, boards: Vec::new(), boxes: Vec::new(), notes: Vec::new(), far: false, ends_open: false, taken: Vec::new() };
+        Made { c, timber, size, spacing, boards: Vec::new(), boxes: Vec::new(), notes: Vec::new(), far: false, unheld: false, taken: Vec::new() };
     made.all();
     made.done()
 }
@@ -638,8 +700,8 @@ struct Made<'a> {
     notes: Vec<String>,
     /// Whether joists run further than a board is long, with nothing under them where two meet.
     far: bool,
-    /// Whether one ends at nothing.
-    ends_open: bool,
+    /// Whether a place beside a rafter has no joist because nothing is beside its other end.
+    unheld: bool,
     /// What stands at the height of the joists: boards of the roof, and the way they run.
     taken: Vec<(Vec<Vec2>, Vec2)>,
 }
@@ -747,6 +809,11 @@ impl Made<'_> {
         }
     }
 
+    /// The dormers with room for the joists.
+    fn dormers(&self) -> impl Iterator<Item = &DormerIn> {
+        self.c.dormers.iter().filter(|d| d.low > self.top() - CLEAR)
+    }
+
     /// The way the rafters run over most of it.
     fn rafters_way(&self) -> Vec2 {
         let mut by: Vec<(Vec2, f64)> = Vec::new();
@@ -783,6 +850,9 @@ impl Made<'_> {
                     continue;
                 }
                 under = combined(&under, &[wide], BoolOp::Union)?.concat();
+            }
+            for d in self.dormers() {
+                under = combined(&under, &[d.inside.clone()], BoolOp::Union)?.concat();
             }
             region = combined(&region.concat(), &under, BoolOp::Intersect)?;
         }
@@ -919,6 +989,8 @@ impl Made<'_> {
             beside.iter().any(|(_, v, u)| v.0 < across.1 && v.1 > across.0 && u.0 < span.1 && u.1 > span.0)
         };
         let nailed = self.c.held == Held::Rafters;
+        let headers = self.c.roofs.iter().flat_map(|m| m.iter()).filter(|m| nailed && m.key.role == MemberRole::Header).map(|m| held::Body::of(m));
+        let faces: Vec<held::Body> = headers.chain(self.dormers().map(|d| held::Body::rest(&d.front))).collect();
         // First those along the edges beside a strip of short ones.
         let mut places = self.closing(p);
         let layout = if nailed { beside_the_rafters(&beside, w) } else { bay.lines.iter().map(|l| l.0).collect() };
@@ -948,12 +1020,20 @@ impl Made<'_> {
                         .iter()
                         .any(|(_, v, r)| (v.0 - mid - w / 2.0).abs().min((v.1 - mid + w / 2.0).abs()) < 2e-3 && r.0 < u + 0.05 && r.1 > u - 0.05)
                 };
+                // The headers of a hole, and the wall a dormer stands behind.
+                let at_a_face = |u: f64| {
+                    let (p, z) = (p.way * u + n * mid, (self.c.foot, self.top()));
+                    faces.iter().any(|b| b.faces(p, z))
+                };
                 let before = gaps.len();
                 let on_a_wall = |u: f64| {
                     let p = p.way * u + n * mid;
                     self.c.walls.iter().any(|(a, b, half, _)| crate::poly::point_segment_dist(p, *a, *b) < half + 0.06)
                 };
-                gaps.retain(|g| [g.from + 0.03, g.to - 0.03].into_iter().all(|u| by(u) || on_a_wall(u)));
+                gaps.retain(|g| {
+                    let ends = [(g.from, 1.0), (g.to, -1.0)];
+                    ends.into_iter().all(|(u, inward)| by(u + 0.03 * inward) || on_a_wall(u + 0.03 * inward) || at_a_face(u - held::GAP * inward))
+                });
                 open |= gaps.len() < before;
             }
             if !gaps.is_empty() {
@@ -977,9 +1057,7 @@ impl Made<'_> {
         if bay.full {
             self.say(format!("the joists over its ceiling stop at {} pieces", super::MOST));
         }
-        if open {
-            self.say("some joists over its ceiling are left out: no rafter is beside their ends".to_string());
-        }
+        self.unheld |= open;
         let far = bay.far.iter().map(|f| f.0).fold(0.0, f64::max);
         if far > 0.0 {
             self.far = true;
@@ -1002,7 +1080,8 @@ impl Made<'_> {
         let at_nothing =
             |(a, b): &(Vec2, Vec2)| (*b - *a).normalized().cross(d).abs() > SAME_WAY && self.on(*a, *b).is_none() && !self.at_a_storey(*a, *b);
         let bare: Vec<(Vec2, Vec2)> = p.rings.iter().flat_map(|r| sides(r)).filter(at_nothing).collect();
-        if p.short.is_some() || bare.is_empty() {
+        // Those beside rafters are nailed to them at their ends.
+        if p.short.is_some() || bare.is_empty() || self.c.held == Held::Rafters {
             return out;
         }
         // Seen from the end in question: how far each joist goes, and where it lies across.
@@ -1017,17 +1096,11 @@ impl Made<'_> {
                 })
                 .collect();
             for (cut, faces) in short_of_the_wall(&joists, w) {
-                let Some((left, right)) = faces else {
-                    self.ends_open = true;
-                    continue;
-                };
+                let Some((left, right)) = faces else { continue };
                 let ring = |at: f64| [(at - w, left), (at - w, right), (at, right), (at, left)].map(|(u, v)| along * u + n * v).to_vec();
                 let clear = |at: &f64| ring(*at).iter().chain(&[along * *at + n * ((left + right) / 2.0)]).all(|q| self.is_clear(*q));
                 let nearest = cut.iter().map(|j| j.u.1).fold(f64::INFINITY, f64::min);
-                let Some(at) = (0..80).map(|k| nearest - 0.02 * f64::from(k)).find(clear) else {
-                    self.ends_open = true;
-                    continue;
-                };
+                let Some(at) = (0..80).map(|k| nearest - 0.02 * f64::from(k)).find(clear) else { continue };
                 for j in cut {
                     let (from, to) = (j.u.0, at - w);
                     if to - from > LEAST_SHORT {
@@ -1070,10 +1143,7 @@ impl Made<'_> {
             on.map(|s| s.under(*p) + if s.along.cross(d).abs() < SAME_WAY { s.deep } else { 0.0 }).fold(f64::INFINITY, f64::min)
         };
         let room = piece.ring.iter().map(over).fold(f64::INFINITY, f64::min) - self.c.foot;
-        let Some(size) = self.size.fitting(self.timber.standard, room.max(0.0)) else {
-            self.ends_open = true;
-            return;
-        };
+        let Some(size) = self.size.fitting(self.timber.standard, room.max(0.0)) else { return };
         let span = crate::panelling::extent(&piece.ring, d);
         let mut free = vec![span];
         let ledgers = self.boards.iter().filter(|b| b.0.role == MemberRole::Ledger).map(|b| (&b.0.ring, b.0.along));
@@ -1121,6 +1191,18 @@ impl Made<'_> {
         best.map(|b| b.0)
     }
 
+    /// Where the joist `p` is cut out over plates a little higher than its foot.
+    fn seats(&self, p: &Piece) -> Vec<Seat> {
+        let on = |r: &&Rest| r.is_level() && r.plane[2] > self.c.foot + CLEAR && r.plane[2] < self.c.foot + NOTCH;
+        let cut = |r: &Rest| {
+            let shared = super::roof::cut::common(&p.ring, &r.ring);
+            (crate::poly::ring_area(&shared) > 1e-5).then(|| Seat::new(crate::panelling::extent(&shared, p.along), r.plane[2]))
+        };
+        let mut out: Vec<Seat> = self.c.rests.iter().filter(on).filter_map(cut).collect();
+        out.sort_by(|a, b| a.from.total_cmp(&b.from));
+        out
+    }
+
     /// The boards as members of the room under their middle.
     fn done(mut self) -> CeilingMade {
         let mut out: BTreeMap<ArchId, Laid> = BTreeMap::new();
@@ -1131,17 +1213,22 @@ impl Made<'_> {
             let room = self.room_at(mid, &boxes).unwrap_or(id);
             let trims = if piece.role == MemberRole::Ledger { Vec::new() } else { self.trims(&piece.ring, piece.along, foot + size.depth) };
             let (z, material) = ((foot, foot + size.depth), self.timber.material.clone());
-            let board = Board { ring: piece.ring, z, along: piece.along, trims, material, ..Default::default() };
+            let seats = if piece.role == MemberRole::Joist { self.seats(&piece) } else { Vec::new() };
+            let board = Board { ring: piece.ring, z, along: piece.along, seats, trims, material, ..Default::default() };
             out.entry(room).or_insert_with(|| Laid::new(Framed::Ceiling, room)).add(piece.role, Place::At(mid), size, board);
         }
         let mut all: Vec<Member> = out.into_values().flat_map(Laid::done).collect();
-        if self.ends_open && self.far {
+        if self.far && self.ends_at_nothing(&all) {
             self.say("some joists over its ceiling end at nothing: the roof is too low there for a board to hold them".to_string());
         }
         if let Some(text) = self.left_out(&mut all) {
             self.say(text);
         }
-        if !self.far && !self.notes.iter().any(|n| n.contains("left out")) && self.has_gaps(&all) {
+        let laid = all.iter().any(|m| m.key.role == MemberRole::Joist);
+        if self.unheld && (!laid || self.has_gaps(&all)) {
+            self.say("some joists over its ceiling are left out: no rafter is beside their ends".to_string());
+        }
+        if laid && !self.far && !self.notes.iter().any(|n| n.contains("left out")) && self.has_gaps(&all) {
             self.say("some joists over its ceiling stand further apart than asked for: there is no room for one between them".to_string());
         }
         let mut rooms: BTreeMap<ArchId, Vec<Member>> = BTreeMap::new();
@@ -1167,25 +1254,39 @@ impl Made<'_> {
     /// Whether the joists stand further apart than asked for somewhere with room for them under the roof.
     fn has_gaps(&self, all: &[Member]) -> bool {
         let top = self.top() + CLEAR;
+        // Beside a wall the ceiling is fixed to that.
+        let at_a_wall =
+            |p: Vec2| self.c.rests.iter().any(|r| sides(&r.ring).any(|(a, b)| crate::poly::point_segment_dist(p, a, b) < self.spacing / 2.0));
         let counts = |p: Vec2| {
             let mut over = self.c.slopes.iter().filter(|s| s.rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, p))).peekable();
             let storey = self.c.over.iter().any(|r| cadcraft_geom::point_in_polygon(r, p));
-            over.peek().is_some() && over.all(|s| s.under(p) > top) && !storey
+            over.peek().is_some() && over.all(|s| s.under(p) > top) && !storey && !at_a_wall(p)
         };
         // Those beside the rafters stand as these do.
         let nailed = self.c.slopes.iter().map(|s| s.spacing).filter(|_| self.c.held == Held::Rafters).fold(0.0, f64::max);
         super::gaps::is_open(&self.c.outline, all.iter().map(|m| &m.board), self.spacing.max(nailed), counts)
     }
 
+    /// Whether nothing holds an end of one of the joists `all`.
+    fn ends_at_nothing(&self, all: &[Member]) -> bool {
+        self.beside(|beside| held::is_a_joist_loose(all, beside))
+    }
+
+    /// Gives `then` what holds the joists besides each other.
+    fn beside<T>(&self, then: impl FnOnce(&[held::Body]) -> T) -> T {
+        let roof = self.c.roofs.iter().flat_map(|m| m.iter()).map(|m| held::Body::of(m));
+        let fronts = self.dormers().map(|d| held::Body::rest(&d.front));
+        let beside: Vec<held::Body> = self.c.rests.iter().map(held::Body::rest).chain(roof).chain(fronts).collect();
+        then(&beside)
+    }
+
     /// Leaves the boards out that nothing holds; what there is to say about them.
     fn left_out(&self, all: &mut Vec<Member>) -> Option<String> {
-        let roof = self.c.roofs.iter().flat_map(|m| m.iter()).map(|m| held::Body::of(m));
-        let beside: Vec<held::Body> = self.c.rests.iter().map(held::Body::rest).chain(roof).collect();
         let counts = |m: &Member| match m.key.role {
             MemberRole::Joist => !self.far,
             role => matches!(role, MemberRole::Rim | MemberRole::Header | MemberRole::Trimmer),
         };
-        let out = held::prune(all, (&beside, held::Kind::Joist), counts, |_| false);
+        let out = self.beside(|beside| held::prune(all, (beside, held::Kind::Joist), counts, |_| false));
         held::said(&out, "rest")
     }
 }

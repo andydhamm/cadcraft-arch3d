@@ -57,6 +57,17 @@ impl Cap {
         ((self.z - z).abs() < near).then_some(self.u)
     }
 
+    /// Leaves of `own` at every place the lowest.
+    pub(super) fn part(own: &mut Vec<Cap>) {
+        own.sort_by(|a, b| a.z.total_cmp(&b.z).then(a.u.0.total_cmp(&b.u.0)));
+        let mut left: Vec<Cap> = Vec::with_capacity(own.len());
+        for c in own.iter() {
+            let taken: Vec<(f64, f64)> = left.iter().filter(|o| o.z < c.z).map(|o| o.u).collect();
+            left.extend(without(vec![c.u], &taken).into_iter().map(|u| Cap { u, ..*c }));
+        }
+        *own = left;
+    }
+
     /// `own` as far as none of `there` is over them, with those.
     pub(super) fn beside(own: Vec<Cap>, there: &[Cap], len: f64) -> Vec<Cap> {
         let taken: Vec<(f64, f64)> = there.iter().map(|c| c.u).collect();

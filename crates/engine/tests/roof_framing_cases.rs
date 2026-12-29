@@ -276,3 +276,183 @@ fn both_slopes_of_a_plain_gable_have_the_lookouts_one_counts_by_hand() {
         assert!(x > 0.38, "{} reaches in to {x:.3}", m.key);
     }
 }
+
+fn plates_of(h: &HouseFrame, wall: u32) -> f64 {
+    let own = h.members().filter(|m| (m.key.host.framed, m.key.host.id.0, m.key.role) == (Framed::Wall, wall, MemberRole::Plate));
+    own.map(|m| m.board.z.1).fold(f64::MIN, f64::max)
+}
+
+/// The wall inside goes on from the inner corner: there the rooms on both sides of it share a stretch of the outside wall
+/// as long as the other one is thick.
+#[test]
+fn outside_walls_end_at_one_height_however_thick_they_are() {
+    for thick in [0.15, 0.25, 0.3, 0.35, 0.4, 0.5] {
+        for (between, line) in [(0.1, 6.0), (0.12, 6.0), (0.15, 6.0), (0.12, 5.9), (0.12, 6.1)] {
+            let outline = json!([[0, 0], [12, 0], [12, 6], [6.5, 6], [6.5, 11], [0, 11]]);
+            let h = frame(&build(&[walls(outline, thick, 2.7), inside(json!([[0, line], [6.5, line]]), between), rooms(), roof("hip", 6.0)]));
+            let tops: Vec<f64> = (0..6).map(|w| plates_of(&h, w)).collect();
+            let what = format!("{thick} {between} {line}: {tops:?} {:?}", notes(&h));
+            assert!(tops.iter().all(|t| (t - tops[0]).abs() < 1e-6), "{what}");
+            assert!(!says(&h, "rest on nothing") && !says(&h, "left out"), "{what}");
+            // Nothing hangs beside the walls outside.
+            let out = |p: &Vec2| p.x > 6.5 + thick / 2.0 + 0.01 && p.y > 6.0 + thick / 2.0 + 0.01;
+            assert!(h.members().filter(|m| m.key.host.framed == Framed::Ceiling).all(|m| !m.board.ring.iter().all(out)), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_note_is_only_there_where_it_is_true() {
+    let outline = || json!([[0, 0], [12.6, 0], [12.6, 6], [8.2, 6], [8.2, 10], [0, 10]]);
+    let flat = |height: f64| {
+        let mut roof = roof("flat", 5.0);
+        roof.1["parapetHeight"] = json!(0.6);
+        frame(&build(&[walls(outline(), 0.2, height), rooms(), roof]))
+    };
+    for height in [2.7, 2.4] {
+        let h = flat(height);
+        assert!(of(&h, Framed::Roof, MemberRole::Rafter).len() > 15);
+        assert!(!says(&h, "stand further apart"), "{height}: {:?}", notes(&h));
+    }
+    // The attic of a storey and a half: every joist is nailed to a rafter at both ends.
+    let attic = json!([[0, 0], [10.4, 0], [10.4, 8.7], [0, 8.7]]);
+    let mut upper = walls(attic.clone(), 0.2, 1.2);
+    upper.1["level"] = json!(1);
+    let h = frame(&build(&[
+        walls(attic, 0.2, 2.7),
+        rooms(),
+        ("level", json!({ "above": 0, "name": "Upper" })),
+        upper,
+        ("roomdetect", json!({ "level": 1 })),
+        roof("gable", 10.0),
+    ]));
+    assert!(of(&h, Framed::Ceiling, MemberRole::Joist).len() > 10);
+    assert!(!says(&h, "end at nothing"), "{:?}", notes(&h));
+}
+
+/// The rafters of a porch that end at the edge of the main roof hang on that: no wall is missing.
+#[test]
+fn a_porch_that_ends_at_the_edge_of_the_roof_says_so() {
+    let mut steps = vec![walls(json!([[0, 0], [10, 0], [10, 7], [0, 7]]), 0.2, 2.7), rooms(), roof("gable", 6.0)];
+    steps.extend([2.2, 5.0, 7.8].map(|x| ("post", json!({ "at": [x, -2.2], "size": 0.15, "height": 2.2 }))));
+    steps.push(("beam", json!({ "from": [2, -2.2], "to": [8, -2.2], "width": 0.12, "depth": 0.24, "bottom": 2.2 })));
+    let porch = json!({ "polygon": [[2, -2.5], [8, -2.5], [8, -0.1], [2, -0.1]], "baseEdge": [2, -2.5, 8, -2.5], "pitch": 2, "thickness": 0.2 });
+    steps.push(("roofplane", porch));
+    let h = frame(&build(&steps));
+    assert!(says(&h, "hang on the edge of r0"), "{:?}", notes(&h));
+    assert!(!says(&h, "missing"), "{:?}", notes(&h));
+}
+
+fn attic_with_dormers() -> HouseFrame {
+    let outline = json!([[0, 0], [10, 0], [10, 7], [0, 7]]);
+    let mut upper = walls(outline.clone(), 0.2, 1.2);
+    upper.1["level"] = json!(1);
+    frame(&build(&[
+        walls(outline, 0.2, 2.7),
+        rooms(),
+        ("level", json!({ "above": 0, "name": "Upper" })),
+        upper,
+        ("roomdetect", json!({ "level": 1 })),
+        roof("gable", 12.0),
+        ("dormer", json!({ "at": [3, 1.0], "kind": "gable", "width": 1.8 })),
+        ("dormer", json!({ "at": [7, 1.0], "kind": "shed", "width": 2.4 })),
+    ]))
+}
+
+fn middle(m: &Member) -> Vec2 {
+    m.board.ring.iter().fold(Vec2::ZERO, |a, p| a + *p) / m.board.ring.len() as f64
+}
+
+/// Under a dormer the joists run on from the rafters over the ridge to the front of it.
+#[test]
+fn the_ceiling_under_dormers_has_its_joists() {
+    let h = attic_with_dormers();
+    let mut at: Vec<f64> = of(&h, Framed::Ceiling, MemberRole::Joist).iter().map(|m| middle(m).x).collect();
+    at.sort_by(f64::total_cmp);
+    assert!(at.windows(2).all(|w| w[1] - w[0] < 0.65), "{at:?} {:?}", notes(&h));
+    assert!(!says(&h, "left out"), "{:?}", notes(&h));
+}
+
+/// The ceiling of a storey and a half starts where the rafters are high enough: below that lookouts have room.
+#[test]
+fn lookouts_go_down_to_the_eave_beside_low_walls() {
+    let h = attic_with_dormers();
+    let mut at: Vec<f64> = of(&h, Framed::Roof, MemberRole::Lookout).iter().map(middle).filter(|p| p.x < 5.0).map(|p| p.y).collect();
+    at.extend([-0.5, 3.5, 7.5]);
+    at.sort_by(f64::total_cmp);
+    assert!(at.windows(2).all(|w| w[1] - w[0] < 0.66), "{at:?}");
+}
+
+/// The other wing's ceiling is not in the way of the lookouts of this one.
+#[test]
+fn both_slopes_of_the_gables_of_a_u_house_have_lookouts_of_one_length() {
+    let outline = json!([[0, 0], [16, 0], [16, 11.1], [12, 11.1], [12, 4], [4.4, 4], [4.4, 11.1], [0, 11.1]]);
+    let mut roof = roof("gable", 9.0);
+    roof.1["overhang"] = json!(0.3);
+    let h = frame(&build(&[walls(outline, 0.2, 2.7), rooms(), roof]));
+    let long: Vec<f64> = of(&h, Framed::Roof, MemberRole::Lookout).iter().map(|m| m.length).collect();
+    assert!(long.len() > 12 && long.iter().all(|l| (l - long[0]).abs() < 1e-3), "{long:?}");
+}
+
+/// The strips over the tops of the parapet walls of a flat roof stay as they are drawn.
+#[test]
+fn a_roof_that_only_covers_a_wall_stays() {
+    let strip = |polygon: Value, base: Value| {
+        let p = json!({ "polygon": polygon, "baseEdge": base, "pitch": 0, "thickness": 0.7, "fasciaDepth": 0, "soffitDepth": 0 });
+        ("roofplane", p)
+    };
+    let framed = |deep: f64| {
+        let steps = [
+            walls(json!([[0, 0], [8, 0], [8, 6], [0, 6]]), 0.3, 2.7),
+            rooms(),
+            strip(json!([[-0.15, -0.15], [8.15, -0.15], [7.85, deep], [0.15, deep]]), json!([-0.15, -0.15, 8.15, -0.15])),
+        ];
+        let h = frame(&build(&steps));
+        (h.members().filter(|m| m.key.host.framed == Framed::Roof).count(), says(&h, "covers the top of a wall"))
+    };
+    assert_eq!(framed(0.15), (0, true));
+    let (boards, said) = framed(0.8);
+    assert!(boards > 10 && !said, "{boards}");
+}
+
+/// The ridge is as deep as the deeper rafters: shallow ones on the other side do not leave these without a hold.
+#[test]
+fn slopes_with_rafters_of_very_unlike_sizes_are_both_framed() {
+    for (style, pitch, thickness) in [("gable", 3.0, 0.3), ("gable", 6.0, 0.25), ("gable", 6.0, 0.3), ("gable", 12.0, 0.3), ("hip", 6.0, 0.3)] {
+        for (a, b) in [("2x4", "2x10"), ("2x10", "2x4"), ("2x4", "2x12"), ("2x6", "2x12"), ("2x8", "2x8")] {
+            let mut roof = roof(style, pitch);
+            roof.1["thickness"] = json!(thickness);
+            let mut s = build(&[walls(json!([[0, 0], [10, 0], [10, 7], [0, 7]]), 0.2, 2.7), rooms(), roof]);
+            for (id, size) in [("r0p0", a), ("r0p1", b)] {
+                s.execute("roof.framing", &json!({ "id": id, "rafterSize": size })).unwrap();
+            }
+            let h = frame(&s);
+            let side = |low: bool| of(&h, Framed::Roof, MemberRole::Rafter).iter().filter(|m| (middle(m).y < 3.5) == low).count();
+            let what = format!("{style} {pitch} {thickness} {a} {b}: {} {} {:?}", side(true), side(false), notes(&h));
+            assert!(side(true).min(side(false)) > 12, "{what}");
+            assert!(!says(&h, "nothing for") && !says(&h, "on nothing") && !says(&h, "further apart"), "{what}");
+        }
+    }
+}
+
+/// Finding the rooms again can list them in another order: a piece over the wall between two belongs to the same one.
+#[test]
+fn the_order_of_the_rooms_does_not_matter() {
+    let s = build(&[
+        walls(json!([[0, 0], [10, 0], [10, 7], [0, 7]]), 0.2, 2.4),
+        inside(json!([[0, 3], [10, 3]]), 0.12),
+        inside(json!([[6, 3], [6, 7]]), 0.12),
+        rooms(),
+        roof("gable", 6.0),
+    ]);
+    let mut model = s.doc().unwrap().arch.clone();
+    assert_eq!(model.rooms.len(), 3);
+    let keys = |m: &cadcraft_doc::ArchModel| {
+        let mut all: Vec<String> = HouseFrame::make(m, None).members().map(|m| m.key.to_string()).collect();
+        all.sort();
+        all
+    };
+    let before = keys(&model);
+    model.rooms.reverse();
+    assert_eq!(keys(&model), before);
+}

@@ -4,7 +4,9 @@
 //! `slope` finds what is along every side of a slope, `lines` lays the boards where slopes meet and `rafters` those of
 //! one slope. The underside of a rafter is that of the drawn roof: no piece is outside its thickness.
 
-use cadcraft_doc::arch::{ArchId, LumberSize, LumberStandard, PlanePart, Roof, RoofFraming, RoofPlane};
+use std::collections::BTreeMap;
+
+use cadcraft_doc::arch::{ArchId, LumberSize, LumberStandard, PlanePart, Roof, RoofFraming, RoofPlane, Wall};
 use cadcraft_geom::Vec2;
 
 use super::Timber;
@@ -38,6 +40,12 @@ const POSTS: f64 = 0.4064;
 const LEAST_POST: f64 = 0.02;
 /// A small gable narrower than this between two hips gets no board at its foot (m).
 const LEAST_GABLE: f64 = 0.3;
+/// A roof over the top of a wall is narrower than this (m).
+const NARROW: f64 = 0.45;
+/// How much further from the ends of two walls the corner they make is than half their thickness.
+const SQUARE_CORNER: f64 = 1.5;
+/// A rafter that ends this near to the edge of another roof ends at it (m).
+const AT_THE_EDGE: f64 = 0.1;
 /// How far a hip hangs under a slope without a word about it (m).
 const HANGS: f64 = 6e-3;
 /// The deepest of these studs (m).
@@ -61,7 +69,7 @@ impl Rest {
         self.plane[0] * p.x + self.plane[1] * p.y + self.plane[2]
     }
 
-    fn is_level(&self) -> bool {
+    pub(super) fn is_level(&self) -> bool {
         self.plane[0].abs() + self.plane[1].abs() < 1e-9
     }
 }
@@ -105,8 +113,8 @@ pub(super) struct RoofIn {
     pub ceilings: Vec<Ceiling>,
     /// The roofs of other levels that lie over its upright ends.
     pub over: Vec<Roof>,
-    /// Whether so many slopes lie beside each other there that it gets no frame.
-    pub crowded: bool,
+    /// Why it gets no frame, if it gets none.
+    pub bare: Option<&'static str>,
 }
 
 impl RoofIn {
@@ -139,7 +147,7 @@ pub(super) fn not_too_many<'a>(roofs: impl Iterator<Item = &'a mut RoofIn>) {
         let slopes = i.beside.iter().chain(&i.under).chain(&i.over).map(of).fold(of(&i.roof), usize::saturating_add);
         match left.checked_sub(slopes.saturating_mul(slopes)) {
             Some(rest) => left = rest,
-            None => *i = RoofIn { roof: i.roof.clone(), crowded: true, ..Default::default() },
+            None => *i = RoofIn { roof: i.roof.clone(), bare: Some("too many slopes lie beside each other there"), ..Default::default() },
         }
     }
 }
@@ -156,6 +164,22 @@ pub(super) struct RoofMade {
 /// Whether `p` is a slope one frames.
 pub(super) fn is_framed(p: &RoofPlane) -> bool {
     !matches!(p.part, PlanePart::Parapet | PlanePart::Cap) && p.ring.len() >= 3
+}
+
+/// Whether `roof` only covers the tops of `walls`: every slope of it is narrow and lies over one.
+pub(super) fn is_a_cover(roof: &Roof, walls: &[Wall]) -> bool {
+    let over_a_wall = |p: &Vec2| {
+        let on = |w: &Wall| !w.divider && !w.is_curved() && crate::poly::point_segment_dist(*p, w.start, w.end) < w.thickness / 2.0 * SQUARE_CORNER;
+        walls.iter().any(on)
+    };
+    let narrow = |p: &RoofPlane| {
+        let [x0, y0, x1, y1] = p.base_edge;
+        let d = (Vec2::new(x1, y1) - Vec2::new(x0, y0)).normalized();
+        let wide = |d: Vec2| crate::panelling::extent(&p.ring, d);
+        [d, d.perp()].into_iter().map(wide).any(|(lo, hi)| hi - lo < NARROW)
+    };
+    let mut slopes = roof.planes.iter().filter(|p| is_framed(p)).peekable();
+    slopes.peek().is_some() && slopes.all(|p| narrow(p) && p.ring.iter().chain([&crate::poly::centre(&p.ring)]).all(over_a_wall))
 }
 
 /// Whether `p` is bent and not broken: nothing straight fits in it.
@@ -519,8 +543,8 @@ fn starts(slopes: &[Slope], beams: &[Beam], rests: &[Rest], lookouts: (bool, &[C
 
 /// The frame of the roof `i`.
 pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
-    if i.crowded {
-        let text = "it is not framed: too many slopes lie beside each other there".to_string();
+    if let Some(why) = i.bare {
+        let text = format!("it is not framed: {why}");
         return RoofMade { notes: vec![RoofNote::new(Host::new(Framed::Roof, id), text)], ..Default::default() };
     }
     let (mut slopes, mut notes) = slopes(&i.roof, timber);
@@ -610,7 +634,9 @@ fn has_gaps(slopes: &[Slope], i: &RoofIn, (members, others): (&[Member], &[Membe
         let counts = |p: Vec2| {
             let hole = i.holes.iter().any(|(k, h)| s.planes.contains(k) && cadcraft_geom::point_in_polygon(h, p));
             let wall = i.rests.iter().any(|r| r.top(p) > s.under(p) + DEEPEST_NOTCH * s.deep() && cadcraft_geom::point_in_polygon(&r.ring, p));
-            !hole && !wall
+            // Under parapets the rafters end on the wall.
+            let past = s.walled && s.sides.iter().flatten().any(|t| crate::poly::point_segment_dist(p, t.a, t.b) < t.inset);
+            !hole && !wall && !past
         };
         super::gaps::is_open(&s.rings, boards, s.spacing, counts)
     })
@@ -640,12 +666,25 @@ fn left_out(
         1 => Some("one of the boards where its slopes meet or end has an end that nothing holds".to_string()),
         n => Some(format!("{n} of the boards where its slopes meet or end have an end that nothing holds")),
     };
-    let none = held::without_a_wall(members, &beside).into_iter().zip(["lower", "upper"]);
-    let ends = none.filter_map(|(n, end)| match n {
+    let [low, high] = held::without_a_wall(members, &beside);
+    // One that ends at the edge of another roof hangs on that.
+    let edge = |p: &Vec2| {
+        let near = |r: &&Roof| r.planes.iter().any(|q| cut::sides(&q.ring).any(|(a, b)| crate::poly::point_segment_dist(*p, a, b) < AT_THE_EDGE));
+        i.under.iter().find(near).map(|r| r.id)
+    };
+    let mut hung: BTreeMap<ArchId, usize> = BTreeMap::new();
+    let high = high.iter().filter(|p| edge(p).map(|id| *hung.entry(id).or_default() += 1).is_none()).count();
+    let ends = [(low.len(), "lower"), (high, "upper")].into_iter().filter_map(|(n, end)| match n {
         0 => None,
         1 => Some(format!("one of its rafters rests on nothing at its {end} end: a wall or a beam is missing under it")),
         n => Some(format!("{n} of its rafters rest on nothing at their {end} ends: a wall or a beam is missing under them")),
     });
+    let at_an_edge = hung.iter().map(|(id, n)| {
+        let roof = cadcraft_doc::arch::roof_label(*id);
+        let which = if *n == 1 { "one of its rafters hangs".to_string() } else { format!("{n} of its rafters hang") };
+        format!("{which} on the edge of {roof} at the upper end, not on a wall")
+    });
+    let ends = ends.chain(at_an_edge);
     held::said(&out, "rest").into_iter().chain(said).chain(ends).collect()
 }
 

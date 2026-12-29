@@ -11,7 +11,7 @@ use crate::panelling::extent;
 use crate::poly::ring_area;
 
 /// How far past the end of a board there may be a gap to what it ends at (m).
-const GAP: f64 = 6e-3;
+pub(super) const GAP: f64 = 6e-3;
 /// How far a foot may be from the top it lies on (m).
 const ON_TOP: f64 = 5e-3;
 /// The part of the depth of a board that has to meet what it ends at.
@@ -76,6 +76,11 @@ impl<'a> Body<'a> {
     pub fn cover(ring: &'a [Vec2], top: [f64; 3]) -> Body<'a> {
         let box_ = [extent(ring, Vec2::X), extent(ring, Vec2::Y)];
         Body { ring, along: Vec2::ZERO, foot: top, top, seats: &[], trims: &[], box_, cover: true, line: false }
+    }
+
+    /// Whether a board that goes from `lo` to `hi` can end at it at `p`.
+    pub fn faces(&self, p: Vec2, (lo, hi): (f64, f64)) -> bool {
+        cadcraft_geom::point_in_polygon(self.ring, p) && hi.min(self.hi(p)) - lo.max(self.lo(p)) > LEAST_FACE * (hi - lo)
     }
 
     fn lo(&self, p: Vec2) -> f64 {
@@ -154,8 +159,7 @@ impl Hold {
                     if o.cover {
                         return cadcraft_geom::point_in_polygon(o.ring, *p) && (me.lo(*p) - o.hi(*p)).abs() < ON_A_ROOF;
                     }
-                    let (lo, hi) = (me.lo(*p), me.hi(*p));
-                    cadcraft_geom::point_in_polygon(o.ring, *p) && hi.min(o.hi(*p)) - lo.max(o.lo(*p)) > LEAST_FACE * (hi - lo)
+                    o.faces(*p, (me.lo(*p), me.hi(*p)))
                 };
                 *held = *held || points.iter().any(meets);
             }
@@ -223,11 +227,11 @@ pub(super) fn hanging(members: &[Member], (beside, stops): (&[Body], &[Stop]), c
     (0..members.len()).filter(|k| counts(&members[*k]) && hangs(*k)).count()
 }
 
-/// How many rafters of `members` have nothing under their lower part, and how many under their upper part, by more than a
+/// The ends of the rafters of `members` that have nothing under them, first the lower and then the upper ones: by more than a
 /// rafter hangs out past a wall. The board across their ends hangs on them and carries none.
-pub(super) fn without_a_wall(members: &[Member], beside: &[Body]) -> [usize; 2] {
+pub(super) fn without_a_wall(members: &[Member], beside: &[Body]) -> [Vec<Vec2>; 2] {
     let bodies: Vec<(MemberRole, Body)> = members.iter().map(|m| (m.key.role, Body::of(m))).collect();
-    let mut out = [0, 0];
+    let mut out = [Vec::new(), Vec::new()];
     for (k, (_, me)) in bodies.iter().enumerate().filter(|(_, b)| b.0 == MemberRole::Rafter) {
         let others = bodies.iter().enumerate().filter(|(i, (role, _))| *i != k && *role != MemberRole::SubFascia).map(|(_, (_, b))| b);
         let hold = Hold::of(me, others.chain(beside), Kind::Rafter);
@@ -236,7 +240,8 @@ pub(super) fn without_a_wall(members: &[Member], beside: &[Body]) -> [usize; 2] 
             let upper = (e == 1) == rises;
             let most = if upper { LONGEST_HEAD } else { LONGEST_TAIL };
             if !hold.ends[e] && far.map_or(hold.u.1 - hold.u.0 > LONGEST_HEAD, |far| far > most) {
-                out[usize::from(upper)] += 1;
+                let across = crate::poly::centre(&members[k].board.ring).dot(me.along.perp());
+                out[usize::from(upper)].push(me.along * if e == 0 { hold.u.0 } else { hold.u.1 } + me.along.perp() * across);
             }
         }
     }
@@ -285,6 +290,24 @@ pub(super) fn prune(
         let mut keep = keep.into_iter();
         members.retain(|_| keep.next().unwrap_or(true));
     }
+}
+
+/// Whether an end of one of the joists among `members` is held by nothing and lies at the side of no other joist.
+pub(super) fn is_a_joist_loose(members: &[Member], beside: &[Body]) -> bool {
+    let bodies: Vec<Body> = members.iter().map(|m| Body::of(m)).collect();
+    let joists: Vec<usize> = (0..members.len()).filter(|k| members[*k].key.role == MemberRole::Joist).collect();
+    joists.iter().any(|k| {
+        let me = &bodies[*k];
+        let hold = Hold::of(me, bodies.iter().enumerate().filter(|(i, _)| i != k).map(|(_, b)| b).chain(beside), Kind::Joist);
+        let (n, (lo, hi)) = (me.along.perp(), extent(me.ring, me.along));
+        let v = extent(me.ring, n);
+        let laps = |e: usize| {
+            let u = if e == 0 { lo + 5.0 * GAP } else { hi - 5.0 * GAP };
+            let side = [v.0 - GAP, v.1 + GAP].map(|v| me.along * u + n * v);
+            joists.iter().any(|j| j != k && bodies[*j].near(me) && side.iter().any(|p| cadcraft_geom::point_in_polygon(bodies[*j].ring, *p)))
+        };
+        [0, 1].into_iter().any(|e| !hold.has(e) && !laps(e))
+    })
 }
 
 /// What there is to say about the pieces `out` that are left out.

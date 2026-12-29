@@ -249,7 +249,8 @@ impl HouseFrame {
         let mut prints = PrintsOf::new(model, prev.footprints);
         let walls = WallAt::of(model, (f, &timber.layout), &mut prints);
         let floors = floors_of(model, &timber, (&walls, &mut prints), prev.floors);
-        let slopes: Vec<roof::seat::Slopes> = model.roofs.iter().map(|r| (r.level, roof::slopes(r, &timber).0)).collect();
+        let slopes: Vec<roof::seat::Slopes> =
+            model.roofs.iter().map(|r| (r.level, if roof::is_a_cover(r, &model.walls) { Vec::new() } else { roof::slopes(r, &timber).0 })).collect();
         let covers: Vec<roof::seat::Slopes> = model.roofs.iter().zip(&slopes).map(|(r, (_, s))| (r.level, roof::covers(r, s, &timber))).collect();
         let (heads, ceilings, open_notes) = under_the_roofs(model, &walls, (&slopes, &covers), &floors);
         let (walls, mut cuts, caps) = wall_inputs(model, &timber, (walls, &floors, &heads), &mut prints);
@@ -263,9 +264,10 @@ impl HouseFrame {
             let (w, here) = (&p.input.wall, caps.get(id)?);
             Some((*id, storeys::cut(here, crate::wall_top::wall_span(model, w)?, w.start.dist(w.end))?))
         }));
+        let dormers = crate::dormer::standing_in(model);
         let under: Vec<(u32, _)> = ceilings.iter().filter_map(|c| Some((c.level(), c.place(&timber)?))).collect();
         let (rests, stops) = if model.roofs.is_empty() { Default::default() } else { rests_of(model, &walls, &cuts) };
-        let roofs = roof_inputs(model, timber.layout.interior_stud.width, (&rests, &stops)).into_iter().map(|(id, mut i)| {
+        let roofs = roof_inputs(model, timber.layout.interior_stud.width, (&rests, &stops), &dormers).into_iter().map(|(id, mut i)| {
             let elevation = |l: u32| model.level(l).map_or(0.0, |l| l.elevation);
             let over = elevation(i.roof.level) + storeys::OVER;
             let higher = floors.iter().filter(|(l, _)| elevation(l.0) > over);
@@ -284,6 +286,9 @@ impl HouseFrame {
         });
         let over = |mut c: ceiling::CeilingIn| {
             c.on(&rests);
+            let own = |b: &&crate::dormer::Built| model.roofs.iter().any(|r| r.id == b.roof && r.level == c.level());
+            let dormers: Vec<&crate::dormer::Built> = dormers.iter().filter(own).collect();
+            c.under(&dormers);
             let on = model.roofs.iter().filter(|r| r.level == c.level());
             c.roofs = on.filter_map(|r| roofs.get(&r.id)).map(|p| p.made.members.clone()).collect();
             c
@@ -791,8 +796,12 @@ fn ceiling_beside(model: &ArchModel, w: &WallAt, p: Vec2) -> Option<f64> {
 }
 
 /// What the frame of every roof is laid out from.
-fn roof_inputs(model: &ArchModel, plate: f64, (rests, stops): (&[roof::Rest], &[roof::Stop])) -> Vec<(ArchId, roof::RoofIn)> {
-    let holes = crate::dormer::standing_in(model);
+fn roof_inputs(
+    model: &ArchModel,
+    plate: f64,
+    (rests, stops): (&[roof::Rest], &[roof::Stop]),
+    holes: &[crate::dormer::Built],
+) -> Vec<(ArchId, roof::RoofIn)> {
     let beside = roof::beside(&model.roofs);
     let one = |r: &Roof| {
         let all: Vec<Vec2> = r.planes.iter().flat_map(|p| p.ring.iter().copied()).collect();
@@ -827,6 +836,7 @@ fn roof_inputs(model: &ArchModel, plate: f64, (rests, stops): (&[roof::Rest], &[
             dormers: holes.iter().any(|b| b.roof == r.id && b.kind != cadcraft_doc::arch::DormerKind::Skylight),
             ends: roof::ends::of(model, r, plate),
             under: roof::in_the_way(&model.roofs, r),
+            bare: roof::is_a_cover(r, &model.walls).then_some("it only covers the top of a wall"),
             vaults: model.rooms.iter().filter(vaulted).map(|q| q.polygon.clone()).collect(),
             ..Default::default()
         }

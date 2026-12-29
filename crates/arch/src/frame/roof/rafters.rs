@@ -127,10 +127,16 @@ fn inside_the_wall(s: &Slope, side: &Side, rests: &[Rest], (lookouts, ceilings, 
     // As far behind the wall as they reach out past it, unless ceiling joists leave no room for the lowest of them.
     let low = if s.under(side.a) < s.under(side.b) { side.a } else { side.b };
     let lift = (s.size.depth - sizes.last().map_or(s.size.depth, |size| size.depth)) * s.grad.len().hypot(1.0);
+    let line = low + n * (to + 0.1);
     let in_the_way = |(rings, top): &Ceiling| {
-        let from = rings.iter().map(|r| crate::panelling::extent(r, s.along).0).fold(f64::INFINITY, f64::min);
-        let foot = low + n * (to + 0.1) + s.along * (from - low.dot(s.along) + s.spacing);
-        *top > s.under(foot) + lift && rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, foot))
+        // Where the ceiling begins on the way up from there.
+        let cross = |(a, b): (Vec2, Vec2)| {
+            let (p, q) = ((a - line).dot(n), (b - line).dot(n));
+            ((p > 0.0) != (q > 0.0)).then(|| (a + (b - a) * (p / (p - q)) - line).dot(s.along))
+        };
+        let from = rings.iter().flat_map(|r| super::cut::sides(r)).filter_map(cross).filter(|u| *u > 0.0).fold(f64::INFINITY, f64::min);
+        let foot = line + s.along * (from + s.spacing);
+        from < side.len() && *top > s.under(foot) + lift && rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, foot))
     };
     let first = if ceilings.iter().any(in_the_way) { to } else { to.max((2.0 * from).min(to + s.spacing - w)) };
     let over = lookouts && from >= LEAST_OVERHANG && wide > first + 2.0 * w;
