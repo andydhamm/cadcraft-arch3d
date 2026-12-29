@@ -4,7 +4,7 @@
 //! A row without a value of its own shows the house's, or stays empty where that depends on the size of the opening.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole, RoofNote};
 use cadcraft_arch::plan::framing::FrameParts;
@@ -204,12 +204,17 @@ pub(super) fn notes_of(model: &ArchModel, h: Handle) -> Vec<String> {
     in_frame(model, |f| f.roof_notes().filter(|n| handle_of(n) == h).map(sentence).collect())
 }
 
-/// Which drawing the notes were last looked for in, and those already told of it: each is said once, and not again when
-/// only a number in it changes.
+/// Whether the length `key` can be emptied, for the usual one to hold again.
+pub(super) fn can_be_empty(key: &str) -> bool {
+    matches!(key.rsplit(':').next(), Some("studSpacing" | "joistSpacing" | "rafterSpacing" | "ceilingJoistSpacing"))
+}
+
+/// Which drawing the notes were last looked for in, and those that hold for each: one is said when it comes, and not again
+/// when only a number in it changes.
 #[derive(Default)]
 pub(crate) struct Told {
     drawing: Option<(u64, u64)>,
-    said: BTreeSet<(u64, String)>,
+    said: BTreeMap<u64, BTreeSet<(Handle, String)>>,
 }
 
 /// Most notes told at once.
@@ -225,13 +230,16 @@ pub(crate) fn tell_notes(app: &mut CadApp) {
     app.framing_told.drawing = Some(now);
     let model = &st.doc.arch;
     if model.roofs.is_empty() || cadcraft_arch::frame::settings(model).is_none() {
+        app.framing_told.said.remove(&uid);
         return;
     }
-    let all: Vec<String> = in_frame(model, |f| {
-        f.roof_notes().map(|n| format!("{} {}: {}", if n.of.framed == Framed::Ceiling { "Room" } else { "Roof" }, n.of.label(), n.text)).collect()
-    });
     let without_numbers = |t: &str| t.chars().filter(|c| !c.is_ascii_digit()).collect::<String>();
-    let new: Vec<String> = all.into_iter().filter(|t| app.framing_told.said.insert((uid, without_numbers(t)))).collect();
+    let all: Vec<((Handle, String), String)> = in_frame(model, |f| {
+        let said = |n: &RoofNote| format!("{} {}: {}", if n.of.framed == Framed::Ceiling { "Room" } else { "Roof" }, n.of.label(), n.text);
+        f.roof_notes().map(|n| ((handle_of(n), without_numbers(&n.text)), said(n))).collect()
+    });
+    let before = app.framing_told.said.insert(uid, all.iter().map(|(key, _)| key.clone()).collect()).unwrap_or_default();
+    let new: Vec<String> = all.into_iter().filter(|(key, _)| !before.contains(key)).map(|(_, text)| text).collect();
     for text in new.iter().take(MOST_TOLD) {
         app.session.echo(text.clone());
     }
@@ -484,6 +492,42 @@ mod tests {
         app.run("roof.edit", json!({ "id": "r0", "style": "arched" })).unwrap();
         super::tell_notes(&mut app);
         assert_eq!(told(&app, "curved"), 1);
+    }
+
+    /// Each roof has notes of its own, and one that comes back is said again.
+    #[test]
+    fn a_note_is_told_for_every_roof_and_again_when_it_comes_back() {
+        let mut app = roofed();
+        app.run("wall", json!({ "points": [[20, 0], [28, 0], [28, 6], [20, 6]], "closed": true, "exterior": true, "height": 2.4 })).unwrap();
+        app.run("roofauto", json!({ "style": "gable", "pitch": 6, "overhang": 0.4, "thickness": 0.25 })).unwrap();
+        let ids: Vec<String> = app.session.doc().unwrap().arch.roofs.iter().map(|r| cadcraft_doc::arch::roof_label(r.id)).collect();
+        assert_eq!(ids.len(), 2);
+        let thin = |app: &CadApp| app.session.log.iter().filter(|l| l.contains("too thin for rafters")).count();
+        let mut set = |id: &str, thickness: f64| {
+            app.run("roof.edit", json!({ "id": id, "thickness": thickness })).unwrap();
+            super::tell_notes(&mut app);
+            thin(&app)
+        };
+        assert_eq!([set(&ids[0], 0.07), set(&ids[1], 0.07), set(&ids[1], 0.06)], [1, 2, 2]);
+        assert_eq!([set(&ids[0], 0.25), set(&ids[0], 0.07)], [2, 3]);
+    }
+
+    #[test]
+    fn a_spacing_of_the_whole_house_is_taken_back_by_emptying_it() {
+        let mut app = roofed();
+        app.run("framing", json!({ "rafterSpacing": 0.4 })).unwrap();
+        let rafters =
+            |app: &CadApp| super::house_rows(&app.session.doc().unwrap().arch).into_iter().find(|f| f.key == "rafterSpacing").unwrap().value;
+        assert_eq!(rafters(&app), json!(0.4));
+        assert!(super::can_be_empty("rafterSpacing") && super::can_be_empty("framing:studSpacing") && !super::can_be_empty("postSpacing"));
+        let house = super::super::arch_fields::ArchObject {
+            title: "Framing of the house",
+            id: "house".into(),
+            fields: super::house_rows(&app.session.doc().unwrap().arch),
+        };
+        let (cmd, params) = edit_call(&house, "rafterSpacing", json!(null)).unwrap();
+        app.run(cmd, params).unwrap();
+        assert_eq!(rafters(&app), json!(0.6096));
     }
 
     #[test]

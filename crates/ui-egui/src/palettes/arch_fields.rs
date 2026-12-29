@@ -645,6 +645,10 @@ pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64
                     return;
                 }
                 let value = match &f.input {
+                    Length if super::framing_fields::can_be_empty(f.key) => {
+                        let text = edit_field(ui, id, shown.clone());
+                        if text.as_ref().is_some_and(|t| t.trim().is_empty()) { Some(Value::Null) } else { number(text, bad).map(|v| json!(v)) }
+                    }
                     Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
                     Text => edit_field(ui, id, shown.clone()).map(Value::String),
                     Bool => {

@@ -86,9 +86,10 @@ impl FrameParts {
         }
     }
 
-    /// The same in the units lengths are shown in in the drawing `d`: in inches where it shows feet and inches.
+    /// The same in the units lengths are shown in in the drawing `d`: in inches where it shows feet and inches, or is set to
+    /// one of these.
     pub fn in_units_of(self, d: &cadcraft_doc::Drawing) -> FrameParts {
-        FrameParts { inches: matches!(d.header.i64("LUNITS", 2), 3 | 4), ..self }
+        FrameParts { inches: matches!(d.header.i64("LUNITS", 2), 3 | 4) || matches!(d.header.i64("INSUNITS", 0), 1 | 2), ..self }
     }
 
     /// The parts whose layers are `on` in the open plan of `model`: the roofs of its level alone when it has one.
@@ -1065,6 +1066,17 @@ mod tests {
         for (gap, mm, inches) in [(0.4064, "406", "16\""), (0.6096, "610", "24\""), (0.48768, "488", "19-3/16\""), (0.0127, "13", "0-1/2\"")] {
             assert_eq!((distance(gap, false).as_str(), distance(gap, true).as_str()), (mm, inches));
         }
+    }
+
+    #[test]
+    fn a_drawing_in_inches_shows_its_distances_in_inches() {
+        let of = |lunits: i64, insunits: i64| {
+            let mut d = cadcraft_doc::Drawing::default();
+            d.header.set_i64("LUNITS", lunits);
+            d.header.set_i64("INSUNITS", insunits);
+            FrameParts::default().in_units_of(&d).inches
+        };
+        assert_eq!([of(2, 6), of(2, 4), of(2, 1), of(2, 2), of(4, 6), of(3, 1)], [false, false, true, true, true, true]);
     }
 
     #[test]
