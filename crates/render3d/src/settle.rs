@@ -162,6 +162,8 @@ pub(crate) struct Beside {
     on_the_way: HashMap<Key, Lists>,
     /// The meshes whose edges are being found.
     edges: HashSet<u64>,
+    /// The edges found so far, until all are.
+    found: Vec<(u64, EdgeLines)>,
     /// Pictures are being made, or trees.
     pictures: bool,
     field: bool,
@@ -214,6 +216,7 @@ impl Beside {
             given_up: Arc::new(AtomicBool::new(false)),
             on_the_way: HashMap::new(),
             edges: HashSet::new(),
+            found: Vec::new(),
             pictures: false,
             field: false,
             arrived: 0,
@@ -230,6 +233,7 @@ impl Beside {
         self.failed = self.settled.take().map(|(asked, _)| asked);
         (self.pictures, self.field) = (false, false);
         self.edges.clear();
+        self.found.clear();
         self.on_the_way.clear();
     }
 
@@ -403,9 +407,14 @@ impl Offscreen {
                 Parcel::Edges(found) => {
                     found.iter().for_each(|(key, _)| drop(beside.edges.remove(key)));
                     beside.news = news;
-                    self.edges_arrived += 1;
-                    if let Some(edges) = &mut self.edges {
-                        edges.add(found);
+                    beside.found.extend(found);
+                    // All in one: a card takes long to draw the lines of many models, and would do so for every portion.
+                    if beside.edges.is_empty() {
+                        self.edges_arrived += 1;
+                        let found = std::mem::take(&mut beside.found);
+                        if let Some(edges) = &mut self.edges {
+                            edges.add(found);
+                        }
                     }
                 }
                 Parcel::Sky(key, mirror, behind) => {
