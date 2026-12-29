@@ -105,16 +105,25 @@ fn cabinet_contains(c: &Cabinet, p: [f64; 2], extra_depth: f64) -> bool {
 }
 
 /// The one base cabinet on `level` whose plan footprint holds `centre`. A centre on no cabinet, or
-/// within 0.01 m of an edge or gap shared by two cabinets, names none.
+/// within 0.01 m of an edge or gap shared by two cabinets, names none. A centre exactly 0.01 m from
+/// a shared edge is on the far side of it and names that cabinet.
 pub fn base_cabinet_under(model: &ArchModel, level: u32, centre: [f64; 2]) -> Option<ArchId> {
+    /// A centre this far from an edge or gap two cabinets share reaches both of them.
     const NEAR: f64 = 0.01;
+    /// Rounding room. A rotated frame's cosines are not exact, so a centre that lies on a footprint
+    /// may come out a rounding's width outside it; and the `NEAR` bound is exclusive, so a centre
+    /// exactly that far from a shared edge is not counted as reaching the cabinet beside it.
+    const SLACK: f64 = 1e-9;
     if !centre.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let mut hits = model
-        .cabinets
-        .iter()
-        .filter(|c| {
+    /// Whether the centre lies on `c`'s footprint, given `slack` of room on every bound.
+    let on = |c: &Cabinet, slack: f64| {
+        let (u, v) = cabinet_frame(c, centre);
+        u.abs() <= c.width / 2.0 + slack && v >= -slack && v <= c.depth + slack
+    };
+    let bases = || {
+        model.cabinets.iter().filter(|c| {
             c.level == level
                 && c.kind == CabinetKind::Base
                 && c.width.is_finite()
@@ -123,19 +132,16 @@ pub fn base_cabinet_under(model: &ArchModel, level: u32, centre: [f64; 2]) -> Op
                 && c.position.y.is_finite()
                 && c.rotation.is_finite()
         })
-        .filter(|c| {
-            let (u, v) = cabinet_frame(c, centre);
-            u.abs() <= c.width / 2.0 + NEAR && v >= -NEAR && v <= c.depth + NEAR
-        })
-        .map(|c| c.id);
-    let first = hits.next()?;
-    if hits.next().is_some() {
+    };
+    // The cabinets that hold the centre: exactly one of them names the sink base.
+    let mut holding = bases().filter(|c| on(c, SLACK)).map(|c| c.id);
+    let first = holding.next()?;
+    if holding.next().is_some() {
         return None;
     }
-    // Exactly one cabinet within reach: the centre must be on it, not just beside it.
-    let c = model.cabinets.iter().find(|c| c.id == first)?;
-    let (u, v) = cabinet_frame(c, centre);
-    (u.abs() <= c.width / 2.0 && v >= 0.0 && v <= c.depth).then_some(first)
+    // A cabinet the centre only reaches within `NEAR` of shares an edge or a gap with it: none.
+    let shared = bases().any(|c| c.id != first && !on(c, SLACK) && on(c, NEAR - SLACK));
+    (!shared).then_some(first)
 }
 
 fn furnishing_contains(f: &Furnishing, p: [f64; 2]) -> bool {
@@ -721,12 +727,31 @@ mod tests {
         assert_eq!((at, host), ([0.6, 0.3], FurnishingHost::None));
     }
 
+    /// The two cabinets share their edge at x = 0.3: a centre on it names neither, and one a full
+    /// 0.01 m to either side names the cabinet on that side.
     #[test]
     fn base_cabinet_under_marks_neither_side_of_a_shared_edge() {
         let m = model_with(vec![cab(0, 0.0), cab(1, 0.6)]);
-        assert_eq!(base_cabinet_under(&m, 0, [0.6, 0.3]), None);
+        // The shared edge itself (x = 0.3), which both footprints hold.
+        assert_eq!(base_cabinet_under(&m, 0, [0.3, 0.3]), None);
+        // 0.01 m to either side of it: each names its own cabinet.
         assert_eq!(base_cabinet_under(&m, 0, [0.29, 0.3]), Some(ArchId(0)));
         assert_eq!(base_cabinet_under(&m, 0, [0.31, 0.3]), Some(ArchId(1)));
+        // The middle of the second cabinet is on it, not on a shared edge.
+        assert_eq!(base_cabinet_under(&m, 0, [0.6, 0.3]), Some(ArchId(1)));
+    }
+
+    /// A right angle is not exact in the frame's cosines, so a centre that lies on a cabinet turned
+    /// by 90 degrees is still on it; the rounding of the frame must not drop it, and a centre a
+    /// tenth of a metre past its side is on no cabinet.
+    #[test]
+    fn base_cabinet_under_keeps_a_centre_on_a_rotated_cabinet() {
+        let mut m = model_with(vec![cab(4, 1.0)]);
+        m.cabinets[0].rotation = 90.0;
+        // The footprint turns with the cabinet: (1.0, 0.3) lies inside it however the cosines round.
+        assert_eq!(base_cabinet_under(&m, 0, [1.0, 0.3]), Some(ArchId(4)));
+        // Past the side the cabinet turns to: no cabinet holds it and no shared edge is near.
+        assert_eq!(base_cabinet_under(&m, 0, [1.0, 0.65]), None);
     }
 
     #[test]

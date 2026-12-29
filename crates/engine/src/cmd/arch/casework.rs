@@ -2226,4 +2226,51 @@ mod tests {
         assert!(rows.first().is_some_and(|c| c.sink_base));
         assert!(rows.get(1).is_some_and(|c| c.sink_base));
     }
+
+    /// A sink whose centre is at the very edge of a base cabinet marks it, and one whose centre is
+    /// just past that edge marks nothing; the mark is the cabinet the sink stands on.
+    #[test]
+    fn a_sink_at_the_edge_of_a_base_marks_it_and_just_past_does_not() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        // The base cabinet spans x 0.7..1.3 with its back edge at y = 1.0.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.7, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the sink is on the cabinet's own edge");
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.66, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    /// Two sinks on two bases each mark their own cabinet, and the marks stay when one of them is
+    /// deleted: removing a sink never clears the base it marked.
+    #[test]
+    fn two_sinks_mark_their_own_bases_and_deleting_one_keeps_both() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [3.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [3.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, true]);
+        run(&mut s, "fixture.delete", json!({ "id": "fx0" })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, true]);
+        run(&mut s, "fixture.delete", json!({ "id": "fx1" })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, true]);
+    }
+
+    /// A fixture carrying a hostile size is refused by name before anything is placed, so no
+    /// cabinet is marked and no fixture is stored.
+    #[test]
+    fn a_hostile_sink_size_marks_nothing() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        for p in [
+            json!({ "kind": "sink", "at": [1.0, 1.0], "depth": "deep" }),
+            json!({ "kind": "sink", "at": [1.0, 1.0], "rotation": [] }),
+            json!({ "kind": "sink", "at": [1.0, 1.0], "width": -1.0 }),
+            json!({ "kind": "sink", "at": [1.0, 1.0], "width": 1e300 }),
+        ] {
+            assert!(run(&mut s, "fixture", p.clone()).is_err(), "{p}");
+        }
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+        assert_eq!(fixtures(&s).len(), 0);
+    }
 }
