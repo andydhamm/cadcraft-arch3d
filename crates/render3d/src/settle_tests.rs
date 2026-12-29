@@ -670,6 +670,32 @@ fn a_card_that_stays_full_is_asked_less_and_less() {
     }
 }
 
+/// Trying a scene again keeps the window waiting: while the card has no more room than at the last try, that is left out.
+#[test]
+fn a_full_card_is_not_tried_before_it_has_more_room() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let Some(mut off) = beside(false) else { return };
+    off.room = Some(3);
+    let until = |off: &mut Offscreen, part, most: u64| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(most) {
+            if tries(off, &scene, (1, 1), part).0 || off.problem().is_none() {
+                return Some(start.elapsed().as_millis());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    };
+    while !tries(&mut off, &scene, (1, 1), Some("light")).0 {}
+    assert!(until(&mut off, Some("light"), 3000).is_some(), "nobody knows yet what room it needs");
+    let uploads = off.uploads();
+    assert_eq!((until(&mut off, Some("light"), 3500), off.uploads()), (None, uploads), "as full as before");
+    let pause = off.try_again_in().unwrap();
+    assert!(off.problem().is_some() && pause > Duration::from_secs(2), "the pause grows all the same: {pause:?}");
+    off.room = Some(4);
+    assert!(until(&mut off, None, 6000).is_some() && off.read_rgba().unwrap() == fresh(&scene));
+}
+
 /// What the scenes no longer show leaves the card.
 #[test]
 fn the_card_holds_no_more_than_the_scene() {

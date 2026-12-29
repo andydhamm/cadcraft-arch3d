@@ -486,12 +486,12 @@ pub struct Pane3d {
 /// card takes half a minute for a picture, and the largest models take their threads as long.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// How far the view was, since when, and the frames since.
+/// How far the view was, how long frames were drawn since without getting further, and the last one of them.
 #[derive(Debug)]
 struct Still {
     at: (usize, u64),
-    since: web_time::Instant,
-    frames: u32,
+    waited: std::time::Duration,
+    last: web_time::Instant,
 }
 
 /// Pictures of the view and the frames since the first of them.
@@ -1474,7 +1474,7 @@ impl Pane3d {
         self.loader = Some(Loader::new(wake, threads));
     }
 
-    /// A frame begins: whether the view was drawn in the last one says whether anything goes onto the card.
+    /// A frame begins, once for each: whether the view was drawn in the last one says whether anything goes onto the card.
     pub(crate) fn begin_frame(&mut self) {
         // A view that has no place in the window is given to no renderer: that is waited for in vain.
         self.unseen_frames = if self.unseen() { self.unseen_frames + 1 } else { 0 };
@@ -1499,10 +1499,11 @@ impl Pane3d {
         let now = self.loading().map(|l| (l.here, lock_final(&self.finalize).arrived));
         let last = self.still.take().filter(|s| Some(s.at) == now);
         let Some(at) = now else { return };
-        let mut still = last.unwrap_or_else(|| Still { at, since: web_time::Instant::now(), frames: 0 });
-        still.frames += 1;
-        // A window that was hidden shows in its first frames what came meanwhile.
-        if still.frames > 4 && still.since.elapsed() > self.patience {
+        let mut still = last.unwrap_or_else(|| Still { at, waited: Default::default(), last: web_time::Instant::now() });
+        // While a window is hidden it draws no frames: that is no time in which the view gets no further.
+        still.waited += still.last.elapsed().min(self.patience / 12);
+        still.last = web_time::Instant::now();
+        if still.waited >= self.patience {
             return self.finish_loading();
         }
         self.still = Some(still);

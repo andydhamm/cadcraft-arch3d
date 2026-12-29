@@ -317,8 +317,8 @@ fn draw_order(scene: &Scene3d, camera: &Camera, opts: &RenderOptions, draws: &[D
 }
 
 /// A scene that could not be uploaded.
-struct Refusal {
-    key: (u64, bool),
+pub(crate) struct Refusal {
+    pub(crate) key: (u64, bool),
     why: String,
     /// When to try again and the pause before that; `None` for a scene that is too big for the device.
     again: Option<(std::time::Instant, Duration)>,
@@ -331,8 +331,13 @@ impl Refusal {
     /// A refusal for a passing fault, `last` the pause before the try that raised it. The first try
     /// after the fault waits for nothing but the next frame.
     fn passing(key: (u64, bool), why: String, last: Option<Duration>) -> Self {
+        Refusal { key, why, again: Some(Self::after(last)) }
+    }
+
+    /// When to try after a pause longer than `last`, and that pause.
+    fn after(last: Option<Duration>) -> (std::time::Instant, Duration) {
         let pause = last.map_or(Duration::ZERO, |p| (p * 2).clamp(Duration::from_secs(1), Self::LONGEST));
-        Refusal { key, why, again: Some((std::time::Instant::now() + pause, pause)) }
+        (std::time::Instant::now() + pause, pause)
     }
 
     fn is_due(&self) -> bool {
@@ -363,9 +368,11 @@ pub struct Offscreen {
     slots: Option<Slots>,
     pub(crate) meshes: Option<((u64, bool), GpuMeshes)>,
     /// Why the scene of some key and ground is not resident ([`Offscreen::problem`]).
-    refused: Option<Refusal>,
-    /// The pause after the last refusal of a scene, until one of its frames is drawn.
+    pub(crate) refused: Option<Refusal>,
+    /// The pause after the last refusal of a scene ([`Offscreen::turn`]), until one of its frames is drawn.
     paused: Option<((u64, bool), Duration)>,
+    /// When a scene was last tried that then found the card full, and the room there was ([`crate::faults::room`]).
+    tried: Option<(std::time::Instant, usize)>,
     /// The coarse copy of the environment of this key ([`Offscreen::sky_now`]).
     pub(crate) coarse_sky: Option<(u64, std::sync::Arc<crate::environment::Environment>)>,
     /// What [`Offscreen::take_notice`] tells.
@@ -373,6 +380,9 @@ pub struct Offscreen {
     /// The part of the next frame that finds the card full, for tests.
     #[cfg(test)]
     pub(crate) full_at: Option<&'static str>,
+    /// The room on the card, for tests.
+    #[cfg(test)]
+    pub(crate) room: Option<usize>,
     /// The geometry on the card.
     pub(crate) stock: Stock,
     /// The copies in the scene that is resident, and what finds them.
@@ -488,10 +498,13 @@ impl Offscreen {
             meshes: None,
             refused: None,
             paused: None,
+            tried: None,
             coarse_sky: None,
             notice: None,
             #[cfg(test)]
             full_at: None,
+            #[cfg(test)]
+            room: None,
             stock: Stock::default(),
             copies: Copies::default(),
             finder: Finder::default(),
@@ -566,7 +579,10 @@ impl Offscreen {
     fn ensure_meshes(&mut self, scene: &Scene3d, scene_key: u64, ground: bool) {
         let key = (scene_key, ground);
         let resident = self.meshes.as_ref().is_some_and(|(k, _)| *k == key);
-        let before = self.refused.take_if(|r| r.key != key || r.is_due());
+        if self.refused.as_ref().is_some_and(|r| r.key == key && r.is_due()) && self.is_as_full() {
+            return;
+        }
+        self.refused.take_if(|r| r.key != key || r.is_due());
         if resident || self.refused.is_some() {
             return;
         }
@@ -584,28 +600,51 @@ impl Offscreen {
             }
             // Too big it stays; what else went wrong may have passed.
             Err(NoRoom::Ever(why)) => self.refused = Some(Refusal { key, why, again: None }),
-            Err(NoRoom::Now(fault)) => {
-                let last = before.filter(|r| r.key == key).and_then(|r| r.again).map(|(_, pause)| pause);
-                self.refuse_after(key, &fault, scene, last);
-            }
+            Err(NoRoom::Now(fault)) => self.refuse(key, &fault, scene, None),
         }
     }
 
     /// The card could not do the frame of the scene of `key`: its memory is given back, the picture stays empty, and after a
-    /// pause, which grows from time to time, it is tried again.
-    pub(crate) fn refuse(&mut self, key: (u64, bool), fault: &crate::faults::Fault, scene: &Scene3d) {
-        let last = self.paused.filter(|(k, _)| *k == key).map_or(Duration::ZERO, |(_, pause)| pause);
-        self.refuse_after(key, fault, scene, Some(last));
-        self.paused = self.refused.as_ref().and_then(|r| r.again).map(|(_, pause)| (key, pause));
-    }
-
-    fn refuse_after(&mut self, key: (u64, bool), fault: &crate::faults::Fault, scene: &Scene3d, last: Option<Duration>) {
-        self.refused = Some(Refusal::passing(key, fault.explain(Some(scene)), last));
+    /// pause, which grows from time to time, it is tried again. The first pause is the one that follows `first`.
+    pub(crate) fn refuse(&mut self, key: (u64, bool), fault: &crate::faults::Fault, scene: &Scene3d, first: Option<Duration>) {
+        self.draw_whole_or_not(key.1);
+        let turn = self.turn(key);
+        let last = self.paused.filter(|(t, _)| *t == turn).map(|(_, pause)| pause).or(first);
+        let refusal = Refusal::passing(key, fault.explain(Some(scene)), last);
+        self.paused = refusal.again.map(|(_, pause)| (turn, pause));
+        self.refused = Some(refusal);
+        if *fault != crate::faults::Fault::Memory {
+            self.tried = None;
+        }
         self.meshes = None;
         self.edges = None;
         self.standing = None;
         self.lit_state = Default::default();
         self.stock.clear();
+    }
+
+    /// Whether the card is as full as when the refused scene was last tried. Then a try, for which the window would wait, is
+    /// left out and the next pause begins. Now and then there is one all the same: more than the room may have changed.
+    fn is_as_full(&mut self) -> bool {
+        const TRY_ANYWAY: Duration = Duration::from_secs(300);
+        let room = self.room();
+        if self.tried.is_none_or(|(at, before)| room > before || room == crate::faults::MUCH_ROOM || at.elapsed() > TRY_ANYWAY) {
+            self.tried = Some((std::time::Instant::now(), room));
+            return false;
+        }
+        if let Some(r) = &mut self.refused {
+            r.again = r.again.map(|(_, pause)| Refusal::after(Some(pause)));
+            self.paused = self.paused.zip(r.again).map(|((turn, _), (_, pause))| (turn, pause));
+        }
+        true
+    }
+
+    fn room(&self) -> usize {
+        #[cfg(test)]
+        if let Some(room) = self.room {
+            return room;
+        }
+        crate::faults::room(&self.device)
     }
 
     /// What went wrong while `watch` watched the part of a frame called `what`.
@@ -817,11 +856,11 @@ impl Offscreen {
         let ready = self.prepare_scene(scene, scene_key, camera, light, opts, None);
         let fault = self.fault(watch, "picture");
         if let Some(fault) = &fault {
-            self.refuse((scene_key, opts.ground), fault, scene);
+            self.refuse((scene_key, opts.ground), fault, scene, Some(Duration::ZERO));
         }
         match ready.filter(|_| fault.is_none()) {
             Some(ready) => {
-                self.paused = None;
+                (self.paused, self.tried) = (None, None);
                 self.draw_scene(encoder, &self.targets, opts, &ready, 0);
             }
             // No scene (`problem` says why): the last picture does not stand for this one.

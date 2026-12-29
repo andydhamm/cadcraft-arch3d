@@ -238,6 +238,9 @@ pub(crate) struct Beside {
     at_once: bool,
     /// Something went wrong for this scene: it is drawn as it would be without this, which says what.
     failed: Option<(u64, bool)>,
+    /// The drawing and the ground of the last frame, and those the card was too full for.
+    drawing: (u64, bool),
+    too_full: Option<(u64, bool)>,
     settled: Option<((u64, bool), Settled)>,
 }
 
@@ -294,6 +297,8 @@ impl Beside {
             partial: None,
             at_once: false,
             failed: None,
+            drawing: Default::default(),
+            too_full: None,
             settled: None,
         }
     }
@@ -301,7 +306,7 @@ impl Beside {
     /// One like this that waits for nothing. Dropped, this one gives up what is being made.
     fn anew(&self) -> Self {
         let mut anew = Beside::new(self.wake.clone(), self.threads, self.share);
-        anew.redraw = self.redraw;
+        (anew.redraw, anew.drawing) = (self.redraw, self.drawing);
         anew.refused.clone_from(&self.refused);
         anew
     }
@@ -447,6 +452,24 @@ impl Offscreen {
         }
     }
 
+    /// The card was too full for the scene: it is brought whole from now on, when it is tried again, and not in steps, of
+    /// which the first ones would succeed every time.
+    pub(crate) fn draw_whole_or_not(&mut self, ground: bool) {
+        if let Some(mut beside) = self.beside.take() {
+            if beside.too_full.is_none() {
+                self.give_up(&mut beside);
+                beside.at_once = false;
+            }
+            beside.too_full = Some((beside.drawing.0, ground));
+            self.beside = Some(beside);
+        }
+    }
+
+    /// What a refused scene of `key` has its pauses for: the drawing, whatever is added to it.
+    pub(crate) fn turn(&self, key: (u64, bool)) -> (u64, bool) {
+        self.beside.as_ref().map_or(key, |b| (b.drawing.0, key.1))
+    }
+
     /// The scene that was asked for cannot be brought in steps.
     fn whole_at_once(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, asked: (u64, bool)) -> Settled {
         self.give_up(beside);
@@ -505,6 +528,12 @@ impl Offscreen {
         let Some(mut beside) = self.beside.take() else { return whole };
         if std::mem::take(&mut beside.at_once) {
             beside.failed = Some(asked);
+        }
+        beside.drawing = (drawing, ground);
+        // Until the card has room, the scene comes whole or not at all, also when models were added to it.
+        match &mut self.refused {
+            Some(refused) if beside.too_full == Some(beside.drawing) => (refused.key, beside.failed) = (asked, Some(asked)),
+            _ => beside.too_full = None,
         }
         let settled = if beside.failed == Some(asked) {
             whole

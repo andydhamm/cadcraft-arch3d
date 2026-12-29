@@ -1901,7 +1901,9 @@ impl CadApp {
         // The settled geometry and ppp of this pass, before drawing and after the frame's saved
         // interface zoom was applied (egui applies a new zoom at the start of a pass).
         capture::note_pass_geometry(self, &ctx);
+        self.pane3d.begin_frame();
         self.sync_view3d();
+        self.watch_view3d();
         i18n::with_language(self.language(), || self.draw(ui));
         if first_pass {
             // The batch reached an actual Ui callback; a discarded pass still consumed it.
@@ -1930,9 +1932,8 @@ impl CadApp {
 
     /// Keep the 3D scene in step with the active drawing while the panel is open: rebuild when the
     /// arch model changed (by any command, undo, redo or another drawing), show an empty scene
-    /// for a drawing with no arch objects or none at all, and highlight the plan's selection.
+    /// for a drawing with no arch objects or none at all, and highlight the plan's selection. A frame may do this several times.
     pub(crate) fn sync_view3d(&mut self) {
-        self.pane3d.begin_frame();
         self.pane3d.opening = self.opening.busy();
         if !self.view3d_open() {
             return self.pane3d.rest();
@@ -1945,12 +1946,19 @@ impl CadApp {
             }
             Err(_) => self.pane3d.clear_doc(),
         }
+        self.pane3d.set_highlight(&selection);
+    }
+
+    /// See, once in a frame, that the 3D view gets further, and tell what it did by itself.
+    fn watch_view3d(&mut self) {
+        if !self.view3d_open() {
+            return;
+        }
         self.pane3d.watch_loading();
         if let Some(note) = self.pane3d.take_note() {
             self.session.echo(note.clone());
             self.set_status(note);
         }
-        self.pane3d.set_highlight(&selection);
     }
 
     /// Frame-only work, run from the first real UI pass (never from a hidden logic tick).

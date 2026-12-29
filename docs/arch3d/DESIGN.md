@@ -1335,13 +1335,15 @@ in a test, a render, an export and Render This Picture build and draw the comple
   line says so once (`Offscreen::take_notice`).
 - **A full card.** Whatever a frame asks of the card runs under a `faults::Watch`: when the card has no room, the frame gives back
   all it holds, the view says why it is empty, and it is tried again after a second, then after longer pauses
-  (`Offscreen::refuse`).
+  (`Offscreen::refuse`). The pauses belong to the drawing, whatever models arrive, and the scene then comes whole and not in
+  steps: the first steps would succeed every time and look like progress. A try for which the window would wait is left out
+  while the card has no more room than at the last one (`faults::room`).
 - **The sky** is a coarse copy of itself (64 x 32 texels) until its pictures are there. A generated sky is made in the frame.
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A
   scene that lacks something nobody makes is drawn at once, and a view to which nothing came for two minutes does the rest in one
-  go and says so (`Pane3d::watch_loading`). New state of this kind belongs there, and into the tests that leave a loading scene
+  go and says so (`Pane3d::watch_loading`). Only time in which frames are drawn counts, and `begin_frame` is called once for each. New state of this kind belongs there, and into the tests that leave a loading scene
   in every way (`every_way_out_of_a_loading_scene_ends`, `every_way_out_of_a_loading_view_ends`).
 - **In a browser** there are no threads: the same pieces are made in the frames, 12 ms at a time. One large piece (a model, a
   picture, the tree of a large mesh) can take longer.
