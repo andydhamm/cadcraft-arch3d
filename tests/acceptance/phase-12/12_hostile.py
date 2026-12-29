@@ -42,6 +42,16 @@ if NAME not in names:
     fail(f"a storey name with an apostrophe, a backslash and non-ASCII characters round-trips: {names!r}")
 print(f"ok: the empty model is a valid IFC; {NAME!r} round-trips")
 many = [cmd('wall', {"points": [[x * 0.5, 0], [x * 0.5, 3]], "thickness": 0.1, "height": 2.4}) for x in range(300)]
+# Time the program, not cargo: `cargo run` waits while another build holds the target folder. The limit stays.
+if not os.environ.get('CADCRAFT_CLI'):
+    built = subprocess.run(['cargo', 'build', '-q', '-p', 'cadcraft-cli', '--message-format=json'],
+                           capture_output=True, text=True, timeout=900)
+    exes = [m['executable'] for m in map(json.loads, filter(None, built.stdout.splitlines()))
+            if m.get('reason') == 'compiler-artifact' and m.get('executable')
+            and m['target']['name'] == 'cadcraft-cli']
+    if built.returncode != 0 or not exes:
+        fail(f"cadcraft-cli builds: {built.stderr[-400:]}")
+    os.environ['CADCRAFT_CLI'] = exes[-1]
 for ext in ('ifc', 'obj'):
     out = os.path.join(tmp, f'many.{ext}')
     t0 = time.time()
