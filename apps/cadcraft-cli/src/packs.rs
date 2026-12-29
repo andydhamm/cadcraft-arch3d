@@ -4,11 +4,12 @@
 //! Nothing else in this program downloads: not a drawing, not a command, not the agent server.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use cadcraft_engine::Session;
 use cadcraft_engine::doc::arch::{PlanPack, licence_names, shown_name};
 use cadcraft_engine::library::packs::{PackStatus, fill_stand_ins, missing_in_script, missing_note, pack_status};
-use cadcraft_packs::{HttpsTransport, Progress, Shelf, Transport, fetch, replaces};
+use cadcraft_packs::{FetchError, HttpsTransport, Progress, Shelf, Stage, Transport, fetch, replaces};
 use serde_json::{Value, json};
 
 use super::args::PacksArgs;
@@ -146,7 +147,13 @@ fn fetch_one(s: &mut Session, pack: &PlanPack, replace: bool, transport: &Arc<dy
     };
     io.errln(format_args!("downloading {} {} ({} bytes, {license}) from {}", pack.name, pack.version, pack.bytes, address.host()));
     let shelf = Shelf::of(&s.library, &pack.name).map_err(|e| failed(e.to_string()))?;
-    let done = fetch(transport, &shelf, pack, replace, &Progress::default()).map_err(|e| failed(e.to_string()))?;
+    let progress = Progress::default();
+    let done = watched(io, &pack.name, &progress, || fetch(transport, &shelf, pack, replace, &progress)).map_err(|e| {
+        if let FetchError::Connection { system, .. } = &e {
+            io.errln(format_args!("note: the system says: {system}"));
+        }
+        failed(e.to_string())
+    })?;
     s.library.reload();
     io.errln(format_args!(
         "downloaded {} from {}: {} things, {} that cannot be used, {} MB on this computer",
@@ -162,6 +169,50 @@ fn fetch_one(s: &mut Session, pack: &PlanPack, replace: bool, transport: &Arc<dy
     Ok(())
 }
 
+/// How often a terminal shows how far a download is.
+const LOOK: Duration = Duration::from_millis(100);
+/// A download at least this large says in a file how far it is.
+const LARGE: u64 = 5_000_000;
+
+/// Do `work` and show how far it is on stderr: in one line that changes on a terminal, elsewhere in a line for each
+/// quarter of a large file.
+fn watched<T: Send>(io: &mut Streams, name: &str, progress: &Progress, work: impl FnOnce() -> T + Send) -> T {
+    let name = shown_name(name, 30);
+    let here = std::thread::current();
+    let done = std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            let done = work();
+            here.unpark();
+            done
+        });
+        let mut quarter = 0;
+        while !worker.is_finished() {
+            let (done, of) = progress.parts();
+            if io.is_terminal() {
+                io.status(&format!("{name}: {}", step(progress.stage(), done, of)));
+            } else if progress.stage() == Stage::Downloading && of >= LARGE && done * 4 / of > quarter && done < of {
+                quarter = done * 4 / of;
+                io.errln(format_args!("{name}: {}", step(Stage::Downloading, done, of)));
+            }
+            std::thread::park_timeout(LOOK);
+        }
+        worker.join()
+    });
+    io.status("");
+    done.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn step(stage: Stage, done: u64, of: u64) -> String {
+    let part = done.saturating_mul(100) / of.max(1);
+    match stage {
+        Stage::Connecting => "connecting".into(),
+        Stage::Downloading => format!("{} MB of {} MB, {part}%", done / 1_000_000, of.div_ceil(1_000_000)),
+        Stage::Checking => "checking the file".into(),
+        Stage::Unpacking => format!("unpacking, {}%", part.min(100)),
+        Stage::Installing => format!("adding {done} of {of} things to your library"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,8 +223,8 @@ mod tests {
     struct Nobody;
 
     impl Transport for Nobody {
-        fn get(&self, address: &PackAddress, _: u64) -> std::result::Result<Answer, String> {
-            Err(format!("asked for {}", address.as_str()))
+        fn get(&self, address: &PackAddress, _: u64) -> std::result::Result<Answer, cadcraft_packs::NoAnswer> {
+            Err(format!("asked for {}", address.as_str()).into())
         }
     }
 
@@ -189,6 +240,74 @@ mod tests {
             r
         };
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    }
+
+    /// Sends eight megabytes that are not the package, in small parts with a little time between them.
+    struct Slow;
+
+    impl Transport for Slow {
+        fn get(&self, _: &PackAddress, _: u64) -> std::result::Result<Answer, cadcraft_packs::NoAnswer> {
+            struct Parts(u64);
+            impl std::io::Read for Parts {
+                fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                    std::thread::sleep(Duration::from_millis(5));
+                    let n = buf.len().min(self.0 as usize);
+                    self.0 -= n as u64;
+                    Ok(n)
+                }
+            }
+            Ok(Answer { status: 200, location: None, length: Some(8_000_000), body: Box::new(Parts(8_000_000)) })
+        }
+    }
+
+    /// The error, stdout and stderr of a download over `transport`.
+    fn fetched(name: &str, terminal: bool, transport: impl Transport + 'static) -> (String, String, String) {
+        crate::install_io();
+        let mut s = Session::empty();
+        let dir = std::env::temp_dir().join(format!("cadcraft-cli-progress-{name}-{}", std::process::id()));
+        s.library = cadcraft_engine::library::Library::with_user_dir(Some(dir.clone()));
+        let pack = PlanPack {
+            name: "garden-set".into(),
+            address: "https://packs.example.com/a.zip".into(),
+            bytes: 8_000_000,
+            sha256: "ab".repeat(32),
+            ..Default::default()
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let transport: Arc<dyn Transport> = Arc::new(transport);
+        let r = fetch_one(&mut s, &pack, false, &transport, &mut Streams::new(&mut out, &mut err).on_terminal(terminal));
+        let _ = std::fs::remove_dir_all(dir);
+        (r.unwrap_err().to_string(), String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    }
+
+    #[test]
+    fn a_download_says_how_far_it_is_and_never_on_stdout() {
+        let (e, out, err) = fetched("file", false, Slow);
+        assert!(e.contains("checksum") && out.is_empty(), "{e} {out}");
+        let lines: Vec<&str> = err.lines().filter(|l| l.contains(" MB of 8 MB, ")).collect();
+        assert!((1..=3).contains(&lines.len()) && !err.contains('\r'), "a few plain lines: {err:?}");
+
+        let (_, out, err) = fetched("terminal", true, Slow);
+        assert!(out.is_empty());
+        let (first, rest) = err.split_once('\n').unwrap();
+        assert!(first.starts_with("downloading garden-set"), "{err:?}");
+        let shown: Vec<&str> = rest.split('\r').filter(|l| l.contains(" MB of 8 MB, ")).collect();
+        assert!(shown.len() > 3 && !rest.contains('\n'), "one line that changes: {err:?}");
+        assert!(rest.ends_with(" \r"), "and that goes in the end: {err:?}");
+    }
+
+    /// The error says what to do; what the system says of it is a note beside it.
+    #[test]
+    fn without_a_network_the_error_says_what_to_do() {
+        struct Offline;
+        impl Transport for Offline {
+            fn get(&self, _: &PackAddress, _: u64) -> std::result::Result<Answer, cadcraft_packs::NoAnswer> {
+                Err(cadcraft_packs::NoAnswer::Trouble(cadcraft_packs::Trouble::Unreached, "Network is unreachable (os error 101)".into()))
+            }
+        }
+        let (e, _, err) = fetched("offline", false, Offline);
+        assert_eq!(e, "garden-set: packs.example.com cannot be reached. Check your internet connection, then try again");
+        assert!(err.contains("note: the system says: Network is unreachable (os error 101)"), "{err}");
     }
 
     /// Without the flag nobody is asked and the reply says what is missing; with it the address in the file is.

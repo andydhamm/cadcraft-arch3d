@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use cadcraft_doc::arch::{PackAddress, shown_name};
+use cadcraft_doc::arch::PackAddress;
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
-use crate::{Answer, Transport, is_public};
+use crate::{Answer, NoAnswer, Transport, Trouble, is_public};
 
 /// What the request says of who asks.
 const USER_AGENT: &str = "CADCraft";
@@ -57,14 +57,14 @@ impl HttpsTransport {
 }
 
 impl Transport for HttpsTransport {
-    fn get(&self, address: &PackAddress, most: u64) -> Result<Answer, String> {
+    fn get(&self, address: &PackAddress, most: u64) -> Result<Answer, NoAnswer> {
         read(self.agent.get(address.as_str()).call(), most)
     }
 }
 
 /// The answer as the download takes it: a file in a packed form is refused, for unpacking it would be a second archive that
 /// nobody measured.
-fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>, most: u64) -> Result<Answer, String> {
+fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>, most: u64) -> Result<Answer, NoAnswer> {
     let answer = answer.map_err(|e| describe(&e))?;
     let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     let (status, location) = (answer.status().as_u16(), header("location"));
@@ -80,15 +80,28 @@ fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>, most: u64
     Ok(Answer { status, location, length, body: Box::new(body) })
 }
 
-fn describe(e: &ureq::Error) -> String {
+fn describe(e: &ureq::Error) -> NoAnswer {
     match e {
-        ureq::Error::Timeout(_) => "it did not answer in time".into(),
-        ureq::Error::HostNotFound => "the website was not found; check your internet connection".into(),
-        ureq::Error::Io(e) => shown_name(&e.to_string(), 200),
-        // Some of these carry a whole certificate.
-        other => format!("no connection ({})", shown_name(&other.to_string(), 160)),
+        ureq::Error::Timeout(_) => NoAnswer::trouble(Trouble::Silent, e),
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => NoAnswer::trouble(Trouble::Unreached, e),
+        ureq::Error::Io(e) if e.get_ref().is_some_and(|inner| inner.is::<NotPublic>()) => e.to_string().into(),
+        ureq::Error::Io(e) => NoAnswer::trouble(Trouble::of_io(e), e),
+        ureq::Error::Tls(_) => NoAnswer::trouble(Trouble::Insecure, e),
+        other => NoAnswer::trouble(Trouble::Strange, other),
     }
 }
+
+/// The error of [`PublicOnly`].
+#[derive(Debug)]
+struct NotPublic;
+
+impl std::fmt::Display for NotPublic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("its name leads to this computer or into a private network, which is not allowed; nothing was downloaded")
+    }
+}
+
+impl std::error::Error for NotPublic {}
 
 /// Looks names up and refuses one that leads, by any of its addresses, to a place that is not public. The connection is
 /// made to the addresses that come out of here, so there is no second look-up to lie to.
@@ -99,8 +112,7 @@ impl<L: Resolver> Resolver for PublicOnly<L> {
     fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let found = self.0.resolve(uri, config, timeout)?;
         if found.iter().any(|a| !is_public(a.ip())) {
-            let why = "its name leads to this computer or into a private network, which is not allowed; nothing was downloaded";
-            return Err(ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, why)));
+            return Err(ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, NotPublic)));
         }
         Ok(found)
     }
@@ -175,7 +187,7 @@ mod tests {
         let get = |most: u64| read(ureq::Agent::new_with_config(config.clone()).get(&at).call(), most);
         for case in ["gzip", "br", "gzip of unknown size", "unknown size"] {
             let e = get(5000).err().unwrap_or_else(|| panic!("{case} was taken"));
-            assert!(e.contains("packed form"), "{case}: {e}");
+            assert!(format!("{e:?}").contains("packed form"), "{case}: {e:?}");
         }
         let mut whole = Vec::new();
         let answer = get(5001).unwrap();
@@ -184,6 +196,51 @@ mod tests {
         assert_eq!(whole.len(), 5000);
         assert!(std::io::Read::read_to_end(&mut get(4999).unwrap().body, &mut Vec::new()).is_err());
         served.join().unwrap();
+    }
+
+    /// What goes wrong on the way is said in words that say what to do; the system's own go beside them. Through ureq, as in
+    /// the program.
+    #[test]
+    fn trouble_on_the_way_is_told_apart_and_said_in_plain_words() {
+        let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
+        let config = ureq::Agent::config_builder().tls_config(tls).proxy(None).timeout_recv_response(Some(Duration::from_millis(300))).build();
+        let get = |scheme: &str, at: SocketAddr| {
+            let answer = read(ureq::Agent::new_with_config(config.clone()).get(format!("{scheme}://{at}/")).call(), 9);
+            match answer.err().unwrap() {
+                NoAnswer::Trouble(t, system) => (t, system),
+                other => panic!("{other:?}"),
+            }
+        };
+        // Answers one connection with `reply`; an empty one ends it, and none leaves it waiting.
+        let server = |reply: Option<&'static str>| {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let at = server.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let (mut c, _) = server.accept().unwrap();
+                let _ = std::io::Read::read(&mut c, &mut [0; 4096]);
+                match reply {
+                    Some(text) => drop(std::io::Write::write_all(&mut c, text.as_bytes())),
+                    None => std::thread::sleep(Duration::from_secs(2)),
+                }
+            });
+            at
+        };
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert_eq!(get("http", closed).0, Trouble::TurnedAway);
+        assert_eq!(get("http", server(None)).0, Trouble::Silent);
+        assert_eq!(get("http", server(Some("<html>Please sign in</html>\r\n\r\n"))).0, Trouble::Strange);
+        assert_eq!(get("https", server(Some("HTTP/1.1 400 Bad Request\r\n\r\n"))).0, Trouble::Insecure);
+
+        // As the system says that there is no network: no name is found, or no way leads there.
+        let lookup = std::io::Error::other("failed to lookup address information: Temporary failure in name resolution");
+        for e in [lookup, std::io::ErrorKind::NetworkUnreachable.into(), std::io::ErrorKind::HostUnreachable.into()] {
+            let system = e.to_string();
+            assert_eq!(describe(&ureq::Error::Io(e)), NoAnswer::Trouble(Trouble::Unreached, system));
+        }
+        for t in [Trouble::Unreached, Trouble::TurnedAway, Trouble::Silent, Trouble::Insecure, Trouble::Strange, Trouble::Lost] {
+            let said = t.says("packs.example.com");
+            assert!(said.contains("packs.example.com") && said.contains("ry again") && !said.contains("os error"), "{said}");
+        }
     }
 
     /// A public name that leads to this computer, alone or behind a public address, is not connected to.
@@ -199,7 +256,7 @@ mod tests {
             [vec![at], vec!["8.8.8.8:443".parse().unwrap(), at], vec!["[::1]:443".parse().unwrap()], vec!["169.254.169.254:443".parse().unwrap()]]
         {
             let e = HttpsTransport::with_lookup(Says(says)).get(&address, 9).err().unwrap();
-            assert!(e.contains("private network"), "{e}");
+            assert!(format!("{e:?}").contains("private network"), "{e:?}");
         }
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(calls.load(Ordering::SeqCst), 0, "nobody was asked");

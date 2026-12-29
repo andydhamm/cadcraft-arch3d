@@ -197,8 +197,8 @@ impl Drop for UserLibrary {
 struct NoServer;
 
 impl cadcraft_packs::Transport for NoServer {
-    fn get(&self, address: &cadcraft_engine::doc::arch::PackAddress, _: u64) -> Result<cadcraft_packs::Answer, String> {
-        Err(format!("a test asked for {}", address.as_str()))
+    fn get(&self, address: &cadcraft_engine::doc::arch::PackAddress, _: u64) -> Result<cadcraft_packs::Answer, cadcraft_packs::NoAnswer> {
+        Err(format!("a test asked for {}", address.as_str()).into())
     }
 }
 
@@ -304,7 +304,7 @@ pub fn build_web_in(
 
 /// The harness as the step player's back end ([`cadcraft_ui_egui::replay`]): a frame is a harness
 /// step, the element tree is the app's own capture of the frame's AccessKit tree.
-struct Kit<'h>(&'h mut App);
+pub struct Kit<'h>(pub &'h mut App);
 
 impl Driver for Kit<'_> {
     fn control(&mut self, method: &str, params: Value) -> Value {
@@ -377,10 +377,6 @@ fn control_call(h: &mut App, method: &str, params: Value) -> Value {
 
 pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
     replay::click(&mut Kit(h), step)
-}
-
-pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
-    replay::key(&mut Kit(h), name)
 }
 
 #[allow(dead_code)]

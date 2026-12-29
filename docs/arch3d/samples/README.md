@@ -1,7 +1,7 @@
 # Sample plans
 
 Two houses and a kitchen, each built and rendered by arch3d from a plain list of commands. The program contains the
-plans: they are on the start page and under **File > Sample Plans...**, and a click opens one as a new drawing.
+plans: they are on the start page, on the **Start** tab and under **File > Sample Plans...**, and a click opens one as a new drawing.
 
 ![The craftsman house at dusk, rendered by arch3d](renders/craftsman-dusk.jpg)
 

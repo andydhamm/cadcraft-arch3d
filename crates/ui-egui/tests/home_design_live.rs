@@ -1,13 +1,17 @@
 #[path = "support/ui_runner.rs"]
 mod ui_runner;
 
-use cadcraft_ui_egui::CadApp;
-use cadcraft_ui_egui::workspaces;
+use cadcraft_ui_egui::{CadApp, replay, workspaces};
 use egui_kittest::Harness;
 use serde_json::{Value, json};
 
 fn app() -> Harness<'static, CadApp> {
     ui_runner::build(None, ui_runner::Launch::None, true, [1600.0, 900.0], None)
+}
+
+/// Press the key `name` in the window.
+fn key(h: &mut Harness<'static, CadApp>, name: &str) -> Result<Value, String> {
+    replay::key(&mut ui_runner::Kit(h), name)
 }
 
 fn wall_id_value(v: &Value) -> Option<u64> {
@@ -101,8 +105,8 @@ fn two_clicks_make_one_wall_and_the_3d_view_follows() {
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
 
     // Finish the wall command so the session commits.
-    let _ = ui_runner::key(&mut h, "Escape");
-    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
     for _ in 0..3 {
         h.run_steps(1);
     }
@@ -138,8 +142,8 @@ fn a_click_on_the_wall_in_3d_selects_it_in_the_plan() {
     for _ in 0..3 {
         h.run_steps(1);
     }
-    let _ = ui_runner::key(&mut h, "Escape");
-    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
     for _ in 0..10 {
         h.run_steps(1);
     }
@@ -232,8 +236,8 @@ fn drawing_a_wall_does_not_change_view_framing() {
     let mid_y = y + hgt / 2.0;
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y]})).expect("click 1");
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y]})).expect("click 2");
-    let _ = ui_runner::key(&mut h, "Escape");
-    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
     for _ in 0..3 {
         h.run_steps(1);
     }
@@ -262,8 +266,8 @@ fn two_walls_both_exist_and_3d_advances() {
     let mid_y1 = y + hgt * 0.4;
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.2, mid_y1]})).expect("click 1");
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.8, mid_y1]})).expect("click 2");
-    let _ = ui_runner::key(&mut h, "Escape");
-    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
     for _ in 0..3 {
         h.run_steps(1);
     }
@@ -273,8 +277,8 @@ fn two_walls_both_exist_and_3d_advances() {
     let mid_y2 = y + hgt * 0.6;
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.3, mid_y2]})).expect("click 3");
     ui_runner::click(&mut h, &json!({"click": [x + w * 0.7, mid_y2]})).expect("click 4");
-    let _ = ui_runner::key(&mut h, "Escape");
-    let _ = ui_runner::key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
+    let _ = key(&mut h, "Escape");
     for _ in 0..3 {
         h.run_steps(1);
     }
@@ -309,7 +313,7 @@ fn home_design_plan_takes_a_click_in_its_top_right_corner() {
     for (world_x, world_y) in [(6.0, 2.0), (18.0, 2.0), (18.0, 16.0), (6.0, 16.0)] {
         ui_runner::click(&mut h, &json!({"click": screen(world_x, world_y)})).expect("terrain click");
     }
-    let _ = ui_runner::key(&mut h, "Enter");
+    let _ = key(&mut h, "Enter");
 
     let inspect = h.state_mut().run("arch.inspect", json!({ "terrain": true })).expect("arch.inspect terrain");
     let boundary = inspect["terrain"]["boundary"].as_array().expect("terrain boundary");

@@ -21,11 +21,38 @@ pub(crate) struct Streams<'a> {
     gone: bool,
     /// Set when `out` failed for a reason other than a closed reader.
     failed: bool,
+    /// Whether `err` is a terminal, where a line can be written over.
+    terminal: bool,
+    /// How many characters the line that is written over has now.
+    status: usize,
 }
 
 impl<'a> Streams<'a> {
     pub(crate) fn new(out: &'a mut dyn Write, err: &'a mut dyn Write) -> Self {
-        Streams { out, err, gone: false, failed: false }
+        Streams { out, err, gone: false, failed: false, terminal: false, status: 0 }
+    }
+
+    /// The same with `err` a terminal, or not.
+    pub(crate) fn on_terminal(self, terminal: bool) -> Self {
+        Streams { terminal, ..self }
+    }
+
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+
+    /// Show `text` on stderr in the place of the last one; it goes when anything else is written there. Only for a terminal.
+    pub(crate) fn status(&mut self, text: &str) {
+        let len = text.chars().count();
+        if self.terminal && (len > 0 || self.status > 0) {
+            // Spaces over what is left of a longer one, so that no code of the terminal is needed.
+            let _ = write!(self.err, "\r{text}{:1$}", "", self.status.saturating_sub(len));
+            if len == 0 {
+                let _ = write!(self.err, "\r");
+            }
+            let _ = self.err.flush();
+            self.status = len;
+        }
     }
 
     /// Write a line to stdout.
@@ -48,6 +75,7 @@ impl<'a> Streams<'a> {
 
     /// Write a line to stderr. A failing stderr has nowhere to report to, so it is ignored.
     pub(crate) fn errln(&mut self, args: std::fmt::Arguments) {
+        self.status("");
         let _ = writeln!(self.err, "{args}");
     }
 
