@@ -692,7 +692,7 @@ impl Made<'_> {
                 continue;
             }
             // The short ones go in under the first long one, and not where the rafters of the next slope are as low.
-            let mut short = combined(&region.concat(), &strip(s, 4.0 * self.size.width), BoolOp::Intersect).unwrap_or_default();
+            let mut short = combined(&region.concat(), &strip(s, 5.5 * self.size.width), BoolOp::Intersect).unwrap_or_default();
             for o in sloped().filter(|o| o.along.cross(s.along).abs() > SAME_WAY) {
                 short = combined(&short.concat(), &strip(o, 0.0), BoolOp::Subtract).unwrap_or_default();
             }
@@ -829,9 +829,7 @@ impl Made<'_> {
             self.far = true;
             self.say(format!("the joists over its ceiling run {far:.2} m with nothing under them, further than a board is long"));
         }
-        // Along a wall beside them the joists need no ledger.
-        let ends_on = |piece: &Piece| piece.role != MemberRole::Ledger || piece.along.normalized().cross(p.way).abs() > SAME_WAY;
-        for piece in std::mem::take(&mut bay.out).into_iter().filter(ends_on) {
+        for piece in std::mem::take(&mut bay.out) {
             // The short ones beside it end at the long ones.
             if p.short.is_none() && piece.role == MemberRole::Joist {
                 self.taken.push((piece.ring.clone(), p.way));

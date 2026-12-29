@@ -5,11 +5,11 @@ use super::Ctx;
 use crate::step::P;
 
 /// Per mesh of a wall's trim or a room's wainscot one `IfcCovering` (`.CLADDING.`), per mesh of a
-/// room's ceiling beams one `IfcBeam`, per kind of framing member of a wall, a floor or a level one
+/// room's ceiling beams one `IfcBeam`, per kind of framing member of a wall, a floor, a ceiling or a level one
 /// `IfcMember`, each named as in glTF and placed in its object's storey.
 pub(super) fn emit(ctx: &mut Ctx) {
     let walls = ctx.model.walls.iter().flat_map(|w| [("walltrim", w.id, w.base_level), ("wallframe", w.id, w.base_level)]);
-    let rooms = ctx.model.rooms.iter().flat_map(|r| ["wainscot", "ceilingbeam", "floorframe"].map(|k| (k, r.id, r.level)));
+    let rooms = ctx.model.rooms.iter().flat_map(|r| ["wainscot", "ceilingbeam", "floorframe", "ceilingframe"].map(|k| (k, r.id, r.level)));
     let levels = ctx.model.levels.iter().map(|l| ("levelframe", cadcraft_doc::ArchId(l.index), l.index));
     for (kind, id, level) in walls.chain(rooms).chain(levels) {
         for (i, mesh) in ctx.pieces.get(kind, id).to_vec().into_iter().enumerate() {
@@ -17,7 +17,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
             let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
             let (class, ty) = match kind {
                 "ceilingbeam" => ("IfcBeam", "BEAM"),
-                "wallframe" | "floorframe" | "levelframe" => ("IfcMember", member_type(&mesh.material)),
+                "wallframe" | "floorframe" | "ceilingframe" | "levelframe" => ("IfcMember", member_type(&mesh.material)),
                 _ => ("IfcCovering", "CLADDING"),
             };
             ctx.element(class, &format!("{kind}/{}/{i}", id.0), &name, slot, &[mesh], vec![P::Null, P::Enum(ty)]);
@@ -63,5 +63,34 @@ mod tests {
         }
         assert!(names.iter().any(|n| n == "door-trim-left-o0"), "{names:?}");
         assert_eq!(text.matches("=IFCDOOR(").count(), 1);
+    }
+
+    /// The pieces of a roof and of a ceiling under it, by the names glTF gives them.
+    #[test]
+    fn rafters_and_ceiling_joists_are_members_of_their_own() {
+        let mut m =
+            ArchModel { frame: Some(cadcraft_doc::arch::FrameSettings { enabled: true, whole: true, ..Default::default() }), ..Default::default() };
+        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+        (0..4).for_each(|i| drop(m.push_wall(Wall { height: 2.7, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) })));
+        let polygon = [(0.1, 0.1), (7.9, 0.1), (7.9, 5.9), (0.1, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.rooms.push(Room { polygon, ceiling_height: Some(2.4), ..Default::default() });
+        let shape = cadcraft_doc::arch::RoofShape { style: cadcraft_doc::arch::RoofStyle::Gable, ..Default::default() };
+        let wish = cadcraft_doc::arch::Roof { shape, pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
+        let roof = cadcraft_arch::roof::build_roof(&m, 0, &wish).unwrap();
+        m.push_roof(roof);
+        let scene = Scene3d::build(&m);
+        let text = write_model(&m, &scene, &IfcOptions::default());
+        let names = crate::glb::node_names(&scene);
+        for name in [
+            "roof-r0-frame-rafter",
+            "roof-r0-frame-ridge",
+            "roof-r0-frame-tie",
+            "roof-r0-frame-lookout",
+            "ceiling-r0-frame-joist",
+            "ceiling-r0-frame-ledger",
+        ] {
+            assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
+            assert!(text.lines().any(|l| l.contains(&format!("'{name}'")) && l.contains("IFCMEMBER(")), "{name}");
+        }
     }
 }
