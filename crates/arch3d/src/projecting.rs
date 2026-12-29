@@ -349,4 +349,51 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn projection_roof_material_carries_a_trimmed_finish() {
+        assert_eq!(roof_material(None), PLAIN_ROOF);
+        assert_eq!(roof_material(Some("")), PLAIN_ROOF);
+        assert_eq!(roof_material(Some("   ")), PLAIN_ROOF);
+        assert_eq!(roof_material(Some("  Shake  ")), "window-roof-Shake");
+    }
+
+    #[test]
+    fn projecting_meshes_refuse_a_zero_height_or_non_finite_base() {
+        let (o, w) = (bay_window(), wall());
+        let zero = Opening { height: 0.0, ..o.clone() };
+        assert!(projecting_meshes(&zero, Some(&w), &spec(), 0.0, None).is_empty(), "a zero-height projection has no head above its sill");
+        assert!(projecting_meshes(&o, Some(&w), &spec(), f64::NAN, None).is_empty(), "a non-finite base builds nothing");
+        assert!(projecting_meshes(&o, Some(&w), &spec(), f64::INFINITY, None).is_empty(), "an infinite base builds nothing");
+    }
+
+    #[test]
+    fn a_bow_projection_builds_closed_solids() {
+        let bow = ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 5, ..ProjectionSpec::default() };
+        let meshes = projecting_meshes(&bay_window(), Some(&wall()), &bow, 0.0, None);
+        assert!(!meshes.is_empty(), "a bow projection builds solids");
+        assert!(meshes.iter().any(|m| m.material == "window-glass"), "the bow glass is built");
+        for m in meshes {
+            assert!(!m.positions.is_empty(), "{} is empty", m.material);
+            assert!(m.is_manifold(), "{} is not a closed solid", m.material);
+        }
+    }
+
+    #[test]
+    fn projection_ends_lie_on_the_exterior_face_for_a_diagonal_wall() {
+        let w = Wall { id: ArchId(1), start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 10.0), thickness: 0.3, height: 2.5, ..Default::default() };
+        let o = bay_window();
+        let (a, b) = projection_ends(&o, &w);
+        let dir = (w.end - w.start).normalized();
+        let exterior = Vec2::new(dir.y, -dir.x) * (w.thickness / 2.0);
+        let centre_on_face = w.start + dir * o.offset + exterior;
+        let mid = (a + b) * 0.5;
+        assert!((mid - centre_on_face).len() < 1e-9, "the projection ends are centred on the exterior face: {a:?} {b:?}");
+        let along = (b - a).normalized();
+        assert!((along.dot(dir).abs() - 1.0).abs() < 1e-9, "the projection ends run along the wall: {along:?}");
+        for p in [a, b] {
+            let off = (p - w.start - dir * o.offset).dot(Vec2::new(dir.y, -dir.x));
+            assert!((off - w.thickness / 2.0).abs() < 1e-9, "a projection end is not on the exterior face: {p:?}");
+        }
+    }
 }

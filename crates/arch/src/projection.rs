@@ -122,7 +122,7 @@ pub fn validate_projection(spec: &ProjectionSpec, a: Vec2, b: Vec2) -> Result<()
     if !spec.depth.is_finite() || spec.depth <= 0.0 {
         return Err(PlacementError("the projection depth must be positive".into()));
     }
-    if !spec.side_angle.is_finite() || spec.side_angle <= 0.0 || spec.side_angle >= 90.0 {
+    if !spec.side_angle.is_finite() || spec.side_angle < 0.0 || spec.side_angle > 90.0 {
         return Err(PlacementError("a projection's side angle is between 0 and 90 degrees".into()));
     }
     let Some(width) = centre_panel_width(spec, a, b) else { return Ok(()) };
@@ -290,5 +290,32 @@ mod tests {
         let same = Vec2::new(4.0, 0.0);
         assert!(projection_panels(&ProjectionSpec::default(), same, same).is_none());
         assert!(projection_panels(&ProjectionSpec { depth: f64::NAN, ..ProjectionSpec::default() }, ends().0, ends().1).is_none());
+    }
+
+    #[test]
+    fn validate_projection_allows_box_and_bow_side_angles() {
+        let (a, b) = ends();
+        let box_spec = ProjectionSpec { depth: 0.5, side_angle: 90.0, ..ProjectionSpec::default() };
+        let bow_spec = ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 5 };
+        assert!(validate_projection(&box_spec, a, b).is_ok(), "a box stands square to the wall");
+        assert!(validate_projection(&bow_spec, a, b).is_ok(), "a bow's arc is not a side angle");
+        assert!(validate_projection(&ProjectionSpec { depth: 0.5, side_angle: -1.0, ..ProjectionSpec::default() }, a, b).is_err());
+        assert!(validate_projection(&ProjectionSpec { depth: 0.5, side_angle: 90.5, ..ProjectionSpec::default() }, a, b).is_err());
+    }
+
+    #[test]
+    fn bow_panels_are_capped_to_a_drawable_arc() {
+        let (a, b) = ends();
+        let panels = projection_panels(&ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: MAX_BOW_PANELS + 20 }, a, b)
+            .expect("a bow with too many requested panels still draws");
+        assert_eq!(panels.len(), MAX_BOW_PANELS, "an input-derived panel count cannot loop forever");
+        assert!(panels.iter().flat_map(|&(s, e)| [s, e]).all(|p| p.is_finite()));
+    }
+
+    #[test]
+    fn a_huge_bay_depth_is_refused_by_its_centre_panel_rule() {
+        let (a, b) = ends();
+        let err = validate_projection(&ProjectionSpec { depth: 1e300, side_angle: 60.0, ..ProjectionSpec::default() }, a, b).unwrap_err();
+        assert!(err.0.starts_with("projectionDepth: the centre panel would be "), "{err}");
     }
 }
