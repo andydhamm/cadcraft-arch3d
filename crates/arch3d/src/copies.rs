@@ -10,11 +10,11 @@
 //! texture coordinates are the source's and every corner of it lies where its place puts the
 //! source's, within [`off_by`] (a few steps of a 32-bit float).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::{Mesh, Scene3d};
+use crate::{Held, Mesh, Scene3d};
 
 /// The rows of an affine map from a symbol's own space to the scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,17 +128,17 @@ impl CopyOf {
 /// as it does in the scene.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shape {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub uvs: Vec<[f32; 2]>,
-    pub indices: Vec<u32>,
+    pub positions: Held<[f32; 3]>,
+    pub normals: Held<[f32; 3]>,
+    pub uvs: Held<[f32; 2]>,
+    pub indices: Held<u32>,
 }
 
 /// A geometry with several copies in the scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
     /// Its parts, in the order of each copy's meshes.
-    pub parts: Vec<Shape>,
+    pub parts: Arc<Vec<Shape>>,
     /// The first of its copies in [`Copies::copies`].
     pub first: usize,
 }
@@ -186,6 +186,20 @@ struct Object {
     meshes: Range<usize>,
 }
 
+impl Object {
+    fn parts<'a>(&self, scene: &'a Scene3d) -> &'a [Mesh] {
+        scene.meshes.get(self.meshes.clone()).unwrap_or(&[])
+    }
+
+    fn addresses(&self, scene: &Scene3d) -> Vec<usize> {
+        addresses(&self.placed, self.parts(scene))
+    }
+
+    fn lists(&self, scene: &Scene3d) -> Lists {
+        (self.placed.clone(), self.parts(scene).iter().map(|m| (m.positions.clone(), m.uvs.clone(), m.indices.clone())).collect())
+    }
+}
+
 /// What objects must have in common before their corners are compared: the symbol, and each part's
 /// number, corners and indices.
 type Kind = (String, Vec<(u32, usize, usize)>);
@@ -211,8 +225,10 @@ fn objects(scene: &Scene3d) -> BTreeMap<Kind, Vec<Object>> {
 
 /// The largest coordinate of `meshes`, infinite when one is not finite.
 fn largest(meshes: &[Mesh]) -> f64 {
-    let all = meshes.iter().flat_map(|m| m.positions.iter().flatten());
-    all.fold(0.0f64, |most, v| if v.is_finite() { most.max(f64::from(v.abs())) } else { f64::INFINITY })
+    let far = |m: &Mesh| {
+        if m.positions.is_finite() { m.positions.reach().into_iter().flatten().fold(0.0f32, |most, v| most.max(v.abs())) } else { f32::INFINITY }
+    };
+    meshes.iter().filter(|m| !m.positions.is_empty()).map(|m| f64::from(far(m))).fold(0.0, f64::max)
 }
 
 /// `indices` with every triangle wound the other way when `turned`.
@@ -239,7 +255,7 @@ fn shapes(meshes: &[Mesh], place: &Place) -> Option<Vec<Shape>> {
         positions: m.positions.iter().map(|p| back.point(p.map(f64::from)).map(|v| v as f32)).collect(),
         normals: m.normals.iter().map(normal).collect(),
         uvs: m.uvs.clone(),
-        indices: wound(&m.indices, place.mirrors()),
+        indices: wound(&m.indices, place.mirrors()).into(),
     };
     Some(meshes.iter().map(shape).collect())
 }
@@ -262,34 +278,55 @@ fn is_copy(mesh: &Mesh, shape: &Shape, place: &Place, largest: f64) -> bool {
         && mesh.positions.iter().zip(&shape.positions).all(placed)
 }
 
-impl Copies {
+/// The lists of a placed object, held so that no other list takes their address in memory.
+type Lists = (Arc<Placed>, Vec<(Held<[f32; 3]>, Held<[f32; 2]>, Held<u32>)>);
+
+/// Where the lists of the placed object `meshes` are in memory: the same for an object that did not change.
+fn addresses(placed: &Arc<Placed>, meshes: &[Mesh]) -> Vec<usize> {
+    let lists = meshes.iter().flat_map(|m| [m.positions.address(), m.uvs.address(), m.indices.address()]);
+    std::iter::once(Arc::as_ptr(placed) as usize).chain(lists).collect()
+}
+
+/// What was found out about the objects of one [`Kind`].
+#[derive(Clone, Debug)]
+struct Known {
+    /// The largest copy's size, and the object the source was taken from.
+    size: f64,
+    from: Vec<usize>,
+    source: Arc<Vec<Shape>>,
+    /// Whether an object, by its [`addresses`], is the source at its place.
+    is_one: HashMap<Vec<usize>, (bool, Lists)>,
+}
+
+/// Finds [`Copies`] and remembers what it compared: after an edit only the objects that changed are looked at again. What
+/// it finds in a scene does not depend on what it saw before.
+#[derive(Clone, Debug, Default)]
+pub struct Finder {
+    known: BTreeMap<Kind, Known>,
+}
+
+/// Corners to compare from which it is worth sharing the work out to several threads.
+const HEAVY: usize = 200_000;
+
+impl Finder {
     /// The copies of `scene` whose sharing saves at least `worth` triangles a source ([`WORTH_SHARING`]).
-    pub fn of(scene: &Scene3d, worth: usize) -> Copies {
-        let mut found: Vec<(Vec<Shape>, Vec<(Range<usize>, Place)>)> = Vec::new();
-        for ((_, kind), list) in objects(scene) {
-            let triangles: usize = kind.iter().map(|(_, _, indices)| indices / 3).sum();
+    pub fn find(&mut self, scene: &Scene3d, worth: usize) -> Copies {
+        let mut before = std::mem::take(&mut self.known);
+        let mut found: Vec<(Arc<Vec<Shape>>, Vec<(Range<usize>, Place)>)> = Vec::new();
+        for (kind, list) in objects(scene) {
+            let triangles: usize = kind.1.iter().map(|(_, _, indices)| indices / 3).sum();
             let saves = |n: usize| n > 1 && (n - 1).saturating_mul(triangles) >= worth.max(1);
             if !saves(list.len()) {
                 continue;
             }
-            let parts = |o: &Object| scene.meshes.get(o.meshes.clone()).unwrap_or(&[]);
-            let size = list.iter().flat_map(|o| o.placed.place.lengths()).fold(0.0, f64::max);
-            if !(size.is_finite() && size > 0.0) {
-                continue;
-            }
-            let place = |o: &Object| o.placed.place.from_size(size);
-            let reach: Vec<f64> = list.iter().map(|o| largest(parts(o))).collect();
-            // The source is taken from the copy whose rounding is the least in the shared space.
-            let rounding = |i: &usize| {
-                reach.get(*i).zip(list.get(*i)).map_or(f64::INFINITY, |(r, o)| r / place(o).lengths().into_iter().fold(f64::INFINITY, f64::min))
-            };
-            let best = (0..list.len()).min_by(|a, b| rounding(a).total_cmp(&rounding(b))).filter(|i| rounding(i).is_finite());
-            let Some(source) = best.and_then(|i| list.get(i)).and_then(|o| shapes(parts(o), &place(o))) else { continue };
-            let is_one = |(o, reach): &(&Object, &f64)| parts(o).iter().zip(&source).all(|(m, s)| is_copy(m, s, &place(o), **reach));
-            let copies: Vec<_> = list.iter().zip(&reach).filter(is_one).map(|(o, _)| (o.meshes.clone(), place(o))).collect();
+            let Some(known) = compared(scene, &list, before.remove(&kind)) else { continue };
+            let place = |o: &Object| o.placed.place.from_size(known.size);
+            let is_one = |o: &&Object| known.is_one.get(&o.addresses(scene)).is_some_and(|(is_one, _)| *is_one);
+            let copies: Vec<_> = list.iter().filter(is_one).map(|o| (o.meshes.clone(), place(o))).collect();
             if saves(copies.len()) {
-                found.push((source, copies));
+                found.push((known.source.clone(), copies));
             }
+            self.known.insert(kind, known);
         }
         // By where they first stand in the scene, whatever their symbols are called.
         found.sort_by_key(|(_, copies)| copies.first().map_or(0, |(m, _)| m.start));
@@ -305,6 +342,47 @@ impl Copies {
             }
         }
         out
+    }
+}
+
+/// `list`, the objects of one kind, against the one of them a source is taken from, using what was found out `before`.
+fn compared(scene: &Scene3d, list: &[Object], before: Option<Known>) -> Option<Known> {
+    let size = list.iter().flat_map(|o| o.placed.place.lengths()).fold(0.0, f64::max);
+    if !(size.is_finite() && size > 0.0) {
+        return None;
+    }
+    let place = |o: &Object| o.placed.place.from_size(size);
+    let reach: Vec<f64> = list.iter().map(|o| largest(o.parts(scene))).collect();
+    // The source is taken from the copy whose rounding is the least in the shared space.
+    let rounding =
+        |i: &usize| reach.get(*i).zip(list.get(*i)).map_or(f64::INFINITY, |(r, o)| r / place(o).lengths().into_iter().fold(f64::INFINITY, f64::min));
+    let best = (0..list.len()).min_by(|a, b| rounding(a).total_cmp(&rounding(b))).filter(|i| rounding(i).is_finite())?;
+    let best = list.get(best)?;
+    let from = best.addresses(scene);
+    let (source, mut before) = match before.filter(|k| k.size == size && k.from == from) {
+        Some(known) => (known.source, known.is_one),
+        None => (Arc::new(shapes(best.parts(scene), &place(best))?), HashMap::new()),
+    };
+    let mut is_one = HashMap::with_capacity(list.len());
+    let mut new = Vec::new();
+    for (o, reach) in list.iter().zip(&reach) {
+        let at = o.addresses(scene);
+        match before.remove(&at) {
+            Some(was) => drop(is_one.insert(at, was)),
+            None => new.push((at, o, *reach)),
+        }
+    }
+    let corners: usize = new.iter().flat_map(|(_, o, _)| o.parts(scene)).map(|m| m.positions.len()).sum();
+    let check = |(_, o, reach): &(Vec<usize>, &Object, f64)| o.parts(scene).iter().zip(source.iter()).all(|(m, s)| is_copy(m, s, &place(o), *reach));
+    let checked = crate::at_once::map(&new, corners > HEAVY, check);
+    is_one.extend(new.into_iter().zip(checked).map(|((at, o, _), is_one)| (at, (is_one, o.lists(scene)))));
+    Some(Known { size, from, source, is_one })
+}
+
+impl Copies {
+    /// The copies of `scene` whose sharing saves at least `worth` triangles a source ([`WORTH_SHARING`]).
+    pub fn of(scene: &Scene3d, worth: usize) -> Copies {
+        Finder::default().find(scene, worth)
     }
 
     /// The copy mesh `mesh` of the scene belongs to, and the part of its source it is.
@@ -387,7 +465,7 @@ mod tests {
         // The source at each place is the scene's own mesh, corner by corner and wound alike.
         for copy in &c.copies {
             assert_eq!(copy.meshes.len(), 2);
-            for (mesh, shape) in scene.meshes[copy.meshes.clone()].iter().zip(&c.sources[0].parts) {
+            for (mesh, shape) in scene.meshes[copy.meshes.clone()].iter().zip(c.sources[0].parts.iter()) {
                 for (p, q) in mesh.positions.iter().zip(&shape.positions) {
                     let at = copy.place.point(q.map(f64::from));
                     assert!((0..3).all(|k| (at[k] - f64::from(p[k])).abs() < off_by(200.0)), "{at:?} {p:?}");

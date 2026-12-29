@@ -321,8 +321,8 @@ fn path_horizon_plane_matches_flat_terrain_radiance() {
     let mut scene = Scene3d::default();
     scene.meshes.push(prism("terrain", 1, [0.0, 0.0, -0.1], [40.0, 30.0, 0.0]));
     let mut horizon = Mesh::new("terrain", ArchId(2));
-    horizon.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]];
-    horizon.indices = vec![0, 1, 2, 0, 2, 3];
+    horizon.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]].into();
+    horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
     scene.horizon = Some(horizon);
     let scene = build_gpu_scene(&scene, false, None);
     let eye = [20.0f32, 5.0, 1.6];
@@ -366,8 +366,8 @@ fn path_horizon_plane_shadow_ray_starts_above_the_plane() {
     let mut scene = Scene3d::default();
     scene.meshes.push(prism("terrain", 1, [0.0, 0.0, -0.1], [40.0, 30.0, 0.0]));
     let mut horizon = Mesh::new("terrain", ArchId(2));
-    horizon.positions = vec![[-9500.0, -9500.0, 1.0], [9500.0, -9500.0, 1.0], [9500.0, 9500.0, 1.0], [-9500.0, 9500.0, 1.0]];
-    horizon.indices = vec![0, 1, 2, 0, 2, 3];
+    horizon.positions = vec![[-9500.0, -9500.0, 1.0], [9500.0, -9500.0, 1.0], [9500.0, 9500.0, 1.0], [-9500.0, 9500.0, 1.0]].into();
+    horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
     scene.horizon = Some(horizon);
     let gpu_scene = build_gpu_scene(&scene, false, None);
     let eye = [20.0f32, 5.0, 1.6];
@@ -395,8 +395,8 @@ fn horizon_plane_is_lit_like_near_terrain() {
     let mut scene = Scene3d::default();
     scene.meshes.push(prism("terrain", 1, [-2.0, -2.0, 0.0], [2.0, 2.0, 0.0]));
     let mut horizon = Mesh::new("terrain", ArchId(2));
-    horizon.positions = vec![[-500.0, -500.0, 0.0], [500.0, -500.0, 0.0], [500.0, 500.0, 0.0], [-500.0, 500.0, 0.0]];
-    horizon.indices = vec![0, 1, 2, 0, 2, 3];
+    horizon.positions = vec![[-500.0, -500.0, 0.0], [500.0, -500.0, 0.0], [500.0, 500.0, 0.0], [-500.0, 500.0, 0.0]].into();
+    horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
     scene.horizon = Some(horizon);
     let gpu_scene = build_gpu_scene(&scene, false, None);
     let probes = [
@@ -425,8 +425,8 @@ fn far_hit_shadow_rays_do_not_self_intersect() {
     let Some(gpu) = gpu_or_skip() else { return };
     let mut scene = Scene3d::default();
     let mut horizon = Mesh::new("terrain", ArchId(3));
-    horizon.positions = vec![[-5000.0, -5000.0, -0.5], [5000.0, -5000.0, -0.5], [5000.0, 5000.0, -0.5], [-5000.0, 5000.0, -0.5]];
-    horizon.indices = vec![0, 1, 2, 0, 2, 3];
+    horizon.positions = vec![[-5000.0, -5000.0, -0.5], [5000.0, -5000.0, -0.5], [5000.0, 5000.0, -0.5], [-5000.0, 5000.0, -0.5]].into();
+    horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
     scene.horizon = Some(horizon);
     let gpu_scene = build_gpu_scene(&scene, false, None);
     let origin = [0.0f32, 500.0, 0.001];
@@ -447,8 +447,8 @@ fn horizon_material_index_with_and_without_ground() {
     let mut scene = Scene3d::default();
     scene.meshes.push(prism("terrain", 1, [-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]));
     let mut horizon = Mesh::new("terrain", ArchId(2));
-    horizon.positions = vec![[-500.0, -500.0, 0.0], [500.0, -500.0, 0.0], [500.0, 500.0, 0.0], [-500.0, 500.0, 0.0]];
-    horizon.indices = vec![0, 1, 2, 0, 2, 3];
+    horizon.positions = vec![[-500.0, -500.0, 0.0], [500.0, -500.0, 0.0], [500.0, 500.0, 0.0], [-500.0, 500.0, 0.0]].into();
+    horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
     scene.horizon = Some(horizon);
     let without = build_gpu_scene(&scene, false, None);
     let with_ground = build_gpu_scene(&scene, true, None);
@@ -488,9 +488,9 @@ fn an_edge_does_not_waver() {
     let half = |material: &str, id: u32, side: f32| {
         let mut m = Mesh::new(material, ArchId(id));
         // The edge goes from (-1, -0.12) to (1, 0.12).
-        m.positions = vec![[-1.0, -0.12, 0.0], [1.0, 0.12, 0.0], [1.0, side, 0.0], [-1.0, side, 0.0]];
-        m.normals = vec![[0.0, 0.0, 1.0]; 4];
-        m.indices = if side > 0.0 { vec![0, 1, 2, 0, 2, 3] } else { vec![0, 2, 1, 0, 3, 2] };
+        m.positions = vec![[-1.0, -0.12, 0.0], [1.0, 0.12, 0.0], [1.0, side, 0.0], [-1.0, side, 0.0]].into();
+        m.normals = vec![[0.0, 0.0, 1.0]; 4].into();
+        m.indices = if side > 0.0 { vec![0, 1, 2, 0, 2, 3].into() } else { vec![0, 2, 1, 0, 3, 2].into() };
         m
     };
     let mut scene = Scene3d { meshes: vec![half("lit", 1, 2.0), half("dark", 2, -2.0)], ..Default::default() };
@@ -926,8 +926,8 @@ fn single_triangle_is_traced() {
     let Some(gpu) = gpu_or_skip() else { return };
     let mut scene = Scene3d::default();
     let mut m = Mesh::new("floor", ArchId(1));
-    m.positions = vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
-    m.indices = vec![0, 1, 2];
+    m.positions = vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]].into();
+    m.indices = vec![0, 1, 2].into();
     scene.meshes.push(m);
     let gpu_scene = build_gpu_scene(&scene, false, None);
     let frame = GpuFrame { spp_this_pass: 4, ..camera_frame([0.0, 0.0, 2.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]) };

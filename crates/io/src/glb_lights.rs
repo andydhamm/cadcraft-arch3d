@@ -364,10 +364,10 @@ mod tests {
     #[test]
     fn glb_declares_the_lights_extension() {
         let mesh = Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]],
-            normals: vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-            uvs: vec![[0.0, 0.0], [0.5, 0.0], [0.5, 0.5]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]].into(),
+            normals: vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]].into(),
+            uvs: vec![[0.0, 0.0], [0.5, 0.0], [0.5, 0.5]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("wall", ArchId(1))
         };
         let half = 30.0_f64.to_radians();
@@ -406,10 +406,10 @@ mod tests {
         let mut strip = scene_light(8, LightKind::Area, Vec3::new(4.0, 1.5, 2.4), Vec3::new(0.0, 0.0, -1.0), candela, [1.0, 1.0, 1.0], 1.0, 0.0);
         strip.size = [1.2, 0.3];
         let mesh = Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]],
-            normals: vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-            uvs: vec![[0.0, 0.0], [0.5, 0.0], [0.5, 0.5]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]].into(),
+            normals: vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]].into(),
+            uvs: vec![[0.0, 0.0], [0.5, 0.0], [0.5, 0.5]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("wall", ArchId(1))
         };
         let scene = Scene3d { meshes: vec![mesh], lights: vec![panel, strip], ..Default::default() };

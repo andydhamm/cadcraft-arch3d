@@ -8,6 +8,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod arrivals;
+pub mod at_once;
 pub mod backsplash;
 pub(crate) mod bend;
 pub(crate) mod boards;
@@ -41,6 +43,7 @@ pub mod projecting;
 
 pub mod floors;
 pub(crate) mod framing;
+pub mod held;
 pub mod hlr;
 pub mod icon;
 pub mod incremental;
@@ -92,6 +95,7 @@ pub mod walls;
 
 pub use crate::electrical::PlateBox;
 pub use crate::furnishing::FurnishingBox;
+pub use crate::held::Held;
 pub use crate::incremental::{ObjectKey, ObjectKind, RebuildStats, SceneCache, changed_objects, object_key};
 pub use crate::material_ext::MaterialExt;
 pub use crate::mesh::{Bounds3, Mesh};
@@ -168,7 +172,7 @@ fn raw_wall_mesh(wall: &Wall, base: f64, top: f64, object: ArchId) -> Option<Mes
         2, 3, 4, 2, 4, 6, // right
     ];
 
-    Some(Mesh { positions, normals, uvs, indices, ..Mesh::new("wall", object) })
+    Some(Mesh { positions: positions.into(), normals: normals.into(), uvs: uvs.into(), indices: indices.into(), ..Mesh::new("wall", object) })
 }
 
 /// The span opening `o` of `w` is built in: the wall's, its bottom moved to the floor the opening
@@ -889,9 +893,7 @@ fn point_to_line_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 /// non-finite coordinates (which would produce `null` in GLTF min/max and
 /// break the file).
 fn mesh_is_finite(mesh: &Mesh) -> bool {
-    mesh.positions.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
-        && mesh.normals.iter().all(|n| n[0].is_finite() && n[1].is_finite() && n[2].is_finite())
-        && mesh.uvs.iter().all(|uv| uv[0].is_finite() && uv[1].is_finite())
+    mesh.positions.is_finite() && mesh.normals.is_finite() && mesh.uvs.is_finite()
 }
 
 /// XY bounding box of a mesh, derived from its f32 vertex positions.
@@ -1958,7 +1960,7 @@ mod tests {
         ];
         let uvs: Vec<[f32; 2]> = vec![[0.0, 0.0]; 8];
         let indices: Vec<u32> = vec![0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2];
-        Mesh { positions, normals, uvs, indices, ..Mesh::new(material, object) }
+        Mesh { positions: positions.into(), normals: normals.into(), uvs: uvs.into(), indices: indices.into(), ..Mesh::new(material, object) }
     }
 
     #[test]

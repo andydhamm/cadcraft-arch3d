@@ -9,10 +9,10 @@ use crate::types::{ArchId, Mesh, Scene3d};
 
 fn triangle(material: &str) -> Mesh {
     let mut m = Mesh::new(material, ArchId(1));
-    m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-    m.normals = vec![[0.0, 0.0, 1.0]; 3];
-    m.uvs = vec![[0.0, 0.0]; 3];
-    m.indices = vec![0, 1, 2];
+    m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+    m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+    m.uvs = vec![[0.0, 0.0]; 3].into();
+    m.indices = vec![0, 1, 2].into();
     m
 }
 
@@ -34,7 +34,7 @@ fn too_many_corners() -> Scene3d {
 /// More triangles than the path tracer takes.
 fn too_many_triangles() -> Scene3d {
     let mut m = triangle("terrain");
-    m.indices = [0, 1, 2].repeat(8_000_001);
+    m.indices = [0, 1, 2].repeat(8_000_001).into();
     scene(m)
 }
 

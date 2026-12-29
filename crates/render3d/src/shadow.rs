@@ -850,7 +850,7 @@ pub fn ground_mesh(bounds: &Bounds3) -> Mesh {
         m.normals.push([0.0, 0.0, 1.0]);
         m.uvs.push([x, y]);
     }
-    m.indices = vec![0, 1, 2, 0, 2, 3];
+    m.indices = vec![0, 1, 2, 0, 2, 3].into();
     m.level_elevation = bounds.min[2];
     m
 }
@@ -953,8 +953,9 @@ mod tests {
     fn the_map_is_fitted_to_what_casts_shadows() {
         let ground = |top: f32| {
             let mut m = Mesh::new("terrain", ArchId(9));
-            m.positions = vec![[-40.0, -40.0, 0.0], [40.0, -40.0, 0.0], [40.0, 40.0, 0.0], [-40.0, 40.0, 0.0], [0.0, 0.0, top], [0.0, 0.0, -1.0]];
-            m.indices = vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 0, 1, 5, 1, 2, 5, 2, 3, 5, 3, 0, 5];
+            m.positions =
+                vec![[-40.0, -40.0, 0.0], [40.0, -40.0, 0.0], [40.0, 40.0, 0.0], [-40.0, 40.0, 0.0], [0.0, 0.0, top], [0.0, 0.0, -1.0]].into();
+            m.indices = vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 0, 1, 5, 1, 2, 5, 2, 3, 5, 3, 0, 5].into();
             m
         };
         let scene = |top: f32| {

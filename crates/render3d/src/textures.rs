@@ -1081,8 +1081,8 @@ mod tests {
         }
         let floor = cadcraft_arch3d::uv::face_uvs(
             &Mesh {
-                positions: vec![[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]],
-                indices: vec![0, 1, 2, 0, 2, 3],
+                positions: vec![[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]].into(),
+                indices: vec![0, 1, 2, 0, 2, 3].into(),
                 ..Mesh::new("floor-wood", ArchId(4))
             },
             texture(Finish::Wood).tile,

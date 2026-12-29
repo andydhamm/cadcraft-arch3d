@@ -1213,7 +1213,7 @@ mod tests {
             mesh.normals.push([0.0, 0.0, 1.0]);
             mesh.uvs.push([x, 0.0]);
         }
-        mesh.indices = vec![0, 1, 2];
+        mesh.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
 
@@ -1233,7 +1233,7 @@ mod tests {
             mesh.normals.push([0.0, 0.0, 1.0]);
             mesh.uvs.push([x, 0.0]);
         }
-        mesh.indices = vec![0, 1, 2];
+        mesh.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
 
@@ -1319,8 +1319,8 @@ mod tests {
         // upload gives every MaterialDef'd mesh its definition and every other mesh the table.
         let tri = |material: &str| {
             let mut m = Mesh::new(material, ArchId(1));
-            m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-            m.indices = vec![0, 1, 2];
+            m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+            m.indices = vec![0, 1, 2].into();
             m
         };
         scene.meshes = vec![tri("sym:k:0"), tri("wall"), tri("paint:wall/w1/left"), tri("sym:k:0")];
@@ -1442,7 +1442,7 @@ mod tests {
             m1.normals.push([0.0, 0.0, 1.0]);
             m1.uvs.push([x, 0.0]);
         }
-        m1.indices = vec![0, 1, 2];
+        m1.indices = vec![0, 1, 2].into();
 
         let mut m2 = Mesh::new("floor", ArchId(2));
         for i in 0..3 {
@@ -1451,7 +1451,7 @@ mod tests {
             m2.normals.push([0.0, 0.0, 1.0]);
             m2.uvs.push([x, 0.0]);
         }
-        m2.indices = vec![0, 1, 2];
+        m2.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![m1, m2], ..Default::default() };
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
@@ -1574,10 +1574,10 @@ mod tests {
         let mut scene = Scene3d::default();
         for material in ["backsplash", "wall", "backsplash-bs0"] {
             let mut mesh = Mesh::new(material, ArchId(1));
-            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
-            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-            mesh.indices = vec![0, 1, 2];
+            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].into();
+            mesh.indices = vec![0, 1, 2].into();
             scene.meshes.push(mesh);
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
@@ -1668,10 +1668,10 @@ mod tests {
         let rgb = [want[0], want[1], want[2]];
         let tri = |material: &str| {
             let mut m = Mesh::new(material, ArchId(1));
-            m.positions = vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]];
-            m.normals = vec![[0.0, 0.0, 1.0]; 3];
-            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-            m.indices = vec![0, 1, 2];
+            m.positions = vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]].into();
+            m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].into();
+            m.indices = vec![0, 1, 2].into();
             m
         };
         let mut scene = Scene3d::default();
@@ -1779,7 +1779,7 @@ mod tests {
         mesh.positions.push([1.0, 0.0, 0.0]);
         mesh.positions.push([0.0, 1.0, 0.0]);
         // No normals, no uvs — defaults should be used
-        mesh.indices = vec![0, 1, 2];
+        mesh.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
 
@@ -1804,7 +1804,7 @@ mod tests {
         mesh.uvs.push([1.0, 0.0]);
         mesh.uvs.push([0.0, 1.0]);
         // First triangle valid, second has index 99 (out of range)
-        mesh.indices = vec![0, 1, 2, 0, 1, 99];
+        mesh.indices = vec![0, 1, 2, 0, 1, 99].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
 
@@ -1831,7 +1831,7 @@ mod tests {
         mesh.uvs.push([0.0, 1.0]);
         mesh.uvs.push([1.0, 1.0]);
         // 4 indices: first triangle valid, second incomplete (only 1 index)
-        mesh.indices = vec![0, 1, 2, 3];
+        mesh.indices = vec![0, 1, 2, 3].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
 
@@ -1854,7 +1854,7 @@ mod tests {
         mesh.uvs.push([f32::NAN, 0.0]);
         mesh.uvs.push([0.0, f32::NAN]);
         mesh.uvs.push([0.0, 0.0]);
-        mesh.indices = vec![0, 1, 2];
+        mesh.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
 
@@ -1879,7 +1879,7 @@ mod tests {
         mesh2.uvs.push([0.0, 0.0]);
         mesh2.uvs.push([1.0, 0.0]);
         mesh2.uvs.push([0.0, 1.0]);
-        mesh2.indices = vec![0, 1, 2];
+        mesh2.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![empty_mesh, mesh2], ..Default::default() };
 
@@ -1906,7 +1906,7 @@ mod tests {
         mesh.uvs.push([0.0, 0.0]);
         mesh.uvs.push([1.0, 0.0]);
         mesh.uvs.push([0.0, 1.0]);
-        mesh.indices = vec![0, 1, 2];
+        mesh.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
 
@@ -2277,7 +2277,7 @@ mod tests {
         mesh.uvs.push([0.0, 1.0]);
 
         // Indices: one valid triangle (0,1,2), one invalid (0,1,99)
-        mesh.indices = vec![0, 1, 2, 0, 1, 99];
+        mesh.indices = vec![0, 1, 2, 0, 1, 99].into();
 
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
@@ -2396,10 +2396,10 @@ mod tests {
         let mut scene = Scene3d::default();
         for material in ["window-glass", "window-frame", "window-grille", "window-sill", "wall"] {
             let mut mesh = Mesh::new(material, ArchId(1));
-            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
-            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-            mesh.indices = vec![0, 1, 2];
+            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].into();
+            mesh.indices = vec![0, 1, 2].into();
             scene.meshes.push(mesh);
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
@@ -2510,10 +2510,10 @@ mod tests {
         let mut scene = Scene3d::default();
         for material in ["door-glass", "door-frame", "door-grille", "door-leaf"] {
             let mut mesh = Mesh::new(material, ArchId(1));
-            mesh.positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
-            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
-            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-            mesh.indices = vec![0, 1, 2];
+            mesh.positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]].into();
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].into();
+            mesh.indices = vec![0, 1, 2].into();
             scene.meshes.push(mesh);
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
@@ -2678,10 +2678,10 @@ mod tests {
         let mut scene = Scene3d::default();
         for name in ["window-glass", "window-frame", "window-grille", "door-glass", "door-frame", "door-grille"] {
             let mut mesh = Mesh::new(name, ArchId(1));
-            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-            mesh.normals = vec![[0.0, 0.0, 1.0]; 3];
-            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-            mesh.indices = vec![0, 1, 2];
+            mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+            mesh.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+            mesh.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].into();
+            mesh.indices = vec![0, 1, 2].into();
             scene.meshes.push(mesh);
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
@@ -2702,10 +2702,10 @@ mod tests {
     fn an_empty_backsplash_mesh_draws_nothing_and_leaves_the_other_draws_alone() {
         let tri = |material: &str| {
             let mut m = Mesh::new(material, ArchId(1));
-            m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-            m.normals = vec![[0.0, 0.0, 1.0]; 3];
-            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-            m.indices = vec![0, 1, 2];
+            m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+            m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].into();
+            m.indices = vec![0, 1, 2].into();
             m
         };
         let mut scene = Scene3d::default();
@@ -2739,10 +2739,10 @@ mod tests {
         }
         let tri = |material: &str| {
             let mut m = Mesh::new(material, ArchId(1));
-            m.positions = vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]];
-            m.normals = vec![[0.0, 0.0, 1.0]; 3];
-            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
-            m.indices = vec![0, 1, 2];
+            m.positions = vec![[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0]].into();
+            m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+            m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]].into();
+            m.indices = vec![0, 1, 2].into();
             m
         };
         let mut scene = Scene3d::default();

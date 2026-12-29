@@ -198,8 +198,8 @@ mod traverse_tests {
                 let board = prism("glass", 2, [at, -1.0, -1.0], [at + 0.02, 1.0, 1.0]);
                 let x = at + 0.02 + gap;
                 let mut sheet = Mesh::new("wall", ArchId(3));
-                sheet.positions = vec![[x, -0.5, -0.5], [x, 0.5, -0.5], [x, 0.5, 0.5], [x, -0.5, 0.5]];
-                sheet.indices = vec![0, 1, 2, 0, 2, 3];
+                sheet.positions = vec![[x, -0.5, -0.5], [x, 0.5, -0.5], [x, 0.5, 0.5], [x, -0.5, 0.5]].into();
+                sheet.indices = vec![0, 1, 2, 0, 2, 3].into();
                 let meshes = if sheet_first { vec![sheet, board] } else { vec![board, sheet] };
                 let gpu_scene = build_gpu_scene(&Scene3d { meshes, ..Default::default() }, false, None);
                 let buffers = upload_scene(&gpu, &gpu_scene);
@@ -453,8 +453,8 @@ mod traverse_tests {
         let expected_glass = passes(1.0, 1);
         let glass_pane = {
             let mut m = Mesh::new("glass", ArchId(2));
-            m.positions = vec![[0.0, -1.0, -1.0], [0.0, 1.0, -1.0], [0.0, 1.0, 1.0]];
-            m.indices = vec![0, 1, 2];
+            m.positions = vec![[0.0, -1.0, -1.0], [0.0, 1.0, -1.0], [0.0, 1.0, 1.0]].into();
+            m.indices = vec![0, 1, 2].into();
             m
         };
         let cases = [
@@ -524,8 +524,8 @@ mod traverse_tests {
         // A wall at x = 2 across the ray, and a sliver near the ray's origin but off its line (y 4..5): one leaf
         // whose box begins at x = -1.9, well before t_max.
         wall.positions =
-            vec![[2.0, -1.0, -1.0], [2.0, 1.0, -1.0], [2.0, 1.0, 1.0], [2.0, -1.0, 1.0], [-1.9, 4.0, 0.0], [-1.8, 5.0, 0.0], [-1.9, 5.0, 0.5]];
-        wall.indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6];
+            vec![[2.0, -1.0, -1.0], [2.0, 1.0, -1.0], [2.0, 1.0, 1.0], [2.0, -1.0, 1.0], [-1.9, 4.0, 0.0], [-1.8, 5.0, 0.0], [-1.9, 5.0, 0.5]].into();
+        wall.indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6].into();
         let scene = Scene3d { meshes: vec![wall], ..Default::default() };
         let gpu_scene = build_gpu_scene(&scene, false, None);
         let (o, d, t_max) = ([-2.0f32, 0.0, 0.0], [1.0f32, 0.0, 0.0], 1.0f32);
@@ -602,8 +602,8 @@ mod traverse_tests {
         let Some(gpu) = rq_gpu() else { return };
         let mut wall = Mesh::new("wall", ArchId(1));
         wall.positions =
-            vec![[2.0, -1.0, -1.0], [2.0, 1.0, -1.0], [2.0, 1.0, 1.0], [2.0, -1.0, 1.0], [-1.9, 4.0, 0.0], [-1.8, 5.0, 0.0], [-1.9, 5.0, 0.5]];
-        wall.indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6];
+            vec![[2.0, -1.0, -1.0], [2.0, 1.0, -1.0], [2.0, 1.0, 1.0], [2.0, -1.0, 1.0], [-1.9, 4.0, 0.0], [-1.8, 5.0, 0.0], [-1.9, 5.0, 0.5]].into();
+        wall.indices = vec![0, 1, 2, 0, 2, 3, 4, 5, 6].into();
         let gpu_scene = build_gpu_scene(&Scene3d { meshes: vec![wall], ..Default::default() }, false, None);
         let buffers = upload_scene(&gpu, &gpu_scene);
         let probes = vec![

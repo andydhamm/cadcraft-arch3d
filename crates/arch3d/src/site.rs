@@ -135,7 +135,8 @@ pub fn horizon_mesh(model: &ArchModel) -> Option<Mesh> {
 /// The slab `mesh` around `hole` with its top cut into `rings`, each around the one before: a picture on
 /// triangles of kilometres would swim beside the site.
 fn in_rings(mesh: &Mesh, mut hole: Vec<Vec2>, rings: Vec<Vec<Vec2>>, (z0, z1): (f64, f64)) -> Mesh {
-    let mut out = Mesh { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), indices: Vec::new(), ..mesh.clone() };
+    let mut out =
+        Mesh { positions: Vec::new().into(), normals: Vec::new().into(), uvs: Vec::new().into(), indices: Vec::new().into(), ..mesh.clone() };
     add_faces(&mut out, mesh, |up| up <= 0.9);
     for ring in rings {
         let mut part = Mesh::new("terrain", ArchId(0));

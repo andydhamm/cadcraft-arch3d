@@ -579,10 +579,10 @@ mod tests {
     /// A scene with one quad in the plane y = 0 spanning x 0..2, z 0..2.
     fn quad_scene() -> Scene3d {
         let mut m = Mesh::new("m", ArchId(0));
-        m.positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0], [0.0, 0.0, 2.0]];
-        m.normals = vec![[0.0, -1.0, 0.0]; 4];
-        m.uvs = vec![[0.0, 0.0]; 4];
-        m.indices = vec![0, 1, 2, 0, 2, 3];
+        m.positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0], [0.0, 0.0, 2.0]].into();
+        m.normals = vec![[0.0, -1.0, 0.0]; 4].into();
+        m.uvs = vec![[0.0, 0.0]; 4].into();
+        m.indices = vec![0, 1, 2, 0, 2, 3].into();
         Scene3d { meshes: vec![m], ..Scene3d::default() }
     }
 

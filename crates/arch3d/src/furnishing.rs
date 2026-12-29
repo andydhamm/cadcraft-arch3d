@@ -11,8 +11,8 @@
 //! [`MISSING_SYMBOL_MATERIAL`], so the object still shows, or what [`crate::stand_in`] makes of it. Every furnishing probes by its placed
 //! box ([`FurnishingBox`]), since symbol meshes need not be closed.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cadcraft_doc::arch::{Furnishing, MAX_SYMBOL_TRIANGLES, Placement, SymbolMesh, SymbolPart};
 use cadcraft_doc::{ArchId, ArchModel};
@@ -20,7 +20,7 @@ use cadcraft_geom::{Vec2, Vec3};
 
 use crate::copies::{CopyOf, Place, Placed};
 use crate::stand_in::StandIn;
-use crate::{MaterialDef, Mesh, Scene3d, level_for};
+use crate::{Bounds3, Held, MaterialDef, Mesh, Scene3d, level_for};
 
 /// The material of the box that stands in for a missing symbol.
 pub const MISSING_SYMBOL_MATERIAL: &str = "sym:missing:0";
@@ -58,11 +58,40 @@ fn placeable(f: &Furnishing) -> bool {
 /// the symbol is missing or gives no mesh. Nothing for a non-finite placement or a size that is not
 /// positive.
 pub fn furnishing_meshes(model: &ArchModel, f: &Furnishing) -> Vec<Mesh> {
-    meshes_with(model, f, None)
+    meshes_with(model, f, None, &Shared::default())
 }
 
-/// [`furnishing_meshes`], with what stands for `f` where its symbol is missing and the drawing knows the item.
-pub(crate) fn meshes_with(model: &ArchModel, f: &Furnishing, stand_in: Option<&StandIn>) -> Vec<Mesh> {
+/// The triangles and texture coordinates of a symbol part, for a copy that is mirrored and for one that is not. They are
+/// the same wherever a copy stands, so the copies made together share them.
+type Laid = (Held<u32>, Held<[f32; 2]>);
+
+/// The [`Laid`] parts of symbols, by the symbol, the part and whether it is mirrored.
+#[derive(Default)]
+pub(crate) struct Shared(Mutex<HashMap<(String, usize, bool), Laid>>);
+
+impl Shared {
+    fn of(&self, symbol: &str, i: usize, part: &SymbolPart, mirrored: bool) -> Laid {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.entry((symbol.to_owned(), i, mirrored)).or_insert_with(|| laid(part, mirrored)).clone()
+    }
+}
+
+fn laid(part: &SymbolPart, mirrored: bool) -> Laid {
+    let mut indices = part.indices.clone();
+    if mirrored {
+        for tri in indices.as_chunks_mut::<3>().0 {
+            tri.swap(1, 2);
+        }
+    }
+    // An untextured part has no UVs; zeros keep the mesh's arrays parallel, as every scene
+    // mesh's are.
+    let uvs = if part.uvs.is_empty() { vec![[0.0, 0.0]; part.positions.len()] } else { part.uvs.clone() };
+    (indices.into(), uvs.into())
+}
+
+/// [`furnishing_meshes`], with what stands for `f` where its symbol is missing and the drawing knows the item. Those
+/// made with the same `shared` share what their symbols give them all.
+pub(crate) fn meshes_with(model: &ArchModel, f: &Furnishing, stand_in: Option<&StandIn>, shared: &Shared) -> Vec<Mesh> {
     if !placeable(f) {
         return Vec::new();
     }
@@ -76,7 +105,8 @@ pub(crate) fn meshes_with(model: &ArchModel, f: &Furnishing, stand_in: Option<&S
             let frame = Frame::new(f, symbol.extents(), floor);
             let placed = Arc::new(Placed::new(&f.symbol, frame.place()).in_category(&f.category));
             let copy = |i: usize| Some(CopyOf::new(placed.clone(), u32::try_from(i).ok()?));
-            let mesh = |(i, part)| Some(Mesh { copy_of: copy(i), ..frame.part_mesh(part, symbol_material(&f.symbol, i), f.id)? });
+            let laid = |i, part| shared.of(&f.symbol, i, part, f.mirrored);
+            let mesh = |(i, part)| Some(Mesh { copy_of: copy(i), ..frame.part_mesh(part, || laid(i, part), symbol_material(&f.symbol, i), f.id)? });
             symbol.parts.iter().enumerate().filter_map(mesh).collect()
         }
         None => Vec::new(),
@@ -168,19 +198,11 @@ impl Frame {
     }
 
     /// One part's mesh, or `None` for a part that is empty or malformed.
-    fn part_mesh(&self, part: &SymbolPart, material: String, object: ArchId) -> Option<Mesh> {
+    fn part_mesh(&self, part: &SymbolPart, laid: impl Fn() -> Laid, material: String, object: ArchId) -> Option<Mesh> {
         if !well_formed(part) {
             return None;
         }
-        let mut indices = part.indices.clone();
-        if self.mirrored {
-            for tri in indices.as_chunks_mut::<3>().0 {
-                tri.swap(1, 2);
-            }
-        }
-        // An untextured part has no UVs; zeros keep the mesh's arrays parallel, as every scene
-        // mesh's are.
-        let uvs = if part.uvs.is_empty() { vec![[0.0, 0.0]; part.positions.len()] } else { part.uvs.clone() };
+        let (indices, uvs) = laid();
         let mut mesh = Mesh::new(&material, object);
         mesh.positions = part.positions.iter().map(|&p| self.point(p)).collect();
         mesh.normals = part.normals.iter().map(|&n| self.normal(n)).collect();
@@ -203,7 +225,7 @@ fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
 }
 
 /// The box of `f.size` at `f`'s place: the stand-in for a missing symbol.
-fn missing_box(f: &Furnishing, floor: f64) -> Option<Mesh> {
+pub(crate) fn missing_box(f: &Furnishing, floor: f64) -> Option<Mesh> {
     let unit_size = [1.0; 3];
     let ring: Vec<Vec2> = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
         .iter()
@@ -256,6 +278,14 @@ impl FurnishingBox {
         let u = dx * c + dy * s;
         let v = dy * c - dx * s;
         u.abs() <= self.half[0] + BOX_EPS && v.abs() <= self.half[1] + BOX_EPS && p.z >= self.z[0] - BOX_EPS && p.z < self.z[1]
+    }
+
+    /// The box around it along the axes.
+    pub fn bounds(&self) -> Bounds3 {
+        let (s, c) = self.rotation.to_radians().sin_cos();
+        let [u, v] = self.half;
+        let (x, y) = ((u * c).abs() + (v * s).abs(), (u * s).abs() + (v * c).abs());
+        Bounds3::new([self.at[0] - x, self.at[1] - y, self.z[0]], [self.at[0] + x, self.at[1] + y, self.z[1]])
     }
 }
 

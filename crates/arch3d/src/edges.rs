@@ -266,8 +266,8 @@ mod silhouette_tests {
             let (b1, t1) = (2 * n as u32, 2 * n as u32 + 1);
             m.indices.extend([b0, b1, t1, b0, t1, t0]);
         }
-        m.normals = vec![[0.0, 0.0, 1.0]; m.positions.len()];
-        m.uvs = vec![[0.0, 0.0]; m.positions.len()];
+        m.normals = vec![[0.0, 0.0, 1.0]; m.positions.len()].into();
+        m.uvs = vec![[0.0, 0.0]; m.positions.len()].into();
         Scene3d { meshes: vec![m], ..Default::default() }
     }
 

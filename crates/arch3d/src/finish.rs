@@ -16,7 +16,7 @@ pub(crate) const PLANE_TOL: f64 = 0.002;
 /// The mesh with only the triangles whose `keep` flag equals `want` (all vertices kept, so vertex
 /// order is unchanged).
 pub(crate) fn pick(mesh: &Mesh, keep: &[bool], want: bool) -> Mesh {
-    let mut out = Mesh { indices: Vec::new(), ..mesh.clone() };
+    let mut out = Mesh { indices: Vec::new().into(), ..mesh.clone() };
     for (tri, k) in mesh.indices.chunks_exact(3).zip(keep) {
         if *k == want {
             out.indices.extend_from_slice(tri);
@@ -32,7 +32,7 @@ pub(crate) fn split_side(wall: &Wall, mesh: &Mesh, side: Side) -> (Mesh, Mesh) {
     let (dx, dy) = (wall.end.x - wall.start.x, wall.end.y - wall.start.y);
     let len = (dx * dx + dy * dy).sqrt();
     if !(len.is_finite() && len > 1e-9 && wall.thickness.is_finite()) {
-        return (Mesh { indices: Vec::new(), ..mesh.clone() }, mesh.clone());
+        return (Mesh { indices: Vec::new().into(), ..mesh.clone() }, mesh.clone());
     }
     let (rx, ry) = match side {
         Side::Right => (dy / len, -dx / len),
@@ -63,7 +63,7 @@ pub(crate) fn split_side(wall: &Wall, mesh: &Mesh, side: Side) -> (Mesh, Mesh) {
         keep.push(facing && (dist - target).abs() <= PLANE_TOL);
     }
     if !keep.iter().any(|&k| k) {
-        return (Mesh { indices: Vec::new(), ..mesh.clone() }, mesh.clone());
+        return (Mesh { indices: Vec::new().into(), ..mesh.clone() }, mesh.clone());
     }
     let side = pick(mesh, &keep, true);
     let rest = pick(mesh, &keep, false);

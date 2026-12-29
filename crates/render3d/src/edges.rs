@@ -236,10 +236,10 @@ mod tests {
 
     fn mesh_of(positions: Vec<[f32; 3]>, indices: Vec<u32>) -> Scene3d {
         let mut m = Mesh::new("m", ArchId(1));
-        m.normals = vec![[0.0, 0.0, 1.0]; positions.len()];
-        m.uvs = vec![[0.0, 0.0]; positions.len()];
-        m.positions = positions;
-        m.indices = indices;
+        m.normals = vec![[0.0, 0.0, 1.0]; positions.len()].into();
+        m.uvs = vec![[0.0, 0.0]; positions.len()].into();
+        m.positions = positions.into();
+        m.indices = indices.into();
         Scene3d { meshes: vec![m], ..Default::default() }
     }
 
@@ -286,8 +286,8 @@ mod tests {
             let (b1, t1) = (2 * n as u32, 2 * n as u32 + 1);
             m.indices.extend([b0, b1, t1, b0, t1, t0]);
         }
-        m.normals = vec![[0.0, 0.0, 1.0]; m.positions.len()];
-        m.uvs = vec![[0.0, 0.0]; m.positions.len()];
+        m.normals = vec![[0.0, 0.0, 1.0]; m.positions.len()].into();
+        m.uvs = vec![[0.0, 0.0]; m.positions.len()].into();
         let scene = Scene3d { meshes: vec![m], ..Default::default() };
         let base = edge_lines(&scene);
         let with = edge_lines_with_view(&scene, [0.0, 1.0, 0.0]);
@@ -337,16 +337,16 @@ mod tests {
     #[test]
     fn edge_lines_of_two_disconnected_meshes() {
         let mut m1 = Mesh::new("m1", ArchId(1));
-        m1.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m1.uvs = vec![[0.0, 0.0]; 3];
-        m1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        m1.indices = vec![0, 1, 2];
+        m1.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m1.uvs = vec![[0.0, 0.0]; 3].into();
+        m1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        m1.indices = vec![0, 1, 2].into();
 
         let mut m2 = Mesh::new("m2", ArchId(2));
-        m2.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m2.uvs = vec![[0.0, 0.0]; 3];
-        m2.positions = vec![[10.0, 0.0, 0.0], [11.0, 0.0, 0.0], [10.0, 1.0, 0.0]];
-        m2.indices = vec![0, 1, 2];
+        m2.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m2.uvs = vec![[0.0, 0.0]; 3].into();
+        m2.positions = vec![[10.0, 0.0, 0.0], [11.0, 0.0, 0.0], [10.0, 1.0, 0.0]].into();
+        m2.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![m1, m2], ..Default::default() };
         let lines = edge_lines(&scene);
@@ -366,9 +366,9 @@ mod tests {
     #[test]
     fn edge_lines_of_mesh_with_no_indices_are_empty() {
         let mut m = Mesh::new("m", ArchId(1));
-        m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        m.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m.uvs = vec![[0.0, 0.0]; 3];
+        m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m.uvs = vec![[0.0, 0.0]; 3].into();
         let scene = Scene3d { meshes: vec![m], ..Default::default() };
         assert!(edge_lines(&scene).is_empty());
     }
@@ -389,8 +389,8 @@ mod tests {
             let (b1, t1) = (2 * n as u32, 2 * n as u32 + 1);
             m.indices.extend([b0, b1, t1, b0, t1, t0]);
         }
-        m.normals = vec![[0.0, 0.0, 1.0]; m.positions.len()];
-        m.uvs = vec![[0.0, 0.0]; m.positions.len()];
+        m.normals = vec![[0.0, 0.0, 1.0]; m.positions.len()].into();
+        m.uvs = vec![[0.0, 0.0]; m.positions.len()].into();
         let scene = Scene3d { meshes: vec![m], ..Default::default() };
         let a = edge_lines_with_view(&scene, [0.0, 1.0, 0.0]);
         let b = edge_lines_with_view(&scene, [0.001, 1.0, 0.0]);

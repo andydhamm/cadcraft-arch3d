@@ -386,10 +386,10 @@ mod tests {
     /// A vertical quad at `y`, x 0..4, z 0..2.4, wound so its normal is (0,-1,0).
     fn facing_quad(material: &str, object: ArchId, y: f32) -> Mesh {
         Mesh {
-            positions: vec![[0.0, y, 0.0], [4.0, y, 0.0], [4.0, y, 2.4], [0.0, y, 2.4]],
-            normals: vec![[0.0, -1.0, 0.0]; 4],
-            uvs: vec![[0.0, 0.0]; 4],
-            indices: vec![0, 1, 2, 0, 2, 3],
+            positions: vec![[0.0, y, 0.0], [4.0, y, 0.0], [4.0, y, 2.4], [0.0, y, 2.4]].into(),
+            normals: vec![[0.0, -1.0, 0.0]; 4].into(),
+            uvs: vec![[0.0, 0.0]; 4].into(),
+            indices: vec![0, 1, 2, 0, 2, 3].into(),
             ..Mesh::new(material, object)
         }
     }
@@ -446,10 +446,10 @@ mod tests {
     #[test]
     fn the_spacing_is_that_of_the_sheet() {
         let mesh = Mesh {
-            positions: vec![[0.0, 0.0, 3.0], [4.0, 0.0, 3.0], [4.0, 4.0, 5.0], [0.0, 4.0, 5.0]],
-            normals: vec![[0.0, -0.447, 0.894]; 4],
-            uvs: vec![[0.0, 0.0]; 4],
-            indices: vec![0, 1, 2, 0, 2, 3],
+            positions: vec![[0.0, 0.0, 3.0], [4.0, 0.0, 3.0], [4.0, 4.0, 5.0], [0.0, 4.0, 5.0]].into(),
+            normals: vec![[0.0, -0.447, 0.894]; 4].into(),
+            uvs: vec![[0.0, 0.0]; 4].into(),
+            indices: vec![0, 1, 2, 0, 2, 3].into(),
             ..Mesh::new("roof-shingles", ArchId(0))
         };
         let sc = Scene3d { meshes: vec![mesh], ..Default::default() };
@@ -517,10 +517,10 @@ mod tests {
         // All three vertices at the same point: zero-area triangle.
         let model = ArchModel::default();
         let mesh = Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
-            normals: vec![[0.0, -1.0, 0.0]; 3],
-            uvs: vec![[0.0, 0.0]; 3],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]].into(),
+            normals: vec![[0.0, -1.0, 0.0]; 3].into(),
+            uvs: vec![[0.0, 0.0]; 3].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("wall-brick", ArchId(1))
         };
         let sc = Scene3d { meshes: vec![mesh], ..Default::default() };
@@ -537,10 +537,10 @@ mod tests {
         let ox = 1e6_f32;
         let oz = 1e6_f32;
         let mesh = Mesh {
-            positions: vec![[ox, 0.0, oz], [ox + 4.0, 0.0, oz], [ox + 4.0, 0.0, oz + 2.4], [ox, 0.0, oz + 2.4]],
-            normals: vec![[0.0, -1.0, 0.0]; 4],
-            uvs: vec![[0.0, 0.0]; 4],
-            indices: vec![0, 1, 2, 0, 2, 3],
+            positions: vec![[ox, 0.0, oz], [ox + 4.0, 0.0, oz], [ox + 4.0, 0.0, oz + 2.4], [ox, 0.0, oz + 2.4]].into(),
+            normals: vec![[0.0, -1.0, 0.0]; 4].into(),
+            uvs: vec![[0.0, 0.0]; 4].into(),
+            indices: vec![0, 1, 2, 0, 2, 3].into(),
             ..Mesh::new("wall-brick", ArchId(1))
         };
         let sc = Scene3d { meshes: vec![mesh], ..Default::default() };

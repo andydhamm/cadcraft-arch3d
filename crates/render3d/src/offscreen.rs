@@ -1529,7 +1529,7 @@ mod offscreen_behavior_tests {
                 m.normals.push([0.0, 0.0, 1.0]);
                 m.uvs.push([a, b]);
             }
-            m.indices = vec![0, 1, 2, 0, 2, 3];
+            m.indices = vec![0, 1, 2, 0, 2, 3].into();
             scene.meshes.push(m);
         }
         scene.bounds = crate::types::Bounds3::new([-22.0, -2.0, -1.0], [22.0, 2.0, 1.0]);
@@ -1557,10 +1557,10 @@ mod offscreen_behavior_tests {
             let m = crate::types::Mesh::new("wall", crate::types::ArchId(i));
             scene.meshes.push(m);
         }
-        scene.meshes[0].positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
-        scene.meshes[0].normals = vec![[0.0, 0.0, 1.0]; 4];
-        scene.meshes[0].uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        scene.meshes[0].indices = vec![0, 1, 2, 0, 2, 3];
+        scene.meshes[0].positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into();
+        scene.meshes[0].normals = vec![[0.0, 0.0, 1.0]; 4].into();
+        scene.meshes[0].uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].into();
+        scene.meshes[0].indices = vec![0, 1, 2, 0, 2, 3].into();
         for i in 1..5 {
             scene.meshes[i].positions = scene.meshes[0].positions.clone();
             scene.meshes[i].normals = scene.meshes[0].normals.clone();
@@ -1589,10 +1589,10 @@ mod offscreen_behavior_tests {
         let mut scene = Scene3d::default();
         let mut plane = crate::types::Mesh::new("terrain", cadcraft_doc::arch::ArchId(0));
         let h = 9500.0f32;
-        plane.positions = vec![[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]];
-        plane.normals = vec![[0.0, 0.0, 1.0]; 4];
-        plane.uvs = vec![[0.0, 0.0]; 4];
-        plane.indices = vec![0, 1, 2, 0, 2, 3];
+        plane.positions = vec![[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]].into();
+        plane.normals = vec![[0.0, 0.0, 1.0]; 4].into();
+        plane.uvs = vec![[0.0, 0.0]; 4].into();
+        plane.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(plane);
         let camera = Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 10.0, 5.0, 45.0));
         let bg = |p: &[u8]| p[..3].iter().zip([39u8, 44, 52]).all(|(a, b)| a.abs_diff(b) <= 2);
@@ -1617,10 +1617,10 @@ mod offscreen_behavior_tests {
         let mut scene = Scene3d::default();
         let mut plane = crate::types::Mesh::new("terrain", cadcraft_doc::arch::ArchId(0));
         let h = 9500.0f32;
-        plane.positions = vec![[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]];
-        plane.normals = vec![[0.0, 0.0, 1.0]; 4];
-        plane.uvs = vec![[0.0, 0.0]; 4];
-        plane.indices = vec![0, 1, 2, 0, 2, 3];
+        plane.positions = vec![[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]].into();
+        plane.normals = vec![[0.0, 0.0, 1.0]; 4].into();
+        plane.uvs = vec![[0.0, 0.0]; 4].into();
+        plane.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(plane);
         // Camera looking straight down (eye at 0,0,100, target at 0,0,0)
         let camera = Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 0.0, 100.0, 0.0));
@@ -1644,10 +1644,10 @@ mod offscreen_behavior_tests {
         let mut scene = Scene3d::default();
         let mut plane = crate::types::Mesh::new("terrain", cadcraft_doc::arch::ArchId(0));
         let h = 9500.0f32;
-        plane.positions = vec![[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]];
-        plane.normals = vec![[0.0, 0.0, 1.0]; 4];
-        plane.uvs = vec![[0.0, 0.0]; 4];
-        plane.indices = vec![0, 1, 2, 0, 2, 3];
+        plane.positions = vec![[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]].into();
+        plane.normals = vec![[0.0, 0.0, 1.0]; 4].into();
+        plane.uvs = vec![[0.0, 0.0]; 4].into();
+        plane.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(plane);
         let camera = Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 10.0, 5.0, 45.0));
         let mut off = Offscreen::with_device(device, queue, size);
@@ -1778,16 +1778,16 @@ mod offscreen_behavior_tests {
         let mut scene = Scene3d::default();
         let front = crate::types::Mesh::new("wall", crate::types::ArchId(1));
         scene.meshes.push(front);
-        scene.meshes[0].positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0], [0.0, 0.0, 2.0]];
-        scene.meshes[0].normals = vec![[0.0, 1.0, 0.0]; 4];
-        scene.meshes[0].uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        scene.meshes[0].indices = vec![0, 1, 2, 0, 2, 3];
+        scene.meshes[0].positions = vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0], [0.0, 0.0, 2.0]].into();
+        scene.meshes[0].normals = vec![[0.0, 1.0, 0.0]; 4].into();
+        scene.meshes[0].uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].into();
+        scene.meshes[0].indices = vec![0, 1, 2, 0, 2, 3].into();
         let back = crate::types::Mesh::new("wall", crate::types::ArchId(2));
         scene.meshes.push(back);
-        scene.meshes[1].positions = vec![[0.0, 1.0, 0.0], [2.0, 1.0, 0.0], [2.0, 1.0, 2.0], [0.0, 1.0, 2.0]];
-        scene.meshes[1].normals = vec![[0.0, 1.0, 0.0]; 4];
-        scene.meshes[1].uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        scene.meshes[1].indices = vec![0, 1, 2, 0, 2, 3];
+        scene.meshes[1].positions = vec![[0.0, 1.0, 0.0], [2.0, 1.0, 0.0], [2.0, 1.0, 2.0], [0.0, 1.0, 2.0]].into();
+        scene.meshes[1].normals = vec![[0.0, 1.0, 0.0]; 4].into();
+        scene.meshes[1].uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].into();
+        scene.meshes[1].indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.bounds = crate::types::Bounds3::new([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
         let camera = Camera::Orbit(crate::camera::Orbit::at_origin(1.0, 0.5, 1.0, 45.0));
         // Shaded: the front wall occludes the back wall completely.

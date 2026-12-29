@@ -106,10 +106,10 @@ fn a_box_has_twelve_crease_edges_and_no_diagonals() {
 #[test]
 fn an_open_quad_shows_its_four_boundary_edges() {
     let m = Mesh {
-        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-        normals: vec![[0.0, 0.0, 1.0]; 4],
-        uvs: vec![[0.0, 0.0]; 4],
-        indices: vec![0, 1, 2, 0, 2, 3],
+        positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+        normals: vec![[0.0, 0.0, 1.0]; 4].into(),
+        uvs: vec![[0.0, 0.0]; 4].into(),
+        indices: vec![0, 1, 2, 0, 2, 3].into(),
         ..Mesh::new("test", ArchId(1))
     };
     let e = feature_edges(&m, CREASE_DEG);
@@ -123,10 +123,10 @@ fn faces_folded_less_than_the_crease_angle_hide_their_edge() {
         let r = deg.to_radians();
         let tip = [1.0 + r.cos() as f32, 0.5, r.sin() as f32];
         Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], tip],
-            normals: vec![[0.0, 0.0, 1.0]; 4],
-            uvs: vec![[0.0, 0.0]; 4],
-            indices: vec![0, 1, 2, 1, 3, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], tip].into(),
+            normals: vec![[0.0, 0.0, 1.0]; 4].into(),
+            uvs: vec![[0.0, 0.0]; 4].into(),
+            indices: vec![0, 1, 2, 1, 3, 2].into(),
             ..Mesh::new("test", ArchId(1))
         }
     };
@@ -164,10 +164,10 @@ fn a_box_in_front_hides_exactly_the_covered_part_of_one_behind() {
 #[test]
 fn hostile_meshes_and_views_never_panic() {
     let nan = Mesh {
-        positions: vec![[f32::NAN, 0.0, 0.0], [1.0, f32::INFINITY, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
-        normals: vec![[0.0, 0.0, 1.0]; 4],
-        uvs: vec![[0.0, 0.0]; 4],
-        indices: vec![0, 1, 2, 2, 3, 99, 0, 0, 0, 1],
+        positions: vec![[f32::NAN, 0.0, 0.0], [1.0, f32::INFINITY, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 0.0]].into(),
+        normals: vec![[0.0, 0.0, 1.0]; 4].into(),
+        uvs: vec![[0.0, 0.0]; 4].into(),
+        indices: vec![0, 1, 2, 2, 3, 99, 0, 0, 0, 1].into(),
         ..Mesh::new("test", ArchId(1))
     };
     let s = scene(vec![nan, Mesh::new("empty", ArchId(2))]);

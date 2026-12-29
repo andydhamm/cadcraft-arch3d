@@ -142,7 +142,7 @@ impl Bvh {
         let meshes = scene.meshes.iter().map(|m| (pick_part(m), m.object, object_kind_of(m))).collect();
         let own = scene.meshes.iter().enumerate().filter(|(i, _)| found.of_mesh(*i).is_none());
         let own = Tree::over(own.filter_map(|(i, m)| Some((u32::try_from(i).ok()?, &m.positions[..], &m.indices[..]))));
-        let tree = |s: &Source| Tree::over((0u32..).zip(&s.parts).map(|(i, p)| (i, &p.positions[..], &p.indices[..])));
+        let tree = |s: &Source| Tree::over((0u32..).zip(s.parts.iter()).map(|(i, p)| (i, &p.positions[..], &p.indices[..])));
         let shared = found.sources.iter().map(tree).collect();
         let placed = |c: &Copy| {
             let corners = scene.meshes.get(c.meshes.clone())?.iter().flat_map(|m| &m.positions);
@@ -469,18 +469,18 @@ mod tests {
     #[test]
     fn pick_filtered_skips_rejected() {
         let mut tri1 = Mesh {
-            positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(|p| [p[0], p[1], p[2]]).to_vec(),
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            uvs: vec![[0.0, 0.0]; 3],
-            indices: vec![0, 1, 2],
+            positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(|p| [p[0], p[1], p[2]]).to_vec().into(),
+            normals: vec![[0.0, 0.0, 1.0]; 3].into(),
+            uvs: vec![[0.0, 0.0]; 3].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("test", ArchId(9))
         };
         tri1.level_elevation = 0.0;
         let mut tri2 = Mesh {
-            positions: [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]].map(|p| [p[0], p[1], p[2]]).to_vec(),
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            uvs: vec![[0.0, 0.0]; 3],
-            indices: vec![0, 1, 2],
+            positions: [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]].map(|p| [p[0], p[1], p[2]]).to_vec().into(),
+            normals: vec![[0.0, 0.0, 1.0]; 3].into(),
+            uvs: vec![[0.0, 0.0]; 3].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("test", ArchId(10))
         };
         tri2.level_elevation = 0.0;
@@ -493,10 +493,10 @@ mod tests {
     #[test]
     fn pick_filtered_all_rejected() {
         let mut tri = Mesh {
-            positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(|p| [p[0], p[1], p[2]]).to_vec(),
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            uvs: vec![[0.0, 0.0]; 3],
-            indices: vec![0, 1, 2],
+            positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].map(|p| [p[0], p[1], p[2]]).to_vec().into(),
+            normals: vec![[0.0, 0.0, 1.0]; 3].into(),
+            uvs: vec![[0.0, 0.0]; 3].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("test", ArchId(9))
         };
         tri.level_elevation = 0.0;
@@ -518,10 +518,10 @@ mod tests {
     #[test]
     fn bvh_build_with_nan_positions() {
         let mut m = Mesh::new("test", ArchId(1));
-        m.positions = vec![[0.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        m.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m.uvs = vec![[0.0, 0.0]; 3];
-        m.indices = vec![0, 1, 2];
+        m.positions = vec![[0.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]].into();
+        m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m.uvs = vec![[0.0, 0.0]; 3].into();
+        m.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![m], ..Scene3d::default() };
         let bvh = Bvh::build(&scene);
         // The triangle has a NaN corner, so it should be skipped.
@@ -531,10 +531,10 @@ mod tests {
     #[test]
     fn bvh_build_with_infinity_positions() {
         let mut m = Mesh::new("test", ArchId(1));
-        m.positions = vec![[0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], [1.0, 0.0, 0.0]];
-        m.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m.uvs = vec![[0.0, 0.0]; 3];
-        m.indices = vec![0, 1, 2];
+        m.positions = vec![[0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], [1.0, 0.0, 0.0]].into();
+        m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m.uvs = vec![[0.0, 0.0]; 3].into();
+        m.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![m], ..Scene3d::default() };
         let bvh = Bvh::build(&scene);
         // The triangle has an Infinity corner, so it should be skipped.
@@ -551,10 +551,10 @@ mod tests {
     #[test]
     fn pick_zero_direction_returns_none() {
         let mut m = Mesh::new("test", ArchId(1));
-        m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        m.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m.uvs = vec![[0.0, 0.0]; 3];
-        m.indices = vec![0, 1, 2];
+        m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m.uvs = vec![[0.0, 0.0]; 3].into();
+        m.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![m], ..Scene3d::default() };
         let bvh = Bvh::build(&scene);
         assert!(scene.pick_with(&bvh, Vec3::new(0.5, 0.5, 1.0), Vec3::ZERO).is_none());
@@ -564,15 +564,15 @@ mod tests {
     fn pick_tie_breaks_by_lower_index() {
         // Two triangles at same z, same distance from ray; lower mesh index wins.
         let mut m1 = Mesh::new("test", ArchId(1));
-        m1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        m1.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m1.uvs = vec![[0.0, 0.0]; 3];
-        m1.indices = vec![0, 1, 2];
+        m1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        m1.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m1.uvs = vec![[0.0, 0.0]; 3].into();
+        m1.indices = vec![0, 1, 2].into();
         let mut m2 = Mesh::new("test", ArchId(2));
-        m2.positions = vec![[0.5, 0.5, 0.0], [1.5, 0.5, 0.0], [0.5, 1.5, 0.0]];
-        m2.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m2.uvs = vec![[0.0, 0.0]; 3];
-        m2.indices = vec![0, 1, 2];
+        m2.positions = vec![[0.5, 0.5, 0.0], [1.5, 0.5, 0.0], [0.5, 1.5, 0.0]].into();
+        m2.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m2.uvs = vec![[0.0, 0.0]; 3].into();
+        m2.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![m1, m2], ..Scene3d::default() };
         let bvh = Bvh::build(&scene);
         // Ray through center hits both triangles at z=0; m1's triangle comes first.
@@ -604,15 +604,15 @@ mod tests {
     #[test]
     fn rays_all_returns_all_hits_in_order() {
         let mut m1 = Mesh::new("test", ArchId(1));
-        m1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        m1.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m1.uvs = vec![[0.0, 0.0]; 3];
-        m1.indices = vec![0, 1, 2];
+        m1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        m1.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m1.uvs = vec![[0.0, 0.0]; 3].into();
+        m1.indices = vec![0, 1, 2].into();
         let mut m2 = Mesh::new("test", ArchId(2));
-        m2.positions = vec![[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]];
-        m2.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m2.uvs = vec![[0.0, 0.0]; 3];
-        m2.indices = vec![0, 1, 2];
+        m2.positions = vec![[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]].into();
+        m2.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m2.uvs = vec![[0.0, 0.0]; 3].into();
+        m2.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![m1, m2], ..Scene3d::default() };
         let bvh = Bvh::build(&scene);
         let hits = bvh.rays_all(Vec3::new(0.5, 0.5, 2.0), Vec3::new(0.0, 0.0, -1.0));

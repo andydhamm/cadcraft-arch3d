@@ -528,10 +528,10 @@ mod tests {
     fn meter_looks_through_clear_glass() {
         let level = |material: &str, z: f32| {
             let mut m = Mesh::new(material, ArchId(1));
-            m.positions = vec![[-50.0, -50.0, z], [50.0, -50.0, z], [50.0, 50.0, z], [-50.0, 50.0, z]];
-            m.normals = vec![[0.0, 0.0, 1.0]; 4];
-            m.uvs = vec![[0.0; 2]; 4];
-            m.indices = vec![0, 1, 2, 0, 2, 3];
+            m.positions = vec![[-50.0, -50.0, z], [50.0, -50.0, z], [50.0, 50.0, z], [-50.0, 50.0, z]].into();
+            m.normals = vec![[0.0, 0.0, 1.0]; 4].into();
+            m.uvs = vec![[0.0; 2]; 4].into();
+            m.indices = vec![0, 1, 2, 0, 2, 3].into();
             m
         };
         let camera = Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 80.0, 6.0, 45.0));
