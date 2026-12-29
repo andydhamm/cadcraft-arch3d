@@ -283,17 +283,12 @@ pub fn casts_fixture_shadow(material: &str) -> bool {
 pub fn occluder_key(scene: &Scene3d) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for m in scene.meshes.iter().filter(|m| casts_fixture_shadow(&m.material)) {
-        m.positions.len().hash(&mut h);
-        for p in &m.positions {
-            for c in p {
-                c.to_bits().hash(&mut h);
-            }
-        }
-        m.indices.hash(&mut h);
+        (m.positions.len(), m.print()).hash(&mut h);
         if let Some(def) = scene.materials.get(&m.material).filter(|d| d.cutout || d.blend) {
             def.texture.hash(&mut h);
             def.blend.hash(&mut h);
-            m.uvs.iter().chain([&def.tile]).flatten().for_each(|v| v.to_bits().hash(&mut h));
+            m.uvs.print().hash(&mut h);
+            def.tile.iter().for_each(|v| v.to_bits().hash(&mut h));
         }
     }
     h.finish()

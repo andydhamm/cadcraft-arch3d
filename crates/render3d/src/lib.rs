@@ -41,6 +41,7 @@ pub mod shader_registry;
 pub mod shadow;
 pub mod shadow_atlas;
 mod sky_map;
+mod slabs;
 pub(crate) mod texels;
 pub mod textures;
 #[cfg(test)]

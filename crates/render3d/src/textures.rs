@@ -189,6 +189,18 @@ impl NormalLayers {
     pub fn layer_count(&self) -> u32 {
         LAYERS + self.keys.len().min(MAX_SCENE_LAYERS as usize) as u32
     }
+
+    /// The layer of this array that `material` of `scene` shows, and the map's strength ([`normal_layer_for`]).
+    pub fn of_material(&self, scene: &Scene3d, material: &str) -> Option<(u32, f32)> {
+        let own = scene.materials.get(material).and_then(|d| Some((d.normal_texture.as_deref()?, d.normal_scale)));
+        match own.filter(|(key, _)| finish_of_normal_key(key).is_none()) {
+            Some((key, scale)) => {
+                let i = self.keys.binary_search_by(|k| k.as_str().cmp(key)).ok()?;
+                Some((LAYERS + u32::try_from(i).ok()?, scale))
+            }
+            None => normal_layer_for(scene, material),
+        }
+    }
 }
 
 /// The layer of the normal array holding map `key` in `scene` (the answer [`NormalLayers::of`]

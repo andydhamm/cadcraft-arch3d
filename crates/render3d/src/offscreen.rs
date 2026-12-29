@@ -18,12 +18,13 @@ use crate::camera::{Camera, view_proj, view_proj_with_near};
 use crate::edges::{EDGE_COLOR, EdgePass};
 use crate::light::Light;
 use crate::pipeline::{
-    COLOR_FORMAT, DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, GpuUniform, PBR_SIZE, PbrUniform, STYLE_GLASS_HOUSE, STYLE_HIDDEN_LINE, STYLE_SHADED,
-    STYLE_SHADED_EDGES, UNIFORM_SIZE, pbr_bind_group, uniform_stride, upload,
+    COLOR_FORMAT, DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, GpuUniform, PBR_SIZE, PbrUniform, Plan, STYLE_GLASS_HOUSE, STYLE_HIDDEN_LINE,
+    STYLE_SHADED, STYLE_SHADED_EDGES, UNIFORM_SIZE, pbr_bind_group, uniform_stride,
 };
 use crate::shadow::{ShadowMap, ShadowPipelines};
+use crate::slabs::{self, Lists, Stock};
 use crate::types::Scene3d;
-use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
+use cadcraft_arch3d::copies::{Copies, Finder, WORTH_SHARING};
 use image::ImageEncoder;
 
 /// Background of every render, linear (the sRGB target stores about `(39, 44, 52)`). Dark
@@ -334,6 +335,19 @@ impl Refusal {
     }
 }
 
+/// Why a scene could not be brought onto the card.
+pub(crate) enum NoRoom {
+    /// It is too big for it.
+    Ever(String),
+    /// The card had no memory for it, or something else went wrong that may pass.
+    Now(crate::faults::Fault),
+}
+
+/// The ground quad, then the horizon plane (never in `scene.meshes`): draws beside the scene's own.
+pub(crate) fn extra_meshes(scene: &Scene3d, ground: bool) -> Vec<crate::types::Mesh> {
+    ground.then(|| crate::shadow::ground_mesh(&scene.bounds)).into_iter().chain(scene.horizon.clone()).collect()
+}
+
 /// Offscreen renderer that draws a [`Scene3d`] into its own colour + depth targets.
 pub struct Offscreen {
     pub(crate) device: wgpu::Device,
@@ -345,8 +359,11 @@ pub struct Offscreen {
     pub(crate) meshes: Option<((u64, bool), GpuMeshes)>,
     /// Why the scene of some key and ground is not resident ([`Offscreen::problem`]).
     refused: Option<Refusal>,
-    /// The copies in the scene that is resident.
-    copies: Copies,
+    /// The geometry on the card.
+    pub(crate) stock: Stock,
+    /// The copies in the scene that is resident, and what finds them.
+    pub(crate) copies: Copies,
+    pub(crate) finder: Finder,
     /// The triangles sharing a geometry must save ([`Copies::of`]).
     pub(crate) worth_sharing: usize,
     edges: Option<EdgePass>,
@@ -451,7 +468,9 @@ impl Offscreen {
             slots: None,
             meshes: None,
             refused: None,
+            stock: Stock::default(),
             copies: Copies::default(),
+            finder: Finder::default(),
             worth_sharing: WORTH_SHARING,
             edges: None,
             backdrop: None,
@@ -515,32 +534,50 @@ impl Offscreen {
         if resident || self.refused.is_some() {
             return;
         }
-        // The old scene's memory is free for the new one.
+        // The old scene's memory is free for the new one, but for what both show.
         self.meshes = None;
         // The texture array follows the scene's texture keys; the draws' layers index into it.
         self.gpu.prepare_textures(&self.device, &self.queue, scene);
-        // The ground quad, then the horizon plane (never in `scene.meshes`), are extra draws.
-        let mut extra: Vec<_> = ground.then(|| crate::shadow::ground_mesh(&scene.bounds)).into_iter().collect();
-        extra.extend(scene.horizon.clone());
-        let watch = crate::faults::Watch::on(&self.device);
-        let copies = Copies::of(scene, self.worth_sharing);
-        let made = upload(&self.device, scene, &extra, &copies).map(|mut m| {
-            m.holes = crate::shadow::Holes::of(&self.device, &self.gpu, &m.draws);
-            m
-        });
-        match (made, watch.end()) {
-            (Ok(uploaded), None) => {
-                self.meshes = Some((key, uploaded));
+        let extra = extra_meshes(scene, ground);
+        let copies = self.finder.find(scene, self.worth_sharing);
+        match self.upload(scene, &extra, &copies) {
+            Ok(meshes) => {
+                self.meshes = Some((key, meshes));
                 self.copies = copies;
                 self.uploads += 1;
             }
             // Too big it stays; what else went wrong may have passed.
-            (Err(why), _) => self.refused = Some(Refusal { key, why, again: None }),
-            (_, Some(fault)) => {
+            Err(NoRoom::Ever(why)) => self.refused = Some(Refusal { key, why, again: None }),
+            Err(NoRoom::Now(fault)) => {
+                self.stock.clear();
                 let last = before.filter(|r| r.key == key).and_then(|r| r.again).map(|(_, pause)| pause);
                 self.refused = Some(Refusal::passing(key, fault.explain(Some(scene)), last));
             }
         }
+    }
+
+    /// Bring the meshes of `scene` and `extra` onto the card, the geometry `copies` share once and what is there already
+    /// not again.
+    fn upload(&mut self, scene: &Scene3d, extra: &[crate::types::Mesh], copies: &Copies) -> Result<GpuMeshes, NoRoom> {
+        crate::pipeline::fits(scene, extra, copies, self.device.limits().max_buffer_size).map_err(NoRoom::Ever)?;
+        let plan = Plan::of(scene, extra, copies);
+        self.stock.keep(plan.wanted());
+        let missing = plan.missing(&self.stock);
+        let bytes: u64 = missing.iter().map(Lists::bytes).sum();
+        let slabs = slabs::in_slabs(missing);
+        let made = cadcraft_arch3d::at_once::map(&slabs, bytes > 2 * slabs::SLAB, |slab| slabs::make(&self.device, slab.clone()));
+        for spots in made {
+            self.stock.add(spots.map_err(NoRoom::Now)?);
+        }
+        self.assemble(scene, extra, &plan)
+    }
+
+    /// The draws of the scene of `plan`, whose geometry is on the card.
+    pub(crate) fn assemble(&self, scene: &Scene3d, extra: &[crate::types::Mesh], plan: &Plan) -> Result<GpuMeshes, NoRoom> {
+        let watch = crate::faults::Watch::on(&self.device);
+        let mut meshes = plan.meshes(&self.device, scene, extra, &self.stock, self.gpu.layers());
+        meshes.holes = crate::shadow::Holes::of(&self.device, &self.gpu, &meshes.draws);
+        watch.end().map_or(Ok(meshes), |fault| Err(NoRoom::Now(fault)))
     }
 
     /// Act as if the device had had no memory for the scene of `scene_key` just now, for tests.
@@ -746,7 +783,7 @@ impl Offscreen {
         let eye = [eye.x as f32, eye.y as f32, eye.z as f32];
         let views: Vec<_> = moves.iter().map(|by| crate::drawing::moved_view(vp, *by)).chain([vp]).collect();
         self.write_views(light, opts, &views, shots);
-        self.write_materials(scene, light, opts, eye, if shots.is_some() { crate::pipeline::PBR_FLAG_DRAWN } else { 0 });
+        self.write_materials(light, opts, eye, if shots.is_some() { crate::pipeline::PBR_FLAG_DRAWN } else { 0 });
         let with_edges = self.prepare_edges(scene, scene_key, camera, opts, vp);
         let with_backdrop = self.prepare_backdrop(scene, camera, opts, &vp);
         let (_, meshes) = self.meshes.as_ref()?;
@@ -843,22 +880,15 @@ impl Offscreen {
     }
 
     /// Write the PBR block of every draw, each with `flags` besides its own.
-    fn write_materials(&self, scene: &Scene3d, light: &Light, opts: &RenderOptions, eye: [f32; 3], flags: u32) {
+    fn write_materials(&self, light: &Light, opts: &RenderOptions, eye: [f32; 3], flags: u32) {
         let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
         let l = light.normalized();
-        let drawn = drawn_meshes(scene);
         let mut pbr_bytes = vec![0u8; (meshes.draws.len() as u64 * self.stride) as usize];
         for (i, d) in meshes.draws.iter().enumerate() {
-            let mut p = self.pbr_uniform(d, drawn.get(i).copied(), &l, opts, eye);
-            // Draws past the scene's meshes are the ground quad, then the horizon plane.
-            let extra = i.saturating_sub(drawn.len());
-            let material = match drawn.get(i) {
-                Some(mesh) => mesh.material.as_str(),
-                None => scene.horizon.as_ref().filter(|_| extra == usize::from(opts.ground)).map_or("ground", |h| h.material.as_str()),
-            };
-            crate::frame_look::fill_draw(&mut p, &self.last_look, scene, material);
+            let mut p = self.pbr_uniform(d, i < meshes.own && d.ground, &l, opts, eye);
+            crate::frame_look::fill_look(&mut p, &self.last_look, d);
             p.flags |= flags;
-            if drawn.get(i).and_then(|mesh| mesh.copy_of.as_ref()).is_some_and(|copy| copy.placed.plant) {
+            if d.plant {
                 p.flags |= crate::pipeline::PBR_FLAG_PLANT;
             }
             let at = i * self.stride as usize;
@@ -869,15 +899,12 @@ impl Offscreen {
         }
     }
 
-    /// The PBR block of draw `d` before the frame's look is filled in; `mesh` is its scene mesh
-    /// (`None` for the ground quad and the horizon plane) and `l` the normalized light.
-    fn pbr_uniform(&self, d: &Draw, mesh: Option<&crate::types::Mesh>, l: &Light, opts: &RenderOptions, eye: [f32; 3]) -> PbrUniform {
+    /// The PBR block of draw `d` before the frame's look is filled in; `solid` in every style when it is the ground of the
+    /// scene, and `l` the normalized light.
+    fn pbr_uniform(&self, d: &Draw, solid: bool, l: &Light, opts: &RenderOptions, eye: [f32; 3]) -> PbrUniform {
         let mut draw = *d;
-        if matches!(opts.style, Style::GlassHouse) {
-            let material = mesh.map(|mesh| mesh.material.as_str()).unwrap_or("");
-            if !material.eq_ignore_ascii_case("ground") {
-                draw.alpha = 0.35;
-            }
+        if matches!(opts.style, Style::GlassHouse) && !solid {
+            draw.alpha = 0.35;
         }
         if matches!(opts.style, Style::Technical) {
             // Flat shading: ambient 1.0, sun 0.0
@@ -992,7 +1019,7 @@ impl Offscreen {
         group: Option<&wgpu::BindGroup>,
     ) {
         let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
-        meshes.bind(pass);
+        let mut bound = None;
         // Group 3 (the finish textures) is the same for every pipeline and draw of the pass.
         pass.set_bind_group(3, &self.gpu.tex_bind_group, &[]);
         for (pipeline, list) in lists {
@@ -1005,7 +1032,7 @@ impl Offscreen {
                 let offset = [(i as u64 * self.stride) as u32];
                 pass.set_bind_group(0, &slots.bind_group, &[((view * meshes.draws.len() + i) as u64 * self.stride) as u32]);
                 pass.set_bind_group(1, &slots.pbr_bind_group, &offset);
-                meshes.draw(pass, d);
+                meshes.draw(pass, d, &mut bound);
             }
         }
     }

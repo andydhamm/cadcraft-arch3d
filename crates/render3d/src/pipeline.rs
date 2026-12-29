@@ -2,10 +2,12 @@
 
 use crate::faults;
 use crate::faults::Filled;
+use crate::slabs::{Key, Lists, Slab, Stock};
 use crate::textures::{MaterialLayers, SceneLayers, SurfaceLayers};
 use crate::types::{MaterialDef, Mesh, Scene3d};
 use cadcraft_arch3d::copies::{Copies, Place};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// Depth format used by the 3D viewport.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -510,7 +512,9 @@ pub fn place_layout() -> wgpu::VertexBufferLayout<'static> {
 /// One indexed draw: a mesh's index range and its albedo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Draw {
-    /// First index in [`GpuMeshes::index_buffer`].
+    /// The slab of [`GpuMeshes`] it is in.
+    pub slab: u32,
+    /// First index in its slab.
     pub first_index: u32,
     /// Number of indices (a multiple of three).
     pub index_count: u32,
@@ -548,11 +552,21 @@ pub struct Draw {
     pub sheet: bool,
     /// A box around it in the scene, as `[min, max]`; for a shared geometry it may be larger than need be.
     pub reach: [[f32; 3]; 2],
+    /// Layer of the normal array plus one ([`crate::textures::normal_layer_for`]); 0 is none.
+    pub normal: u32,
+    /// The strength of that map, and whether its green runs up.
+    pub normal_strength: f32,
+    pub normal_up: bool,
+    /// It is part of one of the library's plants.
+    pub plant: bool,
+    /// It is the ground, which no style looks through.
+    pub ground: bool,
 }
 
 impl Default for Draw {
     fn default() -> Self {
         Draw {
+            slab: 0,
             first_index: 0,
             index_count: 0,
             place: 0,
@@ -570,6 +584,11 @@ impl Default for Draw {
             glass: false,
             sheet: false,
             reach: [[f32::MIN; 3], [f32::MAX; 3]],
+            normal: 0,
+            normal_strength: 0.0,
+            normal_up: false,
+            plant: false,
+            ground: false,
         }
     }
 }
@@ -583,36 +602,50 @@ impl Draw {
 
 /// GPU-side mesh buffers for a scene.
 pub struct GpuMeshes {
-    /// Vertex buffer: interleaved position(f32x3) + normal(f32x3) + uv(f32x2).
-    pub vertex_buffer: wgpu::Buffer,
-    /// Index buffer: u32 indices.
-    pub index_buffer: wgpu::Buffer,
+    /// The slabs the draws are in ([`crate::slabs`]).
+    slabs: Vec<Arc<Slab>>,
     /// The places of the draws ([`place_layout`]).
-    pub places: wgpu::Buffer,
+    places: wgpu::Buffer,
     /// Vertices held: those of the copies of one geometry once.
     pub vertex_count: u32,
     /// Indices held, as `vertex_count`.
     pub index_count: u32,
     /// One draw per non-empty mesh, in scene order.
     pub draws: Vec<Draw>,
+    /// How many of them are of the scene's own meshes; the ground quad and the horizon come after.
+    pub(crate) own: usize,
     /// What the shadow passes need for the draws with holes; `None` without any.
     pub(crate) holes: Option<crate::shadow::Holes>,
 }
 
 impl GpuMeshes {
-    /// Bind the vertices, places and indices of every draw to `pass`.
-    pub(crate) fn bind(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.set_vertex_buffer(1, self.places.slice(..));
-        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-    }
-
-    /// Draw `d`, after [`GpuMeshes::bind`]. WebGL2 knows no first instance, so the place is bound.
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, d: &Draw) {
+    /// Draw `d`; `bound` is the slab bound to `pass`, `None` at first. WebGL2 knows no first instance, so the place is
+    /// bound.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, d: &Draw, bound: &mut Option<u32>) {
+        if *bound != Some(d.slab)
+            && let Some(slab) = self.slabs.get(d.slab as usize)
+        {
+            pass.set_vertex_buffer(0, slab.vertices.slice(..));
+            pass.set_index_buffer(slab.indices.slice(..), wgpu::IndexFormat::Uint32);
+            *bound = Some(d.slab);
+        }
         let at = u64::from(d.place) * place_layout().array_stride;
         pass.set_vertex_buffer(1, self.places.slice(at..at + place_layout().array_stride));
         pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
     }
+}
+
+/// Bring the meshes of `scene`, then `extra` (the ground and the horizon), onto the card, the geometry `copies` share
+/// once; an error in words when they do not fit the device. An [`Offscreen`](crate::offscreen::Offscreen) keeps what is
+/// there from one scene to the next; this does not.
+pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh], copies: &Copies) -> Result<GpuMeshes, String> {
+    fits(scene, extra, copies, device.limits().max_buffer_size)?;
+    let plan = Plan::of(scene, extra, copies);
+    let mut stock = Stock::default();
+    for slab in crate::slabs::in_slabs(plan.missing(&stock)) {
+        stock.add(crate::slabs::make(device, slab).map_err(|fault| fault.explain(Some(scene)))?);
+    }
+    Ok(plan.meshes(device, scene, extra, &stock, &MaterialLayers::of(scene)))
 }
 
 /// [`upload`] of a scene that fits, for tests.
@@ -623,7 +656,7 @@ pub fn uploaded(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
 
 /// Whether the buffers of `scene`, its `copies` shared, and `extra` fit pieces of `most` bytes each; an
 /// error in words when they do not.
-fn fits(scene: &Scene3d, extra: &[Mesh], copies: &Copies, most: u64) -> Result<(), String> {
+pub(crate) fn fits(scene: &Scene3d, extra: &[Mesh], copies: &Copies, most: u64) -> Result<(), String> {
     let sum = |of: fn(&Mesh) -> usize| {
         let own = scene.meshes.iter().enumerate().map(|(i, m)| copies.kept(i, of(m)) as u64);
         own.sum::<u64>() + extra.iter().map(|m| of(m) as u64).sum::<u64>()
@@ -640,40 +673,6 @@ fn fits(scene: &Scene3d, extra: &[Mesh], copies: &Copies, most: u64) -> Result<(
     Err(faults::too_big(scene, &faults::no_piece(what, need, most), |i, m| copies.kept_triangles(i, m)))
 }
 
-/// The vertices and indices of a scene, packed.
-#[derive(Default)]
-struct Packed {
-    vertices: Vec<f32>,
-    indices: Vec<u32>,
-}
-
-impl Packed {
-    /// Append a mesh; the range of its indices. Triangles that point past its vertices are dropped
-    /// instead of reading another mesh's.
-    fn push(&mut self, positions: &[[f32; 3]], normals: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32]) -> (u32, u32) {
-        let base = (self.vertices.len() / 8) as u32;
-        for (i, position) in positions.iter().enumerate() {
-            self.vertices.extend_from_slice(position);
-            self.vertices.extend_from_slice(&normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]));
-            self.vertices.extend_from_slice(&uvs.get(i).copied().unwrap_or([0.0, 0.0]));
-        }
-        let n = positions.len() as u32;
-        let first = self.indices.len() as u32;
-        for tri in indices.chunks_exact(3).filter(|t| t.iter().all(|&i| i < n)) {
-            self.indices.extend(tri.iter().map(|&i| i + base));
-        }
-        (first, self.indices.len() as u32 - first)
-    }
-}
-
-/// The box around `positions`, as `[min, max]`: turned inside out when there are none.
-pub(crate) fn reach(positions: &[[f32; 3]]) -> [[f32; 3]; 2] {
-    let wider = |[lo, hi]: [[f32; 3]; 2], p: &[f32; 3]| {
-        [[lo[0].min(p[0]), lo[1].min(p[1]), lo[2].min(p[2])], [hi[0].max(p[0]), hi[1].max(p[1]), hi[2].max(p[2])]]
-    };
-    positions.iter().fold([[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]], wider)
-}
-
 /// A box around the box `own` where the map `rows` puts it.
 fn standing([lo, hi]: &[[f32; 3]; 2], rows: &[[f32; 4]; 3]) -> [[f32; 3]; 2] {
     let end = |far: bool| {
@@ -685,74 +684,106 @@ fn standing([lo, hi]: &[[f32; 3]; 2], rows: &[[f32; 4]; 3]) -> [[f32; 3]; 2] {
     [end(false), end(true)]
 }
 
-/// Upload the meshes of `scene`, then `extra` (the ground and the horizon), to GPU buffers, the geometry
-/// `copies` share once; an error in words when they do not fit the device.
-///
-/// Packs eight `f32`s per vertex (position, normal, UV) with a 32-byte stride.
-pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh], copies: &Copies) -> Result<GpuMeshes, String> {
-    fits(scene, extra, copies, device.limits().max_buffer_size)?;
-    let mut packed = Packed::default();
-    let mut draws = Vec::new();
-    let mut places = vec![Place::IDENTITY.rows()];
-    places.extend(copies.copies.iter().map(|c| c.place.rows()));
-    let sources: Vec<Vec<((u32, u32), [[f32; 3]; 2])>> = copies
-        .sources
-        .iter()
-        .map(|s| s.parts.iter().map(|p| (packed.push(&p.positions, &p.normals, &p.uvs, &p.indices), reach(&p.positions))).collect())
-        .collect();
-    // The layers the texture array has for this scene (`GpuPipeline::prepare_textures`), and each
-    // material's look once (a texture's mean colour is not cheap).
-    let layers = SceneLayers::of(scene);
-    let surfaces = SurfaceLayers::of(scene);
-    let mut looks: BTreeMap<&str, Draw> = BTreeMap::new();
+/// What of the geometry of a scene each of its draws needs.
+pub(crate) struct Plan {
+    /// For every mesh, then for every extra one: its lists, its row of `places` and the box around it.
+    meshes: Vec<(Key, u32, [[f32; 3]; 2])>,
+    wanted: HashMap<Key, Lists>,
+    /// The keys of `wanted` in the order they first come in the scene.
+    order: Vec<Key>,
+    places: Vec<[[f32; 4]; 3]>,
+}
 
-    for (i, mesh) in scene.meshes.iter().chain(extra).enumerate() {
-        let shared = copies.of_mesh(i).and_then(|(copy, part)| {
-            let of = copies.copies.get(copy)?;
-            let (range, own) = sources.get(of.source)?.get(part)?;
-            Some((*range, copy as u32 + 1, standing(own, &of.place.rows())))
-        });
-        let ((first_index, index_count), place, reach) =
-            shared.unwrap_or_else(|| (packed.push(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices), 0, reach(&mesh.positions)));
-        if index_count > 0 {
-            let look = *looks
-                .entry(mesh.material.as_str())
-                .or_insert_with(|| surface_draw(scene, &surfaces, &mesh.material, material_draw(scene, &layers, &mesh.material)));
-            let casts_shadow = crate::shadow_atlas::casts_fixture_shadow(&mesh.material);
-            let emissive = if mesh.material.eq_ignore_ascii_case("light-lens-lit") { 1.0 } else { 0.0 };
-            draws.push(Draw { first_index, index_count, place, casts_shadow: casts_shadow && look.casts_shadow, emissive, reach, ..look });
+impl Plan {
+    /// The plan of the meshes of `scene`, then `extra` (the ground and the horizon), the geometry `copies` share once.
+    pub fn of(scene: &Scene3d, extra: &[Mesh], copies: &Copies) -> Plan {
+        let mut places = vec![Place::IDENTITY.rows()];
+        places.extend(copies.copies.iter().map(|c| c.place.rows()));
+        let mut plan = Plan { meshes: Vec::with_capacity(scene.meshes.len() + extra.len()), wanted: HashMap::new(), order: Vec::new(), places };
+        for (i, mesh) in scene.meshes.iter().chain(extra).enumerate() {
+            let shared = copies.of_mesh(i).and_then(|(copy, part)| {
+                let of = copies.copies.get(copy)?;
+                Some((Lists::of_shape(copies.sources.get(of.source)?.parts.get(part)?), copy as u32 + 1, of.place.rows()))
+            });
+            let (lists, place, reach) = match shared {
+                Some((lists, place, rows)) => {
+                    let reach = standing(&lists.reach(), &rows);
+                    (lists, place, reach)
+                }
+                None => {
+                    let lists = Lists::of_mesh(mesh);
+                    let reach = lists.reach();
+                    (lists, 0, reach)
+                }
+            };
+            let key = lists.key();
+            plan.meshes.push((key, place, reach));
+            if let std::collections::hash_map::Entry::Vacant(e) = plan.wanted.entry(key) {
+                e.insert(lists);
+                plan.order.push(key);
+            }
         }
-    }
-    let Packed { mut vertices, mut indices } = packed;
-    let vertex_count = (vertices.len() / 8) as u32;
-    let index_count = indices.len() as u32;
-    // wgpu refuses zero-sized vertex and index buffers on some backends; an empty scene keeps a
-    // placeholder and draws nothing.
-    if vertices.is_empty() {
-        vertices.resize(8, 0.0);
-    }
-    if indices.is_empty() {
-        indices.push(0);
+        plan
     }
 
-    let vertex_buffer = device.filled(&wgpu::util::BufferInitDescriptor {
-        label: Some("render3d vertex buffer"),
-        contents: bytemuck::cast_slice(&vertices),
-        usage: wgpu::BufferUsages::VERTEX,
-    });
+    pub fn wanted(&self) -> &HashMap<Key, Lists> {
+        &self.wanted
+    }
 
-    let index_buffer = device.filled(&wgpu::util::BufferInitDescriptor {
-        label: Some("render3d index buffer"),
-        contents: bytemuck::cast_slice(&indices),
-        usage: wgpu::BufferUsages::INDEX,
-    });
-    let places = device.filled(&wgpu::util::BufferInitDescriptor {
-        label: Some("render3d places"),
-        contents: bytemuck::cast_slice(&places),
-        usage: wgpu::BufferUsages::VERTEX,
-    });
+    /// The lists mesh `i` needs.
+    pub fn needs(&self, i: usize) -> Option<&Key> {
+        self.meshes.get(i).map(|(key, ..)| key)
+    }
 
-    Ok(GpuMeshes { vertex_buffer, index_buffer, places, vertex_count, index_count, draws, holes: None })
+    /// What is wanted and not in `stock`, in the scene's order.
+    pub fn missing(&self, stock: &Stock) -> Vec<Lists> {
+        self.order.iter().filter(|k| stock.get(k).is_none()).filter_map(|k| self.wanted.get(k).cloned()).collect()
+    }
+
+    /// The buffers and draws of the scene and extras this is the plan of, from what is in `stock`. `layers` are those
+    /// the texture arrays have.
+    pub fn meshes(&self, device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh], stock: &Stock, layers: &MaterialLayers) -> GpuMeshes {
+        let mut slabs: Vec<Arc<Slab>> = Vec::new();
+        let mut number: HashMap<*const Slab, u32> = HashMap::new();
+        let mut draws = Vec::new();
+        // Each material's look once: a texture's mean colour is not cheap.
+        let mut looks: BTreeMap<&str, Draw> = BTreeMap::new();
+        let mut own = 0;
+        for (i, (mesh, (key, place, reach))) in scene.meshes.iter().chain(extra).zip(&self.meshes).enumerate() {
+            let Some(spot) = stock.get(key).filter(|s| s.index_count > 0) else { continue };
+            let slab = *number.entry(Arc::as_ptr(&spot.slab)).or_insert_with(|| {
+                slabs.push(spot.slab.clone());
+                slabs.len() as u32 - 1
+            });
+            let look = *looks.entry(mesh.material.as_str()).or_insert_with(|| look_of(scene, layers, &mesh.material));
+            let plant = mesh.copy_of.as_ref().is_some_and(|copy| copy.placed.plant);
+            draws.push(Draw { slab, first_index: spot.first_index, index_count: spot.index_count, place: *place, reach: *reach, plant, ..look });
+            own = if i < scene.meshes.len() { draws.len() } else { own };
+        }
+        let places = device.filled(&wgpu::util::BufferInitDescriptor {
+            label: Some("render3d places"),
+            contents: bytemuck::cast_slice(&self.places),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let held = self.wanted.keys().filter_map(|k| stock.get(k));
+        let (vertex_count, index_count) = held.fold((0, 0), |(v, i), s| (v + s.lists.corners(), i + s.index_count));
+        GpuMeshes { slabs, places, vertex_count, index_count, draws, own, holes: None }
+    }
+}
+
+/// How `material` is drawn with the texture arrays that hold `layers`.
+fn look_of(scene: &Scene3d, layers: &MaterialLayers, material: &str) -> Draw {
+    let look = surface_draw(scene, &layers.surface, material, material_draw(scene, &layers.colour, material));
+    let normal = layers.normal.of_material(scene, material);
+    Draw {
+        casts_shadow: crate::shadow_atlas::casts_fixture_shadow(material) && look.casts_shadow,
+        emissive: if material.eq_ignore_ascii_case("light-lens-lit") { 1.0 } else { 0.0 },
+        normal: normal.map_or(0, |(layer, _)| layer + 1),
+        normal_strength: normal.map_or(0.0, |(_, strength)| strength),
+        normal_up: normal.is_some() && scene.materials.get(material).is_some_and(|d| d.normal_up),
+        ground: material.eq_ignore_ascii_case("ground"),
+        ..look
+    }
 }
 
 /// The blending of a mesh pipeline as the tests describe it (only the glass-house one blends).
@@ -988,6 +1019,11 @@ impl GpuPipeline {
     /// What a render says when the scene's images are drawn smaller than they are for want of memory.
     pub fn texture_note(&self) -> Option<&str> {
         self.texture_note.as_deref()
+    }
+
+    /// What the arrays hold.
+    pub fn layers(&self) -> &MaterialLayers {
+        &self.layers
     }
 
     /// The scene texture layers the array holds.

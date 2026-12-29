@@ -403,12 +403,18 @@ pub fn fill_exposure(p: &mut PbrUniform, f: &FrameLook) {
 /// frame's default look) and the keep-as-is styles (hidden-line, technical) draw flat, so
 /// pre-phase-19 pictures do not change.
 pub fn fill_normal_map(p: &mut PbrUniform, f: &FrameLook, scene: &Scene3d, material: &str) {
+    let up = scene.materials.get(material).is_some_and(|d| d.normal_up);
+    put_normal_map(p, f, crate::textures::normal_layer_for(scene, material).map(|(layer, strength)| (layer + 1, strength, up)));
+}
+
+/// The normal map `map` (its layer plus one, its strength, whether its green runs up) into the draw, or none.
+fn put_normal_map(p: &mut PbrUniform, f: &FrameLook, map: Option<(u32, f32, bool)>) {
     let keep = f.tone_map == 0 || p.style == STYLE_HIDDEN_LINE || p.style == STYLE_TECHNICAL;
-    match crate::textures::normal_layer_for(scene, material).filter(|(_, s)| !keep && s.is_finite()) {
-        Some((layer, strength)) => {
-            p.normal_layer = layer + 1;
+    match map.filter(|(layer, s, _)| !keep && *layer > 0 && s.is_finite()) {
+        Some((layer, strength, up)) => {
+            p.normal_layer = layer;
             p.normal_strength = strength;
-            if scene.materials.get(material).is_some_and(|d| d.normal_up) {
+            if up {
                 p.flags |= PBR_FLAG_NORMAL_UP;
             }
         }
@@ -417,6 +423,13 @@ pub fn fill_normal_map(p: &mut PbrUniform, f: &FrameLook, scene: &Scene3d, mater
             p.normal_strength = 0.0;
         }
     }
+}
+
+/// [`fill_draw`] for draw `d`, which knows its normal map.
+pub fn fill_look(p: &mut PbrUniform, f: &FrameLook, d: &crate::pipeline::Draw) {
+    fill_exposure(p, f);
+    put_normal_map(p, f, Some((d.normal, d.normal_strength, d.normal_up)));
+    fill_clip(p, f);
 }
 
 /// The clip box and `PBR_FLAG_CLIP` into the draw; a frame without a clip leaves the block as it is.

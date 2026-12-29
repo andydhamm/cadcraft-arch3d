@@ -130,7 +130,7 @@ impl Field {
                 stack.extend(if nearer <= near(node.right) { [node.right, node.left] } else { [node.left, node.right] });
                 continue;
             }
-            for s in self.stands.iter().skip(node.start as usize).take(node.count as usize).filter(|s| box_hit(&s.bounds, o, d, f64::MAX)) {
+            for s in self.stands.iter().skip(node.start as usize).take(node.count as usize) {
                 if box_hit(&s.bounds, o, d, limit) {
                     limit = s.strikes(o, d, limit, strike);
                 }
@@ -217,8 +217,8 @@ mod tests {
             }
             let mut hits = 0;
             for _ in 0..400 {
-                let (o, d) = ([0, 1, 2].map(|_| dice.at(30.0)), [0, 1, 2].map(|_| dice.at(1.0)));
-                let (o, d) = (Vec3::new(o[0], o[1], o[2]), Vec3::new(d[0], d[1], d[2] * 0.2));
+                let (o, to) = ([0, 1, 2].map(|_| dice.at(30.0)), [18.0, 18.0, 2.0].map(|size| dice.at(size)));
+                let (o, d) = (Vec3::new(o[0], o[1], o[2]), Vec3::new(to[0] - o[0], to[1] - o[1], to[2] + 1.0 - o[2]));
                 let want = bvh.ray(o, d, 1e9);
                 hits += usize::from(want.is_some());
                 assert_eq!(field.ray(o, d, 1e9), want);
