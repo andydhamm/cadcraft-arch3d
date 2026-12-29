@@ -375,12 +375,24 @@ impl ArchModel {
         self.framed_part(w).map(|t| TypeStud { size: t.stud.as_ref(), spacing: t.stud_spacing })
     }
 
-    /// Where the main layer of `w` lies: from its outer face and to its inner one, in the thickness of its framed part (m).
-    /// `None` for a wall no type rules.
-    pub fn main_covers(&self, w: &Wall) -> Option<(f64, f64)> {
-        let t = self.framed_part(w)?;
-        let (from, to) = t.main_band();
-        Some((from, t.total() - to))
+    /// From where to where the main layer of `w` lies, left of the wall's line, where `outer` is its outer side; that of
+    /// its lowest part, or of its framed one. `None` for a wall no type rules.
+    pub fn main_layer(&self, w: &Wall, outer: Side, lowest: bool) -> Option<(f64, f64)> {
+        let parts = self.layered_parts(w);
+        let t = if lowest { parts.first() } else { parts.last() }?.ty;
+        let i = t.main()?;
+        let at = ArchModel::boundary_offsets(t, outer);
+        let (a, b) = (*at.get(i)?, *at.get(i + 1)?);
+        Some((a.min(b), a.max(b)))
+    }
+
+    /// `w` as its frame sees it: with the studs of its type where it says nothing itself.
+    pub fn framed_wall<'a>(&self, w: &'a Wall) -> std::borrow::Cow<'a, Wall> {
+        let Some(t) = self.type_stud(w).filter(|t| t.size.is_some() || t.spacing.is_some()) else { return std::borrow::Cow::Borrowed(w) };
+        let mut framing = w.framing.as_deref().cloned().unwrap_or_default();
+        framing.stud = framing.stud.or_else(|| t.size.cloned());
+        framing.stud_spacing = framing.stud_spacing.or(t.spacing);
+        std::borrow::Cow::Owned(Wall { framing: Some(Box::new(framing)), ..w.clone() })
     }
 
     /// Give `w` the thickness, the layers and the lower part of the type that rules it. The line of the wall stays. A wall

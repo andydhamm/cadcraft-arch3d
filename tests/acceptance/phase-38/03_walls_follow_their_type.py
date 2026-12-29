@@ -52,8 +52,9 @@ for ref, out, into in (('outside', 0.0, 0.05), ('inside', 0.05, 0.0), ('center',
     rooms = sorted(r['interiorArea'] for r in inspected(rr, 1)['rooms'])
     half = 0.0575
     near(rooms[0], (3 - half - H - into) * (4 - 2 * H - 2 * into), 1e-6, "the rooms follow")
-    south = [r for r in reply_with(rr, 'autoDims', 1)['autoDims'] if r['side'] == 'south' and r['row'] == 'overall'][0]
-    d = {x['handle']: x for x in reply_with(rr, 'dimensions', 1)['dimensions']}
+    seen = [r for r in rr if isinstance(r, dict) and 'wallLayers' in r][1]
+    south = [r for r in seen['autoDims'] if r['side'] == 'south' and r['row'] == 'overall'][0]
+    d = {x['handle']: x for x in seen['dimensions']}
     near(d[south['handles'][0]]['measurement'], 6 + 2 * H + 2 * out, 1e-6, "the dimension along the south side follows")
     stem = wt_layers(rr, 'w4', nth=1)
     wt_same_lines(wt_boundary(stem, 0)['lines'], [[[3.0575, H + into], [3.0575, 4 - H - into]]], "the partition still ends on the wall")

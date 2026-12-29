@@ -6,9 +6,10 @@
 //! boundaries, cut into pieces where a stronger layer of another wall passes through it.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::curve::WallPath;
-use cadcraft_doc::arch::{LayerFunction, LayeredPart, OpeningKind, Side, WallPart, WallType};
+use cadcraft_doc::arch::{DimensionTo, LayerFunction, LayeredPart, OpeningKind, Side, WallPart, WallType};
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Bounds2, Vec2, line_line_infinite};
 
@@ -117,6 +118,59 @@ pub fn wall_layers(model: &ArchModel, openings: bool) -> Vec<WallLayers<'_>> {
         out.sort_by_key(|l| (place(l.wall), l.part));
     }
     out
+}
+
+/// The offsets left of the line of `w`, its left one first, that a dimension of the wall measures to: its faces, or what its
+/// type says.
+pub fn measured(model: &ArchModel, w: &Wall) -> (f64, f64) {
+    let faces = (w.thickness / 2.0, -w.thickness / 2.0);
+    let Some(t) = model.framed_part(w) else { return faces };
+    match t.dimension_to {
+        DimensionTo::Surface => faces,
+        DimensionTo::Center => (0.0, 0.0),
+        DimensionTo::MainLayer => model.main_layer(w, crate::outer_side::outer_side(model, w), false).map_or(faces, |(lo, hi)| (hi, lo)),
+    }
+}
+
+/// How far in from the outer face of `w` its main layer starts, and how far that is from the inner one; `None` for a wall
+/// that has no layers.
+pub fn main_covers(model: &ArchModel, w: &Wall) -> Option<(f64, f64)> {
+    if model.layered_parts(w).is_empty() {
+        return None;
+    }
+    let outer = crate::outer_side::outer_side(model, w);
+    let (lo, hi) = model.main_layer(w, outer, true)?;
+    let half = w.thickness / 2.0;
+    let (right, left) = ((half + lo).max(0.0), (half - hi).max(0.0));
+    Some(if outer == Side::Right { (right, left) } else { (left, right) })
+}
+
+/// `model` with nothing of its walls but their main layers, joined as the walls are: what foundations are laid out to. `None`
+/// when no wall has layers. A curved wall, and one whose main layer can't be moved to its place without coming apart from
+/// another wall, stays whole.
+pub fn core_model(model: &ArchModel) -> Option<ArchModel> {
+    if !model.has_ruling_types() {
+        return None;
+    }
+    let sides = OuterSides::new(model);
+    let straight = model.walls.iter().filter(|w| !w.is_curved());
+    let cores: BTreeMap<ArchId, (f64, f64)> = straight.filter_map(|w| Some((w.id, model.main_layer(w, sides.of(w), true)?))).collect();
+    if cores.is_empty() {
+        return None;
+    }
+    let shifted = crate::wall_shift::shift_walls(model, &cores.iter().map(|(id, (lo, hi))| (*id, (lo + hi) / 2.0)).collect());
+    let mut out = model.clone();
+    for w in &mut out.walls {
+        w.split = None;
+        if let Some((lo, hi)) = cores.get(&w.id).filter(|_| !shifted.kept.contains(&w.id)) {
+            w.thickness = hi - lo;
+        }
+        if let Some((start, end)) = shifted.ends.get(&w.id) {
+            (w.start, w.end) = (*start, *end);
+        }
+    }
+    out.types.iter_mut().for_each(|t| t.rules = false);
+    Some(out)
 }
 
 /// A cut through a layer: from where to where it goes along its outer and its inner boundary.

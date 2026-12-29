@@ -49,10 +49,15 @@ fn own(w: &Wall) -> Option<&WallFraming> {
 }
 
 /// The stud `w` gets with the settings `f`, when a real one fits in it.
-fn stud_of(f: &FrameSettings, layout: &FrameLayout, w: &Wall) -> Option<LumberSize> {
+fn stud_of(model: &ArchModel, f: &FrameSettings, layout: &FrameLayout, w: &Wall) -> Option<LumberSize> {
+    let w = &*model.framed_wall(w);
     let usual = if w.exterior { &layout.exterior_stud } else { &layout.interior_stud };
     let asked = own(w).and_then(|own| own.stud.as_ref()).unwrap_or(usual);
-    meet::stud_size(w, asked, f.standard)
+    // In a wall with layers they stand in its main one.
+    match model.main_layer(w, Side::Right, false) {
+        Some((lo, hi)) => asked.fitting(f.standard, hi - lo).map(|s| LumberSize { plies: 1, ..s }),
+        None => meet::stud_size(w, asked, f.standard),
+    }
 }
 
 /// The distance between the studs `w` gets.
@@ -65,7 +70,7 @@ pub fn unframed(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     let thin = || {
         let usual = FrameSettings::default();
         let f = model.frame.as_ref().unwrap_or(&usual);
-        stud_of(f, &f.layout(), w).is_none().then_some("thin")
+        stud_of(model, f, &f.layout(), w).is_none().then_some("thin")
     };
     not_built_of_studs(model, w).or_else(thin)
 }
@@ -508,13 +513,14 @@ impl<'a> WallAt<'a> {
     fn of(model: &'a ArchModel, (f, layout): (&FrameSettings, &FrameLayout), prints: &mut PrintsOf) -> Vec<WallAt<'a>> {
         let one = |wall: &'a Wall| {
             let span = crate::wall_top::wall_span(model, wall);
-            let stud = if not_built_of_studs(model, wall).is_some() { None } else { stud_of(f, layout, wall) };
+            let stud = if not_built_of_studs(model, wall).is_some() { None } else { stud_of(model, f, layout, wall) };
             let outer = match (&stud, wall.exterior) {
                 (Some(_), true) => crate::outer_side::side_of(model, prints.of(wall.base_level).joined.as_deref(), wall),
                 (Some(_), false) => meet::fixed_side(wall),
                 _ => Side::Right,
             };
-            let strips = meet::strips_of(wall, span, outer, stud.as_ref());
+            let main = model.main_layer(wall, outer, false).filter(|_| stud.is_some());
+            let strips = meet::strips_of(wall, span, (outer, main), stud.as_ref());
             WallAt { wall, span, stud, outer, strips }
         };
         let mut out: Vec<WallAt> = model.walls.iter().map(one).collect();

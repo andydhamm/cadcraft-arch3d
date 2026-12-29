@@ -247,7 +247,13 @@ fn below(model: &ArchModel, strips: &Strips, l: &Level) -> Vec<Below> {
             let bears = own.or(w.exterior.then_some(true));
             let concrete = !s.has_studs() && (w.cast.is_some() || model.is_concrete_wall(w));
             let bare = w.thickness - 2.0 * half;
-            let cover = if w.exterior && s.has_studs() { (bare - INNER_COVER, INNER_COVER) } else { (bare / 2.0, bare / 2.0) };
+            let main = crate::wall_layers::main_covers(model, w).filter(|_| w.exterior && s.has_studs());
+            let cover = match main {
+                // The studs stand on the inner side of the main layer.
+                Some((_, inner)) => (bare - inner, inner),
+                _ if w.exterior && s.has_studs() => (bare - INNER_COVER, INNER_COVER),
+                _ => (bare / 2.0, bare / 2.0),
+            };
             // Where it meets another wall under the floor its timber goes on into the corner.
             let meets = |p: Vec2| {
                 let at = bounds(p, p, 0.0);
@@ -490,7 +496,11 @@ impl Site<'_> {
             }
             // The rim stands over the outer side of the studs, or in the middle of a beam.
             Some(m) if m.on.wall.is_some() => m.mid - m.on.half,
-            _ if stem => own.min(STEM_THICKNESS - sill).max(0.0),
+            // The stem stands under the main layer of a wall with layers.
+            _ if stem => {
+                let past = crate::wall_layers::main_covers(self.model, wall).filter(|_| studs.is_some()).map_or(0.0, |c| c.0).min(own);
+                past + (own - past).min(STEM_THICKNESS - sill).max(0.0)
+            }
             _ => own,
         };
         let mut cuts: Vec<f64> = unders.iter().filter(|s| !s.on.through).flat_map(|s| [s.u.0, s.u.1]).chain([0.0, len]).collect();
@@ -630,7 +640,10 @@ fn stems_beside<'a>(model: &ArchModel, l: &Level, sides: impl Iterator<Item = &'
                 continue;
             }
         }
+        // It stands under the main layer of a wall with layers.
+        let past = crate::wall_layers::main_covers(model, w).map_or(0.0, |c| c.0);
         let strip = |from: f64, to: f64, more: f64| {
+            let (from, to) = (from + past, to + past);
             let along = (s.b - s.a).normalized() * more;
             vec![s.a - along + into * from, s.b + along + into * from, s.b + along + into * to, s.a - along + into * to]
         };
