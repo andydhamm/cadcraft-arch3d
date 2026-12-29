@@ -192,12 +192,16 @@ impl ShadowAtlas {
         let mut slots = Vec::with_capacity(plan.len());
         for &(i, first, cube, spot) in &plan {
             let Some(light) = lights.get(i) else { continue };
-            let place = (light_key(light), first, cube, far);
-            let last = self.cache.get(&light.id).filter(|(p, _)| !full && *p == place).map(|(_, seen)| *seen);
-            let late = last.is_some_and(|seen| seen != occluders) && self.pace.is_some_and(|pace| jobs.len() >= pace);
-            self.behind += usize::from(late);
-            let fresh = !late && last != Some(occluders);
-            next.insert(light.id, (place, last.filter(|_| late).unwrap_or(occluders)));
+            let place = (light_key(light), first, cube);
+            let last = self.cache.get(&light.id).filter(|((k, f, c, _), _)| !full && (*k, *f, *c) == place).map(|((.., far), seen)| (*far, *seen));
+            let now = (far, occluders);
+            let late = last.filter(|last| *last != now && self.pace.is_some_and(|pace| jobs.len() >= pace));
+            self.behind += usize::from(late.is_some());
+            let fresh = late.is_none() && last != Some(now);
+            // Maps that are left as they are keep the far plane they were drawn with.
+            let (far, seen) = late.unwrap_or(now);
+            next.insert(light.id, ((place.0, first, cube, far), seen));
+            let spot = if late.is_some() { spot.and_then(|_| spot_view_proj(light, SHADOW_NEAR, far)) } else { spot };
             let mut view_proj = [[0.0f32; 4]; 4];
             match spot {
                 Some(m) => {
@@ -461,18 +465,22 @@ mod tests {
         let mut lights = [spot(1, 0.0), spot(2, 1.0), spot(3, 2.0)];
         let mut atlas = ShadowAtlas::new(&device, 64);
         atlas.set_pace(Some(1));
-        let mut update = |key, lights: &[SceneLight]| {
-            atlas.update(&device, &queue, &meshes, key, lights, &[0, 1, 2], 20.0);
-            (atlas.maps_built(), atlas.behind())
+        let mut update = |key, lights: &[SceneLight], far| {
+            let slots = atlas.update(&device, &queue, &meshes, key, lights, &[0, 1, 2], far);
+            (atlas.maps_built(), atlas.behind(), slots.iter().map(|(_, s)| s.far).collect::<Vec<_>>())
         };
-        assert_eq!(update(1, &lights), (3, 0), "a light without a map gets one at once");
-        assert_eq!(update(2, &lights), (4, 2));
-        assert_eq!(update(2, &lights), (5, 1));
+        assert_eq!(update(1, &lights, 20.0), (3, 0, vec![20.0; 3]), "a light without a map gets one at once");
+        assert_eq!(update(2, &lights, 20.0), (4, 2, vec![20.0; 3]));
+        assert_eq!(update(2, &lights, 20.0), (5, 1, vec![20.0; 3]));
         // A light that moved cannot wait.
         lights[0] = spot(1, 3.0);
-        assert_eq!(update(2, &lights), (6, 1));
-        assert_eq!(update(2, &lights), (7, 0));
-        assert_eq!(update(2, &lights), (7, 0));
+        assert_eq!(update(2, &lights, 20.0), (6, 1, vec![20.0; 3]));
+        assert_eq!(update(2, &lights, 20.0), (7, 0, vec![20.0; 3]));
+        assert_eq!(update(2, &lights, 20.0), (7, 0, vec![20.0; 3]));
+        // Another far plane can: a light keeps the one its map was drawn with until its turn comes.
+        assert_eq!(update(2, &lights, 30.0), (8, 2, vec![30.0, 20.0, 20.0]));
+        assert_eq!(update(2, &lights, 30.0), (9, 1, vec![30.0, 30.0, 20.0]));
+        assert_eq!(update(2, &lights, 30.0), (10, 0, vec![30.0; 3]));
     }
 
     #[test]
