@@ -169,8 +169,10 @@ fn joists_at_an_inner_corner_under_low_walls_end_at_a_wall_or_a_header() {
 #[test]
 fn nothing_of_a_ceiling_goes_through_the_studs_of_an_inner_corner() {
     let ell = json!([[0, 0], [12, 0], [12, 6], [6.5, 6], [6.5, 11], [0, 11]]);
-    for thickness in [0.1, 0.12, 0.2] {
-        let h = frame(&build(&[walls(ell.clone(), 0.2, 2.7), inside(json!([[0, 6], [6.5, 6]]), thickness), rooms(), roof("gable", 6.0)]));
+    for (thickness, outside, standard) in [(0.1, 0.2, "northAmerican"), (0.12, 0.2, "metric"), (0.2, 0.2, "metric"), (0.1, 0.1651, "metric")] {
+        let mut s = build(&[walls(ell.clone(), outside, 2.7), inside(json!([[0, 6], [6.5, 6]]), thickness), rooms(), roof("gable", 6.0)]);
+        s.execute("framing", &json!({ "standard": standard })).unwrap();
+        let h = frame(&s);
         let studs: Vec<&Member> = h.members().filter(|m| m.key.host.framed == Framed::Wall && m.board.along == Vec2::ZERO).collect();
         for m in h.members().filter(|m| m.key.host.framed == Framed::Ceiling) {
             for s in &studs {

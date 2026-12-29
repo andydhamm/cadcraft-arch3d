@@ -197,7 +197,11 @@ pub(super) fn notes_of(model: &ArchModel, h: Handle) -> Vec<String> {
     if cadcraft_arch::frame::settings(model).is_none() {
         return Vec::new();
     }
-    in_frame(model, |f| f.roof_notes().filter(|n| handle_of(n) == h).map(|n| n.text.clone()).collect())
+    let sentence = |n: &RoofNote| {
+        let mut letters = n.text.chars();
+        letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
+    };
+    in_frame(model, |f| f.roof_notes().filter(|n| handle_of(n) == h).map(sentence).collect())
 }
 
 /// Which drawing the notes were last looked for in, and those already told of it: each is said once, and not again when

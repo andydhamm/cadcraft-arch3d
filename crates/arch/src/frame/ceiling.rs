@@ -1071,6 +1071,10 @@ impl Made<'_> {
         for (r, _) in self.taken.iter().map(|t| (&t.0, t.1)).chain(ledgers).filter(|(r, way)| way.cross(d).abs() < SAME_WAY && into(r)) {
             free = super::storeys::without(free, &[crate::panelling::extent(r, d)]);
         }
+        // The studs of a wall are in its way whichever way that runs.
+        for r in self.c.blocks.iter().filter(|r| into(r)) {
+            free = super::storeys::without(free, &[crate::panelling::extent(r, d)]);
+        }
         let v = crate::panelling::extent(&piece.ring, d.perp());
         for u in free.into_iter().filter(|u| u.1 - u.0 > 0.1) {
             let ring = if u == span {

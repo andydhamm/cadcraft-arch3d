@@ -485,6 +485,8 @@ pub(super) fn notice(g: &mut ViewGeometry, view: &ArchView) {
         return;
     }
     let width = text_width(NOTICE, h);
+    // Clear of the line at the end of the width.
+    let from = from + h;
     let at = [from + width / 2.0, low - 1.5 * h];
     g.labels.push(ViewLabel { text: NOTICE.to_string(), at, height: h, layer: LAYER_ELEV_TAG.to_string(), ..Default::default() });
     (g.extent[1], g.extent[2]) = (low - 2.0 * h, to.max(from + width));

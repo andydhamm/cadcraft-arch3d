@@ -713,7 +713,10 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, h: Handle, lunits: i6
         });
     }
     for note in model.map(|m| super::framing_fields::notes_of(m, h)).unwrap_or_default() {
-        ui.add(egui::Label::new(egui::RichText::new(note).font(crate::theme::small())).wrap());
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.add(egui::Label::new(egui::RichText::new(note).font(crate::theme::small())).wrap());
+        });
     }
     if obj.fields.iter().any(|f| f.command.is_none()) {
         ui.label(crate::tl!("Fields without an edit command are shown read-only."));
