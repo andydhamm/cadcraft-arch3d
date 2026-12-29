@@ -42,8 +42,8 @@ pub(in crate::frame) fn of(model: &cadcraft_doc::ArchModel, roof: &cadcraft_doc:
     gables.chain(over).filter_map(one).collect()
 }
 
-/// Lays the end `e` with studs `spacing` apart.
-pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) {
+/// Lays the end `e` with studs `spacing` apart; whether nothing is in the way of any of it.
+pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) -> bool {
     let (d, n, len) = ((e.b - e.a).normalized(), (e.b - e.a).normalized().perp(), e.a.dist(e.b));
     let size = lines::named(lay.timber.standard, lay.timber.layout.interior_stud.width, DEEP);
     let (w, deep) = (size.width, size.depth);
@@ -61,10 +61,10 @@ pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) {
         (true, true) => (0.0, len),
         (false, true) => (len * reach(0.0) / (reach(0.0) - reach(len)), len),
         (true, false) => (0.0, len * reach(0.0) / (reach(0.0) - reach(len))),
-        _ => return,
+        _ => return true,
     };
     if to - from < 0.2 {
-        return;
+        return true;
     }
     let base = low(0.0) - under(at(0.0, 0.0));
     let slope = |off: f64| {
@@ -73,20 +73,26 @@ pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) {
     };
     let ring = |u: (f64, f64)| vec![at(u.0, 0.0), at(u.1, 0.0), at(u.1, deep), at(u.0, deep)];
     let material = lay.timber.material.clone();
+    let mut whole = true;
     let mut put = |role: MemberRole, u: (f64, f64), planes: [[f64; 3]; 2], along: Vec2| {
         let ring = ring(u);
         let z = |plane: [f64; 3]| ring.iter().map(move |p| plane[0] * p.x + plane[1] * p.y + plane[2]);
         let (lo, hi) = (z(planes[0]).fold(f64::INFINITY, f64::min), z(planes[1]).fold(f64::NEG_INFINITY, f64::max));
-        let clash = lay.out.all().iter().any(|m| {
-            let on = common(&m.board.ring, &ring);
-            let [foot, top] = m.board.tilt.unwrap_or([[0.0, 0.0, m.board.z.0], [0.0, 0.0, m.board.z.1]]);
+        let into = |other: &[Vec2], [foot, top]: [[f64; 3]; 2]| {
+            let on = common(other, &ring);
             let z = |plane: [f64; 3], p: &Vec2| plane[0] * p.x + plane[1] * p.y + plane[2];
             ring_area(&on) > 1e-5 && on.iter().any(|p| z(top, p).min(z(planes[1], p)) - z(foot, p).max(z(planes[0], p)) > 2e-3)
-        });
+        };
+        let clash = lay.rests.iter().any(|r| into(&r.ring, [[0.0, 0.0, r.foot], r.plane]))
+            || lay.out.all().iter().any(|m| into(&m.board.ring, m.board.tilt.unwrap_or([[0.0, 0.0, m.board.z.0], [0.0, 0.0, m.board.z.1]])));
+        // As deep as it is upright, wherever it rises to.
+        let hi = if along == Vec2::ZERO { hi } else { lo + planes[1][2] - planes[0][2] };
         let level = planes.iter().all(|p| p[0].abs() + p[1].abs() < 1e-9);
         let place = Place::At(crate::poly::centre(&ring));
         let board = Board { ring, z: (lo, hi), along, tilt: (!level).then_some(planes), material: material.clone(), ..Default::default() };
-        if !clash {
+        if clash {
+            whole = false;
+        } else {
             lay.out.add(role, place, size.clone(), board);
         }
     };
@@ -98,4 +104,5 @@ pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) {
         let u = from + (to - from - w) * k as f64 / count;
         put(MemberRole::Stud, (u, u + w), [flat(e.foot + w), slope(-plate)], Vec2::ZERO);
     }
+    whole
 }

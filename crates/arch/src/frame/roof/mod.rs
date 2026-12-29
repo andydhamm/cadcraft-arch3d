@@ -418,7 +418,7 @@ fn starts(slopes: &[Slope], beams: &[Beam], rests: &[Rest], lookouts: (bool, &[C
 
 /// The frame of the roof `i`.
 pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
-    let (mut slopes, notes) = slopes(&i.roof, timber);
+    let (mut slopes, mut notes) = slopes(&i.roof, timber);
     // With what goes on from it, always in the same order.
     slopes.extend(i.beside.iter().flat_map(|r| self::slopes(r, timber).0));
     slopes.sort_by_key(|s| (s.roof, s.planes.first().copied()));
@@ -462,9 +462,9 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
         let holes: Vec<&[Vec2]> = i.holes.iter().filter(|(k, _)| s.planes.contains(k)).map(|(_, h)| h.as_slice()).collect();
         rafters::lay(&mut lay, s, (&holes, &hips), start, lookouts);
     }
-    let mut notes = notes;
-    for e in &i.ends {
-        ends::lay(&mut lay, e, timber.layout.stud_spacing);
+    let whole: Vec<bool> = i.ends.iter().map(|e| ends::lay(&mut lay, e, timber.layout.stud_spacing)).collect();
+    if whole.contains(&false) {
+        notes.push("parts of its upright ends are left out: other timber stands in their place".to_string());
     }
     if own.and_then(|f| f.ties).unwrap_or(true) {
         let spacing = slopes.iter().map(|s| s.spacing).fold(0.0, f64::max);
