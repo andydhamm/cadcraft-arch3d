@@ -10,6 +10,9 @@ use crate::lit::LitFrame;
 use crate::offscreen::Offscreen;
 use crate::types::Scene3d;
 
+/// Layers of lamp shadows a frame draws again while things arrive.
+const LAYERS_A_FRAME: usize = 8;
+
 /// What the interactive view keeps between frames: the fixture atlas, the shadowed selection and
 /// the scene/lights key it was made for, and the sun map.
 #[derive(Default)]
@@ -21,6 +24,9 @@ pub struct LitState {
     shadowed: Vec<usize>,
     /// `occluder_key` of the scene uploaded under this key.
     occluders: Option<(u64, u64)>,
+    /// The things that cast the shadows of the lamps, and whether the ones before them are all among them still.
+    casters: std::collections::HashSet<u64>,
+    only_more: bool,
     /// The sun map and the (scene, ground, direction bits) it was built for.
     sun_key: Option<(u64, bool, [u32; 3], Option<[[f32; 3]; 2]>)>,
     sun_map: Option<crate::shadow::ShadowMap>,
@@ -144,6 +150,11 @@ impl Offscreen {
         self.lit_state.slots
     }
 
+    /// Lamps whose shadows lack something that arrived: the next frames bring it.
+    pub fn shadows_behind(&self) -> usize {
+        self.lit_state.atlas.as_ref().map_or(0, crate::shadow_atlas::ShadowAtlas::behind)
+    }
+
     /// Group 2 for drawing `scene` (uploaded under `scene_key`, with the ground quad when
     /// `ground`) seen from `eye`, lit by `lighting` and the scene's fixture lights. `None` when the
     /// lit pipelines are unavailable; the caller then draws without fixture lights.
@@ -169,6 +180,11 @@ impl Offscreen {
             _ => {
                 let o = crate::shadow_atlas::occluder_key(scene);
                 self.lit_state.occluders = Some((scene_key, o));
+                if self.beside.is_some() {
+                    let now = crate::shadow_atlas::occluders(scene).collect();
+                    let before = std::mem::replace(&mut self.lit_state.casters, now);
+                    self.lit_state.only_more = before.is_subset(&self.lit_state.casters);
+                }
                 o
             }
         };
@@ -202,6 +218,8 @@ impl Offscreen {
         let atlas =
             self.lit_state.atlas.get_or_insert_with(|| crate::shadow_atlas::ShadowAtlas::new(&self.device, crate::lights::INTERACTIVE_SHADOW_SIZE));
         atlas.set_clip(clip);
+        // Beside the window lamps get the shadows of what arrived a few in a frame; what went leaves no shadow behind.
+        atlas.set_pace((self.beside.is_some() && self.lit_state.only_more).then_some(LAYERS_A_FRAME));
         let (_, meshes) = self.meshes.as_ref()?;
         let before = atlas.maps_built();
         let slots = atlas.update(&self.device, &self.queue, meshes, occluders, &scene.lights, &self.lit_state.shadowed, far);

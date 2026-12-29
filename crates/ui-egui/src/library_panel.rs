@@ -705,9 +705,10 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
     categories(app, &mut st, ui, &mut act, &mut budget);
     folders(ui, &st, &mut act);
     ui.add_space(4.0);
+    let mut filters_label = None;
     ui.horizontal_wrapped(|ui| {
         ui.add_space(8.0);
-        ui.label(RichText::new(crate::tl!("Filters")).strong());
+        filters_label = Some(ui.label(RichText::new(crate::tl!("Filters")).strong()).id);
         for name in st.filters.clone() {
             if ui.small_button(&name).clicked() {
                 act = Some(Act::ApplyFilter(name.clone()));
@@ -719,7 +720,10 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
     });
     ui.horizontal(|ui| {
         ui.add_space(8.0);
-        ui.add(egui::TextEdit::singleline(&mut st.filter_name).desired_width(120.0).id_salt("library-filter-name"));
+        let name = ui.add(egui::TextEdit::singleline(&mut st.filter_name).desired_width(120.0).id_salt("library-filter-name"));
+        if let Some(label) = filters_label {
+            name.labelled_by(label);
+        }
         if ui.add_enabled(!st.filter_name.trim().is_empty(), egui::Button::new(crate::tl!("Save"))).clicked() {
             act = Some(Act::SaveFilter);
         }

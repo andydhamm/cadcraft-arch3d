@@ -2692,8 +2692,12 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         if refused && off.problem().is_none() {
             res.drawn = None;
         }
+        // Lamps that still lack the shadow of something keep the view going, and make a picture of its own.
+        let behind = off.shadows_behind();
+        let whole = settled.whole && behind == 0;
+        let shown = key ^ (behind as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
-        let state: ViewState = (key, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
+        let state: ViewState = (shown, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
             let opts = cadcraft_render3d::RenderOptions {
                 lit: frame.as_ref(),
@@ -2719,8 +2723,8 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         let mut ui_state = lock_final(&self.finalize);
         ui_state.observe(&state);
         // Until the renderer says otherwise in this frame nothing is missing; the line that says so is laid out before it.
-        let lacks = (!settled.whole).then_some(settled.lacks);
-        if ui_state.lacks != lacks {
+        let lacks = (!whole).then_some(settled.lacks);
+        if ui_state.lacks != lacks || behind > 0 {
             ui_state.lacks = lacks;
             if let Some(beside) = &self.beside {
                 (beside.wake)();
@@ -2732,7 +2736,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             res.final_image = None;
         }
         // A finished picture is of the whole scene: it waits for what is on its way.
-        let ready = settled.whole && self.complete;
+        let ready = whole && self.complete;
         if ready && std::mem::take(&mut ui_state.request) && res.final_render.is_none() {
             res.final_image = None;
             ui_state.done = None;

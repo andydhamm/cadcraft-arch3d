@@ -33,10 +33,13 @@ pub struct ShadowAtlas {
     built: u64,
     /// Layers the texture really has (`layers` counts those in use).
     capacity: u32,
-    /// Per fixture: its [`light_key`], first layer, whether it is a cube, and the far plane used.
-    cache: BTreeMap<ArchId, (u64, u32, bool, f32)>,
-    /// The [`occluder_key`] the cached maps were rendered against.
-    occluders: u64,
+    /// Per fixture: its [`light_key`], first layer, whether it is a cube, and the far plane used, and the [`occluder_key`]
+    /// its maps were rendered against.
+    cache: BTreeMap<ArchId, ((u64, u32, bool, f32), u64)>,
+    /// Layers an update renders again at most, of lights whose maps only lack something ([`ShadowAtlas::set_pace`]).
+    pace: Option<usize>,
+    /// Lights whose maps the last update left as they were.
+    behind: usize,
     /// The view's clip box `[min, max]` (set by [`ShadowAtlas::set_clip`]), and the one the cached
     /// maps were rendered with: a change renders every light's maps again.
     clip: Option<[[f32; 3]; 2]>,
@@ -49,7 +52,19 @@ impl ShadowAtlas {
     pub fn new(device: &wgpu::Device, size: u32) -> Self {
         let size = size.clamp(1, device.limits().max_texture_dimension_2d.max(1));
         let (texture, view) = Self::create(device, 1, 1);
-        ShadowAtlas { size, layers: 0, texture, view, built: 0, capacity: 0, cache: BTreeMap::new(), occluders: 0, clip: None, rendered_clip: None }
+        ShadowAtlas {
+            size,
+            layers: 0,
+            texture,
+            view,
+            built: 0,
+            capacity: 0,
+            cache: BTreeMap::new(),
+            pace: None,
+            behind: 0,
+            clip: None,
+            rendered_clip: None,
+        }
     }
 
     /// The clip box of the view the next [`ShadowAtlas::update`] renders for: geometry outside it
@@ -57,6 +72,17 @@ impl ShadowAtlas {
     /// maps used renders them all again.
     pub fn set_clip(&mut self, clip: Option<[[f32; 3]; 2]>) {
         self.clip = clip;
+    }
+
+    /// With a `pace` an update renders about that many layers for other occluders and leaves the rest to the next ones: for a
+    /// scene to which things are only added, whose old maps are right but for the shadows of what is new.
+    pub fn set_pace(&mut self, pace: Option<usize>) {
+        self.pace = pace;
+    }
+
+    /// Lights whose maps lack the newest occluders.
+    pub fn behind(&self) -> usize {
+        self.behind
     }
 
     /// The layer count of a texture that holds `layers` layers: at least 2 and never a multiple of 6,
@@ -149,7 +175,7 @@ impl ShadowAtlas {
             total += need;
         }
 
-        let mut full = self.occluders != occluders || self.rendered_clip != self.clip;
+        let mut full = self.rendered_clip != self.clip;
         self.rendered_clip = self.clip;
         if total > self.capacity {
             let (texture, view) = Self::create(device, self.size, total);
@@ -158,17 +184,20 @@ impl ShadowAtlas {
             self.capacity = Self::texture_layers(total);
             full = true;
         }
-        self.occluders = occluders;
         self.layers = total;
+        self.behind = 0;
 
         let mut next = BTreeMap::new();
         let mut jobs: Vec<(u32, [[f32; 4]; 4])> = Vec::new();
         let mut slots = Vec::with_capacity(plan.len());
         for &(i, first, cube, spot) in &plan {
             let Some(light) = lights.get(i) else { continue };
-            let key = light_key(light);
-            let fresh = full || self.cache.get(&light.id) != Some(&(key, first, cube, far));
-            next.insert(light.id, (key, first, cube, far));
+            let place = (light_key(light), first, cube, far);
+            let last = self.cache.get(&light.id).filter(|(p, _)| !full && *p == place).map(|(_, seen)| *seen);
+            let late = last.is_some_and(|seen| seen != occluders) && self.pace.is_some_and(|pace| jobs.len() >= pace);
+            self.behind += usize::from(late);
+            let fresh = !late && last != Some(occluders);
+            next.insert(light.id, (place, last.filter(|_| late).unwrap_or(occluders)));
             let mut view_proj = [[0.0f32; 4]; 4];
             match spot {
                 Some(m) => {
@@ -282,7 +311,14 @@ pub fn casts_fixture_shadow(material: &str) -> bool {
 /// scenes give equal keys; moving a fixture leaves it unchanged.
 pub fn occluder_key(scene: &Scene3d) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for m in scene.meshes.iter().filter(|m| casts_fixture_shadow(&m.material)) {
+    occluders(scene).for_each(|one| one.hash(&mut h));
+    h.finish()
+}
+
+/// A key of every mesh that casts a fixture shadow.
+pub(crate) fn occluders(scene: &Scene3d) -> impl Iterator<Item = u64> + '_ {
+    scene.meshes.iter().filter(|m| casts_fixture_shadow(&m.material)).map(|m| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
         (m.positions.len(), m.print()).hash(&mut h);
         if let Some(def) = scene.materials.get(&m.material).filter(|d| d.cutout || d.blend) {
             def.texture.hash(&mut h);
@@ -290,8 +326,8 @@ pub fn occluder_key(scene: &Scene3d) -> u64 {
             m.uvs.print().hash(&mut h);
             def.tile.iter().for_each(|v| v.to_bits().hash(&mut h));
         }
-    }
-    h.finish()
+        h.finish()
+    })
 }
 
 #[cfg(test)]
@@ -408,6 +444,32 @@ mod tests {
         // Changed occluders rebuild everything.
         atlas.update(&device, &queue, &meshes, key ^ 1, &lights, &[0, 1], 20.0);
         assert_eq!(atlas.maps_built(), 4);
+    }
+
+    /// With a pace the maps follow the occluders over some updates, and end as those of an atlas that does it at once.
+    #[test]
+    fn maps_follow_at_a_pace() {
+        let Some((device, queue)) = crate::gputest::shared_device() else {
+            eprintln!("SKIP: no GPU adapter available");
+            return;
+        };
+        let scene = floor_scene();
+        let meshes = crate::pipeline::uploaded(&device, &scene);
+        let mut lights = [spot(1, 0.0), spot(2, 1.0), spot(3, 2.0)];
+        let mut atlas = ShadowAtlas::new(&device, 64);
+        atlas.set_pace(Some(1));
+        let mut update = |key, lights: &[SceneLight]| {
+            atlas.update(&device, &queue, &meshes, key, lights, &[0, 1, 2], 20.0);
+            (atlas.maps_built(), atlas.behind())
+        };
+        assert_eq!(update(1, &lights), (3, 0), "a light without a map gets one at once");
+        assert_eq!(update(2, &lights), (4, 2));
+        assert_eq!(update(2, &lights), (5, 1));
+        // A light that moved cannot wait.
+        lights[0] = spot(1, 3.0);
+        assert_eq!(update(2, &lights), (6, 1));
+        assert_eq!(update(2, &lights), (7, 0));
+        assert_eq!(update(2, &lights), (7, 0));
     }
 
     #[test]
