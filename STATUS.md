@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-29 18:01 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-29 18:16 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 20 of 21 segments merged · 4 of 4 acceptance checks**
 
@@ -42,7 +42,7 @@ Updated 2026-12-29 18:01 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | 4 / 4 | 246.5 h so far · expected done Dec 29 22:49–Jan 25 13:14 UTC |
+| 32 | Phase 32 | pending | 4 / 4 | 246.7 h so far · expected done Dec 29 23:04–Jan 25 13:29 UTC |
 
 ## Phase 32 segments
 
@@ -77,5 +77,5 @@ Updated 2026-12-29 18:01 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| qwen4-ws1 | qwen4 | down | 628 |
-| qwen4-ws5 | qwen4 | down | 253 |
+| qwen4-ws1 | qwen4 | idle | 628 |
+| qwen4-ws5 | qwen4 | idle | 253 |
