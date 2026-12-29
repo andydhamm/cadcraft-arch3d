@@ -498,13 +498,14 @@ mod tests {
     #[test]
     fn a_note_is_told_for_every_roof_and_again_when_it_comes_back() {
         let mut app = roofed();
-        app.run("wall", json!({ "points": [[20, 0], [28, 0], [28, 6], [20, 6]], "closed": true, "exterior": true, "height": 2.4 })).unwrap();
-        app.run("roofauto", json!({ "style": "gable", "pitch": 6, "overhang": 0.4, "thickness": 0.25 })).unwrap();
+        let porch = json!({ "polygon": [[20, 0], [26, 0], [26, 3], [20, 3]], "baseEdge": [20, 0, 26, 0], "pitch": 3, "thickness": 0.2 });
+        app.run("roofplane", porch).unwrap();
         let ids: Vec<String> = app.session.doc().unwrap().arch.roofs.iter().map(|r| cadcraft_doc::arch::roof_label(r.id)).collect();
         assert_eq!(ids.len(), 2);
         let thin = |app: &CadApp| app.session.log.iter().filter(|l| l.contains("too thin for rafters")).count();
         let mut set = |id: &str, thickness: f64| {
-            app.run("roof.edit", json!({ "id": id, "thickness": thickness })).unwrap();
+            let (cmd, id) = if id == "r0" { ("roof.edit", id.to_string()) } else { ("roofplane.edit", format!("{id}p0")) };
+            app.run(cmd, json!({ "id": id, "thickness": thickness })).unwrap();
             super::tell_notes(&mut app);
             thin(&app)
         };

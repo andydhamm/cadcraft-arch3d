@@ -244,7 +244,8 @@ pub(super) fn without_a_wall(members: &[Member], beside: &[Body], is_open: impl 
             let across = crate::poly::centre(&members[k].board.ring).dot(me.along.perp());
             let tip = |past: f64| me.along * if e == 0 { hold.u.0 - past } else { hold.u.1 + past } + me.along.perp() * across;
             let most = match upper {
-                true if is_open(tip(0.05)) => LONGEST_OVERHANG,
+                // Held by most of its length.
+                true if is_open(tip(0.05)) => LONGEST_OVERHANG.min(0.4 * (hold.u.1 - hold.u.0)).max(LONGEST_HEAD),
                 true => LONGEST_HEAD,
                 false => LONGEST_TAIL,
             };
