@@ -24,6 +24,7 @@ mod refedit;
 mod store;
 mod tables;
 pub mod vp_layers;
+pub mod work;
 mod xclip;
 
 use std::collections::{BTreeMap, BTreeSet};

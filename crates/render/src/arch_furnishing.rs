@@ -1,7 +1,7 @@
 //! Furnishings in the plan (phase 14): each top-down outline as a closed polyline on its layer,
 //! tagged with the furnishing's handle so the plan picks and selects it.
 
-use cadcraft_arch::furnishing::{furnishing_layer, plan_outline};
+use cadcraft_arch::furnishing::{PlanOutlines, furnishing_layer};
 use cadcraft_color::Color;
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::furnishing_handle;
@@ -11,6 +11,7 @@ use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_lev
 
 /// Append every furnishing's plan outline to `list`.
 pub(crate) fn push_furnishings(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+    let mut outlines = PlanOutlines::default();
     for f in &d.arch.furnishings {
         if !on_shown_level(d, f.level) {
             continue;
@@ -19,7 +20,7 @@ pub(crate) fn push_furnishings(d: &Drawing, list: &mut DisplayList, plotting: bo
         if arch_layer_skipped(d, layer, plotting) {
             continue;
         }
-        let mut ring = plan_outline(&d.arch, f);
+        let mut ring = outlines.of(&d.arch, f);
         let Some(&first) = ring.first() else { continue };
         if ring.len() < 3 {
             continue;

@@ -130,6 +130,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.sample", "Open Sample Drawing", &["Help", "Open Sample Drawing"], None),
     ("home.new", "New Home Plan", &[], None),
     ("home.sample", "Sample House", &[], None),
+    ("home.sampleplan", "Open Sample Plan", &[], None),
+    ("ui.dialog.sampleplans", "Sample Plans...", &["File", "Sample Plans..."], None),
     ("ui.toggle.toolsets", "Tool Sets", &["Window", "Tool Sets"], Some("Cmd+3")),
     ("ui.panel.properties", "Properties Inspector", &["Window", "Properties Inspector"], Some("Cmd+1")),
     ("ui.panel.layers", "Layers Palette", &["Window", "Layers Palette"], None),
@@ -257,6 +259,11 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     // `library` typed or picked without parameters opens the panel; JSON calls get the reply.
     if id == "library" && params.is_null() {
         return Some(crate::docking::command(app, false, &json!({"operation":"open","panel":"library"})));
+    }
+    // The catalogs of the drawing, picked or typed, are a window; JSON calls get the reply.
+    if matches!(id, "library.packs" | "library.pack" | "library.pack.delete") && params.is_null() {
+        app.ui.dialog = Some(crate::catalogs::DIALOG.into());
+        return Some(Ok(Value::Null));
     }
     // The tool picked or typed runs the engine's dry run and opens its review; JSON calls get the reply.
     if id == "archdetect" && params.is_null() {
@@ -720,6 +727,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         "qsave" if no_path => return user_qsave(app),
         "home.new" => crate::start_page::home_new(app),
         "home.sample" => crate::start_page::home_sample(app),
+        "home.sampleplan" => crate::sample_plans::home_sample_plan(app, params),
         "ui.sample" => {
             let d = cadcraft_engine::sample::default_sample();
             app.session.open_drawing(d, "Bracket", None);
@@ -802,6 +810,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         | "ui.dialog.toolsearch"
         | "ui.dialog.qselect"
         | "ui.dialog.parameters"
+        | "ui.dialog.sampleplans"
         | "ui.dialog.find" => {
             app.ui.dialog = Some(id.trim_start_matches("ui.dialog.").to_string());
             Ok(Value::Null)
@@ -1546,7 +1555,8 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
     }
     let pairs = crate::keys::effective_cached(ctx, &app.ui.shortcuts);
     crate::clipboard::mirror(app, ctx);
-    if app.closing.is_some() {
+    // Nothing runs behind a question about this drawing: closing it, saving it, its catalogs.
+    if app.closing.is_some() || app.save_loss.is_some() || app.save_changed.is_some() || app.catalogs.asks() {
         return;
     }
     crate::clipboard::pump(app, ctx);

@@ -87,7 +87,15 @@ impl Session {
         let st = self.state()?;
         let (before, selection_before) = (st.doc.clone(), st.selection.clone());
         let started = before.clone();
-        self.running = Some(Running { id: id.to_string(), machine: guarded, before, started, selection_before, doc_uid: st.uid });
+        self.running = Some(Running {
+            id: id.to_string(),
+            machine: guarded,
+            before,
+            started,
+            selection_before,
+            doc_uid: st.uid,
+            roots: crate::file_access::current(),
+        });
         self.pending_window = None;
         self.point_mods.clear();
         self.feed(None)?;
@@ -410,7 +418,15 @@ impl Session {
                     self.suspended = self.running.take();
                     self.suspended_input = self.take_pending_input(spec.id);
                 }
-                self.running = Some(Running { id: spec.id.to_string(), machine, before, started, selection_before, doc_uid });
+                self.running = Some(Running {
+                    id: spec.id.to_string(),
+                    machine,
+                    before,
+                    started,
+                    selection_before,
+                    doc_uid,
+                    roots: crate::file_access::current(),
+                });
                 self.pending_window = None;
                 // Some commands complete immediately (e.g. ERASE with a pickfirst selection).
                 self.feed(None)?;
@@ -760,6 +776,11 @@ impl Session {
     }
 
     pub(crate) fn feed(&mut self, input: Option<Input>) -> Result<()> {
+        if crate::file_access::current().is_none()
+            && let Some(roots) = self.running.as_ref().and_then(|r| r.roots.clone())
+        {
+            return crate::file_access::confine(Some(&roots), || self.feed(input));
+        }
         let base = if matches!(input, Some(Input::Point(_))) { self.current_prompt().and_then(|p| p.base) } else { None };
         let Some(mut run) = self.running.take() else { return Ok(()) };
         let last_step = self.last_step(&run);
@@ -998,6 +1019,8 @@ impl Session {
             if !bare.is_empty() {
                 self.echo(cmd::arch::garage_floors::says(&bare));
             }
+            // After the wood is off: a package is not listed for a floor that went.
+            crate::library::packs::follow_use(self, before);
             if !self.views_deferred {
                 cmd::arch::views::refresh_views(self);
             }

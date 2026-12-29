@@ -70,6 +70,9 @@ pub struct Opening {
     on_top: bool,
     /// What the last cancel said, and when: it stands in the card's place for [`NOTICE`].
     cancelled: Option<(String, Instant)>,
+    /// The sample plan being built ([`crate::sample_plans`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sample: Option<crate::sample_plans::Job>,
 }
 
 /// How long a cancel's notice stands in the card's place.
@@ -126,8 +129,17 @@ impl Opening {
         self.jobs.push(Job { path: path.to_path_buf(), started: Instant::now(), rx, control, unattended: self.unattended });
     }
 
-    /// Whether any file is still being read.
+    /// Whether any file is still being read or a sample plan built.
     pub fn busy(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.sample.is_some() {
+            return true;
+        }
+        self.reading()
+    }
+
+    /// Whether any file is still being read.
+    pub fn reading(&self) -> bool {
         !self.jobs.is_empty()
     }
 
@@ -246,7 +258,7 @@ fn card_frame() -> egui::Frame {
 /// The card: a spinner, `label`, the `stage` line with a bar named by it when the stage has a
 /// `fraction`, and a Cancel button. `Some` when Cancel was pressed, with whether it had the
 /// keyboard.
-fn card(ctx: &egui::Context, label: &str, stage: &str, fraction: Option<f32>) -> Option<bool> {
+pub(crate) fn card(ctx: &egui::Context, label: &str, stage: &str, fraction: Option<f32>) -> Option<bool> {
     let t = Tokens::get();
     let mut pressed = None;
     card_area().show(ctx, |ui| {

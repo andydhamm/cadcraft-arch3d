@@ -39,6 +39,14 @@ pub(super) const SKY: &[Param] = &[
     ]]),
 ];
 
+/// How large and how fine a camera's picture is; `render` takes them from the camera when it names none itself.
+const PICTURE: &[Param] = &[
+    may("size", "null|[w,h]", "size of its picture"),
+    may("spp", "null|1..65536", "samples per pixel of its picture"),
+    may("bounces", "null|0..32", "light bounces of its picture"),
+    may("denoise", "null|bool|filter|learned", ""),
+];
+
 const CLIP: &[Param] = &[must("min", "[x,y,z]", ""), must("max", "[x,y,z]", "")];
 
 const FILM: &[Param] = &[
@@ -96,8 +104,9 @@ pub(super) const TABLES: &[ParamTable] = &[
             FOCUS_PICK,
             &[may("sun", "false|\"default\"", "").of(&[SUN])],
             VIEWPOINT,
+            PICTURE,
         ],
-        "",
+        "`render` with this camera uses its `size`, `spp`, `bounces` and `denoise`",
     ),
     table("camera.use", &[&[must("name", "camera", "the one to make active")]], ""),
     table("camera.delete", &[&[must("name", "camera", "")]], ""),
@@ -124,8 +133,9 @@ pub(super) const TABLES: &[ParamTable] = &[
             LOOK,
             KEPT,
             VIEWPOINT,
+            PICTURE,
         ],
-        "",
+        "null takes a picture setting away",
     ),
     table(
         "walkthrough",

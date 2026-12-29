@@ -9,6 +9,23 @@ model, and a built-in path tracer renders photoreal stills.
 This repository is a fork of CADCraft. The arch3d work lives on the `arch3d` branch, and CADCraft's
 own changes are merged in regularly (see [How this fork relates to CADCraft](#how-this-fork-relates-to-cadcraft)).
 
+![A craftsman house at dusk, rendered by arch3d](docs/arch3d/samples/renders/craftsman-dusk.jpg)
+
+*A craftsman house at dusk, built by [a plan of 2,868 commands](docs/arch3d/samples/README.md) and rendered by arch3d.*
+
+| ![A modern house by day, rendered by arch3d](docs/arch3d/samples/renders/modern-day.jpg) | ![A kitchen, rendered by arch3d](docs/arch3d/samples/renders/kitchen.jpg) |
+|---|---|
+| *A modern house by day: 1,395 commands.* | *A kitchen: 509 commands.* |
+
+arch3d rendered all three. The same houses in other light: [craftsman by day](docs/arch3d/samples/renders/craftsman-day.jpg),
+[modern at dusk](docs/arch3d/samples/renders/modern-dusk.jpg). The program contains the plans as samples, and
+[their page](docs/arch3d/samples/README.md) tells how to build and render them yourself.
+
+![A floor plan drawn in CADCraft beside the furnished rooms arch3d made of it](docs/readme/apartment-plan-to-3d.png)
+
+*An ordinary floor plan and the rooms made of it: `archdetect` finds the walls, doors and windows in the lines, and
+[a short script](docs/readme/apartment-3d.json) places the furniture.*
+
 ![The showcase house at dusk, a photoreal still rendered by arch3d](docs/arch3d/showcase/renders/photoreal-dusk.png)
 
 *The showcase house: a split-entry bi-level on a sloping, landscaped lot, about 390 m² above grade
@@ -17,11 +34,6 @@ plus its basement, with the lamps lit just after sunset. arch3d rendered this im
 ([line drawing](docs/arch3d/showcase/renders/style-line-drawing.png), [vector](docs/arch3d/showcase/renders/style-vector.png),
 [watercolor](docs/arch3d/showcase/renders/style-watercolor.png), [duotone](docs/arch3d/showcase/renders/style-duotone.png))
 and the [14-sheet drawing set (PDF)](docs/arch3d/showcase/renders/drawing-set.pdf).*
-
-![A floor plan drawn in CADCraft beside the furnished rooms arch3d made of it](docs/readme/apartment-plan-to-3d.png)
-
-*An ordinary floor plan and the rooms made of it: `archdetect` finds the walls, doors and windows in the lines, and
-[a short script](docs/readme/apartment-3d.json) places the furniture.*
 
 ## What it does
 
@@ -33,7 +45,7 @@ and the [14-sheet drawing set (PDF)](docs/arch3d/showcase/renders/drawing-set.pd
 | Woodwork and concrete | Posts on piers, tapered, round and paired; beams with shaped ends, timber arches and braces; exterior trim and wall bases; dressed doors and windows; wainscot and coffered ceilings; the framing shown in place of the finish; cast concrete walls and canopies | [Posts and beams](docs/arch3d/guide/README.md#posts-and-beams) · [Trim and panelling](docs/arch3d/USER-GUIDE.md#trim-panelling-and-framing) |
 | Stairs and decks | Stairs between levels, auto railings, decks with framing | [10](docs/arch3d/guide/sections/10-stairs/section.json) · [11](docs/arch3d/guide/sections/11-decks-and-railings/section.json) |
 | Kitchen and bath | Cabinets with trade codes, cabinet runs, countertops and backsplashes, plumbing fixtures and appliances | [12](docs/arch3d/guide/sections/12-cabinets-and-countertops/section.json) · [13](docs/arch3d/guide/sections/13-fixtures-and-appliances/section.json) |
-| Furnishing and materials | Furniture from a library, materials and paints, a material library, your own library items | [14](docs/arch3d/guide/sections/14-furniture/section.json) · [15](docs/arch3d/guide/sections/15-materials-and-finishes/section.json) · [29](docs/arch3d/guide/sections/29-material-library/section.json) · [34](docs/arch3d/guide/sections/34-your-own-items/section.json) |
+| Furnishing and materials | Furniture from a library, materials and paints, a material library, your own library items; a plan names the catalogs it needs and offers to download them | [14](docs/arch3d/guide/sections/14-furniture/section.json) · [15](docs/arch3d/guide/sections/15-materials-and-finishes/section.json) · [29](docs/arch3d/guide/sections/29-material-library/section.json) · [34](docs/arch3d/guide/sections/34-your-own-items/section.json) · [36](docs/arch3d/guide/sections/36-catalogs-a-plan-needs/section.json) |
 | Electrical and lighting | Outlets, switches and wiring, auto outlets, light fixtures with IES data, light sets, illuminance | [16](docs/arch3d/guide/sections/16-electrical/section.json) · [32](docs/arch3d/guide/sections/32-light-fixtures/section.json) |
 | Site | Site location and sun, terrain with contours and cut and fill, plants, drives and paths | [18](docs/arch3d/guide/sections/18-terrain-and-site/section.json) · [19](docs/arch3d/guide/sections/19-plants-and-site-objects/section.json) |
 | Drawings | Plan views, automatic dimensions, elevations and sections, schedules, sheets and a sheet set, plotted to PDF | [20](docs/arch3d/guide/sections/20-dimensions/section.json) · [21](docs/arch3d/guide/sections/21-elevations-and-sections/section.json) · [24](docs/arch3d/guide/sections/24-schedules/section.json) · [26](docs/arch3d/guide/sections/26-layout-sheets/section.json) |
@@ -75,7 +87,8 @@ examples step by step.
 
 - [Getting started](docs/arch3d/GETTING-STARTED.md): build, a first house, rendering, agents.
 - [Feature map](docs/arch3d/FEATURES.md): every arch3d command, by menu.
-- [User guide](docs/arch3d/USER-GUIDE.md) and the [scripted guide](docs/arch3d/guide): 35 sections, each replayed against the real program by a test.
+- [User guide](docs/arch3d/USER-GUIDE.md) and the [scripted guide](docs/arch3d/guide): 36 sections, each replayed against the real program by a test.
+- [Sample plans](docs/arch3d/samples/README.md): two houses and a kitchen, their plans, pictures and model package.
 - [Showcase house](docs/arch3d/showcase/README.md): how the demo house is built and rendered.
 - [MCP examples](docs/arch3d/mcp-examples/README.md): agent sessions you can replay.
 - [Design log](docs/arch3d/DESIGN.md): decisions, crate layout, what each phase built, open items.

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use cadcraft_arch::library::{Category, ChipKind, ItemRecord, Query, folders, query_for, search};
-use cadcraft_doc::arch::{ArchId, ArchModel, Surface};
+use cadcraft_doc::arch::{ArchId, ArchModel, PlanPack, Surface};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -294,13 +294,24 @@ fn no_filter(cmd: &str, name: &str) -> crate::EngineError {
     bad(cmd, format!("no saved filter `{}`", name.chars().take(64).collect::<String>()))
 }
 
-/// `library.install {path}`: copy a catalog folder into the user dir (native only).
+/// `library.install {path, address?, bytes?, sha256?, version?, license?}`: copy a catalog folder into the user dir
+/// (native only), with where it can be downloaded when that is given.
 fn run_install(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.install";
     let m = object(CMD, p)?;
     let from = text(CMD, m, "path")?;
+    let origin = match m {
+        Some(m) if ["address", "bytes", "sha256", "version", "license"].iter().any(|k| get(Some(m), k).is_some()) => {
+            // The name is the catalog's own; any that is well formed does here.
+            let origin = super::library_packs::with_source(CMD, m, PlanPack { name: "catalog".into(), ..Default::default() })?;
+            origin.check().map_err(|e| bad(CMD, e))?;
+            Some(origin)
+        }
+        _ => None,
+    };
     s.library.sync_io();
-    let done = s.library.install(Path::new(from)).map_err(|e| bad(CMD, e))?;
+    let done = s.library.install_from(Path::new(from), origin.as_ref()).map_err(|e| bad(CMD, e))?;
+    crate::library::packs::fill_stand_ins(s);
     Ok(json!({
         "catalog": done.catalog,
         "items": done.items,

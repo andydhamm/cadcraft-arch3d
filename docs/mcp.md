@@ -143,6 +143,13 @@ A path is checked, then opened: another program on the computer that swaps in a 
 can still win that race, and a hard link can't be told from a file. Use the operating system's
 sandbox as well if other programs can change these folders.
 
+## Catalogs a drawing needs
+
+A drawing can list catalogs its furniture and materials come from (`library.packs`). The server never downloads one, whatever a
+drawing or a command says, and no parameter or flag allows it. When a catalog is missing, the reply of `open` has
+`missingCatalogs` (name, address, size, licences, how many things come from it) and `howToGet`: a person presses Download in the
+window, or runs `cadcraft-cli packs FILE --download`. Until then those things are plain shapes of the right size and colour.
+
 ## Tools
 
 | Tool | What it does |

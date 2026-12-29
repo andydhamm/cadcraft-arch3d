@@ -2267,7 +2267,6 @@
 	Framing	Каркас
 	Wall Framing	Каркас стіни
 	Opening Framing	Каркас прорізу
-	Room Framing	Каркас підлоги кімнати
 	Stud size	Розмір стійок
 	Stud spacing	Крок стійок
 	Top plates	Верхні обв'язки
@@ -2281,10 +2280,14 @@
 	Header side	Бік перемички
 	King studs	Суцільні стійки
 	Trimmers	Опорні стійки
-	Studs through the floor	Стійки крізь перекриття
-	Joist direction	Напрям балок
-	Joist size	Розмір балок
-	Joist spacing	Крок балок
+	Framing Plan	План каркаса
+	Wall Framing Drawings	Креслення каркаса стін
+	Edit View	Змінити вигляд
+	View name	Назва вигляду
+	View scale	Масштаб вигляду
+	View dimensions	Розміри вигляду
+	View framing	Каркас у вигляді
+	Pick a wall to draw its frame, or press Enter for all walls	Вкажіть стіну, щоб накреслити її каркас, або натисніть Enter для всіх стін
 	Cast Concrete Wall	Монолітна бетонна стіна
 	Window Frame	Рама вікна
 	Canopy	Козирок
@@ -2303,14 +2306,6 @@
 	Specify the next corner, or press Enter to close the area	Вкажіть наступний кут або натисніть Enter, щоб замкнути область
 	Picture rail	Рейка для картин
 	Stacked crown	Складений карниз
-	Framing Plan	План каркаса
-	Wall Framing Drawings	Креслення каркаса стін
-	Edit View	Змінити вигляд
-	View name	Назва вигляду
-	View scale	Масштаб вигляду
-	View dimensions	Розміри вигляду
-	View framing	Каркас у вигляді
-	Pick a wall to draw its frame, or press Enter for all walls	Вкажіть стіну, щоб накреслити її каркас, або натисніть Enter для всіх стін
 	Apply Library Filter	Застосувати фільтр бібліотеки
 	Delete Library Filter	Видалити фільтр бібліотеки
 	Delete Sun Angle	Видалити сонечний кут
@@ -2324,6 +2319,134 @@
 	List Cameras	Список камер
 	Edit Room	Редагувати кімнату
 	Edit Roof Plane	Редагувати площину даху
+# Catalogs of a drawing
+	Another program pressed a button here, and nothing happened. Only you can answer. Press the button yourself if you want it.	Інша програма натиснула тут кнопку, і нічого не сталося. Відповісти можете лише ви. Якщо хочете, натисніть кнопку самі.
+	Another program opened this question. Nothing is downloaded unless you press Download.	Це запитання відкрила інша програма. Нічого не буде завантажено, якщо ви не натиснете «Завантажити».
+	You have it, installed from a folder	Він у вас є, встановлений із теки
+	You have a different catalog with this name, installed from a folder	У вас інший каталог із цією назвою, встановлений із теки
+	see the catalog	див. каталог
+	The camera asks for more samples than {most}, so the picture is made with {most}.	Камера вимагає більше семплів, ніж {most}, тому зображення створюється з {most}.
+	The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust.	Перевірка показує, що це саме той файл, який названо в плані. Вона не показує, хто його створив, тому завантажуйте лише з вебсайту, якому довіряєте.
+	A website can pass the download on to another one; afterwards you see which one it came from.	Вебсайт може передати завантаження іншому; потім ви побачите, звідки надійшов файл.
+	{count} websites	вебсайтів: {count}
+	The files come from {sites}.	Файли надходять з {sites}.
+	Download 1 file from {site}, {size}	Завантажити 1 файл з {site}, {size}
+	Download {count} files from {site}, {size}	Завантажити файли ({count}) з {site}, {size}
+	Your catalog {name} has things with the same names. They are not the ones this plan means, and as long as you have that catalog, this one cannot add its own.	Ваш каталог {name} має речі з такими самими назвами. Це не ті речі, які має на увазі план, і доки у вас є той каталог, цей не може додати свої.
+	Your catalog {name} has things with the same names, so the ones of this catalog are not shown.	Ваш каталог {name} має речі з такими самими назвами, тому речі цього каталогу не показано.
+	The file came from {site}. It takes {size} on this computer.	Файл надійшов з {site}. На цьому комп'ютері він займає {size}.
+	Unpacking the file: {done} of {size}	Розпакування файлу: {done} з {size}
+	You have another version of it	У вас інша його версія
+	You have version {version} of it	У вас його версія {version}
+	Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans.	Частина меблів, рослин, матеріалів або зображень неба не входить до програми. Вони є в каталозі. Каталог завантажують один раз, і потім він доступний у всіх ваших планах.
+	The script starts after you answer. Without the catalog you will see plain shapes in their place.	Сценарій почнеться після вашої відповіді. Без каталогу на їхньому місці будуть прості фігури.
+	You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.	Планом уже можна користуватися. Доки ви не завантажите каталог, на їхньому місці видно прості фігури потрібного розміру.
+	The plan already shows all of them. You need the catalog only to add more.	План уже показує їх усі. Каталог потрібен лише для того, щоб додати ще.
+	Nothing is downloaded until you press Download. The file is checked before it is used, and it may contain only models, pictures and text, no programs.	Нічого не завантажується, доки ви не натиснете «Завантажити». Файл перевіряється перед використанням і може містити лише моделі, зображення й текст, без програм.
+	You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	Його можна завантажити й пізніше. У меню виберіть Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
+	You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.	У браузері не можна завантажувати каталоги. Щоб завантажити їх, відкрийте план у програмі CADCraft на своєму комп'ютері.
+	This version of CADCraft cannot download catalogs.	Ця версія CADCraft не може завантажувати каталоги.
+	Website	Вебсайт
+	The name of this website has letters that can be mistaken for others. It is written here so that it cannot be mistaken. Download only if you know this website.	У назві цього вебсайту є літери, які можна сплутати з іншими. Тут її записано так, щоб сплутати не можна було. Завантажуйте, лише якщо знаєте цей вебсайт.
+	You already have a different catalog with this name. Tick the box if you want to replace yours. You will be asked again first.	У вас уже є інший каталог із такою назвою. Поставте позначку, якщо хочете замінити свій. Перед цим вас запитають ще раз.
+	It cannot be downloaded: {reason}. Ask the person who made the plan.	Його не можна завантажити: {reason}. Зверніться до автора плану.
+	Replace your catalog {name}?	Замінити ваш каталог {name}?
+	You already have a different catalog with this name, and you can keep only one of them. If you replace yours, other plans that use it may show plain shapes.	У вас уже є інший каталог із такою назвою, а зберегти можна лише один. Якщо замінити ваш, інші плани, що його використовують, можуть показувати прості фігури.
+	a folder, or an unknown address	тека або невідома адреса
+	Your catalog comes from	Ваш каталог походить з
+	The catalog for this plan comes from	Каталог для цього плану походить з
+	Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.	Справжні речі додаються до вашого плану. CADCraft може не відповідати хвилину-дві. Зачекайте, будь ласка.
+	Loading things from your catalogs: {done} of {count}	Завантаження речей із ваших каталогів: {done} з {count}
+	This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them.	Це креслення використовує речі з цих каталогів. Тих, хто відкриє креслення без них, запитають, чи хочуть вони їх завантажити.
+	None yet. When you use something from a catalog that can be downloaded, the catalog is added here.	Поки немає. Коли ви використаєте щось із каталогу, який можна завантажити, він з'явиться тут.
+	You have it	Він у вас є
+	You do not have it	У вас його немає
+	You have a different catalog with this name	У вас інший каталог із такою назвою
+	Do not save its models and pictures in the file	Не зберігати його моделі та зображення у файлі
+	The file becomes smaller. People who open it without the catalog see plain shapes.	Файл стане меншим. Ті, хто відкриє його без каталогу, побачать прості фігури.
+	Checksum (SHA-256)	Контрольна сума (SHA-256)
+	{name} is downloaded. You can use its {count} things in all your plans.	{name} завантажено. Речей у ньому: {count}. Їх можна використовувати в усіх ваших планах.
+	{count} of its things cannot be used. The first one: {reason}.	Не можна використати речей: {count}. Перша з них: {reason}.
+	You cancelled the download of {name}. Nothing was saved.	Ви скасували завантаження {name}. Нічого не збережено.
+	{name} was not downloaded: {reason}.	{name} не завантажено: {reason}.
+	Contacting the website	З'єднання з вебсайтом
+	Adding to your library: {done} of {count}	Додавання до вашої бібліотеки: {done} з {count}
+	You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	Ви можете спробувати ще раз. У меню виберіть Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
+	Trying again will not help. Ask the person who made the plan.	Повторна спроба не допоможе. Зверніться до автора плану.
+@plural	{n} thing in this plan comes from it	{n} річ у цьому плані з нього|{n} речі в цьому плані з нього|{n} речей у цьому плані з нього
+@plural	{n} kind of thing from your catalogs is now in the plan.	{n} вид речей із ваших каталогів тепер у плані.|{n} види речей із ваших каталогів тепер у плані.|{n} видів речей із ваших каталогів тепер у плані.
+@plural	{n} kind of thing is from your own folder or from a catalog that cannot be downloaded. It is saved in the drawing, so other people can see it.	{n} вид речей узято з вашої теки або з каталогу, який не можна завантажити. Він зберігається в кресленні, тому інші люди його бачать.|{n} види речей узято з ваших тек або з каталогів, які не можна завантажити. Вони зберігаються в кресленні, тому інші люди їх бачать.|{n} видів речей узято з ваших тек або з каталогів, які не можна завантажити. Вони зберігаються в кресленні, тому інші люди їх бачать.
+	Catalogs of This Drawing	Каталоги цього креслення
+	Catalog List	Список каталогів
+	Edit Catalog Entry	Редагувати запис каталогу
+	Delete Catalog Entry	Видалити запис каталогу
+	{name} uses things you do not have yet	{name} використовує речі, яких у вас ще немає
+	Do not ask again for this plan	Більше не питати про цей план
+	Download	Завантажити
+	Not Now	Не зараз
+	not stated	не вказано
+	Licenses	Ліцензії
+	Address	Адреса
+	Keep Mine	Залишити мій
+	Download...	Завантажити...
+	Add...	Додати...
+	Edit...	Редагувати...
+	Size in bytes	Розмір у байтах
+	The download did not start: {reason}.	Завантаження не почалося: {reason}.
+	{done} of {size}	{done} з {size}
+	Checking the file	Перевірка файлу
+	Downloading {name}	Завантаження {name}
+	Cancelling...	Скасування...
+# Sample plans
+	Sample Plans	Зразки планів
+	Sample Plans...	Зразки планів...
+	Open Sample Plan	Відкрити зразок плану
+	Opening {name}...	Відкривається {name}...
+	Building the house	Будується дім
+	A sample opens as a new drawing of your own.	Зразок відкривається як ваше нове креслення.
+	Craftsman house	Дім у стилі крафтсман
+	Modern house	Сучасний дім
+	Craftsman House by Day	Дім у стилі крафтсман удень
+	Craftsman House at Dusk	Дім у стилі крафтсман у сутінках
+	Modern House by Day	Сучасний дім удень
+	Modern House at Dusk	Сучасний дім у сутінках
+	A deep porch on stone piers, a shed dormer and a garden	Глибокий ґанок на кам'яних тумбах, односхила люкарна та сад
+	The same house after sunset, with its lamps lit	Той самий дім після заходу сонця, з увімкненими лампами
+	Two storeys in concrete and timber under flat roofs	Два поверхи з бетону й дерева під плоскими дахами
+	The same house at the blue hour, lit from inside	Той самий дім у блакитну годину, освітлений зсередини
+	One room with cabinets, an island and a dining corner	Одна кімната із шафами, островом і обіднім куточком
+	Kitchen	Кухня
+# The picture of a camera
+	Denoiser	Усунення шуму
+	Render This Picture	Створити це зображення
+	Show the Picture	Показати зображення
+	This picture cannot be made in the browser. Open the plan in the CADCraft program on your computer.	Це зображення не можна створити в браузері. Відкрийте план у програмі CADCraft на своєму комп'ютері.
+	This version of CADCraft cannot make pictures.	Ця версія CADCraft не може створювати зображення.
+	Some things in this plan are not downloaded yet	Деякі речі в цьому плані ще не завантажено
+	The picture will show simple shapes in their place.	На зображенні на їхньому місці будуть прості фігури.
+	Download First	Спочатку завантажити
+	Render Anyway	Однаково створити
+	There is no picture	Зображення немає
+	A simple picture has the same size and view, but plainer light and shadows. It takes a few seconds.	Просте зображення має той самий розмір і вигляд, але простіші світло й тіні. Це займе кілька секунд.
+	Make a Simple Picture	Створити просте зображення
+	Saved as {name}	Збережено як {name}
+	The picture was not saved: {reason}	Зображення не збережено: {reason}
+	This computer has no graphics card that can make this picture. A newer graphics card, or a newer driver for the one you have, may help.	На цьому комп'ютері немає відеокарти, яка може створити це зображення. Може допомогти новіша відеокарта або новіший драйвер для вашої.
+	Picture of {camera}, {w} x {h}	Зображення камери {camera}, {w} x {h}
+	Save PNG	Зберегти PNG
+	{done} of {count} samples	{done} з {count} вибірок
+	Getting ready	Підготовка
+	Back to the 3D View	Назад до 3D-вигляду
+	The picture so far	Поточне зображення
+	No denoiser	Без усунення шуму
+	Filter denoiser	Усунення шуму фільтром
+	Learned denoiser	Навчене усунення шуму
+	Picture of This Camera	Зображення цієї камери
+	Save a camera first. It keeps the size and quality of its picture.	Спочатку збережіть камеру. Вона зберігає розмір і якість свого зображення.
+	Samples	Вибірки
+	Bounces	Відбиття світла
+	Save with Camera {name}	Зберегти з камерою {name}
+	Remove from Camera	Видалити з камери
 	Raster images (PNG, JPEG, BMP, TIFF)	Растрові зображення (PNG, JPEG, BMP, TIFF)
 	Check for Updates	Перевірити оновлення
 	Release updates are disabled for this development build.	Оновлення релізів вимкнено для цієї збірки розробки.
@@ -2374,3 +2497,8 @@
 	Leader Settings	Параметри виноски
 	Number Text	Пронумерувати тексти
 	Rotate Text in Place	Повернути текст на місці
+	Room Framing	Каркас підлоги кімнати
+	Studs through the floor	Стійки крізь перекриття
+	Joist direction	Напрям балок
+	Joist size	Розмір балок
+	Joist spacing	Крок балок

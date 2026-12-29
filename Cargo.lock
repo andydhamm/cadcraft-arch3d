@@ -765,6 +765,7 @@ dependencies = [
  "cadcraft-engine",
  "cadcraft-io",
  "cadcraft-mcp",
+ "cadcraft-packs",
  "cadcraft-render-host",
  "cadcraft-ui-egui",
  "chrono",
@@ -833,6 +834,7 @@ dependencies = [
  "cadcraft-geom",
  "cadcraft-io",
  "cadcraft-mcp",
+ "cadcraft-packs",
  "cadcraft-render-host",
  "cadcraft-render3d",
  "clap",
@@ -988,6 +990,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadcraft-packs"
+version = "0.22.1"
+dependencies = [
+ "cadcraft-doc",
+ "cadcraft-engine",
+ "flate2",
+ "log",
+ "serde_json",
+ "sha2 0.11.3",
+ "ureq",
+ "zip",
+]
+
+[[package]]
 name = "cadcraft-render"
 version = "0.22.1"
 dependencies = [
@@ -1052,6 +1068,7 @@ dependencies = [
  "cadcraft-fonts",
  "cadcraft-geom",
  "cadcraft-io",
+ "cadcraft-packs",
  "cadcraft-render",
  "cadcraft-render3d",
  "chrono",
@@ -1073,12 +1090,15 @@ dependencies = [
  "image",
  "kittest",
  "log",
+ "miniz_oxide 0.9.1",
  "naga",
  "rfd 0.18.0",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "toml",
  "web-time",
+ "zip",
 ]
 
 [[package]]

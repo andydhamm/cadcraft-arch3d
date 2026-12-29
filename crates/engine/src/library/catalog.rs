@@ -766,6 +766,9 @@ pub fn sanitised_name(name: &str) -> Result<String, String> {
     if s.chars().count() > 64 {
         return Err("the catalog folder's name is longer than 64 characters".into());
     }
+    if cadcraft_doc::arch::awkward_name(&s) {
+        return Err(format!("`{s}` cannot be a catalog's name: some systems have another use for it"));
+    }
     Ok(s)
 }
 
@@ -782,6 +785,8 @@ mod native {
     use crate::capped_read::read_capped;
     use crate::library::LibraryIo;
     use crate::library::file_index::{FileFacts, FileIndex};
+    use crate::library::packs::PACK_FILE;
+    use cadcraft_doc::arch::PlanPack;
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -814,6 +819,21 @@ mod native {
     /// `relative` (a [`safe_relative`] path) under `dir`.
     pub fn join_relative(dir: &Path, relative: &str) -> PathBuf {
         relative.split('/').fold(dir.to_path_buf(), |p, c| p.join(c))
+    }
+
+    /// Where each catalog installed in `<user dir>/installed/` came from, by name: its `pack.json`, for those that have
+    /// one that can be used.
+    pub fn installed_origins(user_dir: &Path) -> std::collections::BTreeMap<String, crate::library::PackOrigin> {
+        let root = user_dir.join("installed");
+        let names = listing(&root).unwrap_or_default().into_iter().filter(|(n, d, _)| *d && !n.is_empty() && !n.starts_with('.'));
+        names.take(MAX_INSTALLED).filter_map(|(name, _, _)| origin_in(&root.join(&name), &name).map(|origin| (name, origin))).collect()
+    }
+
+    /// Where the catalog `name` in the folder `dir` came from, when its `pack.json` can be used.
+    fn origin_in(dir: &Path, name: &str) -> Option<crate::library::PackOrigin> {
+        let bytes = read_capped(&dir.join(PACK_FILE), MAX_CATALOG_BYTES).ok()?;
+        let origin: crate::library::PackOrigin = serde_json::from_slice(&bytes).ok()?;
+        (origin.pack.name == name && origin.pack.check().is_ok()).then_some(origin)
     }
 
     /// The items of every catalog installed in `<user dir>/installed/`, by folder name. Entries
@@ -872,12 +892,99 @@ mod native {
         format!("cannot read {}: {e}", path.display())
     }
 
+    /// How [`install`] goes about it.
+    pub struct InstallHow<'a> {
+        /// The catalog that has the id given first, when it is another than the one given second.
+        pub taken: &'a dyn Fn(&str, &str) -> Option<String>,
+        /// Where the catalog came from, to be remembered with it.
+        pub origin: Option<&'a PlanPack>,
+        /// Whether it was downloaded from there. Otherwise that is only what whoever installs it says.
+        pub downloaded: bool,
+        /// The name the catalog must have.
+        pub name: Option<&'a str>,
+        /// Told how many entries of how many were read; `false` stops the install, which then leaves nothing.
+        pub go_on: &'a dyn Fn(usize, usize) -> bool,
+        /// Asked in the last moment whether the catalog that has the name now may go: where it was downloaded from, when it
+        /// was. The error is why not.
+        pub replace: &'a dyn Fn(Option<&PlanPack>) -> Result<(), String>,
+    }
+
+    /// What a stopped [`install`] says.
+    pub const INSTALL_STOPPED: &str = "the install was stopped";
+
+    /// What a file of a catalog is read as.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum ReadAs {
+        Model,
+        Sky,
+        Picture,
+    }
+
+    /// The files of a catalog on their way into the library: each is read and checked once, however many entries name it,
+    /// and written at once, so that only one is in memory.
+    struct Copier<'a> {
+        io: &'a LibraryIo,
+        from: &'a Path,
+        to: &'a Path,
+        read: std::collections::BTreeMap<(String, ReadAs), Result<(), String>>,
+    }
+
+    impl Copier<'_> {
+        fn take(&mut self, file: &str, what: ReadAs) -> Result<(), String> {
+            let key = (file.to_string(), what);
+            if let Some(known) = self.read.get(&key) {
+                return known.clone();
+            }
+            let done = self.copy(file, what);
+            self.read.insert(key, done.clone());
+            done
+        }
+
+        fn copy(&self, file: &str, what: ReadAs) -> Result<(), String> {
+            let data = read_item_file(&join_relative(self.from, file))?;
+            match what {
+                ReadAs::Model => {
+                    let mesh = (self.io.read_glb)(&data)?;
+                    if mesh.triangles() > cadcraft_doc::arch::MAX_SYMBOL_TRIANGLES {
+                        return Err(format!("more than {} triangles", cadcraft_doc::arch::MAX_SYMBOL_TRIANGLES));
+                    }
+                }
+                ReadAs::Sky => {
+                    cadcraft_arch::hdr::read_hdr(&data).map_err(|e| format!("`{file}` is not a valid HDR image: {e}"))?;
+                }
+                ReadAs::Picture => drop((self.io.read_image)(&data, 1024)?),
+            }
+            let path = join_relative(self.to, file);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
+            }
+            std::fs::write(&path, data).map_err(|e| format!("cannot write {}: {e}", path.display()))
+        }
+    }
+
+    /// A folder that goes again unless it was put in its place.
+    struct Staging(PathBuf);
+
+    impl Drop for Staging {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The folder in `root` that is the catalog `name` on some system: of that name, or of one that differs by case alone.
+    fn folder_of(root: &Path, name: &str) -> Option<String> {
+        let names = listing(root).unwrap_or_default();
+        let mut same = names.into_iter().map(|(n, _, _)| n).filter(|n| n.eq_ignore_ascii_case(name)).collect::<Vec<_>>();
+        same.sort_by_key(|n| n != name);
+        same.into_iter().next()
+    }
+
     /// Install the catalog in folder `from` into `<user dir>/installed/<name>/`, replacing an
-    /// earlier install of that name. `taken` holds the ids of every other catalog. Each entry is
+    /// earlier install of that name. Each entry is
     /// checked as [`entry_record`] does, its file must be a regular file in the folder, and a .glb
     /// must pass `read_glb` (an image `read_image`); the rest are skipped with their reasons. The
     /// copy is written to a scratch folder first and swapped in by renames.
-    pub fn install(io: &LibraryIo, user_dir: &Path, from: &Path, taken: &dyn Fn(&str, &str) -> bool) -> Result<Installed, String> {
+    pub fn install(io: &LibraryIo, user_dir: &Path, from: &Path, how: &InstallHow) -> Result<Installed, String> {
         let meta = std::fs::metadata(from).map_err(|e| format!("cannot open {}: {e}", from.display()))?;
         if !meta.is_dir() {
             return Err(format!("{} is not a folder", from.display()));
@@ -885,115 +992,133 @@ mod native {
         let from = std::fs::canonicalize(from).map_err(|e| format!("cannot open {}: {e}", from.display()))?;
         let folder_name = from.file_name().and_then(|n| n.to_str()).ok_or("the catalog folder has no usable name")?;
         let catalog_bytes = read_capped(&from.join("catalog.json"), MAX_CATALOG_BYTES).map_err(|e| format!("cannot read catalog.json: {e}"))?;
-        let info = catalog_data(&catalog_bytes)?;
+        let mut info = catalog_data(&catalog_bytes)?;
+        drop(catalog_bytes);
         let name = info.name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(folder_name);
         let name = sanitised_name(name)?;
-        let catalog = format!("installed:{name}");
-        let entries = info.items;
-
-        let mut skipped = Vec::new();
-        let mut accepted: Vec<(Value, ItemFiles)> = Vec::new();
-        let mut ids = BTreeSet::new();
-        let mut licences = std::collections::BTreeMap::<String, usize>::new();
-        for (i, v) in entries.iter().enumerate() {
-            let label = entry_label(v, i);
-            let checked = entry_record_with_defaults(v, &catalog, info.licence.as_deref(), info.source.as_deref()).and_then(|r| {
-                if taken(&r.id, &catalog) || !ids.insert(r.id.clone()) {
-                    return Err(format!("the id `{}` is already in the library", r.id));
-                }
-                let file = r.file.clone().unwrap_or_default();
-                let path = join_relative(&from, &file);
-                if !regular_file(&path) {
-                    return Err("the file is not in the folder".into());
-                }
-                let data = read_item_file(&path)?;
-                let mut files: ItemFiles = Vec::new();
-                let maps = r.maps.entries().into_iter().filter_map(|(_, map)| map);
-                for map in r.normal_map.as_deref().into_iter().chain(maps) {
-                    let path = join_relative(&from, map);
-                    if !regular_file(&path) {
-                        let what = if Some(map) == r.normal_map.as_deref() { "the normal map" } else { map };
-                        return Err(format!("{what} is not in the folder"));
-                    }
-                    let bytes = read_item_file(&path)?;
-                    (io.read_image)(&bytes, 1024)?;
-                    files.push((map.to_string(), bytes));
-                }
-                match r.kind {
-                    ItemKind::Symbol => {
-                        let mesh = (io.read_glb)(&data)?;
-                        if mesh.triangles() > cadcraft_doc::arch::MAX_SYMBOL_TRIANGLES {
-                            return Err(format!("more than {} triangles", cadcraft_doc::arch::MAX_SYMBOL_TRIANGLES));
-                        }
-                    }
-                    ItemKind::Backdrop if r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) => {
-                        cadcraft_arch::hdr::read_hdr(&data).map_err(|e| format!("`{}` is not a valid HDR image: {e}", r.id))?;
-                    }
-                    _ => {
-                        (io.read_image)(&data, 1024)?;
-                    }
-                }
-                *licences.entry(r.licence.clone()).or_insert(0) += 1;
-                files.push((file, data));
-                Ok(files)
-            });
-            match checked {
-                Ok(files) => accepted.push((v.clone(), files)),
-                Err(reason) => skipped.push(Skipped::new(label, reason)),
-            }
+        if let Some(wanted) = how.name.filter(|w| *w != name) {
+            return Err(format!("the file holds the catalog `{name}`, not `{wanted}`"));
         }
+        let catalog = format!("installed:{name}");
+        let entries = std::mem::take(&mut info.items);
 
         let root = user_dir.join("installed");
         std::fs::create_dir_all(&root).map_err(|e| format!("cannot make {}: {e}", root.display()))?;
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        let staging = root.join(format!(".{name}.partial-{}-{seq}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&staging);
-        let written = write_catalog(&staging, &accepted, info.name.as_deref(), info.source.as_deref(), info.licence.as_deref(), info.version);
-        if let Err(e) = written {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(e);
-        }
-        let target = root.join(&name);
-        let old = root.join(format!(".{name}.old-{}-{seq}", std::process::id()));
-        let had_old = std::fs::symlink_metadata(&target).is_ok();
-        if had_old && let Err(e) = std::fs::rename(&target, &old) {
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(format!("cannot replace {}: {e}", target.display()));
-        }
-        if let Err(e) = std::fs::rename(&staging, &target) {
-            if had_old {
-                let _ = std::fs::rename(&old, &target);
+        let staging = Staging(root.join(format!(".{name}.partial-{}-{seq}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&staging.0);
+        std::fs::create_dir(&staging.0).map_err(|e| format!("cannot make {}: {e}", staging.0.display()))?;
+        let mut copier = Copier { io, from: &from, to: &staging.0, read: Default::default() };
+
+        let mut skipped = Vec::new();
+        let mut accepted: Vec<Value> = Vec::new();
+        // The files the accepted entries need; those of the others go again.
+        let mut needed: BTreeSet<String> = BTreeSet::new();
+        let mut ids = BTreeSet::new();
+        let mut licences = std::collections::BTreeMap::<String, usize>::new();
+        let of = entries.len();
+        for (i, v) in entries.into_iter().enumerate() {
+            if !(how.go_on)(i, of) {
+                return Err(INSTALL_STOPPED.into());
             }
-            let _ = std::fs::remove_dir_all(&staging);
-            return Err(format!("cannot install into {}: {e}", target.display()));
+            let checked = entry_record_with_defaults(&v, &catalog, info.licence.as_deref(), info.source.as_deref()).and_then(|r| {
+                if let Some(other) = (how.taken)(&r.id, &catalog) {
+                    let other = other.strip_prefix("installed:").map(|n| format!(", in your catalog `{n}`")).unwrap_or_default();
+                    return Err(format!("the id `{}` is already in the library{other}", r.id));
+                }
+                if !ids.insert(r.id.clone()) {
+                    return Err(format!("the id `{}` is already in the library", r.id));
+                }
+                let file = r.file.clone().unwrap_or_default();
+                if !regular_file(&join_relative(&from, &file)) {
+                    return Err("the file is not in the folder".into());
+                }
+                let mut files = vec![file.clone()];
+                let maps = r.maps.entries().into_iter().filter_map(|(_, map)| map);
+                for map in r.normal_map.as_deref().into_iter().chain(maps) {
+                    if !regular_file(&join_relative(&from, map)) {
+                        let what = if Some(map) == r.normal_map.as_deref() { "the normal map" } else { map };
+                        return Err(format!("{what} is not in the folder"));
+                    }
+                    copier.take(map, ReadAs::Picture)?;
+                    files.push(map.to_string());
+                }
+                let what = match r.kind {
+                    ItemKind::Symbol => ReadAs::Model,
+                    ItemKind::Backdrop if file.to_ascii_lowercase().ends_with(".hdr") => ReadAs::Sky,
+                    _ => ReadAs::Picture,
+                };
+                copier.take(&file, what)?;
+                *licences.entry(r.licence.clone()).or_insert(0) += 1;
+                Ok(files)
+            });
+            // A reader that was stopped says so of its file: that is the end of the install.
+            if cadcraft_doc::work::stopped() {
+                return Err(INSTALL_STOPPED.into());
+            }
+            match checked {
+                Ok(files) => {
+                    needed.extend(files);
+                    accepted.push(v);
+                }
+                Err(reason) => skipped.push(Skipped::new(entry_label(&v, i), reason)),
+            }
         }
-        if had_old {
-            let _ = std::fs::remove_dir_all(&old);
+        for (file, _) in copier.read.keys().filter(|(file, _)| !needed.contains(file)) {
+            let _ = std::fs::remove_file(join_relative(&staging.0, file));
         }
-        Ok(Installed { catalog, items: accepted.len(), licences, version: info.version, skipped })
+        let items = accepted.len();
+        write_catalog(&staging.0, accepted, info.name.as_deref(), info.source.as_deref(), info.licence.as_deref(), info.version)?;
+        write_origin(&staging.0, &name, how)?;
+        if !(how.go_on)(of, of) {
+            return Err(INSTALL_STOPPED.into());
+        }
+        swap_in(&root, &name, &staging.0, seq, how)?;
+        Ok(Installed { catalog, items, licences, version: info.version, skipped })
     }
 
-    /// An entry's files, by their path in the catalog's folder.
-    type ItemFiles = Vec<(String, Vec<u8>)>;
+    /// Put the finished folder `staging` in the place of the catalog `name`. The one that is there is moved aside first and
+    /// looked at then, when nobody can change it any more; when it may not be replaced it goes back.
+    fn swap_in(root: &Path, name: &str, staging: &Path, seq: u64, how: &InstallHow) -> Result<(), String> {
+        let target = root.join(name);
+        let there = folder_of(root, name).map(|n| (root.join(&n), n));
+        let old = root.join(format!(".{name}.old-{}-{seq}", std::process::id()));
+        if let Some((path, folder)) = &there {
+            std::fs::rename(path, &old).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
+            if let Err(why) = (how.replace)(origin_in(&old, folder).filter(|o| o.downloaded).map(|o| o.pack).as_ref()) {
+                let _ = std::fs::rename(&old, path);
+                return Err(why);
+            }
+        }
+        if let Err(e) = std::fs::rename(staging, &target) {
+            if let Some((path, _)) = &there {
+                let _ = std::fs::rename(&old, path);
+            }
+            return Err(format!("cannot install into {}: {e}", target.display()));
+        }
+        if there.is_some() {
+            let _ = std::fs::remove_dir_all(&old);
+        }
+        Ok(())
+    }
 
-    /// The accepted entries' files and a catalog.json listing just them, in a fresh folder.
+    /// `pack.json` of catalog `name` in `dir`: where it came from.
+    fn write_origin(dir: &Path, name: &str, how: &InstallHow) -> Result<(), String> {
+        let Some(origin) = how.origin else { return Ok(()) };
+        let pack = PlanPack { name: name.to_string(), items: Default::default(), leave_out: false, ..origin.clone() };
+        let text = serde_json::to_vec_pretty(&crate::library::PackOrigin { pack, downloaded: how.downloaded }).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(PACK_FILE), text).map_err(|e| format!("cannot write {PACK_FILE}: {e}"))
+    }
+
+    /// A catalog.json listing just the accepted entries.
     fn write_catalog(
         dir: &Path,
-        accepted: &[(Value, ItemFiles)],
+        items: Vec<Value>,
         name: Option<&str>,
         source: Option<&str>,
         licence: Option<&str>,
         version: u64,
     ) -> Result<(), String> {
-        std::fs::create_dir(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-        for (file, data) in accepted.iter().flat_map(|(_, files)| files) {
-            let path = join_relative(dir, file);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
-            }
-            std::fs::write(&path, data).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        }
-        let items: Vec<Value> = accepted.iter().map(|(v, _)| v.clone()).collect();
         let mut catalog = serde_json::Map::new();
         catalog.insert("version".to_string(), serde_json::Value::from(version));
         if let Some(name) = name.filter(|n| !n.trim().is_empty()) {

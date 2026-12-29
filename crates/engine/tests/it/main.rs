@@ -288,6 +288,7 @@ mod room_tag;
 mod rotate_reference;
 mod rotation_grip_input;
 #[cfg(not(target_arch = "wasm32"))]
+mod sample_plans;
 mod save_changed_on_disk;
 mod save_keeps_view;
 mod scale_drag_relative;

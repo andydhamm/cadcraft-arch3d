@@ -299,6 +299,7 @@ pub(crate) fn render(a: &RenderArgs, io: &mut Streams) -> Result<(), RenderError
     let size = a.size.unwrap_or(DEFAULT_SIZE);
     let mut s = Session::empty();
     open(&mut s, &a.file).map_err(|e| RenderError::Open(Box::new(e)))?;
+    super::packs::say_missing(&s, io);
     let d = s.doc().map_err(|e| RenderError::Open(Box::new(e.into())))?;
     let scene = cadcraft_arch3d::build(&d.arch);
     let base = Orbit::fit(&scene.bounds);

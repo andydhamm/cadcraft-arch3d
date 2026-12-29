@@ -414,6 +414,25 @@ pub fn render_final_with(
     opts: &PathOptions,
     cache: Option<&wgpu::PipelineCache>,
 ) -> Result<(Vec<u8>, Option<PathStats>, Option<&'static str>), Render3dError> {
+    render_final_watched(off, compute, scene, scene_key, camera, lighting, ground, size, mode_path, opts, cache, &mut |_| true)
+}
+
+/// [`render_final_with`], calling `watch` after each step of a path-traced render; it is cancelled when that says false.
+#[allow(clippy::too_many_arguments)]
+pub fn render_final_watched(
+    off: &mut Offscreen,
+    compute: Option<&ComputeGpu>,
+    scene: &Scene3d,
+    scene_key: u64,
+    camera: &Camera,
+    lighting: &Lighting,
+    ground: bool,
+    size: (u32, u32),
+    mode_path: bool,
+    opts: &PathOptions,
+    cache: Option<&wgpu::PipelineCache>,
+    watch: &mut dyn FnMut(&FinalRender) -> bool,
+) -> Result<(Vec<u8>, Option<PathStats>, Option<&'static str>), Render3dError> {
     if !mode_path {
         return Ok((render_final(off, scene, scene_key, camera, lighting, ground, size)?, None, None));
     }
@@ -421,7 +440,11 @@ pub fn render_final_with(
     // Every step does a piece of the work or ends the render; a slow card only takes more of them.
     loop {
         match render.step(off) {
-            FinalStatus::Running { .. } => {}
+            FinalStatus::Running { .. } => {
+                if !watch(&render) {
+                    render.cancel();
+                }
+            }
             FinalStatus::Done { width, height, rgba } => {
                 let png = crate::offscreen::encode_png(width, height, &rgba)?;
                 return Ok((png, render.path_stats().cloned(), render.fallback()));

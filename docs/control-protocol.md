@@ -169,6 +169,9 @@ of the Craft apps (`craft_automation::server`), so it differs from `--control`:
 The methods and replies are the same as below. `ui.inspect` reports the agent link under `agents`:
 `port`, `launchFlags` (`--control` manages the connection), `error`, `mcpFlag` and `allowed`.
 
+The question about missing catalogs takes its Download and Replace buttons from a person only: a press within a second of
+input from this channel or an agent downloads nothing, and the question says so. The same holds for its tick boxes. `ui.click` on Not Now works, unless a script waits for the answer.
+
 ## Extended data (xdata)
 
 Other applications' extended data travels with an entity (it is read from the file, kept on

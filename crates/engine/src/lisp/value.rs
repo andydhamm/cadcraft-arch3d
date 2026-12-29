@@ -183,6 +183,8 @@ pub struct Func {
     pub locals: Vec<Sym>,
     /// The body forms, as a list.
     pub body: Value,
+    /// The folders whoever defined it was held to; it stays held to them, whoever calls it.
+    pub roots: Option<Arc<crate::file_access::AutomationRoots>>,
 }
 
 /// A built-in function. `special` forms get their arguments unevaluated.

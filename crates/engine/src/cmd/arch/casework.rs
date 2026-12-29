@@ -19,6 +19,7 @@ use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
+use crate::library::packs;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
 
@@ -99,17 +100,21 @@ fn parse_front_style(cmd: &str, p: &Value, key: &str) -> Result<Option<FrontStyl
 }
 
 /// Resolve a `pull` item id to its mesh. Refuses unknown items and items whose
-/// `symbol_type` is not "pull". Returns the mesh so it can be stored in the drawing.
-fn resolve_pull(cmd: &str, s: &mut Session, raw: &str) -> Result<SymbolMesh> {
-    let rec = match s.library.item(raw) {
+/// `symbol_type` is not "pull". Returns the mesh so it can be stored in the drawing; `None` for a
+/// pull of a package that is not installed, which the plain pull stands for.
+fn resolve_pull(cmd: &str, s: &mut Session, raw: &str) -> Result<Option<SymbolMesh>> {
+    let rec = match packs::item_of(s, raw).or_else(|| packs::stand_in(s, raw)) {
         Some(r) => r,
-        None => return Err(bad(cmd, format!("unknown pull item `{raw}`"))),
+        None => return Err(bad(cmd, format!("unknown pull item: {}", packs::no_item(s, raw)))),
     };
     if rec.symbol_type != "pull" {
         return Err(bad(cmd, format!("`{raw}` is not a pull item")));
     }
+    if packs::is_stand_in(&rec) {
+        return Ok(None);
+    }
     match s.library.symbol(raw) {
-        Ok(mesh) => Ok(mesh),
+        Ok(mesh) => Ok(Some(mesh)),
         Err(e) => Err(bad(cmd, format!("could not read pull `{raw}`: {e}"))),
     }
 }
@@ -290,7 +295,7 @@ fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
     let opts = super::cabinet_opts::parse(CMD, session, params)?;
     let pull_raw = text(CMD, params, "pull")?;
     let pull_mesh: Option<SymbolMesh> = match pull_raw {
-        Some(raw) => Some(resolve_pull(CMD, session, raw)?),
+        Some(raw) => resolve_pull(CMD, session, raw)?,
         None => None,
     };
     let mut pull_symbol = pull_mesh.as_ref().map(|m| m.key.clone());
@@ -402,7 +407,7 @@ fn run_cabinet_edit(session: &mut Session, params: &Value) -> Result<Value> {
         Some(v) => {
             let raw_pull = v.as_str().map(String::from).ok_or_else(|| bad(CMD, "`pull` must be a string or null"))?;
             let mesh = resolve_pull(CMD, session, &raw_pull)?;
-            pull_mesh = Some(mesh);
+            pull_mesh = mesh;
             clear_pull = false;
             new_pull = Some(raw_pull);
         }
