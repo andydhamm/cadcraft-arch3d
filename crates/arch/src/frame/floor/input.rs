@@ -480,6 +480,8 @@ impl Site<'_> {
         // A curved wall has none: the floor goes as far out as over one that has.
         let own = studs.map_or(if wall.is_curved() { self.as_with_studs(wall) } else { 0.0 }, |s| s.0).max(0.0);
         let stem = self.on_stem(wall);
+        // The stem stands under the main layer of a wall with layers.
+        let under_main = crate::wall_layers::main_covers(self.model, wall).filter(|_| studs.is_some()).map_or(0.0, |c| c.0).min(own);
         let long = |s: &&Stretch| s.u.1 - s.u.0;
         let main = unders.iter().filter(|s| !s.on.through).max_by(|p, q| long(p).total_cmp(&long(q)).then(q.mid.total_cmp(&p.mid)));
         let through = unders.iter().filter(|s| s.on.through).max_by(|p, q| long(p).total_cmp(&long(q)));
@@ -496,11 +498,7 @@ impl Site<'_> {
             }
             // The rim stands over the outer side of the studs, or in the middle of a beam.
             Some(m) if m.on.wall.is_some() => m.mid - m.on.half,
-            // The stem stands under the main layer of a wall with layers.
-            _ if stem => {
-                let past = crate::wall_layers::main_covers(self.model, wall).filter(|_| studs.is_some()).map_or(0.0, |c| c.0).min(own);
-                past + (own - past).min(STEM_THICKNESS - sill).max(0.0)
-            }
+            _ if stem => under_main + (own - under_main).min(STEM_THICKNESS - sill).max(0.0),
             _ => own,
         };
         let mut cuts: Vec<f64> = unders.iter().filter(|s| !s.on.through).flat_map(|s| [s.u.0, s.u.1]).chain([0.0, len]).collect();
@@ -518,7 +516,7 @@ impl Site<'_> {
                 None => stem.then_some(self.level.elevation - self.level.structure),
             };
             let held = on.is_some() || stem || out.bare;
-            let inner = on.filter(|s| s.on.concrete).map(|s| s.mid + s.on.half).or((on.is_none() && stem).then_some(STEM_THICKNESS));
+            let inner = on.filter(|s| s.on.concrete).map(|s| s.mid + s.on.half).or((on.is_none() && stem).then_some(under_main + STEM_THICKNESS));
             let past = studs.zip(inner).map_or(0.0, |(s, inner)| (s.1 - inner).max(0.0));
             let (p, q) = (a + dir * u, a + dir * v);
             let reach = if held { None } else { self.reach(p.mid(q), dir.perp(), f64::NEG_INFINITY) };

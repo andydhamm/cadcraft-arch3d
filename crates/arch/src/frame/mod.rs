@@ -639,7 +639,7 @@ fn wall_inputs(
         let here = if glass.is_some() { &[][..] } else { here };
         let (top, roof_top) = storeys::top_line(here, (base, glass.unwrap_or(top)), len, roof_top);
         let input = wall::WallIn {
-            wall: w.clone(),
+            wall: model.framed_wall(w).into_owned(),
             span: (base, top),
             roof_top,
             openings: on.collect(),
