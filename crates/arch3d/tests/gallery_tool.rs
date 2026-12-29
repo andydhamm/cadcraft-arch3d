@@ -121,3 +121,8 @@ fn gallery_default_plan_is_unchanged() {
 fn gallery_manifest_names_the_photo_script() {
     run_case("test_manifest_names_the_photo_script");
 }
+
+#[test]
+fn gallery_entry_plan_views_have_the_north_arrow_near() {
+    run_case("test_the_north_arrow_stands_beside_the_entry_in_its_plan_views_alone");
+}

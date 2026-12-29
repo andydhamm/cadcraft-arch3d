@@ -27,6 +27,7 @@ mod https;
 mod progress;
 mod public;
 mod scratch;
+mod trouble;
 mod unpack;
 
 use std::collections::BTreeMap;
@@ -45,6 +46,7 @@ use sha2::{Digest, Sha256};
 pub use https::HttpsTransport;
 pub use progress::{Progress, Stage};
 pub use public::is_public;
+pub use trouble::{NoAnswer, Trouble};
 pub use unpack::{Limits, unpack};
 
 /// Most redirects followed.
@@ -105,7 +107,7 @@ pub struct Answer {
 /// Asks for one address. [`HttpsTransport`] is the program's; a test has its own.
 pub trait Transport: Send + Sync {
     /// The answer of `address`, whose body ends with an error after `most` bytes.
-    fn get(&self, address: &PackAddress, most: u64) -> Result<Answer, String>;
+    fn get(&self, address: &PackAddress, most: u64) -> Result<Answer, NoAnswer>;
 }
 
 /// Why a package was not installed.
@@ -113,7 +115,9 @@ pub trait Transport: Send + Sync {
 pub enum FetchError {
     /// The person stopped it.
     Cancelled,
-    /// It did not go: the network, the server, the disk. Trying again may help.
+    /// The connection to `host` did not come about or did not last. `system` is what the system says of it.
+    Connection { trouble: Trouble, host: String, system: String },
+    /// It did not go: the server, the disk. Trying again may help.
     Failed(String),
     /// It is not what the drawing says, or breaks a rule.
     Refused(String),
@@ -123,6 +127,7 @@ impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FetchError::Cancelled => f.write_str("cancelled"),
+            FetchError::Connection { trouble, host, .. } => f.write_str(&trouble.says(host)),
             FetchError::Failed(why) | FetchError::Refused(why) => f.write_str(why),
         }
     }
@@ -278,7 +283,7 @@ fn download(
             Ok(Arrived::End) => break,
             Ok(Arrived::Error(e)) => return Err(e),
             Err(RecvTimeoutError::Timeout) if heard.elapsed() > STALL => {
-                return Err(FetchError::Failed(format!("{host} stopped sending the file for {} seconds", STALL.as_secs())));
+                return Err(lost(Trouble::Lost, &host, format!("nothing came for {} seconds", STALL.as_secs())));
             }
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return Err(FetchError::Failed("the download stopped".into())),
@@ -286,7 +291,7 @@ fn download(
         heard = Instant::now();
     }
     if have != pack.bytes {
-        return Err(FetchError::Failed(format!("the download broke off after {have} of {} bytes", pack.bytes)));
+        return Err(lost(Trouble::Lost, &host, format!("the download broke off after {have} of {} bytes", pack.bytes)));
     }
     out.flush().map_err(disk)?;
     progress.enter(Stage::Checking, pack.bytes);
@@ -297,6 +302,10 @@ fn download(
         ));
     }
     Ok(host)
+}
+
+fn lost(trouble: Trouble, host: &str, system: String) -> FetchError {
+    FetchError::Connection { trouble, host: host.to_string(), system }
 }
 
 fn wrong_size(there: u64, said: u64) -> FetchError {
@@ -314,7 +323,7 @@ fn ask(transport: Arc<dyn Transport>, address: PackAddress, most: u64) -> Result
             Ok(a) => a,
             Err(e) => return drop(tx.send(Arrived::Error(e))),
         };
-        if tx.send(Arrived::Start(host, answer.length)).is_err() {
+        if tx.send(Arrived::Start(host.clone(), answer.length)).is_err() {
             return;
         }
         // One byte more than there may be says that there is more.
@@ -329,7 +338,7 @@ fn ask(transport: Arc<dyn Transport>, address: PackAddress, most: u64) -> Result
                     Arrived::Bytes(buf)
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => Arrived::Error(FetchError::Failed(format!("the download broke off: {}", shown_name(&e.to_string(), 200)))),
+                Err(e) => Arrived::Error(lost(Trouble::Lost, &host, format!("the download broke off: {}", shown_name(&e.to_string(), 200)))),
             };
             if tx.send(message).is_err() {
                 return;
@@ -348,7 +357,10 @@ fn ask(transport: Arc<dyn Transport>, address: PackAddress, most: u64) -> Result
 /// first address is.
 fn follow(transport: &dyn Transport, mut address: PackAddress, most: u64) -> Result<(String, Answer), FetchError> {
     for _ in 0..=MAX_REDIRECTS {
-        let answer = transport.get(&address, most).map_err(|e| FetchError::Failed(format!("{}: {}", address.host(), shown_name(&e, 200))))?;
+        let answer = transport.get(&address, most).map_err(|e| match e {
+            NoAnswer::Trouble(trouble, system) => lost(trouble, address.host(), system),
+            NoAnswer::Other(why) => FetchError::Failed(format!("{}: {}", address.host(), shown_name(&why, 200))),
+        })?;
         match answer.status {
             200 => return Ok((address.host().to_string(), answer)),
             301 | 302 | 303 | 307 | 308 => {

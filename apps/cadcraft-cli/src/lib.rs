@@ -117,6 +117,16 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
+    run_on(false, args, out, err)
+}
+
+/// [`run`], where `terminal` says that `err` is a terminal: there a long download shows how far it is in one line that
+/// changes.
+pub fn run_on<I, T>(terminal: bool, args: I, out: &mut dyn Write, err: &mut dyn Write) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString>,
+{
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
     // Help and `--version` (`help`, `-h`, `<subcommand> --help`, `-V`) come back as errors too,
     // for `out`, exit 0: the subcommand never runs.
@@ -145,7 +155,7 @@ where
         Command::Sample(a) => a.settings.apply(),
         Command::Info(_) | Command::Commands(_) | Command::Perf(_) | Command::Roundtrip(_) | Command::Render(_) | Command::Packs(_) => {}
     }
-    let mut io = Streams::new(out, err);
+    let mut io = Streams::new(out, err).on_terminal(terminal);
     let result = match &cli.command {
         Command::Info(a) => info(a, &mut io),
         Command::Convert(a) => convert(a, &mut io),

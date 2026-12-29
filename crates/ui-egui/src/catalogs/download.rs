@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use cadcraft_doc::arch::{PlanPack, shown_name};
 use cadcraft_engine::HeldScript;
 use cadcraft_engine::library::packs::Filler;
-use cadcraft_packs::{FetchError, Fetched, Progress, Shelf, Stage, fetch};
+use cadcraft_packs::{FetchError, Fetched, Progress, Shelf, Stage, Trouble, fetch};
 
 use super::{buttons, corner, plain_button, run_script, size_text};
 use crate::CadApp;
@@ -110,6 +110,12 @@ fn said(name: &str, result: &Result<Fetched, FetchError>) -> Vec<String> {
         }
         Err(FetchError::Cancelled) => vec![crate::tf!("You cancelled the download of {name}. Nothing was saved.", name = name)],
         Err(e) if name.is_empty() => vec![crate::tf!("The download did not start: {reason}.", reason = e)],
+        Err(FetchError::Connection { trouble, host, system }) => {
+            log::warn!("catalogs: {host}: {system}");
+            let said = [crate::tf!("{name} was not downloaded.", name = name), trouble_text(*trouble, host)];
+            let help = crate::tl!("You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.");
+            vec![said.join(" "), help.to_string()]
+        }
         Err(e) => {
             let help = if matches!(e, FetchError::Failed(_)) {
                 crate::tl!("You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.")
@@ -118,6 +124,23 @@ fn said(name: &str, result: &Result<Fetched, FetchError>) -> Vec<String> {
             };
             vec![crate::tf!("{name} was not downloaded: {reason}.", name = name, reason = e), help.to_string()]
         }
+    }
+}
+
+/// What was wrong with the connection to `host`, and what to do about it. The command line says it with [`Trouble::says`].
+fn trouble_text(trouble: Trouble, host: &str) -> String {
+    match trouble {
+        Trouble::Unreached => crate::tf!("{site} cannot be reached. Check your internet connection.", site = host),
+        Trouble::TurnedAway => crate::tf!("{site} does not accept the connection. It may work later.", site = host),
+        Trouble::Silent => crate::tf!("{site} did not answer in time. Check your internet connection, or wait a while.", site = host),
+        Trouble::Insecure => {
+            crate::tf!("There is no secure connection to {site}. Check your internet connection and the date and time of your computer.", site = host)
+        }
+        Trouble::Strange => crate::tf!(
+            "{site} did not answer as expected. Check your internet connection and whether you have to sign in to the network.",
+            site = host
+        ),
+        Trouble::Lost => crate::tf!("The connection to {site} was lost. Check your internet connection.", site = host),
     }
 }
 

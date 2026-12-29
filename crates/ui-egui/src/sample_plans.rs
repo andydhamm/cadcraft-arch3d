@@ -337,6 +337,54 @@ pub fn cards(ui: &mut egui::Ui) -> Option<&'static SamplePlan> {
     picked
 }
 
+/// The plans in a few short rows, for a page that shows more than these: a small picture and the name; what it is about on
+/// hover. The one that was picked.
+pub fn small_cards(ui: &mut egui::Ui) -> Option<&'static SamplePlan> {
+    const GAP: f32 = 12.0;
+    let room = ui.available_width();
+    let fit = |least: f32| ((room + GAP) / (least + GAP)).floor().clamp(1.0, PLANS.len() as f32);
+    // Smaller ones where only one would fit.
+    let beside = if fit(136.0) > 1.0 { fit(136.0) } else { fit(100.0) };
+    let width = ((room - GAP * (beside - 1.0)) / beside).clamp(60.0, 200.0);
+    let mut picked = None;
+    for row in PLANS.chunks(beside as usize) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for plan in row {
+                if small_card(ui, plan, width).clicked() {
+                    picked = Some(plan);
+                }
+            }
+        });
+        ui.add_space(GAP - ui.spacing().item_spacing.y);
+    }
+    picked
+}
+
+fn small_card(ui: &mut egui::Ui, plan: &SamplePlan, width: f32) -> egui::Response {
+    let t = Tokens::get();
+    let (name, about) = (crate::i18n::t(plan.name), crate::i18n::t(plan.about));
+    let line = ui.painter().layout(name.to_owned(), crate::theme::small(), t.text, width - 12.0);
+    let picture_height = width * PICTURE / CARD;
+    // Two lines for every name, so that the cards of a row are alike.
+    let two = 2.0 * ui.text_style_height(&egui::TextStyle::Small);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, picture_height + line.size().y.max(two) + 10.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), format!("{name}. {about}")));
+    if ui.is_rect_visible(rect) {
+        let lit = response.hovered() || response.has_focus();
+        let p = ui.painter();
+        p.rect_filled(rect, 4.0, if lit { t.control_hover } else { t.panel });
+        let frame = egui::Rect::from_min_size(rect.min, vec2(width, picture_height));
+        if let Some(texture) = picture(ui.ctx(), plan) {
+            p.image(texture.id(), frame, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+        }
+        p.galley(frame.left_bottom() + vec2(6.0, 5.0), line, t.text);
+        let edge = if lit { egui::Stroke::new(2.0, t.accent) } else { egui::Stroke::new(1.0, t.border) };
+        p.rect_stroke(rect, 4.0, edge, egui::StrokeKind::Inside);
+    }
+    response.on_hover_text(about)
+}
+
 /// Open `plan` as a click on its card does.
 pub fn open_picked(app: &mut CadApp, plan: &SamplePlan) {
     if let Err(error) = app.run("home.sampleplan", json!({"name": plan.id})) {

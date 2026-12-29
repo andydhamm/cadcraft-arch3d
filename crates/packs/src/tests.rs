@@ -118,7 +118,7 @@ impl Read for Drip {
 }
 
 impl Transport for Server {
-    fn get(&self, address: &PackAddress, _: u64) -> Result<Answer, String> {
+    fn get(&self, address: &PackAddress, _: u64) -> Result<Answer, NoAnswer> {
         self.asked.lock().unwrap().push(address.as_str().to_string());
         let reply = self.replies.iter().find(|(a, _)| *a == address.as_str()).map(|(_, r)| r.clone()).ok_or("nobody there")?;
         let answer =
@@ -176,7 +176,9 @@ fn get(server: &Arc<Server>, home: &Home, pack: &PlanPack, replace: bool) -> Res
 /// `pack` is refused with these words and nothing is left in `home`.
 fn refused(server: &Arc<Server>, home: &Home, pack: &PlanPack, words: &str) {
     match get(server, home, pack, false) {
-        Err(FetchError::Refused(e) | FetchError::Failed(e)) => assert!(e.contains(words), "{e:?} does not say {words:?}"),
+        Err(FetchError::Refused(e) | FetchError::Failed(e) | FetchError::Connection { system: e, .. }) => {
+            assert!(e.contains(words), "{e:?} does not say {words:?}");
+        }
         other => panic!("{words}: {other:?}"),
     }
     assert_eq!(home.files(), Vec::<String>::new(), "{words}: nothing may be left behind");
@@ -473,7 +475,7 @@ fn a_catalog_that_came_meanwhile_is_not_replaced() {
     let zip = garden();
     struct Meanwhile(Vec<u8>, PathBuf);
     impl Transport for Meanwhile {
-        fn get(&self, _: &PackAddress, _: u64) -> Result<Answer, String> {
+        fn get(&self, _: &PackAddress, _: u64) -> Result<Answer, NoAnswer> {
             let dir = self.1.join("installed").join("garden-set");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("catalog.json"), catalog("garden-set", &[("g:mine", "mine.glb")])).unwrap();
@@ -588,4 +590,22 @@ fn a_cancel_during_the_install_leaves_the_catalog_that_was_there() {
         Ok(done) => assert_eq!(done.items, 50),
     }
     assert!(home.files().iter().all(|f| !f.contains("/installed/.")), "{:?}", home.files());
+}
+
+/// Whoever shows the error gets a sentence, and the system's words apart from it.
+#[test]
+fn the_words_of_the_system_stay_out_of_the_sentence() {
+    struct Offline;
+    impl Transport for Offline {
+        fn get(&self, _: &PackAddress, _: u64) -> Result<Answer, NoAnswer> {
+            Err(NoAnswer::Trouble(Trouble::Unreached, "Temporary failure in name resolution".into()))
+        }
+    }
+    let home = Home::new("offline");
+    let transport: Arc<dyn Transport> = Arc::new(Offline);
+    let pack = listed(&archive(&[("catalog.json", b"{}")]));
+    let e = fetch(&transport, &Shelf::of(&home.library(), &pack.name).unwrap(), &pack, false, &Progress::default()).unwrap_err();
+    assert_eq!(e.to_string(), "packs.example.com cannot be reached. Check your internet connection, then try again");
+    assert!(matches!(e, FetchError::Connection { system, .. } if system.contains("name resolution")));
+    assert_eq!(home.files(), Vec::<String>::new());
 }

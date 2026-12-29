@@ -27,7 +27,7 @@ struct Server {
 }
 
 impl Transport for Server {
-    fn get(&self, address: &PackAddress, _: u64) -> Result<Reply, String> {
+    fn get(&self, address: &PackAddress, _: u64) -> Result<Reply, cadcraft_packs::NoAnswer> {
         self.asked.lock().unwrap().push(address.as_str().to_string());
         let Some(file) = self.file.clone() else {
             std::thread::sleep(Duration::from_secs(3));
@@ -608,6 +608,37 @@ fn a_question_with_many_catalogs_hides_none() {
         // What to know before pressing it is always there.
         let warning = w.h.query_all_by(|n| n.value().is_some_and(|l| l.starts_with("The check shows that it is the file"))).next().unwrap().rect();
         assert!(screen.contains_rect(warning) && warning.bottom() <= button.top(), "{warning:?} in {screen:?}");
+    }
+}
+
+/// Without a way to the website the window says what to do, and nothing of what the system calls it.
+#[test]
+fn trouble_with_the_connection_is_said_in_plain_words() {
+    struct Offline(cadcraft_packs::Trouble);
+    impl Transport for Offline {
+        fn get(&self, _: &PackAddress, _: u64) -> Result<Reply, cadcraft_packs::NoAnswer> {
+            Err(cadcraft_packs::NoAnswer::Trouble(self.0, "failed to lookup address information (os error 101)".into()))
+        }
+    }
+    use cadcraft_packs::Trouble::*;
+    let zip = package();
+    for (trouble, words) in [
+        (Unreached, "packs.example.com cannot be reached. Check your internet connection."),
+        (TurnedAway, "packs.example.com does not accept the connection."),
+        (Silent, "packs.example.com did not answer in time. Check your internet connection"),
+        (Insecure, "There is no secure connection to packs.example.com."),
+        (Strange, "packs.example.com did not answer as expected."),
+        (Lost, "The connection to packs.example.com was lost."),
+    ] {
+        let mut w = Window::new("offline", None);
+        w.h.state_mut().services.packs = Some(Arc::new(Offline(trouble)));
+        w.open(plan(vec![listed("garden-set", &zip)]));
+        w.download();
+        w.settle();
+        let said = w.h.state().catalogs.outcome.clone().unwrap().join(" ");
+        assert!(said.starts_with("garden-set was not downloaded. ") && said.contains(words) && said.contains("You can try again."), "{said}");
+        assert!(!said.contains("lookup") && !said.contains("os error"), "{said}");
+        assert_eq!(w.arch().stand_ins().len(), 2);
     }
 }
 
