@@ -97,6 +97,23 @@ pub(super) struct RoofIn {
     pub ends: Vec<ends::End>,
     /// The outlines of the ceiling joists under it and the height of their tops.
     pub ceilings: Vec<Ceiling>,
+    /// The roofs of other levels that lie over its upright ends.
+    pub over: Vec<Roof>,
+}
+
+impl RoofIn {
+    /// Takes in the boards of the floors beside it as far as they reach into it.
+    pub(super) fn floors<'a>(&mut self, boards: impl Iterator<Item = &'a Member>) {
+        let rings: Vec<&Vec<Vec2>> = self.roof.planes.iter().filter(|p| is_framed(p)).map(|p| &p.ring).collect();
+        let heights = self.roof.planes.iter().flat_map(|p| p.ring.iter().filter_map(|q| crate::ceiling::underside_z_of(p, *q)));
+        let low = heights.fold(f64::INFINITY, f64::min);
+        for b in boards.map(|m| &m.board).filter(|b| b.z.1 > low && b.tilt.is_none() && b.ring.len() == 4) {
+            let into = |r: &&Vec<Vec2>| boxes_meet(r, &b.ring) && crate::poly::ring_area(&cut::common(r, &b.ring)) > 1e-4;
+            if rings.iter().any(into) {
+                self.rests.push(Rest::new(b.ring.clone(), [0.0, 0.0, b.z.1], b.z.0));
+            }
+        }
+    }
 }
 
 /// The frame of one roof.
@@ -207,6 +224,8 @@ struct Lay<'a> {
     rests: Vec<Rest>,
     ceilings: &'a [Ceiling],
     timber: &'a Timber,
+    /// Where lookouts carry the roof.
+    rakes: Vec<Vec<Vec2>>,
 }
 
 impl Lay<'_> {
@@ -214,6 +233,15 @@ impl Lay<'_> {
     fn piece(&mut self, role: MemberRole, s: &Slope, run: &cut::Run) {
         for run in self.past_the_walls(s, run) {
             self.board(role, (run.ring(), run.d), ([s.grad.x, s.grad.y, s.z0], s.deep()), &s.size);
+        }
+    }
+
+    /// One of its own `size` in the slope `s`, its top where those of the rafters are.
+    fn flush(&mut self, role: MemberRole, s: &Slope, run: &cut::Run, size: &LumberSize) {
+        let more = s.grad.len().hypot(1.0);
+        for run in self.past_the_walls(s, run) {
+            let foot = [s.grad.x, s.grad.y, s.z0 + (s.size.depth - size.depth) * more];
+            self.board(role, (run.ring(), run.d), (foot, size.depth * more), size);
         }
     }
 
@@ -290,10 +318,10 @@ impl Lay<'_> {
         parts
     }
 
-    /// Whether the piece `run` of the slope `s` lies over every level plate it crosses.
-    fn is_clear(&self, s: &Slope, run: &cut::Run) -> bool {
+    /// Whether the piece `run` of the slope `s` lies over every level plate it crosses, its foot `over` the underside.
+    fn is_clear(&self, s: &Slope, run: &cut::Run, over: f64) -> bool {
         let ring = run.ring();
-        let foot = ring.iter().map(|p| s.under(*p)).fold(f64::INFINITY, f64::min);
+        let foot = ring.iter().map(|p| s.under(*p)).fold(f64::INFINITY, f64::min) + over * s.grad.len().hypot(1.0);
         let into = |(rings, top): &Ceiling| *top > foot + 1e-3 && ring.iter().any(|p| rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, *p)));
         if self.ceilings.iter().any(into) {
             return false;
@@ -422,7 +450,9 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     // With what goes on from it, always in the same order.
     slopes.extend(i.beside.iter().flat_map(|r| self::slopes(r, timber).0));
     slopes.sort_by_key(|s| (s.roof, s.planes.first().copied()));
-    let under: Vec<Slope> = i.under.iter().flat_map(|r| self::slopes(r, timber).0).collect();
+    // Those that belong to it meet it in lines of their own.
+    let apart = i.under.iter().filter(|u| !i.beside.iter().any(|b| b.id == u.id));
+    let under: Vec<Slope> = apart.flat_map(|r| self::slopes(r, timber).0).collect();
     slope::end_on(&mut slopes, &under);
     let own = i.roof.framing.as_deref().filter(|f| f.check().is_ok());
     let lookouts = own.and_then(|f| f.lookouts).unwrap_or(true);
@@ -441,7 +471,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
             side.inset = half;
         }
     }
-    let mut lay = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber };
+    let mut lay = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber, rakes: Vec::new() };
     let first = |b: &Beam| b.slopes.iter().filter_map(|k| slopes.get(*k)).map(|s| s.roof).min();
     for b in beams.iter().filter(|b| first(b) == Some(id)) {
         lay.beam(b);
@@ -452,7 +482,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
         }
     }
     // Those of the roofs that go on from it hold its rafters too.
-    let mut others = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber };
+    let mut others = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber, rakes: Vec::new() };
     beams.iter().filter(|b| first(b) != Some(id)).for_each(|b| others.beam(b));
     let others = others.out.done();
     let on_lines: Vec<MemberKey> = if stepped { lay.out.all().iter().map(|m| m.key).collect() } else { Vec::new() };
@@ -462,7 +492,8 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
         let holes: Vec<&[Vec2]> = i.holes.iter().filter(|(k, _)| s.planes.contains(k)).map(|(_, h)| h.as_slice()).collect();
         rafters::lay(&mut lay, s, (&holes, &hips), start, lookouts);
     }
-    let whole: Vec<bool> = i.ends.iter().map(|e| ends::lay(&mut lay, e, timber.layout.stud_spacing)).collect();
+    let over: Vec<Slope> = i.over.iter().flat_map(|r| self::slopes(r, timber).0).collect();
+    let whole: Vec<bool> = i.ends.iter().map(|e| ends::lay(&mut lay, e, timber.layout.stud_spacing, &over)).collect();
     if whole.contains(&false) {
         notes.push("parts of its upright ends are left out: other timber stands in their place".to_string());
     }
@@ -470,6 +501,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
         let spacing = slopes.iter().map(|s| s.spacing).fold(0.0, f64::max);
         notes.extend(ties::lay(&mut lay, i, spacing));
     }
+    let rakes = std::mem::take(&mut lay.rakes);
     let mut members = lay.out.done();
     if i.dormers {
         notes.push("the walls and the roofs of its dormers are not framed".to_string());
@@ -477,10 +509,29 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     if stepped {
         notes.push("two of its slopes lie beside each other at different heights: each has a rafter of its own along that line".to_string());
     }
-    notes.extend(left_out(&mut members, (&on_lines, &others), &i.rests, (&slopes, &under)));
+    notes.extend(left_out(&mut members, (&on_lines, &others), (&i.rests, &rakes), (&slopes, &under)));
+    if !notes.iter().any(|n| n.contains("left out")) && has_gaps(&slopes, i, (&members, &others)) {
+        notes.push("some of its rafters stand further apart than asked for: there is no room for one between them".to_string());
+    }
     let planes = members.iter().map(|m| planes_of(&i.roof, m)).collect();
     let of = Host::new(Framed::Roof, id);
     RoofMade { members, planes, notes: notes.into_iter().map(|text| RoofNote::new(of, text)).collect() }
+}
+
+/// Whether the rafters of the roof `i` stand further apart than asked for somewhere in its `slopes`. `others` are boards of
+/// roofs beside it.
+fn has_gaps(slopes: &[Slope], i: &RoofIn, (members, others): (&[Member], &[Member])) -> bool {
+    slopes.iter().filter(|s| s.roof == i.roof.id).any(|s| {
+        let lies = |m: &&Member| !matches!(m.key.role, MemberRole::Stud | MemberRole::Plate | MemberRole::Tie);
+        let boards = members.iter().chain(others).filter(lies).map(|m| &m.board);
+        // Not in a hole, and not in a wall that goes on up.
+        let counts = |p: Vec2| {
+            let hole = i.holes.iter().any(|(k, h)| s.planes.contains(k) && cadcraft_geom::point_in_polygon(h, p));
+            let wall = i.rests.iter().any(|r| r.top(p) > s.under(p) + DEEPEST_NOTCH * s.deep() && cadcraft_geom::point_in_polygon(&r.ring, p));
+            !hole && !wall
+        };
+        super::gaps::is_open(&s.rings, boards, s.spacing, counts)
+    })
 }
 
 /// Leaves the rafters out that nothing holds, not those `on_lines`; what there is to say about them and about hips and valleys. `others` are boards
@@ -488,23 +539,24 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
 fn left_out(
     members: &mut Vec<Member>,
     (on_lines, others): (&[MemberKey], &[Member]),
-    rests: &[Rest],
+    (rests, rakes): (&[Rest], &[Vec<Vec2>]),
     (slopes, under): (&[Slope], &[Slope]),
 ) -> Vec<String> {
     let top = |s: &Slope| [s.grad.x, s.grad.y, s.z0 + s.whole_depth()];
     let covers = under.iter().chain(slopes).filter_map(|s| Some(held::Body::cover(s.rings.first()?, top(s))));
-    let beside: Vec<held::Body> = rests.iter().map(held::Body::rest).chain(covers).chain(others.iter().map(|m| held::Body::of(&m.board))).collect();
+    let beside: Vec<held::Body> = rests.iter().map(held::Body::rest).chain(covers).chain(others.iter().map(|m| held::Body::of(m))).collect();
     let counts = |m: &Member| {
         matches!(m.key.role, MemberRole::Rafter | MemberRole::Lookout | MemberRole::Trimmer | MemberRole::Header) && !on_lines.contains(&m.key)
     };
-    let is_open = |p: Vec2| !slopes.iter().any(|s| s.holds(p));
+    // Lookouts carry the roof past the end of a rafter as past the edge.
+    let is_open = |p: Vec2| !slopes.iter().any(|s| s.holds(p)) || rakes.iter().any(|r| cadcraft_geom::point_in_polygon(r, p));
     let out = held::prune(members, (&beside, held::Kind::Rafter), counts, is_open);
     // The rafters end at a hip or a valley: it stays.
     let carries = |m: &Member| matches!(m.key.role, MemberRole::Hip | MemberRole::Valley);
     let said = match held::hanging(members, &beside, carries) {
         0 => None,
-        1 => Some("one of its hips and valleys has nothing under its lower end".to_string()),
-        n => Some(format!("{n} of its hips and valleys have nothing under their lower ends")),
+        1 => Some("one of its hips and valleys has an end that nothing holds".to_string()),
+        n => Some(format!("{n} of its hips and valleys have an end that nothing holds")),
     };
     held::said(&out, "rest").into_iter().chain(said).collect()
 }

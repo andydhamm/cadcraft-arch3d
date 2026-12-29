@@ -39,6 +39,8 @@ pub(super) struct Body<'a> {
     box_: [(f64, f64); 2],
     /// Whether it is the top of a roof that another one ends on.
     cover: bool,
+    /// Whether it lies where two slopes meet.
+    line: bool,
 }
 
 /// What holds a board besides ends and plates.
@@ -55,21 +57,23 @@ fn at(plane: [f64; 3], p: Vec2) -> f64 {
 }
 
 impl<'a> Body<'a> {
-    pub fn of(b: &'a Board) -> Body<'a> {
+    pub fn of(m: &'a Member) -> Body<'a> {
+        let b = &m.board;
+        let line = matches!(m.key.role, MemberRole::Ridge | MemberRole::Hip | MemberRole::Valley);
         let [foot, top] = b.tilt.unwrap_or([[0.0, 0.0, b.z.0], [0.0, 0.0, b.z.1]]);
         let box_ = [extent(&b.ring, Vec2::X), extent(&b.ring, Vec2::Y)];
-        Body { ring: &b.ring, along: b.along.normalized(), foot, top, seats: &b.seats, trims: &b.trims, box_, cover: false }
+        Body { ring: &b.ring, along: b.along.normalized(), foot, top, seats: &b.seats, trims: &b.trims, box_, cover: false, line }
     }
 
     pub fn rest(r: &'a Rest) -> Body<'a> {
         let box_ = [extent(&r.ring, Vec2::X), extent(&r.ring, Vec2::Y)];
-        Body { ring: &r.ring, along: Vec2::ZERO, foot: [0.0, 0.0, r.foot], top: r.plane, seats: &[], trims: &[], box_, cover: false }
+        Body { ring: &r.ring, along: Vec2::ZERO, foot: [0.0, 0.0, r.foot], top: r.plane, seats: &[], trims: &[], box_, cover: false, line: false }
     }
 
     /// The part `ring` of a roof whose top is the plane `top`.
     pub fn cover(ring: &'a [Vec2], top: [f64; 3]) -> Body<'a> {
         let box_ = [extent(ring, Vec2::X), extent(ring, Vec2::Y)];
-        Body { ring, along: Vec2::ZERO, foot: top, top, seats: &[], trims: &[], box_, cover: true }
+        Body { ring, along: Vec2::ZERO, foot: top, top, seats: &[], trims: &[], box_, cover: true, line: false }
     }
 
     fn lo(&self, p: Vec2) -> f64 {
@@ -102,6 +106,20 @@ impl<'a> Body<'a> {
             }
         }
         out
+    }
+}
+
+impl Body<'_> {
+    /// Whether its end `e` is cut to a point that another one of `others` is cut to as well: a hip, a valley and a ridge
+    /// meet so.
+    fn meets_in_a_point<'a>(&self, e: usize, others: impl Iterator<Item = &'a Body<'a>>) -> bool {
+        let points = self.ends();
+        let meets = |o: &Body, p: Vec2| {
+            let (lo, hi) = (self.lo(p), self.hi(p));
+            hi.min(o.hi(p)) - lo.max(o.lo(p)) > LEAST_FACE * (hi - lo)
+                && sides(o.ring).any(|(a, b)| crate::poly::point_segment_dist(p, a, b) < MEETING)
+        };
+        others.filter(|o| o.line && self.near(o)).any(|o| points[e].iter().any(|p| meets(o, *p)))
     }
 }
 
@@ -178,25 +196,19 @@ impl Hold {
     }
 }
 
-/// How many of the sloping `members` that `counts` names hang in the air at their lower end, with more of them free than a
-/// rafter hangs out past a wall.
+/// How many of the sloping `members` that `counts` names hang in the air at an end, with more of them free than a rafter
+/// hangs out past a wall.
 pub(super) fn hanging(members: &[Member], beside: &[Body], counts: impl Fn(&Member) -> bool) -> usize {
-    let bodies: Vec<Body> = members.iter().map(|m| Body::of(&m.board)).collect();
+    let bodies: Vec<Body> = members.iter().map(|m| Body::of(m)).collect();
     let hangs = |k: usize| {
         let me = &bodies[k];
-        let others = bodies.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, b)| b);
-        let hold = Hold::of(me, others.chain(beside), Kind::Rafter);
-        let low = usize::from(Vec2::new(me.foot[0], me.foot[1]).dot(me.along) < 0.0);
-        let far = if low == 0 { hold.on.first().map(|u| u - hold.u.0) } else { hold.on.last().map(|u| hold.u.1 - u) };
-        // Where a hip, a valley and a ridge meet in a point their cut ends stand beside each other.
-        let meets = |p: Vec2| {
-            let (lo, hi) = (me.lo(p), me.hi(p));
-            bodies.iter().enumerate().filter(|(i, _)| *i != k).any(|(_, o)| {
-                hi.min(o.hi(p)) - lo.max(o.lo(p)) > LEAST_FACE * (hi - lo)
-                    && sides(o.ring).any(|(a, b)| crate::poly::point_segment_dist(p, a, b) < MEETING)
-            })
+        let others = || bodies.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, b)| b);
+        let hold = Hold::of(me, others().chain(beside), Kind::Rafter);
+        let loose = |e: usize| {
+            let far = if e == 0 { hold.on.first().map(|u| u - hold.u.0) } else { hold.on.last().map(|u| hold.u.1 - u) };
+            !hold.ends[e] && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_TAIL && !me.meets_in_a_point(e, others())
         };
-        !hold.ends[low] && !me.ends()[low].iter().copied().any(meets) && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_TAIL
+        loose(0) || loose(1)
     };
     (0..members.len()).filter(|k| counts(&members[*k]) && hangs(*k)).count()
 }
@@ -212,14 +224,17 @@ pub(super) fn prune(
 ) -> Vec<(MemberRole, usize)> {
     let mut out: Vec<(MemberRole, usize)> = Vec::new();
     loop {
-        let bodies: Vec<Body> = members.iter().map(|m| Body::of(&m.board)).collect();
+        let bodies: Vec<Body> = members.iter().map(|m| Body::of(m)).collect();
         let stands = |k: usize| {
             let me = &bodies[k];
             if !counts(&members[k]) || me.along == Vec2::ZERO {
                 return true;
             }
-            let others = bodies.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, b)| b);
-            let hold = Hold::of(me, others.chain(beside), kind);
+            let others = || bodies.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, b)| b);
+            let mut hold = Hold::of(me, others().chain(beside), kind);
+            for e in [0, 1] {
+                hold.ends[e] = hold.ends[e] || (kind == Kind::Rafter && me.meets_in_a_point(e, others()));
+            }
             let rise = Vec2::new(me.foot[0], me.foot[1]).dot(me.along);
             [0, 1].into_iter().all(|e| {
                 let upper = rise.abs() > 1e-6 && (e == 1) == (rise > 0.0);

@@ -1,6 +1,7 @@
 //! The rafters of one slope: on their layout between the boards of its lines, with double ones and headers round what
 //! stands in it, and lookouts over a gable wall that carry the fly rafter outside it.
 
+use cadcraft_doc::arch::LumberSize;
 use cadcraft_geom::Vec2;
 
 use super::cut::{Run, runs};
@@ -17,6 +18,8 @@ const LEAST_OVERHANG: f64 = 0.1;
 const SQUEEZED: f64 = 0.012;
 /// How far the first rafter inside a gable moves to stand on the layout (m).
 const NEARLY: f64 = 0.12;
+/// How much further apart than asked for lookouts may stand (m).
+const EVEN: f64 = 0.02;
 /// The shortest rafter there is (m).
 pub(super) const SHORTEST: f64 = 0.15;
 /// Boards on each side of a hole, and in each header.
@@ -31,10 +34,13 @@ struct Well {
 }
 
 /// A rafter that does not stand on the layout.
+#[derive(Clone)]
 struct Fixed {
     role: MemberRole,
     run: Run,
     v: (f64, f64),
+    /// The stretch it is there for.
+    keep: (f64, f64),
 }
 
 /// The edge a slope ends at beyond the wall under it, as the lookouts there see it.
@@ -45,6 +51,35 @@ struct Rake {
     u: (f64, f64),
     /// Whether the roof is on the left of the edge.
     left: bool,
+}
+
+impl Rake {
+    /// Whether the fly rafter outside and a rafter inside carry its lookouts.
+    fn is_carried(&self, stand: &[Fixed]) -> bool {
+        let beside = |f: &Fixed, v: f64| (f.v.0 - v).abs().min((f.v.1 - v).abs()) < 1e-6 && overlaps(f.run.along(), self.u);
+        let (outside, inside) = if self.left { (self.v.0, self.v.1) } else { (self.v.1, self.v.0) };
+        stand.iter().any(|f| f.role == MemberRole::FlyRafter && beside(f, outside)) && stand.iter().any(|f| beside(f, inside))
+    }
+
+    /// The place its lookouts take, along `d`.
+    fn ring(&self, d: Vec2) -> Vec<Vec2> {
+        let (n, (v, u)) = (d.perp(), (self.v, self.u));
+        [(u.0, v.0), (u.1, v.0), (u.1, v.1), (u.0, v.1)].map(|(u, v)| d * u + n * v).to_vec()
+    }
+}
+
+/// What is left of `run` at `v` beside the lookouts of `rakes`: these carry the roof there.
+fn beside_rakes<'a>(run: &Run, v: (f64, f64), rakes: impl Iterator<Item = &'a Rake>) -> Vec<Run> {
+    let mut parts = vec![run.clone()];
+    for r in rakes.filter(|r| overlaps(r.v, v)) {
+        let cut = |run: &Run| {
+            let ends = [run.between((f64::NEG_INFINITY, r.u.0)), run.between((r.u.1, f64::INFINITY))];
+            if overlaps(r.u, run.along()) { ends.into_iter().flatten().collect() } else { vec![run.clone()] }
+        };
+        parts = parts.iter().flat_map(cut).collect();
+    }
+    parts.retain(|r| r.along().1 - r.along().0 > SHORTEST);
+    parts
 }
 
 fn overlaps(a: (f64, f64), b: (f64, f64)) -> bool {
@@ -115,7 +150,7 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
         for k in 0..DOUBLE {
             for v in [v.0 - (k + 1) as f64 * w, v.1 + k as f64 * w] {
                 let beside = strip(v).into_iter().filter(|r| overlaps(r.along(), u));
-                fixed.extend(beside.map(|run| Fixed { role: MemberRole::Trimmer, run, v: (v, v + w) }));
+                fixed.extend(beside.map(|run| Fixed { role: MemberRole::Trimmer, run, v: (v, v + w), keep: u }));
             }
         }
         let mut heads = [false; 2];
@@ -171,22 +206,22 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
             let (lo, hi) = (place(0.0), place(by));
             let v = if left { (lo.1, hi.0) } else { (hi.1, lo.0) };
             rakes.push(Rake { v, u: (a.0.max(b.0), a.1.min(b.1)), left });
-            fixed.push(Fixed { role: MemberRole::FlyRafter, run: fly, v: lo });
+            fixed.push(Fixed { role: MemberRole::FlyRafter, run: fly, v: lo, keep: u });
         }
-        fixed.extend(first.map(|run| Fixed { role: MemberRole::Rafter, run, v: place(by) }));
+        fixed.extend(first.map(|run| Fixed { role: MemberRole::Rafter, run, v: place(by), keep: u }));
     }
-    // One beside another keeps clear of it: what goes round a hole stands first.
-    let mut stand: Vec<Fixed> = Vec::new();
-    for f in fixed {
-        let taken = |o: &Fixed| overlaps(o.v, f.v) && overlaps(o.run.along(), f.run.along());
-        let through = f.role != MemberRole::Trimmer && around.iter().any(|h| overlaps(h.v, f.v) && overlaps(h.u, f.run.along()));
-        if !stand.iter().any(taken) && !through {
-            stand.push(f);
+    // Lookouts that nothing carries at one side are none: rafters go on there.
+    let stand = loop {
+        let stand = standing(&fixed, &rakes, &around);
+        match rakes.iter().position(|r| !r.is_carried(&stand)) {
+            Some(k) => drop(rakes.remove(k)),
+            None => break stand,
         }
-    }
+    };
     for r in &rakes {
         rake(lay, s, r, (&edges, &around, &stand));
     }
+    lay.rakes.extend(rakes.iter().map(|r| r.ring(d)));
     let (lo, hi) = edges.iter().map(|e| e.0.dot(n)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
     let step = s.spacing.max(2.0 * w);
     if lo.is_finite() && hi.is_finite() {
@@ -196,7 +231,7 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
             let mid = start.dot(n) + step * (first + k as f64);
             let v = (mid - w / 2.0, mid + w / 2.0);
             // Out past a gable wall only the lookouts are.
-            for run in strip(v.0).into_iter().filter(|run| !rakes.iter().any(|r| overlaps(r.v, v) && overlaps(r.u, run.along()))) {
+            for run in strip(v.0).iter().flat_map(|run| beside_rakes(run, v, rakes.iter())) {
                 let close = |f: &Fixed| v.0 < f.v.1 + SQUEEZED && v.1 > f.v.0 - SQUEEZED && overlaps(f.run.along(), run.along());
                 if stand.iter().any(close) {
                     continue;
@@ -210,6 +245,22 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
     for f in &stand {
         lay.piece(f.role, s, &f.run);
     }
+}
+
+/// Those of `fixed` that stand: one beside another keeps clear of it, and what goes round a hole comes first.
+fn standing(fixed: &[Fixed], rakes: &[Rake], around: &[Well]) -> Vec<Fixed> {
+    let mut stand: Vec<Fixed> = Vec::new();
+    for f in fixed {
+        let others = rakes.iter().filter(|r| f.role == MemberRole::Rafter && !overlaps(r.u, f.keep));
+        for run in beside_rakes(&f.run, f.v, others) {
+            let taken = |o: &Fixed| overlaps(o.v, f.v) && overlaps(o.run.along(), run.along());
+            let through = f.role != MemberRole::Trimmer && around.iter().any(|h| overlaps(h.v, f.v) && overlaps(h.u, run.along()));
+            if !stand.iter().any(taken) && !through {
+                stand.push(Fixed { run, ..f.clone() });
+            }
+        }
+    }
+    stand
 }
 
 /// What is left of the rafter `run` at `v` beside the wells: it ends at their headers.
@@ -232,11 +283,6 @@ fn beside_wells(run: &Run, v: (f64, f64), w: f64, wells: &[Well]) -> Vec<Run> {
 /// The lookouts of a rake: level pieces from the first rafter inside to the fly rafter.
 fn rake(lay: &mut Lay, s: &Slope, r: &Rake, (edges, wells, stand): (&[(Vec2, Vec2)], &[Well], &[Fixed])) {
     let (n, w) = (s.along.perp(), s.size.width);
-    let there = |role: MemberRole| stand.iter().any(|f| f.role == role && (f.v.0 - r.v.1).abs().min((f.v.1 - r.v.0).abs()) < 1e-6);
-    let inside = if r.left { r.v.1 } else { r.v.0 };
-    if !(there(MemberRole::FlyRafter) && stand.iter().any(|f| (f.v.0 - inside).abs().min((f.v.1 - inside).abs()) < 1e-6)) {
-        return;
-    }
     let step = s.spacing.max(2.0 * w);
     let count = ((r.u.1 - r.u.0) / step).ceil().min(MOST as f64) as usize;
     let row_at = |u: f64| {
@@ -249,20 +295,27 @@ fn rake(lay: &mut Lay, s: &Slope, r: &Rake, (edges, wells, stand): (&[(Vec2, Vec
         let row = runs(edges, n, (-u - w, -u)).into_iter().find(|run| run.along().0 < v.0 + 1e-4 && run.along().1 > v.1 - 1e-4);
         row.and_then(|run| run.between(v))
     };
-    let clear = |u: f64| row_at(u).filter(|run| lay.is_clear(s, run));
+    // Flush with the tops of the rafters, and no deeper than there is room for over the plates.
+    let sizes = super::lines::shallower(lay.timber.standard, &s.size);
+    let clear = |u: f64| {
+        let run = row_at(u)?;
+        let size = sizes.iter().find(|size| lay.is_clear(s, &run, s.size.depth - size.depth))?;
+        Some((run, size.clone()))
+    };
     // From the ridge down.
-    let mut rows: Vec<(f64, Run)> =
+    let mut rows: Vec<(f64, (Run, LumberSize))> =
         (1..=count).map(|k| r.u.1 - step * k as f64 - w).filter(|u| *u > r.u.0 + w).filter_map(|u| Some((u, clear(u)?))).collect();
     // Where the plates or the ceiling are in the way of one, the nearest place that is free.
     for _ in 0..3 {
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let at: Vec<f64> = [r.u.0].into_iter().chain(rows.iter().map(|r| r.0)).chain([r.u.1]).collect();
-        for gap in at.windows(2).filter(|g| g[1] - g[0] > step + w) {
+        // The board across the ends of the rafters is one too.
+        let at: Vec<f64> = [r.u.0 - w].into_iter().chain(rows.iter().map(|r| r.0)).chain([r.u.1]).collect();
+        for gap in at.windows(2).filter(|g| g[1] - g[0] > step + EVEN) {
             let mid = (gap[0] + gap[1]) / 2.0;
             let places = (0..60).flat_map(|k| [mid + 0.02 * f64::from(k), mid - 0.02 * f64::from(k)]);
             let found = places.filter(|u| *u > gap[0] + 2.0 * w && *u < gap[1] - 2.0 * w).find_map(|u| Some((u, clear(u)?)));
             rows.extend(found);
         }
     }
-    rows.iter().for_each(|(_, run)| lay.piece(MemberRole::Lookout, s, run));
+    rows.iter().for_each(|(_, (run, size))| lay.flush(MemberRole::Lookout, s, run, size));
 }

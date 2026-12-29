@@ -4,6 +4,7 @@
 use cadcraft_geom::Vec2;
 
 use super::cut::common;
+use super::slope::Slope;
 use super::{Lay, lines};
 use crate::boards::Board;
 use crate::frame::member::{MemberRole, Place};
@@ -42,8 +43,8 @@ pub(in crate::frame) fn of(model: &cadcraft_doc::ArchModel, roof: &cadcraft_doc:
     gables.chain(over).filter_map(one).collect()
 }
 
-/// Lays the end `e` with studs `spacing` apart; whether nothing is in the way of any of it.
-pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) -> bool {
+/// Lays the end `e` with studs `spacing` apart, out of the slopes `over` it; whether nothing is in the way of any of it.
+pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64, over: &[Slope]) -> bool {
     let (d, n, len) = ((e.b - e.a).normalized(), (e.b - e.a).normalized().perp(), e.a.dist(e.b));
     let size = lines::named(lay.timber.standard, lay.timber.layout.interior_stud.width, DEEP);
     let (w, deep) = (size.width, size.depth);
@@ -90,6 +91,11 @@ pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) -> bool {
             ring_area(&on) > 1e-5 && on.iter().any(|p| z(top, p).min(z(planes[1], p)) - z(foot, p).max(z(planes[0], p)) > 2e-3)
         };
         let clash = lay.rests.iter().any(|r| into(&r.ring, [[0.0, 0.0, r.foot], r.plane]))
+            || over.iter().any(|s| {
+                let g = [s.grad.x, s.grad.y];
+                let slab = [[g[0], g[1], s.z0], [g[0], g[1], s.z0 + s.whole_depth()]];
+                s.rings.first().is_some_and(|r| into(r, slab))
+            })
             || lay.out.all().iter().any(|m| into(&m.board.ring, m.board.tilt.unwrap_or([[0.0, 0.0, m.board.z.0], [0.0, 0.0, m.board.z.1]])));
         // As deep as it is upright, wherever it rises to.
         let hi = if along == Vec2::ZERO { hi } else { lo + planes[1][2] - planes[0][2] };

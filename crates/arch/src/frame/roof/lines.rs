@@ -13,6 +13,8 @@ use crate::frame::member::MemberRole;
 const SHORTEST: f64 = 0.1;
 /// How far a board goes on past its line before it is cut, by its thickness.
 const PAST: f64 = 6.0;
+/// The least depth of a lookout (m).
+const LEAST_FLAT: f64 = 0.06;
 /// The least rise between two ends that makes one the upper one (m).
 const RISES: f64 = 0.01;
 
@@ -193,6 +195,17 @@ pub(super) fn named(standard: LumberStandard, width: f64, deep: f64) -> LumberSi
     next.map_or_else(|| LumberSize::new(width, deep), |s| LumberSize { width, ..s })
 }
 
+/// `size` and the boards of its thickness that are less deep, the deepest first.
+pub(super) fn shallower(standard: LumberStandard, size: &LumberSize) -> Vec<LumberSize> {
+    let fits = |(s, _, w, d): &&(LumberStandard, &str, f64, f64)| {
+        *s == standard && (w / 1000.0 - size.width).abs() < 0.01 && d / 1000.0 < size.depth - 1e-6 && d / 1000.0 > LEAST_FLAT
+    };
+    let mut less: Vec<LumberSize> = LUMBER.iter().filter(fits).filter_map(|(_, name, ..)| LumberSize::named(name)).collect();
+    less.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+    less.dedup_by(|a, b| (a.depth - b.depth).abs() < 1e-6);
+    std::iter::once(size.clone()).chain(less).collect()
+}
+
 /// The size and the place a line's board gets, `None` where it is too short. `vaults` are the rooms whose ceiling is the
 /// underside of the roof: nothing hangs under it there.
 pub(super) fn beam(
@@ -321,6 +334,10 @@ pub(super) fn cut(slopes: &[Slope], mut beams: Vec<Beam>) -> Vec<Beam> {
             for side in border(slopes, &me, e) {
                 ring = left_of(&ring, side.a, side.b - side.a);
             }
+            // At an inside corner it keeps out of the rafter along the next edge.
+            for side in inside_corner(slopes, &me, e) {
+                ring = left_of(&ring, side.b, side.a - side.b);
+            }
             let cuts: Vec<_> = out.iter().enumerate().filter_map(|(i, o)| Some((i, meets(&me, e, o)?))).collect();
             for (i, (mine, theirs)) in cuts {
                 ring = left_of(&ring, mine.0, mine.1);
@@ -329,7 +346,8 @@ pub(super) fn cut(slopes: &[Slope], mut beams: Vec<Beam>) -> Vec<Beam> {
                 }
             }
         }
-        if ring.len() >= 3 && crate::panelling::extent(&ring, d).1 - crate::panelling::extent(&ring, d).0 > SHORTEST {
+        let (long, wide) = (crate::panelling::extent(&ring, d), crate::panelling::extent(&ring, d.perp()));
+        if ring.len() >= 3 && long.1 - long.0 > SHORTEST && wide.1 - wide.0 > half {
             // A stretch of another one in its place is left to that.
             let deep = out.iter().map(|o| crate::poly::ring_area(&common(&ring, &o.ring))).fold(0.0, f64::max);
             if deep < 0.5 * crate::poly::ring_area(&ring) {
@@ -355,6 +373,16 @@ fn ends_on(o: &mut Beam, me: &Beam) {
             o.ring = left_of(&o.ring, me.a + m * half, -m.perp());
         }
     }
+}
+
+/// The edges with a rafter along them that the board `me` along an edge at a slant begins behind with its end `e`.
+fn inside_corner<'a>(slopes: &'a [Slope], me: &'a Beam, e: Vec2) -> impl Iterator<Item = &'a Side> + 'a {
+    let away = if e == me.a { me.dir() } else { -me.dir() };
+    let of = me.slopes.iter().filter(|_| me.fold == Fold::Edge).filter_map(|i| slopes.get(*i)).flat_map(|s| s.sides.iter().flatten());
+    of.filter(move |side| {
+        let near = [side.a, side.b].iter().any(|p| p.dist(e) < ONE_CORNER + 1.5 * me.size.width);
+        side.outer && side.what == What::Rake && near && side.dir().perp().dot(away) < -0.05
+    })
 }
 
 /// The edges of the roof that the board `me` ends at with its end `e`.

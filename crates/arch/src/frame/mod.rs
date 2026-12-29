@@ -19,6 +19,7 @@ mod ceiling;
 #[cfg(test)]
 mod fit_tests;
 mod floor;
+mod gaps;
 mod held;
 mod meet;
 mod member;
@@ -206,6 +207,8 @@ pub struct HouseFrame {
     cuts: BTreeMap<ArchId, Cut>,
     /// What there is to say about the openings in them.
     cut_notes: Vec<Note>,
+    /// What there is to say about ceilings that are not framed.
+    open_notes: Vec<RoofNote>,
 }
 
 /// The outer footprints of a level's buildings, for its walls: as the roof has them all as one, and for its floors each
@@ -249,7 +252,7 @@ impl HouseFrame {
         let walls = WallAt::of(model, (f, &timber.layout), &mut prints);
         let floors = floors_of(model, &timber, (&walls, &mut prints), prev.floors);
         let slopes: Vec<roof::seat::Slopes> = model.roofs.iter().map(|r| (r.level, roof::slopes(r, &timber).0)).collect();
-        let (heads, ceilings) = under_the_roofs(model, &walls, &slopes, &floors);
+        let (heads, ceilings, open_notes) = under_the_roofs(model, &walls, &slopes, &floors);
         let (walls, mut cuts, caps) = wall_inputs(model, &timber, (walls, &floors, &heads), &mut prints);
         let walls = parts(prev.walls, walls.into_iter(), |_, i| {
             let made = wall::lay(i, &timber);
@@ -264,6 +267,13 @@ impl HouseFrame {
         let under: Vec<(u32, _)> = ceilings.iter().filter_map(|c| Some((c.level(), c.place(&timber)?))).collect();
         let (rests, stops) = if model.roofs.is_empty() { Default::default() } else { rests_of(model, &walls, &cuts) };
         let roofs = roof_inputs(model, timber.layout.interior_stud.width, (&rests, &stops)).into_iter().map(|(id, mut i)| {
+            let elevation = |l: u32| model.level(l).map_or(0.0, |l| l.elevation);
+            let over = elevation(i.roof.level) + storeys::OVER;
+            let higher = floors.iter().filter(|(l, _)| elevation(l.0) > over);
+            i.floors(higher.flat_map(|(_, f)| f.made.rooms.values().flat_map(|m| m.iter()).chain(f.made.loose.iter())));
+            if !i.ends.is_empty() {
+                i.over = model.roofs.iter().filter(|r| elevation(r.level) > over).cloned().collect();
+            }
             i.ceilings = under.iter().filter(|(level, _)| *level == i.roof.level).map(|(_, c)| c.clone()).collect();
             (id, i)
         });
@@ -278,7 +288,7 @@ impl HouseFrame {
             c
         };
         let ceilings = ceiling::made(ceilings.into_iter().map(over).collect(), prev.ceilings, &timber);
-        HouseFrame { walls, floors, roofs, ceilings, footprints: prints.now, cut_notes: too_high(model, &cuts), cuts, timber }
+        HouseFrame { walls, floors, roofs, ceilings, footprints: prints.now, cut_notes: too_high(model, &cuts), open_notes, cuts, timber }
     }
 
     /// The members of the wall `id`, when it has a frame.
@@ -382,7 +392,7 @@ impl HouseFrame {
 
     /// What there is to say about the frames of the roofs and of the ceilings under them.
     pub fn roof_notes(&self) -> impl Iterator<Item = &RoofNote> {
-        self.roofs.values().flat_map(|p| &p.made.said).chain(self.ceilings.values().flat_map(|p| &p.made.notes))
+        self.roofs.values().flat_map(|p| &p.made.said).chain(self.ceilings.values().flat_map(|p| &p.made.notes)).chain(&self.open_notes)
     }
 
     /// The members over the flat ceiling of the room `id`, one under a roof.
@@ -689,7 +699,7 @@ fn under_the_roofs(
     walls: &[WallAt],
     slopes: &[roof::seat::Slopes],
     floors: &Floors,
-) -> (BTreeMap<ArchId, Vec<storeys::Cap>>, Vec<ceiling::CeilingIn>) {
+) -> (BTreeMap<ArchId, Vec<storeys::Cap>>, Vec<ceiling::CeilingIn>, Vec<RoofNote>) {
     if slopes.iter().all(|(_, s)| s.is_empty()) {
         return Default::default();
     }
@@ -702,7 +712,9 @@ fn under_the_roofs(
     };
     let plan = ceiling::plan(model, (walls, slopes, &heads), &storeys);
     heads.extend(plan.caps);
-    (heads, plan.ceilings)
+    let text = "its ceiling is not framed: only a part of it lies under the roof";
+    let bare = plan.bare.into_iter().map(|id| RoofNote::new(Host::new(Framed::Ceiling, id), text.to_string())).collect();
+    (heads, plan.ceilings, bare)
 }
 
 /// The highest flat ceiling of a room under a roof beside the wall `w` at the point `p` of its line.

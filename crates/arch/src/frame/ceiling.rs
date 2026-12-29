@@ -145,6 +145,8 @@ pub(super) struct CeilingMade {
 pub(super) struct Plan {
     pub ceilings: Vec<CeilingIn>,
     pub caps: BTreeMap<ArchId, Vec<Cap>>,
+    /// The rooms whose ceiling is only in part under a roof or a storey.
+    pub bare: Vec<ArchId>,
 }
 
 /// A flat ceiling with a roof over it.
@@ -205,8 +207,13 @@ fn over(roofs: &[Slopes], level: u32) -> impl Iterator<Item = &Slope> {
 }
 
 /// The rooms that are framed, with the walls beside them; those that inside walls part have one number.
-fn ceiled<'a>(model: &'a ArchModel, walls: &'a [WallAt<'a>], roofs: &[Slopes], storeys: &impl Fn(u32) -> Vec<Vec<Vec2>>) -> Vec<Ceiled<'a>> {
-    let mut out: Vec<Ceiled> = Vec::new();
+fn ceiled<'a>(
+    model: &'a ArchModel,
+    walls: &'a [WallAt<'a>],
+    roofs: &[Slopes],
+    storeys: &impl Fn(u32) -> Vec<Vec<Vec2>>,
+) -> (Vec<Ceiled<'a>>, Vec<ArchId>) {
+    let (mut out, mut bare): (Vec<Ceiled>, Vec<ArchId>) = Default::default();
     let levels: BTreeMap<u32, Vec<Vec<Vec2>>> = roofs.iter().filter(|(_, s)| !s.is_empty()).map(|(l, _)| (*l, storeys(*l))).collect();
     // A hole in a floor is a room too: where it lies in another one that has the ceiling.
     let in_another = |r: &Room| {
@@ -222,8 +229,17 @@ fn ceiled<'a>(model: &'a ArchModel, walls: &'a [WallAt<'a>], roofs: &[Slopes], s
         // A roof or a storey is over all of it, and a roof over some.
         let roofed = |p: &Vec2| over(roofs, room.level).any(|s| s.rings.iter().any(|r| holds(r, *p)));
         let inside = |p: &Vec2| levels.get(&room.level).into_iter().flatten().any(|r| holds(r, *p));
-        let covered =
-            room.polygon.iter().all(|p| roofed(p) || inside(p)) && room.polygon.iter().chain([&crate::poly::centre(&room.polygon)]).any(roofed);
+        // Between the end of a roof and a storey may be a crack.
+        let beside = |p: &Vec2| {
+            let near = |r: &Vec<Vec2>| sides(r).any(|(a, b)| crate::poly::point_segment_dist(*p, a, b) < CRACK);
+            over(roofs, room.level).any(|s| s.rings.iter().any(near)) || levels.get(&room.level).into_iter().flatten().any(near)
+        };
+        let under = |p: &Vec2| roofed(p) || inside(p) || beside(p);
+        let some = room.polygon.iter().chain([&crate::poly::centre(&room.polygon)]).any(roofed);
+        let covered = some && room.polygon.iter().all(under);
+        if some && !covered {
+            bare.push(room.id);
+        }
         if covered && room.polygon.iter().all(|p| p.is_finite()) {
             let ring = crate::poly::ensure_ccw(&room.polygon);
             let on = sides(&ring).map(|s| wall_at(walls, room.level, s)).collect();
@@ -248,7 +264,7 @@ fn ceiled<'a>(model: &'a ArchModel, walls: &'a [WallAt<'a>], roofs: &[Slopes], s
             }
         }
     }
-    out
+    (out, bare)
 }
 
 /// Finds the ceilings to frame. `heads` are the heights the outside walls end at under the roofs, `storeys` the outlines
@@ -259,7 +275,8 @@ pub(super) fn plan(
     storeys: &impl Fn(u32) -> Vec<Vec<Vec2>>,
 ) -> Plan {
     let mut out = Plan::default();
-    let rooms = ceiled(model, walls, roofs, storeys);
+    let (rooms, bare) = ceiled(model, walls, roofs, storeys);
+    out.bare = bare;
     let inner = Inner::of(&rooms);
     let parts: BTreeSet<usize> = rooms.iter().map(|c| c.part).collect();
     let mut feet: BTreeMap<usize, (f64, Held)> = BTreeMap::new();
@@ -301,7 +318,7 @@ pub(super) fn plan(
                 let level = ceiling.level;
                 ceiling.slopes = over(roofs, level).map(SlopeIn::of).collect();
                 ceiling.walls = carriers(walls, &ceiling, (&inner, &out.caps));
-                ceiling.blocks = blocks(walls, &ceiling, (&inner, &out.caps));
+                ceiling.blocks = blocks(walls, &ceiling, (&inner, heads, &out.caps));
                 ceiling.over = storeys(level);
                 out.ceilings.push(ceiling);
             }
@@ -400,6 +417,10 @@ fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under:
     })
 }
 
+/// An outside wall shorter than this has no studs (m).
+const STUB: f64 = 0.2;
+/// The widest crack between the end of a roof and the storey beside it (m).
+const CRACK: f64 = 0.1;
 /// The widest wall two rooms along one side are parted by (m).
 const WALL_BETWEEN: f64 = 0.6;
 
@@ -459,6 +480,8 @@ fn ends(s: &OnWall, foot: f64, held: Held, (inner, heads, caps): Under) -> (f64,
     }
     // The studs seen from the room: how far behind the wall's face they begin and end.
     let (near, far) = if s.left { (thick / 2.0 - strip.hi, thick / 2.0 - strip.lo) } else { (thick / 2.0 + strip.lo, thick / 2.0 + strip.hi) };
+    // One without studs, or too short for any, is whole up to its face.
+    let near = if w.stud.is_none() || w.wall.start.dist(w.wall.end) < STUB { 0.0 } else { near };
     if !inner.has(w) || w.stud.is_none() {
         let plate = head(heads, s).filter(|_| w.stud.is_some());
         return match plate {
@@ -497,10 +520,11 @@ fn carriers(walls: &[WallAt], c: &CeilingIn, (inner, caps): (&Inner, &BTreeMap<A
     out
 }
 
-/// The timber of the inside walls beside or in the ceiling `c` that go up past its joists.
-fn blocks(walls: &[WallAt], c: &CeilingIn, (inner, caps): (&Inner, &BTreeMap<ArchId, Vec<Cap>>)) -> Vec<Vec<Vec2>> {
+/// The timber of the walls beside or in the ceiling `c` that go up past its joists.
+fn blocks(walls: &[WallAt], c: &CeilingIn, (inner, heads, caps): Under) -> Vec<Vec<Vec2>> {
     let mut out = Vec::new();
-    for w in walls.iter().filter(|w| inner.has(w) && !w.wall.divider && w.wall.base_level == c.level) {
+    for w in walls.iter().filter(|w| !w.wall.divider && w.wall.base_level == c.level) {
+        let caps = if inner.has(w) { caps } else { heads };
         let ([strip], Some((base, top))) = (w.strips.as_slice(), w.span) else { continue };
         let (a, b, half) = strip.timber();
         let (d, len) = ((b - a).normalized(), a.dist(b));
@@ -996,6 +1020,9 @@ impl Made<'_> {
         if let Some(text) = self.left_out(&mut all) {
             self.say(text);
         }
+        if !self.far && !self.notes.iter().any(|n| n.contains("left out")) && self.has_gaps(&all) {
+            self.say("some joists over its ceiling stand further apart than asked for: there is no room for one between them".to_string());
+        }
         let mut rooms: BTreeMap<ArchId, Vec<Member>> = BTreeMap::new();
         for m in all {
             rooms.entry(m.key.host.id).or_default().push(m);
@@ -1014,9 +1041,22 @@ impl Made<'_> {
 }
 
 impl Made<'_> {
+    /// Whether the joists stand further apart than asked for somewhere with room for them under the roof.
+    fn has_gaps(&self, all: &[Member]) -> bool {
+        let top = self.top() + CLEAR;
+        let counts = |p: Vec2| {
+            let mut over = self.c.slopes.iter().filter(|s| s.rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, p))).peekable();
+            let storey = self.c.over.iter().any(|r| cadcraft_geom::point_in_polygon(r, p));
+            over.peek().is_some() && over.all(|s| s.under(p) > top) && !storey
+        };
+        // Those beside the rafters stand as these do.
+        let nailed = self.c.slopes.iter().map(|s| s.spacing).filter(|_| self.c.held == Held::Rafters).fold(0.0, f64::max);
+        super::gaps::is_open(&self.c.outline, all.iter().map(|m| &m.board), self.spacing.max(nailed), counts)
+    }
+
     /// Leaves the boards out that nothing holds; what there is to say about them.
     fn left_out(&self, all: &mut Vec<Member>) -> Option<String> {
-        let roof = self.c.roofs.iter().flat_map(|m| m.iter()).map(|m| held::Body::of(&m.board));
+        let roof = self.c.roofs.iter().flat_map(|m| m.iter()).map(|m| held::Body::of(m));
         let beside: Vec<held::Body> = self.c.rests.iter().map(held::Body::rest).chain(roof).collect();
         let counts = |m: &Member| match m.key.role {
             MemberRole::Joist => !self.far,
