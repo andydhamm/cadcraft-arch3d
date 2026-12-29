@@ -44,6 +44,7 @@ impl ArchModel {
         self.repair_trim(&mut messages);
         self.repair_look(&mut messages);
         self.repair_roof_curves(&mut messages);
+        self.repair_wall_types(&mut messages);
         self.check_walls(&mut messages);
         self.check_openings(&mut messages);
         self.repair_floor_heights(&mut messages);
@@ -122,6 +123,36 @@ impl ArchModel {
         if self.sun_angles.len() != before {
             messages.push(format!("{} invalid or extra sun angle(s) dropped", before - self.sun_angles.len()));
         }
+    }
+
+    /// The types that rule their walls, and that the walls are as their types say. A type that can't be is one like any
+    /// other: its walls keep what they have.
+    fn repair_wall_types(&mut self, messages: &mut Vec<String>) {
+        if !self.has_ruling_types() {
+            return;
+        }
+        let mut seen = std::collections::HashSet::new();
+        for i in 0..self.types.len() {
+            let Some(t) = self.types.get(i) else { continue };
+            let again = !seen.insert(t.name.trim().to_lowercase());
+            let wrong = if again { Err("there is another type of that name".to_string()) } else { self.check_type(t) };
+            if let Err(why) = wrong.and_then(|()| if t.rules && super::is_glass_type(&t.name) { Err("glass has no layers".into()) } else { Ok(()) })
+                && let Some(t) = self.types.get_mut(i).filter(|t| t.rules)
+            {
+                messages.push(format!("wall type `{}`: {why}; its walls keep their own thickness", t.name));
+                (t.rules, t.below) = (false, None);
+            }
+        }
+        let mut walls = std::mem::take(&mut self.walls);
+        for w in &mut walls {
+            let mut as_typed = w.clone();
+            self.follow_type(&mut as_typed);
+            if (as_typed.thickness - w.thickness).abs() > 1e-9 || as_typed.split != w.split || as_typed.layers != w.layers {
+                messages.push(format!("{}: made as thick as its type `{}`", w.id, w.wall_type));
+                *w = as_typed;
+            }
+        }
+        self.walls = walls;
     }
 
     /// The walls' count, values and ids.

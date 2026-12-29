@@ -46,6 +46,7 @@ pub mod timber;
 pub mod transform;
 pub mod trim;
 mod validate;
+pub mod wall_type;
 pub use autodim::*;
 pub use backdrop::*;
 pub use casework::*;
@@ -82,6 +83,7 @@ pub use sheet::*;
 pub use site::*;
 pub use timber::*;
 pub use trim::*;
+pub use wall_type::*;
 
 /// A stable identifier for an architectural object.
 ///
@@ -613,8 +615,9 @@ pub fn is_glass_type(name: &str) -> bool {
 pub fn glass_wall_type() -> WallType {
     WallType {
         name: GLASS_WALL_TYPE.to_string(),
-        layers: vec![WallLayer { name: "glass".to_string(), thickness: GLASS_THICKNESS, material: "glass".to_string() }],
+        layers: vec![WallLayer { name: "glass".to_string(), thickness: GLASS_THICKNESS, material: "glass".to_string(), ..WallLayer::default() }],
         reference: RefSide::Centre,
+        ..WallType::default()
     }
 }
 
@@ -624,7 +627,7 @@ fn default_wall_type() -> String {
 
 /// A builtin wall-type name always accepted even without a `WallType` entry in
 /// `ArchModel::types` (matches the names the `wall` command can store).
-fn is_builtin_wall_type(name: &str) -> bool {
+pub fn is_builtin_wall_type(name: &str) -> bool {
     matches!(name.to_lowercase().as_str(), "exterior" | "interior" | "knee" | "railing" | "retaining" | "glass")
 }
 
@@ -756,6 +759,18 @@ pub struct WallLayer {
     pub name: String,
     pub thickness: f64,
     pub material: String,
+    /// What it is for; `None` on a type from before layers said so ([`WallLayer::role`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function: Option<LayerFunction>,
+    /// How it is filled in plans and sections: `none`, `solid` or a hatch pattern; `None` = as its function is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// The weight of its line towards the next layer inwards (mm); `None` = thin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<f64>,
+    /// Its R-value as typed in, in the unit the person uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r_value: Option<f64>,
 }
 
 /// A named wall type with its layer build-up and reference side.
@@ -763,8 +778,33 @@ pub struct WallLayer {
 #[serde(rename_all = "camelCase", default)]
 pub struct WallType {
     pub name: String,
+    /// From outside to inside. A wall that has no outside has its right side there.
     pub layers: Vec<WallLayer>,
+    /// The face that stays where it is when the type changes its thickness ([`RefSide::key`]).
     pub reference: RefSide,
+    /// Whether the walls of the type take their thickness and their layers from it: a type that the `walltype` commands
+    /// made or changed. The walls of any other type have their own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rules: bool,
+    /// Its main layer, counted from 1 from outside; `None` = its structure ([`WallType::main`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_layer: Option<u32>,
+    /// Where dimensions of its walls measure to.
+    #[serde(skip_serializing_if = "is_surface")]
+    pub dimension_to: DimensionTo,
+    /// The studs of its walls; `None` = the house's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stud: Option<LumberSize>,
+    /// How far apart they stand (m); `None` = as in the house.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stud_spacing: Option<f64>,
+    /// Another type under it: its walls are pony walls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub below: Option<BelowPart>,
+}
+
+fn is_surface(d: &DimensionTo) -> bool {
+    *d == DimensionTo::Surface
 }
 
 /// Per-wall join override. `Auto`/`Mitre` mean the solver decides.
@@ -2561,21 +2601,23 @@ impl Default for ArchModel {
                 WallType {
                     name: "Exterior".into(),
                     layers: vec![
-                        WallLayer { name: "siding".into(), thickness: 0.02, material: "siding".into() },
-                        WallLayer { name: "sheathing".into(), thickness: 0.015, material: "sheathing".into() },
-                        WallLayer { name: "stud".into(), thickness: 0.09, material: "stud".into() },
-                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into() },
+                        WallLayer { name: "siding".into(), thickness: 0.02, material: "siding".into(), ..WallLayer::default() },
+                        WallLayer { name: "sheathing".into(), thickness: 0.015, material: "sheathing".into(), ..WallLayer::default() },
+                        WallLayer { name: "stud".into(), thickness: 0.09, material: "stud".into(), ..WallLayer::default() },
+                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into(), ..WallLayer::default() },
                     ],
                     reference: RefSide::Left,
+                    ..WallType::default()
                 },
                 WallType {
                     name: "Interior".into(),
                     layers: vec![
-                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into() },
-                        WallLayer { name: "stud".into(), thickness: 0.074, material: "stud".into() },
-                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into() },
+                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into(), ..WallLayer::default() },
+                        WallLayer { name: "stud".into(), thickness: 0.074, material: "stud".into(), ..WallLayer::default() },
+                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into(), ..WallLayer::default() },
                     ],
                     reference: RefSide::Centre,
+                    ..WallType::default()
                 },
                 glass_wall_type(),
             ],
