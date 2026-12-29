@@ -413,6 +413,18 @@ class RenderAll(unittest.TestCase):
             self.assertEqual(gone(f), [])
         self.assertTrue(all(c[-1][0] == 'export' for f, c in rows.items() if f.startswith('plan')), 'the picture comes last')
 
+    def test_the_north_arrow_stands_beside_the_entry_in_its_plan_views_alone(self):
+        rows = ra.plan(LEVELS, VIEWS, SHEETS, True, with_photo=True)
+        moved = {r[0]: r[3] for r in rows if any(c[0] == 'site' for c in r[3])}
+        self.assertEqual(sorted(moved), ['planview-entry-floor.png', 'planview-entry-rcp.png'])
+        for f, commands in moved.items():
+            self.assertEqual(commands[-2], ('site', {'northArrowAt': ra.ENTRY_NORTH_ARROW}), f)
+            self.assertEqual(commands[-1][0], 'export', f)
+        # The sheets and the PDF are plotted in one run, and the saved drawings come from the scripts alone.
+        args, plots = ra.set_plot_run(rows)
+        self.assertFalse([c for c in plots if c[0] == 'site'])
+        self.assertNotIn('--cmd', args)
+
     def test_rooms_are_drawn_by_their_lamps(self):
         rows = {r[2]: r[3][0][1] for r in ra.plan(LEVELS, VIEWS, SHEETS, False) if r[1] == 'camera'}
         for c in ('Kitchen', 'Living'):
