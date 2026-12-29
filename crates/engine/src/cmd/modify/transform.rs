@@ -78,14 +78,14 @@ fn transform_each(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: im
         out.extend(framing::apply(s, &framing, m, copy)?);
     }
     out.extend(placed.made.iter().filter(|(was, _)| building.names(*was)).filter_map(|(_, (kind, id))| object_handle(kind, *id)));
-    let hosts = hosts_of(&furnishings, s)?;
     if !furnishings.is_empty() {
-        out.extend(moved_furnishings(s, &furnishings, m, copy)?);
-    }
-    if !out.is_empty() {
-        let mut d = s.doc_mut()?;
-        building::keep_hosts(&mut d.arch, &hosts, &placed);
-        d.touch_arch();
+        let (handles, hosts) = moved_furnishings(s, &furnishings, m, copy)?;
+        out.extend(handles);
+        if !out.is_empty() {
+            let mut d = s.doc_mut()?;
+            building::keep_hosts(&mut d.arch, &hosts, &placed);
+            d.touch_arch();
+        }
     }
     Ok(out)
 }
@@ -114,13 +114,20 @@ fn room_for_furnishings(s: &Session, more: usize) -> Result<()> {
 
 /// Move or copy the furnishings `furnishings` holds by `m`: their place, rotation and mirrored
 /// flag, with their host cleared (a moved copy has no host of its own), and their paints carried
-/// over to the copy. The caller keeps each furnishing's host as it was for [`building::keep_hosts`].
-fn moved_furnishings(s: &mut Session, furnishings: &[(Handle, ArchId)], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
+/// over to the copy. Also, for each, the furnishing, the one it became and the host it was on
+/// before, which [`building::keep_hosts`] puts back on what went with it.
+fn moved_furnishings(
+    s: &mut Session,
+    furnishings: &[(Handle, ArchId)],
+    m: &Mat3,
+    copy: bool,
+) -> Result<(Vec<Handle>, Vec<(ArchId, ArchId, FurnishingHost)>)> {
     // The angle of m's x axis, and whether m mirrors (then the image of the x axis is at twice
     // the mirror line's angle).
     let turn = m.rotation().to_degrees();
     let mirror = m.is_mirroring();
     let mut out = Vec::new();
+    let mut hosts = Vec::new();
     let d = s.doc_mut()?;
     for (_, id) in furnishings {
         let Some(f) = d.arch.furnishing(*id).cloned() else { continue };
@@ -140,25 +147,21 @@ fn moved_furnishings(s: &mut Session, furnishings: &[(Handle, ArchId)], m: &Mat3
                 })
                 .collect();
             let nid = d.arch.push_furnishing(fresh);
+            hosts.push((*id, nid, f.host.clone()));
             out.push(furnishing_handle(nid));
             for (part, paint) in paints {
                 d.arch.paints.insert(Surface::Furnishing { furnishing: nid, part }.key(), paint);
             }
         } else if let Some(f) = d.arch.furnishing_mut(*id) {
+            let host = std::mem::replace(&mut f.host, FurnishingHost::None);
             f.at = at;
             f.rotation = rotation;
             f.mirrored = mirrored;
-            f.host = FurnishingHost::None;
+            hosts.push((*id, *id, host));
             out.push(furnishing_handle(*id));
         }
     }
-    Ok(out)
-}
-
-/// Each furnishing's host as it is before the edit, so [`building::keep_hosts`] can put it back.
-fn hosts_of(furnishings: &[(Handle, ArchId)], s: &Session) -> Result<Vec<(ArchId, ArchId, FurnishingHost)>> {
-    let d = s.doc()?;
-    Ok(furnishings.iter().filter_map(|(_, id)| d.arch.furnishing(*id).map(|f| (*id, *id, f.host.clone()))).collect())
+    Ok((out, hosts))
 }
 
 /// `deg` in [0, 360); 0 when not finite.
