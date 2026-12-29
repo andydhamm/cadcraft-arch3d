@@ -45,7 +45,7 @@ pub struct FrameLook {
 
 /// Rays the exposure meter casts across the frame.
 const METER_COLUMNS: u32 = 32;
-const METER_ROWS: u32 = 24;
+pub(crate) const METER_ROWS: u32 = 24;
 /// Most fixtures the meter adds up per ray.
 const METER_MAX_LIGHTS: usize = 256;
 
@@ -99,18 +99,22 @@ impl MeterView {
         meters(lighting).then_some(MeterView { camera: *camera, size, sun })
     }
 
-    fn rays(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
-        let MeterView { camera, size, .. } = *self;
-        (0..METER_ROWS).flat_map(|j| (0..METER_COLUMNS).map(move |i| (i, j))).filter_map(move |(i, j)| {
+    fn rays(self) -> impl Iterator<Item = (Vec3, Vec3)> {
+        (0..METER_ROWS).flat_map(move |j| self.row(j))
+    }
+
+    fn row(self, j: u32) -> impl Iterator<Item = (Vec3, Vec3)> {
+        let MeterView { camera, size, .. } = self;
+        (0..METER_COLUMNS).filter_map(move |i| {
             let px = (i as f32 + 0.5) / METER_COLUMNS as f32 * size.0 as f32;
             let py = (j as f32 + 0.5) / METER_ROWS as f32 * size.1 as f32;
             ray_at(&camera, size, [px, py])
         })
     }
 
-    /// Send the rays through `field` once: what they come near is looked at now and not in the frame.
-    pub(crate) fn warm(&self, field: &Field) {
-        for (origin, dir) in self.rays() {
+    /// Send the rays of row `j` through `field` once: what they come near is looked at now and not in the frame.
+    pub(crate) fn warm(&self, field: &Field, j: u32) {
+        for (origin, dir) in self.row(j) {
             let hit = field.ray(origin, dir, 1.0e9);
             if let (Some(hit), Some([x, y, z])) = (hit, self.sun) {
                 field.ray(hit.point - dir * 1.0e-3, Vec3::new(f64::from(x), f64::from(y), f64::from(z)), 1.0e6);

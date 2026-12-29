@@ -364,6 +364,15 @@ pub struct Offscreen {
     pub(crate) meshes: Option<((u64, bool), GpuMeshes)>,
     /// Why the scene of some key and ground is not resident ([`Offscreen::problem`]).
     refused: Option<Refusal>,
+    /// The pause after the last refusal of a scene, until one of its frames is drawn.
+    paused: Option<((u64, bool), Duration)>,
+    /// The coarse copy of the environment of this key ([`Offscreen::sky_now`]).
+    pub(crate) coarse_sky: Option<(u64, std::sync::Arc<crate::environment::Environment>)>,
+    /// What [`Offscreen::take_notice`] tells.
+    pub(crate) notice: Option<String>,
+    /// The part of the next frame that finds the card full, for tests.
+    #[cfg(test)]
+    pub(crate) full_at: Option<&'static str>,
     /// The geometry on the card.
     pub(crate) stock: Stock,
     /// The copies in the scene that is resident, and what finds them.
@@ -478,6 +487,11 @@ impl Offscreen {
             slots: None,
             meshes: None,
             refused: None,
+            paused: None,
+            coarse_sky: None,
+            notice: None,
+            #[cfg(test)]
+            full_at: None,
             stock: Stock::default(),
             copies: Copies::default(),
             finder: Finder::default(),
@@ -571,11 +585,38 @@ impl Offscreen {
             // Too big it stays; what else went wrong may have passed.
             Err(NoRoom::Ever(why)) => self.refused = Some(Refusal { key, why, again: None }),
             Err(NoRoom::Now(fault)) => {
-                self.stock.clear();
                 let last = before.filter(|r| r.key == key).and_then(|r| r.again).map(|(_, pause)| pause);
-                self.refused = Some(Refusal::passing(key, fault.explain(Some(scene)), last));
+                self.refuse_after(key, &fault, scene, last);
             }
         }
+    }
+
+    /// The card could not do the frame of the scene of `key`: its memory is given back, the picture stays empty, and after a
+    /// pause, which grows from time to time, it is tried again.
+    pub(crate) fn refuse(&mut self, key: (u64, bool), fault: &crate::faults::Fault, scene: &Scene3d) {
+        let last = self.paused.filter(|(k, _)| *k == key).map_or(Duration::ZERO, |(_, pause)| pause);
+        self.refuse_after(key, fault, scene, Some(last));
+        self.paused = self.refused.as_ref().and_then(|r| r.again).map(|(_, pause)| (key, pause));
+    }
+
+    fn refuse_after(&mut self, key: (u64, bool), fault: &crate::faults::Fault, scene: &Scene3d, last: Option<Duration>) {
+        self.refused = Some(Refusal::passing(key, fault.explain(Some(scene)), last));
+        self.meshes = None;
+        self.edges = None;
+        self.standing = None;
+        self.lit_state = Default::default();
+        self.stock.clear();
+    }
+
+    /// What went wrong while `watch` watched the part of a frame called `what`.
+    pub(crate) fn fault(&mut self, watch: crate::faults::Watch, what: &'static str) -> Option<crate::faults::Fault> {
+        let fault = watch.end();
+        #[cfg(test)]
+        if self.full_at.take_if(|at| *at == what).is_some() {
+            return Some(crate::faults::Fault::Memory);
+        }
+        let _ = what;
+        fault
     }
 
     /// Draw from now on what was assembled for the scene and ground of `key`.
@@ -772,8 +813,17 @@ impl Offscreen {
         light: &Light,
         opts: &RenderOptions,
     ) {
-        match self.prepare_scene(scene, scene_key, camera, light, opts, None) {
-            Some(ready) => self.draw_scene(encoder, &self.targets, opts, &ready, 0),
+        let watch = crate::faults::Watch::on(&self.device);
+        let ready = self.prepare_scene(scene, scene_key, camera, light, opts, None);
+        let fault = self.fault(watch, "picture");
+        if let Some(fault) = &fault {
+            self.refuse((scene_key, opts.ground), fault, scene);
+        }
+        match ready.filter(|_| fault.is_none()) {
+            Some(ready) => {
+                self.paused = None;
+                self.draw_scene(encoder, &self.targets, opts, &ready, 0);
+            }
             // No scene (`problem` says why): the last picture does not stand for this one.
             None => drop(self.targets.clearing_pass(encoder)),
         }
@@ -985,8 +1035,8 @@ impl Offscreen {
         // mapped like the surfaces. A light-only environment leaves the backdrop alone.
         let visible_env = opts
             .lit
-            .and_then(|frame| frame.lighting.environment.clone())
-            .filter(|e| !self.lacks_sky(e.key))
+            .and_then(|frame| frame.lighting.environment.as_ref())
+            .map(|e| self.sky_now(e))
             .filter(|e| e.visible && e.is_valid() && self.last_look.tone_map != 0 && opts.style != Style::HiddenLine);
         match (&scene.backdrop, opts.style) {
             (_, style) if opts.sky_and_ground && style != Style::HiddenLine => {

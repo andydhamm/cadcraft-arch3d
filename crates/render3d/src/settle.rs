@@ -85,6 +85,9 @@ pub const PAUSES: f64 = 3.0;
 /// Seconds of a frame on a card that is slow.
 const SLOW: f64 = 0.6;
 
+/// Corners whose trees are made between two looks at whether anybody waits for them.
+const GROWN_AT_A_TIME: usize = 100_000;
+
 /// Told from any thread that there is something new to draw.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -92,14 +95,24 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 enum Job {
     Slabs(VecDeque<Vec<Lists>>),
     Pictures(Box<Making>, MaterialLayers, Arc<Scene3d>, wgpu::BindGroupLayout),
-    /// The trees under the light meter's rays, then the others.
-    Field(Arc<Field>, Option<MeterView>),
+    /// The trees under the light meter's rays, a row of them at a time, then the others, from this one on.
+    Field(Arc<Field>, Option<(MeterView, u32)>, usize),
     Sky(Arc<Environment>),
     /// Portions of meshes, and those among them whose edges are still wanted.
     Edges(Vec<ToFind>, Wanted),
 }
 
 type Wanted = Arc<Mutex<HashSet<u64>>>;
+
+/// What a job makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Slabs,
+    Pictures,
+    Field,
+    Sky,
+    Edges,
+}
 
 /// What came of it.
 enum Parcel {
@@ -109,11 +122,21 @@ enum Parcel {
     /// The pictures of the environment of this key: what metal mirrors, and what is seen behind the model.
     Sky(u64, Option<SkyMirror>, Option<SkyTexture>),
     Edges(Vec<(u64, EdgeLines)>),
-    /// The thread that made it failed.
-    Lost,
+    /// The job that made it failed: why, when that is known.
+    Lost(Kind, Option<Fault>),
 }
 
 impl Job {
+    fn kind(&self) -> Kind {
+        match self {
+            Job::Slabs(_) => Kind::Slabs,
+            Job::Pictures(..) => Kind::Pictures,
+            Job::Field(..) => Kind::Field,
+            Job::Sky(_) => Kind::Sky,
+            Job::Edges(..) => Kind::Edges,
+        }
+    }
+
     /// Do some of it: what is finished, and whether there is more to do.
     fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> (Option<Parcel>, bool) {
         match self {
@@ -146,14 +169,16 @@ impl Job {
                 let found = some.map(|(key, meshes)| (key, EdgeLines::of(device, &meshes))).collect();
                 (Some(Parcel::Edges(found)), !left.is_empty())
             }
-            Job::Field(field, view) => match view.take() {
-                Some(view) => {
-                    view.warm(field);
-                    (Some(Parcel::Field(field.clone())), true)
+            Job::Field(field, rows, next) => match rows.take() {
+                Some((view, row)) if row < crate::frame_look::METER_ROWS => {
+                    view.warm(field, row);
+                    *rows = Some((view, row + 1));
+                    (None, true)
                 }
+                Some(_) => (Some(Parcel::Field(field.clone())), true),
                 None => {
-                    field.grow();
-                    (None, false)
+                    *next = field.grow(*next, GROWN_AT_A_TIME);
+                    (None, *next < field.len())
                 }
             },
         }
@@ -164,8 +189,10 @@ impl Job {
 fn step(job: &mut Job, device: &wgpu::Device, queue: &wgpu::Queue) -> (Option<Parcel>, bool) {
     let watch = Watch::on(device);
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.step(device, queue)));
-    let refused = watch.end().is_some();
-    done.ok().filter(|_| !refused).unwrap_or((Some(Parcel::Lost), false))
+    match (done, watch.end()) {
+        (Ok(done), None) => done,
+        (_, why) => (Some(Parcel::Lost(job.kind(), why)), false),
+    }
 }
 
 /// The work beside the window, and all that is still to come of it. Nothing else says that something is on its way: with
@@ -187,7 +214,9 @@ pub(crate) struct Beside {
     edges: Wanted,
     /// The sky whose pictures are being made, and the one the frame does without until they are there.
     sky: Option<u64>,
-    without_sky: Option<u64>,
+    without_sky: Option<Arc<Environment>>,
+    /// What has failed for this drawing: that is no longer done beside the window.
+    refused: Vec<Kind>,
     /// Pictures are being made, or trees.
     pictures: bool,
     field: bool,
@@ -253,6 +282,7 @@ impl Beside {
             edges: Wanted::default(),
             sky: None,
             without_sky: None,
+            refused: Vec::new(),
             pictures: false,
             field: false,
             pictures_here: None,
@@ -272,6 +302,7 @@ impl Beside {
     fn anew(&self) -> Self {
         let mut anew = Beside::new(self.wake.clone(), self.threads, self.share);
         anew.redraw = self.redraw;
+        anew.refused.clone_from(&self.refused);
         anew
     }
 
@@ -282,7 +313,7 @@ impl Beside {
 
     /// Corners of new meshes whose edges a frame finds itself.
     pub(crate) fn edges_at_once(&self) -> usize {
-        if self.failed.is_some() { usize::MAX } else { self.share.corners }
+        if self.failed.is_some() || self.refused.contains(&Kind::Edges) { usize::MAX } else { self.share.corners }
     }
 
     /// Find the edges of `meshes`, on several threads, but for those that are on their way. Others are no longer looked for.
@@ -440,7 +471,9 @@ impl Offscreen {
 
     /// Give up what is being made and what is on the card: another drawing is shown.
     pub fn forget_scene(&mut self) {
-        if let Some(b) = &self.beside {
+        if let Some(b) = &mut self.beside {
+            // Another drawing may do better.
+            b.refused.clear();
             self.beside = Some(b.anew());
         }
         self.meshes = None;
@@ -487,24 +520,40 @@ impl Offscreen {
         let arrived: Vec<Parcel> = beside.parcels.get_mut().unwrap_or_else(PoisonError::into_inner).try_iter().collect();
         for parcel in arrived {
             self.parcels += 1;
-            if !self.put_away(parcel) {
+            if let Err((kind, why)) = self.put_away(parcel) {
+                self.refuse_beside(kind, why);
                 // What else arrived was for a scene that is now drawn at once.
                 return self.draw_at_once();
             }
         }
     }
 
-    /// Put away what arrived; `false` when it failed.
-    fn put_away(&mut self, parcel: Parcel) -> bool {
-        let Some(beside) = &mut self.beside else { return true };
+    /// Work of `kind` failed: for this drawing it is done in the frames from now on. The first time that is worth a word.
+    fn refuse_beside(&mut self, kind: Kind, why: Option<Fault>) {
+        let Some(beside) = &mut self.beside else { return };
+        if beside.refused.is_empty() {
+            self.notice = Some(why.map_or_else(String::new, |f| f.brief()));
+        }
+        if !beside.refused.contains(&kind) {
+            beside.refused.push(kind);
+        }
+    }
+
+    /// Why something could not be made beside the window, the first time that happens to a drawing; empty when nobody knows.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
+    }
+
+    /// Put away what arrived; the work that failed and why when that arrived.
+    fn put_away(&mut self, parcel: Parcel) -> Result<(), (Kind, Option<Fault>)> {
+        let Some(beside) = &mut self.beside else { return Ok(()) };
         // Edges are no part of what is settled here.
         beside.news |= !matches!(parcel, Parcel::Edges(_));
         beside.visible |= !matches!(parcel, Parcel::Slab(..) | Parcel::Edges(_));
         match parcel {
             Parcel::Slab(keys, made) => {
                 keys.iter().for_each(|k| drop(beside.on_the_way.remove(k)));
-                let Ok(spots) = made else { return false };
-                self.stock.add(spots);
+                self.stock.add(made.map_err(|why| (Kind::Slabs, Some(why)))?);
             }
             Parcel::Edges(found) => {
                 let mut wanted = beside.edges.lock().unwrap_or_else(PoisonError::into_inner);
@@ -515,7 +564,7 @@ impl Offscreen {
             }
             Parcel::Sky(key, mirror, behind) => {
                 beside.sky = None;
-                if beside.without_sky.take_if(|k| *k == key).is_some() {
+                if beside.without_sky.take_if(|sky| sky.key == key).is_some() {
                     self.lit_state.sky = mirror;
                     if self.backdrop.is_none() {
                         self.backdrop = BackdropPass::new(&self.device, &self.queue);
@@ -525,7 +574,7 @@ impl Offscreen {
                     }
                 }
             }
-            Parcel::Lost => return false,
+            Parcel::Lost(kind, why) => return Err((kind, why)),
             Parcel::Pictures(layers, made) => {
                 beside.pictures = false;
                 beside.pictures_here = Some((layers, made));
@@ -535,7 +584,7 @@ impl Offscreen {
                 self.meter.take_field(&field);
             }
         }
-        true
+        Ok(())
     }
 
     fn settle_with(
@@ -637,7 +686,7 @@ impl Offscreen {
         missing.retain(|l| !beside.on_the_way.contains_key(&l.key()));
         let bytes = |of: &[Lists]| of.iter().map(Lists::bytes).sum::<u64>();
         let mut later = Vec::new();
-        if bytes(&missing) > beside.share.geometry {
+        if bytes(&missing) > beside.share.geometry && !beside.refused.contains(&Kind::Slabs) {
             let own = |(i, m): (usize, &crate::types::Mesh)| m.copy_of.is_none().then(|| plan.needs(i)).flatten().copied();
             let mut house: HashSet<Key> = scene.meshes.iter().enumerate().filter_map(own).collect();
             house.extend((scene.meshes.len()..).map_while(|i| plan.needs(i).copied()));
@@ -668,7 +717,8 @@ impl Offscreen {
             return None;
         }
         // A picture that became another one under the same name must not show as it was.
-        if all.bytes() <= beside.share.pictures || all.differ_in(self.gpu.layers()) {
+        let at_once = all.bytes() <= beside.share.pictures || beside.refused.contains(&Kind::Pictures);
+        if at_once || all.differ_in(self.gpu.layers()) {
             self.gpu.prepare_textures(&self.device, &self.queue, scene);
             return None;
         }
@@ -684,22 +734,30 @@ impl Offscreen {
     /// Have the pictures of the environment `sky` made when they are not there. One at a time: a sky that changes with every
     /// frame would begin one in each.
     fn settle_sky(&mut self, beside: &mut Beside, sky: Option<&Arc<Environment>>) {
-        beside.without_sky = None;
+        let last = beside.without_sky.take();
         let Some(sky) = sky.filter(|e| e.is_valid()) else { return };
         let here = self.lit_state.sky.as_ref().is_some_and(|s| s.key == sky.key) && self.backdrop.as_ref().is_some_and(|b| b.has_sky(sky));
-        if here || sky_map::bytes(sky) <= SMALL_SKY.min(beside.share.pictures) {
+        if here || sky_map::bytes(sky) <= SMALL_SKY.min(beside.share.pictures) || beside.refused.contains(&Kind::Sky) {
             return;
         }
-        beside.without_sky = Some(sky.key);
+        beside.without_sky = Some(sky.clone());
+        if last.is_none_or(|l| l.key != sky.key) {
+            self.coarse_sky = Some((sky.key, Arc::new(sky.coarse())));
+        }
         if beside.sky.is_none() {
             beside.sky = Some(sky.key);
             beside.begin(Job::Sky(sky.clone()), &self.device, &self.queue);
         }
     }
 
-    /// Whether the pictures of the environment of `key` are still to come: a frame does without them.
+    /// What a frame shows and mirrors of the environment `sky`: a coarse copy of it while its pictures are still to come.
+    pub(crate) fn sky_now(&self, sky: &Arc<Environment>) -> Arc<Environment> {
+        let coarse = || self.coarse_sky.as_ref().filter(|(key, _)| *key == sky.key).map(|(_, coarse)| coarse.clone());
+        if self.lacks_sky(sky.key) { coarse().unwrap_or_else(|| sky.clone()) } else { sky.clone() }
+    }
+
     pub(crate) fn lacks_sky(&self, key: u64) -> bool {
-        self.beside.as_ref().is_some_and(|b| b.without_sky == Some(key))
+        self.beside.as_ref().is_some_and(|b| b.without_sky.as_ref().is_some_and(|sky| sky.key == key))
     }
 
     /// Whether the scene of the last frame is drawn at once, because something went wrong beside the window.
@@ -712,9 +770,10 @@ impl Offscreen {
         if beside.field {
             return false;
         }
-        let Some(field) = self.meter.look_at(scene, key, ground, beside.share.corners) else { return true };
+        let at_once = if beside.refused.contains(&Kind::Field) { usize::MAX } else { beside.share.corners };
+        let Some(field) = self.meter.look_at(scene, key, ground, at_once) else { return true };
         beside.field = true;
-        beside.begin(Job::Field(field, Some(*view)), &self.device, &self.queue);
+        beside.begin(Job::Field(field, Some((*view, 0)), 0), &self.device, &self.queue);
         false
     }
 }
@@ -731,8 +790,18 @@ fn part_key(key: u64, arrived: u64) -> u64 {
 #[cfg(test)]
 impl Offscreen {
     /// A thread fails.
-    pub(crate) fn lose_a_thread(&mut self) {
-        let _ = self.beside.as_ref().map(|b| b.sender.send(Parcel::Lost));
+    pub(crate) fn lose_a_thread(&mut self, kind: Kind) {
+        let _ = self.beside.as_ref().map(|b| b.sender.send(Parcel::Lost(kind, Some(Fault::Memory))));
+    }
+
+    /// The jobs of `kind` that are begun and not done fail.
+    pub(crate) fn fail_all(&mut self, kind: Kind) -> usize {
+        let Some(b) = &mut self.beside else { return 0 };
+        let before = b.jobs.len();
+        b.jobs.retain(|j| j.kind() != kind);
+        let failed = before - b.jobs.len();
+        (0..failed).for_each(|_| drop(b.sender.send(Parcel::Lost(kind, None))));
+        failed
     }
 
     /// A thread ends without a word.

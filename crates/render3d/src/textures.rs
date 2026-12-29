@@ -554,12 +554,6 @@ impl Making {
         self.next.0 >= self.arrays.len()
     }
 
-    /// The layers asked for, those that are filled and those there will be.
-    pub fn progress(&self) -> (u32, u32) {
-        let counts = self.layers.arrays().map(|(_, count, _)| count);
-        (counts.iter().take(self.next.0).sum::<u32>() + self.next.1, counts.iter().sum())
-    }
-
     /// The filled arrays with their sampler, bound over `layout`.
     pub fn finish(self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &Scene3d) -> MaterialTextures {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {

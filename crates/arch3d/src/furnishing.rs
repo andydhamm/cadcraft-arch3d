@@ -224,6 +224,16 @@ fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
     Some([w[0] / l, w[1] / l, w[2] / l])
 }
 
+/// Find the plan outlines of the symbols of `model` now, on several threads, where nobody waits for them: the first plan is
+/// then drawn at once.
+pub fn find_outlines(model: &ArchModel) {
+    let mut symbols: Vec<_> = model.symbols.all_shared().collect();
+    let corners = |s: &SymbolMesh| s.parts.iter().map(|p| p.positions.len()).sum::<usize>();
+    // The large ones first: at the end no thread waits for another.
+    symbols.sort_by_key(|s| std::cmp::Reverse(corners(s)));
+    crate::at_once::map(&symbols, true, |s| cadcraft_arch::furnishing::look_over_symbol(s));
+}
+
 /// The box of `f.size` at `f`'s place: the stand-in for a missing symbol.
 pub(crate) fn missing_box(f: &Furnishing, floor: f64) -> Option<Mesh> {
     let unit_size = [1.0; 3];

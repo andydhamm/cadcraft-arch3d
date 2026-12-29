@@ -161,6 +161,19 @@ impl Offscreen {
     /// `ground`) seen from `eye`, lit by `lighting` and the scene's fixture lights. `None` when the
     /// lit pipelines are unavailable; the caller then draws without fixture lights.
     pub fn lit_frame(&mut self, scene: &Scene3d, scene_key: u64, eye: [f64; 3], lighting: &Lighting, ground: bool) -> Option<LitFrame> {
+        let watch = crate::faults::Watch::on(&self.device);
+        let frame = self.make_lit_frame(scene, scene_key, eye, lighting, ground);
+        // Shadow maps take a good part of a card's memory: without them there is no frame, and it says so.
+        match self.fault(watch, "light") {
+            Some(fault) => {
+                self.refuse((scene_key, ground), &fault, scene);
+                None
+            }
+            None => frame,
+        }
+    }
+
+    fn make_lit_frame(&mut self, scene: &Scene3d, scene_key: u64, eye: [f64; 3], lighting: &Lighting, ground: bool) -> Option<LitFrame> {
         // Without a frame nothing is behind.
         self.lit_state.atlas.iter_mut().for_each(crate::shadow_atlas::ShadowAtlas::not_behind);
         if self.lit_pipelines.is_none() {
@@ -221,7 +234,7 @@ impl Offscreen {
             let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
             if d.is_finite() { (d + 1.0).max(1.0) as f32 } else { 1.0 }
         };
-        let lacks_sky = lighting.environment.as_ref().is_some_and(|e| self.lacks_sky(e.key));
+        let sky_now = lighting.environment.as_ref().map(|e| self.sky_now(e));
         let paced = self.beside.is_some() && self.lit_state.only_more && !self.redraws_slowly() && !self.draws_at_once();
         let atlas =
             self.lit_state.atlas.get_or_insert_with(|| crate::shadow_atlas::ShadowAtlas::new(&self.device, crate::lights::INTERACTIVE_SHADOW_SIZE));
@@ -250,8 +263,7 @@ impl Offscreen {
                 None
             }
         };
-        // A sky that is being made is not mirrored yet.
-        let environment = lighting.environment.as_deref().filter(|_| !lacks_sky);
+        let environment = sky_now.as_deref();
         if self.lit_state.sky.as_ref().map(|s| s.key) != environment.map(|e| e.key) {
             self.lit_state.sky = environment.and_then(|e| crate::lit::SkyMirror::of(&self.device, &self.queue, e));
         }

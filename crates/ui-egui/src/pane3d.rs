@@ -177,6 +177,10 @@ struct FinalUi {
     lacks: Option<usize>,
     /// Counts what came to the renderer.
     arrived: u64,
+    /// The key of the last scene the renderer was given.
+    seen: Option<u64>,
+    /// Why something could not be made beside the window.
+    notice: Option<String>,
     /// The scene key the pane last asked another frame for, to show what `view_error` became.
     view_key: u64,
     /// The view the running render was started for.
@@ -207,6 +211,8 @@ impl Default for FinalUi {
             redraws: None,
             lacks: None,
             arrived: 0,
+            seen: None,
+            notice: None,
             view_key: 0,
             started: None,
             done: None,
@@ -374,11 +380,15 @@ pub struct Pane3d {
     arrivals: u64,
     /// The drawing now shown is another one than the renderer knows.
     drawing: u64,
+    /// A drawing is being opened: the view that is empty now says nothing.
+    pub(crate) opening: bool,
+    /// Frames in a row that ended with [`Pane3d::unseen`].
+    unseen_frames: u32,
     /// The last thing that came while the view was loading; counts the times that took too long; and how long that is.
     still: Option<Still>,
     given_up: u64,
     patience: std::time::Duration,
-    note: Option<&'static str>,
+    note: Option<String>,
     /// The view was drawn in this frame, and in the one before.
     drawn: bool,
     was_drawn: bool,
@@ -663,6 +673,8 @@ impl Pane3d {
             loader: None,
             arrivals: 0,
             drawing: 0,
+            opening: false,
+            unseen_frames: 0,
             still: None,
             given_up: 0,
             patience: PATIENCE,
@@ -1464,6 +1476,8 @@ impl Pane3d {
 
     /// A frame begins: whether the view was drawn in the last one says whether anything goes onto the card.
     pub(crate) fn begin_frame(&mut self) {
+        // A view that has no place in the window is given to no renderer: that is waited for in vain.
+        self.unseen_frames = if self.unseen() { self.unseen_frames + 1 } else { 0 };
         self.was_drawn = std::mem::take(&mut self.drawn);
         let Some(loader) = &mut self.loader else { return };
         let mut state = lock_final(&self.finalize);
@@ -1511,12 +1525,29 @@ impl Pane3d {
                 self.apply_filter(&m);
             }
         }
-        self.note = Some(crate::tl!("The 3D view did not get any further. What was missing was drawn at once."));
+        self.note = Some(crate::tl!("The 3D view did not get any further. What was missing was drawn at once.").to_string());
     }
 
     /// Something to tell the user that the view did by itself.
-    pub(crate) fn take_note(&mut self) -> Option<&'static str> {
-        self.note.take()
+    pub(crate) fn take_note(&mut self) -> Option<String> {
+        let failed = lock_final(&self.finalize).notice.take().map(|why| {
+            let words = crate::tl!("A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.");
+            if why.is_empty() { words.to_string() } else { format!("{words} ({why})") }
+        });
+        self.note.take().or(failed)
+    }
+
+    /// Whether the view has yet to show the drawing `doc` at `revision`, or what it draws has not gone to the renderer. It
+    /// may then lack something without knowing it.
+    pub(crate) fn is_behind(&self, doc: u64, revision: u64) -> bool {
+        self.loader.is_some()
+            && self.available
+            && (self.doc != Some(doc) || self.last_revision != revision || (self.unseen() && self.unseen_frames < 10))
+    }
+
+    /// Whether the view was drawn in this frame with a scene the renderer has not been given.
+    fn unseen(&self) -> bool {
+        self.drawn && self.has_content && lock_final(&self.finalize).seen != Some(self.scene_key())
     }
 
     /// What draws `scene` under `key` at `size` device pixels into the window.
@@ -2285,7 +2316,10 @@ pub(crate) fn draw_with(ui: &mut egui::Ui, pane: &mut Pane3d, mut extra: impl Fn
             } else if pane.has_content || pane.scene.is_some() {
                 // Scene is empty by the current model; keep the pane blank without the archival empty-state text.
             } else {
-                ui.label("No walls yet.");
+                // A plan that is being opened may well have walls.
+                if !pane.opening {
+                    ui.label("No walls yet.");
+                }
             }
         });
     }
@@ -2859,6 +2893,8 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                 (beside.wake)();
             }
         }
+        ui_state.seen = Some(self.key);
+        ui_state.notice = off.take_notice().or(ui_state.notice.take());
         ui_state.arrived = off.arrived() ^ (off.shadows_behind() as u64) << 48;
         ui_state.view_error = view_error;
         ui_state.view_retry = view_retry;
@@ -4962,6 +4998,44 @@ pub(crate) mod tests {
             pane.sync_doc(1, 20, Some(&before));
         }
         assert!(pane.scene().unwrap().meshes == cadcraft_arch3d::Scene3d::build(&before).meshes);
+    }
+
+    /// Whoever waits for the view is told to while it has not begun: a drawing it does not have yet, and a scene that has not
+    /// gone to the renderer. A view that is given to no renderer is waited for a few frames.
+    #[test]
+    fn a_view_that_has_not_begun_is_behind() {
+        let m = garden(9);
+        let Some((device, queue)) = test_device() else { return };
+        let mut rig = Rig::new(device, queue, SMALL);
+        let mut pane = slow_pane(false);
+        assert!(pane.is_behind(1, 1), "a drawing it has not seen");
+        pane.begin_frame();
+        pane.sync_doc(1, 1, Some(&house()));
+        pane.drawn = true;
+        assert!(pane.is_behind(1, 1) && pane.loading().is_none(), "nothing of it went to the renderer");
+        rig.frame(&callback_for(&pane, SMALL));
+        assert!(!pane.is_behind(1, 1) && pane.is_behind(1, 2) && pane.is_behind(2, 1));
+        finish(&mut pane, &mut rig, (1, 2), &m);
+        assert!(!pane.is_behind(1, 2));
+        for _ in 0..12 {
+            pane.begin_frame();
+            pane.sync_doc(1, 3, Some(&house()));
+            pane.drawn = true;
+        }
+        assert!(!pane.is_behind(1, 3), "a wait without an end");
+    }
+
+    /// The view says that a drawing has no walls only when none is on its way.
+    #[test]
+    fn an_empty_view_says_nothing_while_a_plan_is_opened() {
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        let mut h = egui_kittest::Harness::new_ui_state(|ui, pane| draw(ui, pane), pane);
+        for opening in [true, false] {
+            h.state_mut().opening = opening;
+            h.run_steps(2);
+            assert_eq!(h.query_by_label("No walls yet.").is_none(), opening);
+        }
     }
 
     /// Nothing comes any more: the view waits its time, then does the rest at once and says so. While things come it waits.

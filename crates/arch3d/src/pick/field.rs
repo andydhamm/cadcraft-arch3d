@@ -115,12 +115,25 @@ impl Field {
         ahead.values().sum()
     }
 
-    /// Make the tree of every mesh now, on several threads.
-    pub fn grow(&self) {
-        let corners: usize = self.stands.iter().map(|s| s.tree.positions.len()).sum();
-        crate::at_once::map(&self.stands, corners > 100_000, |s| {
-            s.tree.tree.get_or_init(|| s.tree.grown());
-        });
+    /// How many meshes there are.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.stands.len()
+    }
+
+    /// Make the trees of the meshes from number `first` on now, those of about `corners` corners. The number of the next one.
+    pub fn grow(&self, first: usize, corners: usize) -> usize {
+        let mut done = 0;
+        for (i, s) in self.stands.iter().enumerate().skip(first) {
+            if done >= corners {
+                return i;
+            }
+            if s.tree.tree.get().is_none() {
+                s.tree.tree.get_or_init(|| s.tree.grown());
+                done += s.tree.positions.len();
+            }
+        }
+        self.stands.len()
     }
 
     fn strikes(&self, o: Vec3, d: Vec3, limit: f64, strike: &mut dyn FnMut(f64, u32, u32) -> f64) {
@@ -223,7 +236,7 @@ mod tests {
             let bvh = Bvh::sharing(&scene, worth);
             let field = Trees::default().over(&scene, &Copies::of(&scene, worth));
             if round > 1 {
-                field.grow();
+                field.grow(0, usize::MAX);
             }
             let mut hits = 0;
             for _ in 0..400 {
@@ -245,7 +258,7 @@ mod tests {
         let mut dice = Dice(9);
         let mut scene = garden(&mut dice);
         let mut trees = Trees::default();
-        trees.over(&scene, &Copies::default()).grow();
+        trees.over(&scene, &Copies::default()).grow(0, usize::MAX);
         scene.meshes.remove(3);
         scene.meshes[0].positions[0][0] += 1.0;
         let field = trees.over(&scene, &Copies::default());

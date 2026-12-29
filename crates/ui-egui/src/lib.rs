@@ -1924,7 +1924,8 @@ impl CadApp {
     /// Whether the 3D panel still lacks something of the drawing. Behind another tab it is not drawn and nothing goes on
     /// but the making of its models.
     pub(crate) fn view3d_loading(&self) -> bool {
-        self.view3d_open() && self.pane3d.loading().is_some()
+        let behind = || self.session.state().is_ok_and(|st| self.pane3d.is_behind(st.uid, st.doc.arch_revision));
+        self.view3d_open() && (self.pane3d.loading().is_some() || behind())
     }
 
     /// Keep the 3D scene in step with the active drawing while the panel is open: rebuild when the
@@ -1932,6 +1933,7 @@ impl CadApp {
     /// for a drawing with no arch objects or none at all, and highlight the plan's selection.
     pub(crate) fn sync_view3d(&mut self) {
         self.pane3d.begin_frame();
+        self.pane3d.opening = self.opening.busy();
         if !self.view3d_open() {
             return self.pane3d.rest();
         }
@@ -1945,8 +1947,8 @@ impl CadApp {
         }
         self.pane3d.watch_loading();
         if let Some(note) = self.pane3d.take_note() {
-            self.session.echo(note.to_string());
-            self.set_status(note.to_string());
+            self.session.echo(note.clone());
+            self.set_status(note);
         }
         self.pane3d.set_highlight(&selection);
     }

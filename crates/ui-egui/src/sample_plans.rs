@@ -157,7 +157,7 @@ pub fn build(plan: &SamplePlan, tell: &mut dyn FnMut(usize, usize) -> bool) -> R
     }
     s.set_views_deferred(false);
     let state = s.docs.drain(..).next().ok_or("the plan made no drawing")?;
-    cadcraft_arch::furnishing::look_over(&state.doc.arch);
+    cadcraft_arch3d::furnishing::find_outlines(&state.doc.arch);
     let missing = state.doc.arch.stand_ins().len();
     Ok(Some(Built { drawing: (*state.doc).clone(), missing }))
 }
@@ -415,8 +415,6 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
 mod tests {
     use super::*;
 
-    /// Without the package, which no test has, each plan is a house to look at, in a new drawing that was never saved
-    /// and has nothing to undo.
     /// The words that a house is being built are there in every frame that still shows the page before it.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -443,6 +441,8 @@ mod tests {
         assert!(app.opening.sample.is_none());
     }
 
+    /// Without the package, which no test has, each plan is a house to look at, in a new drawing that was never saved
+    /// and has nothing to undo.
     #[test]
     fn every_sample_plan_opens_as_an_unsaved_drawing_without_the_package() {
         crate::start_page::install_library_readers();

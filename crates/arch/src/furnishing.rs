@@ -62,12 +62,7 @@ fn hull_of(symbol: &Arc<SymbolMesh>) -> Arc<Hull> {
     hull
 }
 
-/// Find the outlines of the symbols of `model` now, where nobody waits for them: the first plan is then drawn at once.
-pub fn look_over(model: &ArchModel) {
-    model.symbols.all_shared().for_each(look_over_symbol);
-}
-
-/// [`look_over`] for one symbol.
+/// Find the outline of a symbol now, where nobody waits for it.
 pub fn look_over_symbol(symbol: &Arc<SymbolMesh>) {
     hull_of(symbol);
 }
@@ -184,7 +179,7 @@ mod tests {
             let mut symbol = m.symbols.get("cube").unwrap().clone();
             symbol.parts[0].positions.push([wide, 0.0, 0.0]);
             m.symbols.insert("cube".into(), symbol);
-            look_over(&m);
+            look_over_symbol(m.symbols.shared("cube").unwrap());
             let widest = |m: &ArchModel| plan_outline(m, &f).iter().map(|p| p.x).fold(f64::MIN, f64::max);
             let ext = f64::from(wide) + 0.5;
             assert!((widest(&m) - f64::from(wide) * 2.0 / ext).abs() < 1e-6, "{wide}");

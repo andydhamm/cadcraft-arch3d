@@ -16,7 +16,7 @@ use crate::frame_look::MeterView;
 use crate::light::Light;
 use crate::lit_frame::Lighting;
 use crate::offscreen::{Offscreen, RenderOptions, Style};
-use crate::settle::{FrameShare, Settled};
+use crate::settle::{FrameShare, Kind, Settled};
 use crate::types::{ArchId, Scene3d};
 
 const SIZE: (u32, u32) = (96, 72);
@@ -28,6 +28,12 @@ fn camera() -> Camera {
 fn lighting() -> Lighting {
     let mut l = Lighting { sun: Some(Light { dir: [0.4, -0.5, 0.77], ..Light::DEFAULT }), sun_shadow: true, ..Default::default() };
     l.look.exposure = ExposureSetting::Auto;
+    // A dim day: in full sun the exposure is at the end of its range whatever the meter sees.
+    l.look.sun.intensity = 400.0;
+    let mut sky = Environment::uniform([200.0, 220.0, 260.0], 32, 16);
+    sky.daylight = true;
+    sky.rekey();
+    l.environment = Some(Arc::new(sky));
     l
 }
 
@@ -426,9 +432,9 @@ fn every_way_out_of_a_loading_scene_ends() {
                 EditAndUndo => drop(frame(&mut off, &two, 2, &sky, style)),
                 NoSky => light = 3,
                 FixedExposure => light = 2,
-                FailedThread => off.lose_a_thread(),
+                FailedThread => off.lose_a_thread(Kind::Pictures),
                 FailedThreadThenEdit => {
-                    off.lose_a_thread();
+                    off.lose_a_thread(Kind::Slabs);
                     frame(&mut off, &one, 1, &sky, style);
                     second = true;
                 }
@@ -521,10 +527,168 @@ fn work_that_always_fails_is_given_up() {
     let Some(mut off) = beside(false) else { return };
     let mut whole = 0;
     for _ in 0..10 {
-        off.lose_a_thread();
+        off.lose_a_thread(Kind::Slabs);
         whole += usize::from(frame(&mut off, &scene, 1, &l, Style::ShadedEdges).1);
     }
     assert!(whole >= 9 && off.jobs() == 0, "{whole} of 10 frames are whole");
+}
+
+/// Whatever work fails, every time it is tried: it is tried once for a drawing, told once, and the pictures are right. In
+/// another drawing it is tried again.
+#[test]
+fn work_that_fails_is_done_in_the_frames_from_then_on() {
+    let l = under_a_sky(1.0);
+    for kind in [Kind::Slabs, Kind::Pictures, Kind::Field, Kind::Sky, Kind::Edges] {
+        let mut m = house();
+        let (mut cache, _) = SceneCache::new(&m);
+        let Some(mut off) = beside(false) else { return };
+        let (mut failed, mut told) = (0, 0);
+        for edit in 0..5u64 {
+            m.furnishings[1].at[0] += 0.3;
+            let name = format!("new{edit}");
+            m.symbols.insert(name.clone(), symbol(&name, [90, 60 + edit as u8 * 20, 60], 1.0));
+            place(&mut m, &name, [edit as f64, 2.0], 0.0);
+            cache.update(&m);
+            let scene = Arc::new(cache.scene().clone());
+            let sky = under_a_sky(1.0 - edit as f32 * 0.1);
+            let end = (0..600).find_map(|_| {
+                failed += off.fail_all(kind);
+                let (p, whole) = frame(&mut off, &scene, edit, &sky, Style::ShadedEdges);
+                told += usize::from(off.take_notice().is_some());
+                whole.then_some(p)
+            });
+            assert!(end.unwrap() == drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges), "{kind:?}, edit {edit}");
+        }
+        let begun = if kind == Kind::Edges { 1..=cadcraft_arch3d::at_once::threads() } else { 1..=1 };
+        assert!(begun.contains(&failed) && told == 1, "{kind:?} failed {failed} times and was told {told} times");
+        off.forget_scene();
+        m.symbols.insert("other".into(), symbol("other", [9, 9, 200], 2.0));
+        place(&mut m, "other", [5.0, 2.0], 0.0);
+        cache.update(&m);
+        let scene = Arc::new(cache.scene().clone());
+        let again = (0..200).any(|_| {
+            frame(&mut off, &scene, 9, &l, Style::ShadedEdges);
+            off.fail_all(kind) > 0
+        });
+        assert!(again, "{kind:?} is not tried for another drawing");
+    }
+}
+
+/// Until the pictures of a sky are there, a coarse copy stands for it: the right colours in the right places.
+#[test]
+fn a_sky_that_is_made_shows_its_colours_meanwhile() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let mut e = crate::environment::bake_sky([0.5, -0.4, 0.5], 3.0, false, true);
+    e.rekey();
+    let l = Lighting { sun: None, sun_shadow: false, environment: Some(Arc::new(e)), ..lighting() };
+    let mut l = l;
+    l.look.exposure = ExposureSetting::Manual { ev100: 13.0 };
+    let Some(mut off) = beside(false) else { return };
+    let (first, whole) = frame(&mut off, &scene, 1, &l, Style::Shaded);
+    assert!(!whole && off.lacks_sky(l.environment.as_ref().unwrap().key));
+    let last = ends(&mut off, &scene, 1, &l, Style::Shaded).unwrap();
+    // The uppermost rows show nothing but sky.
+    let row = SIZE.0 as usize * 4;
+    let far = first.iter().zip(&last).take(6 * row).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(far < 12 && last[..row].iter().any(|v| *v > 40 && *v < 250), "{far} apart, {:?}", &last[..4]);
+}
+
+/// A card that is full in the middle of a frame: an empty picture and a word, and the whole picture once there is room.
+#[test]
+fn a_card_that_is_full_for_a_while_ends_with_the_whole_picture() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let l = lighting();
+    for (frames, part) in [0, 2, 5, 11, 300].into_iter().flat_map(|k| [(k, "light"), (k, "picture")]) {
+        let Some(mut off) = beside(false) else { return };
+        for _ in 0..frames {
+            frame(&mut off, &scene, 1, &l, Style::Shaded);
+        }
+        off.full_at = Some(part);
+        let s = off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
+        let eye = camera().eye();
+        let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
+        off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() });
+        assert!(off.read_rgba().is_err() && off.problem().is_some_and(|w| w.contains("no memory")), "{part} after {frames}");
+        // It is tried again after a second.
+        let end = (0..2000).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(if off.problem().is_some() { 20 } else { 0 }));
+            let s = off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
+            let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
+            let opts = RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() };
+            off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &opts);
+            (s.whole && !off.lacks_details(Style::Shaded) && off.problem().is_none()).then(|| off.read_rgba().unwrap())
+        });
+        assert!(end.unwrap() == fresh(&scene), "{part} after {frames}");
+    }
+}
+
+/// What the scenes no longer show leaves the card.
+#[test]
+fn the_card_holds_no_more_than_the_scene() {
+    let mut m = house();
+    let (mut cache, _) = SceneCache::new(&m);
+    let Some(mut off) = beside(false) else { return };
+    let mut sizes = Vec::new();
+    for edit in 0..30u64 {
+        m.walls[(edit % 4) as usize].height = 1.0 + edit as f64 * 0.05;
+        cache.update(&m);
+        wait(&mut off, &Arc::new(cache.scene().clone()), edit);
+        sizes.push(off.stock.size().1);
+    }
+    let one = sizes.first().copied().unwrap();
+    assert!(sizes.iter().all(|s| *s < 2 * one), "{sizes:?}");
+}
+
+/// A picture that is another one under its name is never shown as it was.
+#[test]
+fn a_picture_changed_under_its_name_shows_at_once() {
+    use cadcraft_doc::arch::ImageFile;
+    let scene = |colour: [u8; 4]| {
+        let mut s = Scene3d::build(&house());
+        let file = ImageFile::of(&ImageRgba::new(16, 16, colour.repeat(256))).unwrap();
+        s.image_files.insert("mine".into(), file);
+        for m in s.meshes.iter_mut().filter(|m| m.copy_of.is_none()) {
+            m.material = "mine".into();
+        }
+        let def = crate::types::MaterialDef { texture: Some("mine".into()), ..Default::default() };
+        s.materials.insert("mine".into(), def);
+        Arc::new(s)
+    };
+    let l = lighting();
+    let (red, blue) = (scene([220, 30, 30, 255]), scene([30, 30, 220, 255]));
+    let Some(mut off) = beside(false) else { return };
+    let old = ends(&mut off, &red, 1, &l, Style::Shaded).unwrap();
+    let new = drawn(&mut renderer().unwrap(), &blue, 1, &l, Style::Shaded);
+    let shows_red = |p: &[u8]| p.chunks_exact(4).filter(|c| c[0] > c[2].saturating_add(60)).count();
+    // The models have some red of their own.
+    assert!(shows_red(&old) > 2 * shows_red(&new) + 100, "{} and {}", shows_red(&old), shows_red(&new));
+    for _ in 0..600 {
+        let (p, whole) = frame(&mut off, &blue, 2, &l, Style::Shaded);
+        assert!(shows_red(&p) <= shows_red(&new), "the old picture");
+        if whole {
+            return assert!(p == new);
+        }
+    }
+    panic!("it never ends");
+}
+
+/// The tests of this file can see a wrong exposure: it is not at an end of its range.
+#[test]
+fn the_exposure_here_follows_the_meter() {
+    let Some(mut off) = renderer() else { return };
+    let mut m = house();
+    picture(&mut off, &Scene3d::build(&m), 1);
+    let one = off.last_frame_look().exposure;
+    m.walls.iter_mut().for_each(|w| w.height = 6.0);
+    for w in &m.walls {
+        for side in ["left", "right"] {
+            let paint = Paint { material: Some(MaterialRef::Colour([5, 5, 5])), ..Default::default() };
+            m.paints.insert(format!("wall/w{}/{side}", w.id.0), paint);
+        }
+    }
+    picture(&mut off, &Scene3d::build(&m), 2);
+    let two = off.last_frame_look().exposure;
+    assert!((one / two - 1.0).abs() > 0.05, "{one} and {two}");
 }
 
 /// A card that is gone brings nothing: nobody waits for it, whatever was on its way.

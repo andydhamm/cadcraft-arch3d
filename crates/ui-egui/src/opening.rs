@@ -119,7 +119,7 @@ impl Opening {
             // Nobody listens any more once the open was cancelled: the result is dropped here.
             let outcome = read(&p, &reader);
             if let Ok(file) = &outcome {
-                cadcraft_arch::furnishing::look_over(&file.drawing().arch);
+                cadcraft_arch3d::furnishing::find_outlines(&file.drawing().arch);
             }
             let _ = tx.send(outcome);
         });
