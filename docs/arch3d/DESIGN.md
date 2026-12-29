@@ -1331,7 +1331,12 @@ in a test, a render, an export and Render This Picture build and draw the comple
 - **Another drawing** gives everything up (`Loader::anew`, `Offscreen::forget_scene`). Threads look at a flag between two pieces.
   On exit the window waits up to 2 s for those that use the card.
 - **When something fails** on a thread, the scene is drawn as without all this (`Offscreen::draw_at_once`), which reports what is
-  wrong as ever.
+  wrong as ever. Work of the kind that failed is done in the frames from then on, until another drawing is shown, and the command
+  line says so once (`Offscreen::take_notice`).
+- **A full card.** Whatever a frame asks of the card runs under a `faults::Watch`: when the card has no room, the frame gives back
+  all it holds, the view says why it is empty, and it is tried again after a second, then after longer pauses
+  (`Offscreen::refuse`).
+- **The sky** is a coarse copy of itself (64 x 32 texels) until its pictures are there. A generated sky is made in the frame.
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A
@@ -1339,7 +1344,10 @@ in a test, a render, an export and Render This Picture build and draw the comple
   go and says so (`Pane3d::watch_loading`). New state of this kind belongs there, and into the tests that leave a loading scene
   in every way (`every_way_out_of_a_loading_scene_ends`, `every_way_out_of_a_loading_view_ends`).
 - **In a browser** there are no threads: the same pieces are made in the frames, 12 ms at a time. One large piece (a model, a
-  picture) can take longer.
+  picture, the tree of a large mesh) can take longer.
 - The renderer of the view and its pipelines are made on a thread when the program starts.
+- Open: after a change of a storey's height its furniture is made again and is away for a moment. Making it is moving the corners
+  of a shared model, so a moved old piece would cost the same; only drawing it by its place on the card, without corners of its
+  own in the scene, would be free, and that is another scene format.
 - Open: a frame still waits for the graphics card. A house of eight million triangles takes a small card longer than a tenth of a
   second for each new group. The first list of the 2D plan is made in the frame.
