@@ -830,11 +830,11 @@ impl Made<'_> {
             self.say(format!("the joists over its ceiling run {far:.2} m with nothing under them, further than a board is long"));
         }
         for piece in std::mem::take(&mut bay.out) {
-            // The short ones beside it end at the long ones.
-            if p.short.is_none() && piece.role == MemberRole::Joist {
-                self.taken.push((piece.ring.clone(), p.way));
-            }
+            let long = (p.short.is_none() && piece.role == MemberRole::Joist).then(|| piece.ring.clone());
+            let before = self.boards.len();
             self.board(piece);
+            // The short ones beside it end at the long ones.
+            self.taken.extend(long.filter(|_| self.boards.len() > before).map(|ring| (ring, p.way)));
         }
     }
 

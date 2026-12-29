@@ -316,7 +316,7 @@ impl Lay<'_> {
         let (k, tilted) = (rise.dot(d), rise.dot(d.perp()).abs() > 1e-6);
         let reach = crate::panelling::extent(ring, d);
         // A ridge lies on plates that rise to it from both sides, the others on level ones.
-        let across = |r: &Rest| k.abs() < 1e-4 && (r.plane[0] * d.x + r.plane[1] * d.y).abs() < 1e-6 * (1.0 + rise.len()) + 0.01;
+        let across = |r: &Rest| k.abs() < 0.01 && (r.plane[0] * d.x + r.plane[1] * d.y).abs() < 1e-6 * (1.0 + rise.len()) + 0.01;
         for r in self.rests.iter().filter(|r| !tilted && (r.is_level() || across(r))) {
             let span = crate::panelling::extent(&r.ring, d);
             if span.0 >= reach.1 || span.1 <= reach.0 {
