@@ -241,6 +241,31 @@ fn a_roof_over_another_hides_it_and_a_plan_of_one_level_shows_its_own_roofs_alon
     assert!(of(&p, high).is_empty() && lower(&p).iter().any(|l| under(l.a, l.b)), "all of it, and nothing over it");
 }
 
+/// Ties and lookouts stand between the rafters: a size alone would seem to be about these.
+#[test]
+fn the_sizes_of_ties_and_lookouts_say_what_they_are_of_and_no_two_labels_lie_over_each_other() {
+    let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, ..Default::default() }), ..Default::default() };
+    let c = [(0.0, 0.0), (9.0, 0.0), (9.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+    (0..4).for_each(|k| drop(m.push_wall(Wall { height: 2.7, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) })));
+    m.rooms = crate::room::detect_rooms_at_level(&m, 0).into_iter().map(|r| cadcraft_doc::arch::Room { ceiling_height: Some(2.4), ..r }).collect();
+    let shape = cadcraft_doc::arch::RoofShape { style: cadcraft_doc::arch::RoofStyle::Gable, ..Default::default() };
+    let wish = cadcraft_doc::arch::Roof { shape, pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.5, thickness: 0.25, ..Default::default() };
+    let roof = crate::roof::build_roof(&m, 0, &wish).unwrap();
+    m.push_roof(roof);
+    let p = plan(&m, 0, FrameParts { roofs: true, labels: true, ..Default::default() });
+    let sizes: Vec<&str> = p.labels.iter().map(|l| l.text.as_str()).filter(|t| t.contains('@')).collect();
+    for word in ["Ties 2x6 @", "Lookouts 2x8 @", "Rafters 2x8 @"] {
+        assert!(sizes.iter().any(|t| t.starts_with(word)), "{word}: {sizes:?}");
+    }
+    assert!(sizes.iter().all(|t| !t.starts_with(|c: char| c.is_ascii_digit()) || t.starts_with("2x8 @ 610")), "{sizes:?}");
+    let mut drawn = Drawn::default();
+    for l in &p.labels {
+        let spot = Spot::new(l.at, Vec2::from_angle(l.rotation), (text_width(&l.text, l.height), text_height(&l.text, l.height)));
+        assert_eq!(drawn.hits(&spot) / super::place::TAKEN, 0, "{} lies over another one", l.text);
+        drawn.take(&spot);
+    }
+}
+
 #[test]
 fn the_plan_gives_its_named_sizes_in_millimetres_once() {
     let mut m = house(0.0);

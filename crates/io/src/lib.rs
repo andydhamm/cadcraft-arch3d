@@ -57,6 +57,11 @@ use cadcraft_doc::{Drawing, Space};
 use cadcraft_geom::Bounds2;
 use std::path::{Path, PathBuf};
 
+/// Whether `scene` has pieces of the frame of a house in it.
+pub(crate) fn shows_a_frame(scene: &cadcraft_arch3d::Scene3d) -> bool {
+    scene.meshes.iter().any(|m| m.material.starts_with("frame-") && !m.positions.is_empty())
+}
+
 pub use cadcraft_doc::Format;
 pub use craft_dxf::Version;
 pub use dxf_raw::{ObjectRecord, object_records};

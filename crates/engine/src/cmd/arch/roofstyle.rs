@@ -335,9 +335,12 @@ fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let walls = model.walls.clone();
     let doc = s.doc_mut()?;
     doc.arch.walls = walls;
-    replace_roof(doc, Roof { covering: roof.covering, ..built });
+    let mut made = Roof { covering: roof.covering, ..built };
+    let unset = doc.arch.roof(id).map_or(0, |was| cadcraft_arch::frame::follow(was, &mut made));
+    replace_roof(doc, made);
     let planes = doc.arch.roof(id).map_or(0, |r| r.planes.len());
-    with_not_built(cmd, s, p, id, json!({ "id": roof_label(id), "planes": planes })).map(|reply| super::roofauto::with_fit(reply, fit))
+    with_not_built(cmd, s, p, id, json!({ "id": roof_label(id), "planes": planes }))
+        .map(|reply| super::roofauto::with_unset(super::roofauto::with_fit(reply, fit), unset))
 }
 
 /// Change the edges of a roof drawn or edited by hand, whose planes stay as they are.

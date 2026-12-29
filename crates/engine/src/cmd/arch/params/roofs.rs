@@ -50,6 +50,19 @@ pub(super) const TABLES: &[ParamTable] = &[
         ],
         "",
     ),
+    table(
+        "roof.framing",
+        &[&[
+            may("ids", "all|[ids]", "roofs, or planes such as \"r0p1\" for the rafters of that slope alone"),
+            may("rafterSize", "\"2x8\"|\"38x184\"|null", "a name or mm"),
+            may("rafterSpacing", "m|null", "distance between rafters"),
+            may("ridgeSize", "\"2x10\"|\"38x235\"|null", "of the whole roof"),
+            may("lookouts", "bool|null", "level pieces over the gable walls carry the overhang"),
+            may("ties", "bool|null", "pieces from plate to plate where no ceiling joists hold the rafters"),
+            may("id", "\"r0\"", "one"),
+        ]],
+        "null: as in the house",
+    ),
     table("wall.gable", &[&[must("id", "\"w1\"", ""), must("gable", "bool", "this wall ends in a gable")]], ""),
     table(
         "roofplane",

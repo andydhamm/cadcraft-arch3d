@@ -16,17 +16,20 @@ pub enum PlanKind {
     Framing,
 }
 
-/// The layers a plan draws the frame of the house on: its walls, its floors and its roofs, and the sizes and the
-/// arrows beside them.
+/// The layers a plan draws the frame of the house on: its walls, its floors, the joists over its ceilings under a roof and
+/// its roofs, and the sizes and the arrows beside them.
 pub const LAYER_FRAME_WALL: &str = "S-FRAM-WALL";
 pub const LAYER_FRAME_FLOOR: &str = "S-FRAM-FLOR";
+pub const LAYER_FRAME_CEILING: &str = "S-FRAM-CLNG";
 pub const LAYER_FRAME_ROOF: &str = "S-FRAM-ROOF";
 pub const LAYER_FRAME_LABEL: &str = "S-FRAM-IDEN";
-pub const FRAME_LAYERS: [&str; 4] = [LAYER_FRAME_WALL, LAYER_FRAME_FLOOR, LAYER_FRAME_ROOF, LAYER_FRAME_LABEL];
+pub const FRAME_LAYERS: [&str; 5] = [LAYER_FRAME_WALL, LAYER_FRAME_FLOOR, LAYER_FRAME_CEILING, LAYER_FRAME_ROOF, LAYER_FRAME_LABEL];
 
 /// The names of the two templates of kind framing.
 pub const FRAMING_PLAN: &str = "Framing Plan";
 pub const ROOF_FRAMING_PLAN: &str = "Roof Framing Plan";
+/// The name of the plan of the joists over ceilings.
+pub const CEILING_FRAMING_PLAN: &str = "Ceiling Framing Plan";
 
 /// Whether `layer` is one of [`FRAME_LAYERS`].
 pub fn is_frame_layer(layer: &str) -> bool {
@@ -698,6 +701,11 @@ pub fn template_plan_views() -> Vec<PlanView> {
         framing_template(FRAMING_PLAN, &[LAYER_FRAME_WALL, LAYER_FRAME_FLOOR, "S-COLS", "S-BEAM", "A-STAIR"]),
         framing_template(ROOF_FRAMING_PLAN, &[LAYER_FRAME_ROOF]),
     ]
+}
+
+/// The plan of the joists over the ceilings of a level: no template of its own, `framing.plan` makes one.
+pub fn ceiling_framing_plan() -> PlanView {
+    framing_template(CEILING_FRAMING_PLAN, &[LAYER_FRAME_CEILING])
 }
 
 /// A framing plan that shows `parts` in the walls, with their sizes.

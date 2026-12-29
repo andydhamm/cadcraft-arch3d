@@ -4,13 +4,22 @@
 //! A row without a value of its own shows the house's, or stays empty where that depends on the size of the opening.
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cadcraft_arch::frame::HouseFrame;
-use cadcraft_doc::arch::{ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, Opening, Room, ViewKind, Wall};
+use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole, RoofNote};
+use cadcraft_arch::plan::framing::FrameParts;
+use cadcraft_doc::arch::{
+    ArchId, ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, LumberSize, Opening, Roof, RoofPlane, Room, ViewKind, Wall, roof_handle,
+    roof_label, room_handle,
+};
+use cadcraft_doc::{Drawing, Handle};
+use cadcraft_geom::Vec2;
 use serde_json::json;
 
+use crate::CadApp;
+
 use super::arch_fields::{
-    ArchField,
+    ArchField, ArchObject,
     Input::{Bool, Choice, Length, Number, Text},
 };
 use super::timber_fields::rows;
@@ -91,17 +100,184 @@ pub(super) fn room_rows(model: &ArchModel, r: &Room) -> Vec<ArchField> {
     if cadcraft_arch::frame::settings(model).is_none() {
         return Vec::new();
     }
-    let Some(there) = in_frame(model, |f| f.joists_under(r.id).cloned()) else { return Vec::new() };
-    let blocking = r.framing.as_ref().and_then(|f| f.blocking).unwrap_or(false);
-    rows(
-        "room.framing",
-        vec![
-            ("framing:joistDirection", "Joist direction", json!((there.direction * 1e6).round() / 1e6), Number),
+    let (under, over) = in_frame(model, |f| (f.joists_under(r.id).cloned(), f.joists_over(r.id).cloned()));
+    let mut list = Vec::new();
+    let way = |d: f64| json!((d * 1e6).round() / 1e6);
+    if let Some(there) = under {
+        let blocking = r.framing.as_ref().and_then(|f| f.blocking).unwrap_or(false);
+        list.extend([
+            ("framing:joistDirection", "Joist direction", way(there.direction), Number),
             ("framing:joistSize", "Joist size", json!(there.size.to_string()), Text),
             ("framing:joistSpacing", "Joist spacing", json!(there.spacing), Length),
             ("framing:blocking", "Blocking", json!(blocking), Bool),
+        ]);
+    }
+    if let Some(there) = over {
+        list.extend([
+            ("framing:ceilingJoistDirection", "Ceiling joist direction", way(there.direction), Number),
+            ("framing:ceilingJoistSize", "Ceiling joist size", json!(there.size.to_string()), Text),
+            ("framing:ceilingJoistSpacing", "Ceiling joist spacing", json!(there.spacing), Length),
+        ]);
+    }
+    rows("room.framing", list)
+}
+
+/// The rafters of `r`: with the size that is there, where it is not the one asked for.
+pub(super) fn roof_rows(model: &ArchModel, r: &Roof) -> Vec<ArchField> {
+    let Some(f) = cadcraft_arch::frame::settings(model) else { return Vec::new() };
+    let layout = f.layout();
+    let own = r.framing.as_deref().cloned().unwrap_or_default();
+    let ridge = in_frame(model, |f| f.roof(r.id)?.iter().find(|m| m.key.role == MemberRole::Ridge).map(|m| m.size.to_string()));
+    let rafter = in_frame(model, |f| f.usual_rafter(r).map(|s| s.to_string()));
+    rows(
+        "roof.framing",
+        vec![
+            ("framing:rafterSize", "Rafter size", json!(rafter.unwrap_or_else(|| own.rafter.unwrap_or(layout.rafter).to_string())), Text),
+            ("framing:rafterSpacing", "Rafter spacing", json!(own.rafter_spacing.unwrap_or(layout.rafter_spacing)), Length),
+            ("framing:ridgeSize", "Ridge size", json!(ridge.or(own.ridge.map(|s| s.to_string()))), Text),
+            ("framing:lookouts", "Lookouts", json!(own.lookouts.unwrap_or(true)), Bool),
+            ("framing:ties", "Rafter ties", json!(own.ties.unwrap_or(true)), Bool),
         ],
     )
+}
+
+/// Most slopes of a roof with rows of their own.
+const MOST_SLOPES: usize = 24;
+
+/// The slopes of the roof `h`, each with its rafters, and the wall under its eave.
+pub(super) fn slopes_of(model: &ArchModel, h: Handle) -> Vec<(ArchObject, Option<ArchId>)> {
+    let Some(f) = cadcraft_arch::frame::settings(model) else { return Vec::new() };
+    let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) else { return Vec::new() };
+    let own = r.framing.as_deref().cloned().unwrap_or_default();
+    let usual = own.rafter_spacing.unwrap_or(f.layout().rafter_spacing);
+    let of = |(k, p): (usize, &RoofPlane)| {
+        let size = in_frame(model, |f| f.rafter_in(r.id, k).map(|s| s.to_string()))?;
+        let set = own.planes.iter().rev().find(|q| cadcraft_geom::point_in_polygon(&p.ring, q.at));
+        let fields = rows(
+            "roof.framing",
+            vec![
+                ("framing:rafterSize", "Rafter size", json!(size), Text),
+                ("framing:rafterSpacing", "Rafter spacing", json!(set.and_then(|q| q.rafter_spacing).unwrap_or(usual)), Length),
+            ],
+        );
+        Some((ArchObject { title: "Roof", id: format!("{}p{k}", roof_label(r.id)), fields }, p.eave_wall))
+    };
+    r.planes.iter().enumerate().filter(|(_, p)| p.is_covering()).filter_map(of).take(MOST_SLOPES).collect()
+}
+
+/// What the whole house is framed with, for when nothing is selected.
+pub(super) fn house_rows(model: &ArchModel) -> Vec<ArchField> {
+    let Some(f) = cadcraft_arch::frame::settings(model) else { return Vec::new() };
+    let layout = f.layout();
+    let size = |s: Option<&LumberSize>| json!(s.map(ToString::to_string));
+    rows(
+        "framing",
+        vec![
+            ("standard", "Lumber", json!(f.standard), Choice(&["northAmerican", "metric"])),
+            ("exteriorStudSize", "Outside wall studs", json!(layout.exterior_stud.to_string()), Text),
+            ("interiorStudSize", "Inside wall studs", json!(layout.interior_stud.to_string()), Text),
+            ("studSpacing", "Stud spacing", json!(layout.stud_spacing), Length),
+            ("joistSize", "Joist size", size(f.joist.as_ref()), Text),
+            ("joistSpacing", "Joist spacing", json!(layout.joist_spacing), Length),
+            ("rafterSize", "Rafter size", json!(layout.rafter.to_string()), Text),
+            ("rafterSpacing", "Rafter spacing", json!(layout.rafter_spacing), Length),
+            ("ridgeSize", "Ridge size", size(f.ridge.as_ref()), Text),
+            ("ceilingJoistSize", "Ceiling joist size", json!(layout.ceiling_joist.to_string()), Text),
+            ("ceilingJoistSpacing", "Ceiling joist spacing", json!(layout.ceiling_joist_spacing), Length),
+        ],
+    )
+}
+
+fn handle_of(n: &RoofNote) -> Handle {
+    if n.of.framed == Framed::Ceiling { room_handle(n.of.id) } else { roof_handle(n.of.id) }
+}
+
+/// What there is to say about the frame of the roof or the ceiling of the room `h`.
+pub(super) fn notes_of(model: &ArchModel, h: Handle) -> Vec<String> {
+    if cadcraft_arch::frame::settings(model).is_none() {
+        return Vec::new();
+    }
+    let sentence = |n: &RoofNote| {
+        let mut letters = n.text.chars();
+        letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
+    };
+    in_frame(model, |f| f.roof_notes().filter(|n| handle_of(n) == h).map(sentence).collect())
+}
+
+/// Whether the length `key` can be emptied, for the usual one to hold again.
+pub(super) fn can_be_empty(key: &str) -> bool {
+    matches!(key.rsplit(':').next(), Some("studSpacing" | "joistSpacing" | "rafterSpacing" | "ceilingJoistSpacing"))
+}
+
+/// Which drawing the notes were last looked for in, and those that hold for each: one is said when it comes, and not again
+/// when only a number in it changes.
+#[derive(Default)]
+pub(crate) struct Told {
+    drawing: Option<(u64, u64)>,
+    said: BTreeMap<u64, BTreeSet<(Handle, String)>>,
+}
+
+/// Most notes told at once.
+const MOST_TOLD: usize = 3;
+
+/// Says on the command line what is new to say about the frames of the roofs, after a change of the house.
+pub(crate) fn tell_notes(app: &mut CadApp) {
+    let Ok(st) = app.session.state() else { return };
+    let (uid, now) = (st.uid, (st.uid, st.doc.arch_revision));
+    if app.framing_told.drawing == Some(now) || app.session.active_command_id().is_some() {
+        return;
+    }
+    app.framing_told.drawing = Some(now);
+    let model = &st.doc.arch;
+    if model.roofs.is_empty() || cadcraft_arch::frame::settings(model).is_none() {
+        app.framing_told.said.remove(&uid);
+        return;
+    }
+    let without_numbers = |t: &str| t.chars().filter(|c| !c.is_ascii_digit()).collect::<String>();
+    let all: Vec<((Handle, String), String)> = in_frame(model, |f| {
+        let said = |n: &RoofNote| format!("{} {}: {}", if n.of.framed == Framed::Ceiling { "Room" } else { "Roof" }, n.of.label(), n.text);
+        f.roof_notes().map(|n| ((handle_of(n), without_numbers(&n.text)), said(n))).collect()
+    });
+    let before = app.framing_told.said.insert(uid, all.iter().map(|(key, _)| key.clone()).collect()).unwrap_or_default();
+    let new: Vec<String> = all.into_iter().filter(|(key, _)| !before.contains(key)).map(|(_, text)| text).collect();
+    for text in new.iter().take(MOST_TOLD) {
+        app.session.echo(text.clone());
+    }
+    if let Some(more) = new.len().checked_sub(MOST_TOLD).filter(|n| *n > 0) {
+        app.session.echo(crate::tf!("{n} more notes about the framing are in the Properties of the roofs and rooms.", n = more).to_string());
+    }
+    if let Some(first) = new.into_iter().next() {
+        app.set_status(first);
+    }
+}
+
+/// The roof, the room or the storey's floor whose rafter or joist is drawn at `p`, where the plan shows it.
+pub(crate) fn pick(d: &Drawing, p: Vec2, aperture: f64) -> Option<Handle> {
+    let on = |name: &str| d.layer(name).is_some_and(|l| l.on && !l.frozen);
+    cadcraft_arch::frame::settings(&d.arch)?;
+    let parts = FrameParts::of_open(&d.arch, on);
+    if !(parts.roofs || parts.ceilings) {
+        return None;
+    }
+    let level = d.arch.plan_level;
+    let shown = |m: &&Member| match m.key.host.framed {
+        Framed::Roof => parts.roofs && d.arch.roof(m.key.host.id).is_some_and(|r| parts.roof_level.is_none_or(|l| l == r.level)),
+        Framed::Ceiling => parts.ceilings && d.arch.room(m.key.host.id).is_some_and(|r| level.is_none_or(|l| l == r.level)),
+        _ => false,
+    };
+    let near = |m: &Member| {
+        let ring = &m.board.ring;
+        if cadcraft_geom::point_in_polygon(ring, p) {
+            return 0.0;
+        }
+        let sides = ring.iter().zip(ring.iter().cycle().skip(1));
+        sides.map(|(a, b)| cadcraft_arch::poly::point_segment_dist(p, *a, *b)).fold(f64::INFINITY, f64::min)
+    };
+    in_frame(&d.arch, |f| {
+        let there = f.members().filter(shown).map(|m| (near(m), m)).filter(|(off, _)| *off <= aperture);
+        let (_, m) = there.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        Some(if m.key.host.framed == Framed::Ceiling { room_handle(m.key.host.id) } else { roof_handle(m.key.host.id) })
+    })
 }
 
 /// An elevation, a section or the drawing of a wall's frame.
@@ -249,5 +425,127 @@ mod tests {
         app.run(cmd, params).unwrap();
         assert_eq!(app.session.doc().unwrap().arch.views[1].scale, 100.0);
         assert!(view(&app, 1).fields.iter().all(|f| f.key != "framing"));
+    }
+
+    /// A gable house in one room with a frame.
+    fn roofed() -> CadApp {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let corners = json!([[0, 0], [8, 0], [8, 6], [0, 6]]);
+        app.run("wall", json!({ "points": corners, "closed": true, "exterior": true, "height": 2.4 })).unwrap();
+        app.run("roomdetect", json!({})).unwrap();
+        app.run("room.edit", json!({ "id": "r0", "ceilingHeight": 2.4 })).unwrap();
+        app.run("roofauto", json!({ "style": "gable", "pitch": 6, "overhang": 0.4, "thickness": 0.25 })).unwrap();
+        app.run("framing", json!({ "enabled": true })).unwrap();
+        app
+    }
+
+    #[test]
+    fn a_roof_shows_the_rafters_that_are_there_and_says_why_they_are_not_those_asked_for() {
+        let mut app = roofed();
+        let roof = cadcraft_doc::arch::roof_handle(ArchId(0));
+        app.run("roof.framing", json!({ "ids": ["r0"], "rafterSize": "2x12" })).unwrap();
+        let model = |app: &CadApp| app.session.doc().unwrap().arch.clone();
+        let row = |app: &CadApp, key: &str| describe(&model(app), roof).unwrap().fields.into_iter().find(|f| f.key == key).unwrap().value;
+        assert_eq!(row(&app, "framing:rafterSize"), json!("2x10"));
+        let notes = super::notes_of(&model(&app), roof);
+        assert!(notes.iter().any(|n| n.contains("2x12 does not fit")), "{notes:?}");
+        // One slope alone, by the rows of that slope.
+        let slopes = super::slopes_of(&model(&app), roof);
+        assert_eq!((slopes.len(), slopes[1].0.id.as_str()), (2, "r0p1"));
+        let (cmd, params) = edit_call(&slopes[1].0, "framing:rafterSize", json!("2x6")).unwrap();
+        assert_eq!((cmd, &params), ("roof.framing", &json!({ "id": "r0p1", "rafterSize": "2x6" })));
+        app.run(cmd, params).unwrap();
+        let sizes: Vec<_> = super::slopes_of(&model(&app), roof).iter().map(|s| s.0.fields[0].value.clone()).collect();
+        assert_eq!(sizes, [json!("2x10"), json!("2x6")]);
+    }
+
+    #[test]
+    fn the_whole_house_is_framed_by_the_rows_shown_with_nothing_selected() {
+        let mut app = roofed();
+        let rows = |app: &CadApp| super::house_rows(&app.session.doc().unwrap().arch);
+        let house = |app: &CadApp| super::ArchObject { title: "Framing of the house", id: "house".into(), fields: rows(app) };
+        assert_eq!(rows(&app).len(), 11);
+        for (key, value) in [("rafterSize", json!("2x6")), ("ceilingJoistSpacing", json!(0.3)), ("standard", json!("metric"))] {
+            let (cmd, params) = edit_call(&house(&app), key, value.clone()).unwrap();
+            app.run(cmd, params).unwrap();
+            assert_eq!(rows(&app).into_iter().find(|f| f.key == key).unwrap().value, value);
+        }
+        app.run("framing", json!({ "enabled": false })).unwrap();
+        assert!(rows(&app).is_empty());
+    }
+
+    #[test]
+    fn a_note_is_told_once_and_not_again_when_only_its_numbers_change() {
+        let mut app = roofed();
+        super::tell_notes(&mut app);
+        let told = |app: &CadApp, what: &str| app.session.log.iter().filter(|l| l.contains(what)).count();
+        assert_eq!(told(&app, "does not fit"), 0);
+        app.run("roof.framing", json!({ "ids": ["r0"], "rafterSize": "2x12" })).unwrap();
+        super::tell_notes(&mut app);
+        assert_eq!(told(&app, "Roof r0: its rafters are 2x10"), 1);
+        assert!(app.status.as_ref().is_some_and(|s| s.0.contains("does not fit")));
+        for pitch in [5, 7, 8] {
+            app.run("roof.edit", json!({ "id": "r0", "pitch": pitch })).unwrap();
+            super::tell_notes(&mut app);
+        }
+        assert_eq!(told(&app, "does not fit"), 1);
+        app.run("roof.edit", json!({ "id": "r0", "style": "arched" })).unwrap();
+        super::tell_notes(&mut app);
+        assert_eq!(told(&app, "curved"), 1);
+    }
+
+    /// Each roof has notes of its own, and one that comes back is said again.
+    #[test]
+    fn a_note_is_told_for_every_roof_and_again_when_it_comes_back() {
+        let mut app = roofed();
+        let porch = json!({ "polygon": [[20, 0], [26, 0], [26, 3], [20, 3]], "baseEdge": [20, 0, 26, 0], "pitch": 3, "thickness": 0.2 });
+        app.run("roofplane", porch).unwrap();
+        let ids: Vec<String> = app.session.doc().unwrap().arch.roofs.iter().map(|r| cadcraft_doc::arch::roof_label(r.id)).collect();
+        assert_eq!(ids.len(), 2);
+        let thin = |app: &CadApp| app.session.log.iter().filter(|l| l.contains("too thin for rafters")).count();
+        let mut set = |id: &str, thickness: f64| {
+            let (cmd, id) = if id == "r0" { ("roof.edit", id.to_string()) } else { ("roofplane.edit", format!("{id}p0")) };
+            app.run(cmd, json!({ "id": id, "thickness": thickness })).unwrap();
+            super::tell_notes(&mut app);
+            thin(&app)
+        };
+        assert_eq!([set(&ids[0], 0.07), set(&ids[1], 0.07), set(&ids[1], 0.06)], [1, 2, 2]);
+        assert_eq!([set(&ids[0], 0.25), set(&ids[0], 0.07)], [2, 3]);
+    }
+
+    #[test]
+    fn a_spacing_of_the_whole_house_is_taken_back_by_emptying_it() {
+        let mut app = roofed();
+        app.run("framing", json!({ "rafterSpacing": 0.4 })).unwrap();
+        let rafters =
+            |app: &CadApp| super::house_rows(&app.session.doc().unwrap().arch).into_iter().find(|f| f.key == "rafterSpacing").unwrap().value;
+        assert_eq!(rafters(&app), json!(0.4));
+        assert!(super::can_be_empty("rafterSpacing") && super::can_be_empty("framing:studSpacing") && !super::can_be_empty("postSpacing"));
+        let house = super::super::arch_fields::ArchObject {
+            title: "Framing of the house",
+            id: "house".into(),
+            fields: super::house_rows(&app.session.doc().unwrap().arch),
+        };
+        let (cmd, params) = edit_call(&house, "rafterSpacing", json!(null)).unwrap();
+        app.run(cmd, params).unwrap();
+        assert_eq!(rafters(&app), json!(0.6096));
+    }
+
+    #[test]
+    fn a_click_on_a_rafter_or_a_ceiling_joist_in_its_plan_takes_the_roof_or_the_room() {
+        let mut app = roofed();
+        let doc = |app: &CadApp| app.session.doc().unwrap().clone();
+        let at = |app: &CadApp, framed: super::Framed, role: super::MemberRole| {
+            let frame = super::HouseFrame::make(&doc(app).arch, None);
+            let m = frame.members().find(|m| (m.key.host.framed, m.key.role) == (framed, role)).cloned().unwrap();
+            m.board.ring.iter().fold(cadcraft_geom::Vec2::ZERO, |a, p| a + *p) / m.board.ring.len() as f64
+        };
+        let (rafter, joist) = (at(&app, super::Framed::Roof, super::MemberRole::Rafter), at(&app, super::Framed::Ceiling, super::MemberRole::Joist));
+        assert_eq!(super::pick(&doc(&app), rafter, 0.01), None, "no plan of the frame is open");
+        app.run("framing.roofs", json!({})).unwrap();
+        assert_eq!(super::pick(&doc(&app), rafter, 0.01), Some(cadcraft_doc::arch::roof_handle(ArchId(0))));
+        app.run("framing.ceilings", json!({})).unwrap();
+        assert_eq!(super::pick(&doc(&app), joist, 0.01), Some(cadcraft_doc::arch::room_handle(ArchId(0))));
+        assert_eq!(super::pick(&doc(&app), cadcraft_geom::Vec2::new(90.0, 0.0), 0.01), None);
     }
 }
