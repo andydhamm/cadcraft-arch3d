@@ -10,6 +10,13 @@ On a first run, Home Design opens with the tool sets on the left, the plan and t
 middle, and the Library and Properties panes on the right. The plan area is the working canvas; the 3D panel
 shows the live 3D scene for the same model. The start page offers New Home Plan, Open and Sample House.
 
+Under them are the sample plans: a craftsman house and a modern house, each by day and at dusk, and a kitchen. A click
+on one opens it as a new drawing without a file, so Save asks for a name and the sample stays as it is. **File > Sample
+Plans...** shows them at any time, and `home.sampleplan {"name": "craftsman-dusk"}` opens one from a script of the window.
+Their furniture, plants, materials and skies are in a catalog that you download once, `arch3d-samples`. The program asks
+whether you want it. Without it the house opens with plain shapes in their place. [The samples' own page](samples/README.md)
+says more about the catalog and how to render the pictures.
+
 The Architecture tool set is organized into twelve groups, in house-drawing order:
 
 | Group | What it holds |
@@ -872,6 +879,38 @@ The `render` command (CLI flags or the engine JSON) accepts these Finalize param
 
 The reply keys are `final`, `spp`, `bounces`, `seed`, `denoised`, `rt`, `pipeline_cache`, `radiance`,
 `path_traces`, and `snapshots`.
+
+### The picture of a camera
+
+A saved camera can keep the size and quality of its picture. When the active camera has them, the 3D view shows the button
+**Render This Picture**. It makes the picture in exactly that size and quality, whatever the size of the window. The 3D view shows
+the whole picture while it gets finer, and you can go on working in the rest of the window. **Cancel** stops it, **Back to the 3D
+View** puts it away while it goes on, and **Save PNG** writes it in its full size when it is done. The sample plans have such
+cameras.
+
+- The picture shows what the saved camera sees, not a view you have turned by hand, and the plan as it was when you pressed the
+  button.
+- If the plan has models that are not downloaded yet, you are asked first: the picture would show simple shapes in their place.
+- It needs a graphics card that can trace light. Without one, the program says so and offers a simple picture of the same size.
+- In the browser version it cannot be made.
+
+To give a camera of your own these settings, open **More** in the 3D view. Under **Picture of This Camera** set width, height,
+samples, bounces and denoiser, and press **Save with Camera**. More samples make a cleaner picture and take longer. A picture takes at most 4096 samples from its camera;
+the `render` command makes one with more when you give it `spp`.
+
+As commands, `camera` and `camera.edit` take the settings under the names `render` has for them. `render` with that camera then
+uses them, and any value given to `render` itself wins:
+
+```text
+camera.edit {"name": "Main", "size": [1600, 900], "spp": 256, "bounces": 6, "denoise": "learned"}
+render {"path": "main.png", "camera": "Main"}
+render {"path": "quick.png", "camera": "Main", "spp": 16}
+render {"path": "view.png", "camera": "Main", "final": false}
+camera.edit {"name": "Main", "size": null, "spp": null, "bounces": null, "denoise": null}
+```
+
+The third line is a quick look, the fourth the picture the 3D view shows, and the last one takes the settings away. A drawing with
+such a camera opens in older versions too; they leave the settings out.
 
 ### Large scenes
 
@@ -1770,8 +1809,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 A catalog is a package of items. The packages come from release assets of the fork, built by the pipeline in
 `tools/library/README.md` (fetch, convert, curate, textures, package). `library.install {"path": dir}` adds an unpacked
-package as a read-only catalog and replies with its items, licences and version; install again to update. Installing
-needs a download, so this block is text:
+package as a read-only catalog and replies with its items, licences and version; install again to update. It needs an
+unpacked package, so this block is text:
 
 ```text
 library.install {"path": "/path/to/unpacked-package"}
@@ -1787,6 +1826,78 @@ is read like this:
 ```text
 library.local {"path": "/path/to/simhome-glb", "license": "research only", "noRedistribution": true, "dedupe": true}
 ```
+
+### The catalogs a plan needs
+
+Some plans use furniture, plants, materials or skies that do not come with the program. They are in a catalog: a file that you
+download once and can then use in all your plans. When you open such a plan, you can use it at once. Plain shapes of the right
+size and colour stand where things are missing, and you are asked whether you want to download the catalog.
+
+- The question shows each catalog, the website it comes from, its full address, its size, its licences, and how many things in
+  the plan come from it. Tick the ones you want.
+- **Download** gets them while you go on working. You can cancel at any time. The real things then replace the plain shapes; you
+  do not need to open the plan again. If the plan has many models, the program may not respond for a minute or two.
+- **Not Now** leaves the plan as it is. You can download later: **Architecture > Library > Catalogs of This Drawing > Catalog List**.
+- **Do not ask again for this plan** stops the question for this plan on this computer, until the plan needs other catalogs.
+
+Nothing is downloaded until you press Download, and only you can press it: an agent or a script cannot. The file is checked
+first. It must be exactly the file the plan names (same size and checksum), and it may hold only models, pictures and text, no
+programs. The check does not show who made the file. Whoever wrote the plan chose the address, so download only from a website
+you trust. A website can pass the download on to another one; the message afterwards says which one the file came from. Only
+`https` addresses of public websites are used. If you already have a different catalog with the same name, you are asked before
+it is replaced.
+
+The website learns what every website learns: your internet address, and which file you ask for. It is told that `CADCraft`
+asks, and gets no name and nothing of the plan. But a plan's author can give each copy of a plan an address of its own, and so
+see who downloads. The address goes into every plan in which you use something of the catalog. The download does not use a proxy
+server.
+
+If a download fails, a message says why. If it says that you can try again, open the Catalog List and press **Download...**. If the
+file is not the one the plan was made with, ask the person who made the plan. If the program says that another catalog of yours
+has things with the same names, the plan does not use them, because they are not the ones it means. To use the right ones,
+delete that catalog's folder (`installed/` in the library folder) and download again.
+
+**The Catalog List** shows the catalogs of the open plan. You can download, add, change or remove them there. Usually you do not
+need to: when you use something from a catalog that can be downloaded, the catalog is added to the list, and it goes when you
+delete the last thing from it. A plan normally holds the models and pictures it uses, so other people see it complete. Tick **Do
+not save its models and pictures in the file** to make the file much smaller; people who open it then need the catalog.
+
+Things from your own folder (`library.local`), or from a catalog without a download address, are saved in the plan too. Other people
+see them, but cannot download them. The command line says so when you first use one, and the Catalog List counts them.
+
+The same as commands:
+
+```sh
+export CADCRAFT_LIBRARY_USER_DIR="$(mktemp -d)"
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'library.pack {"name": "garden-set", "version": "1.2.0", "address": "https://packs.example.com/garden-set-1.2.0.zip", "bytes": 48211034, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "license": "CC0-1.0", "items": {"gs:bench": {"kind": "symbol", "name": "Bench", "category": "Furniture", "size": [1.6, 0.6, 0.85]}}}' \
+  --cmd 'library.place {"item": "gs:bench", "at": [2, 2]}' \
+  --cmd 'library.packs {}'
+```
+
+`library.packs {}` lists the catalogs with their state (`installed`, `missing`, or `other` for another catalog of the name),
+`used` (things in the drawing), `standIns` (its items without their model or picture), `installedVersion` (when you have
+another version than the drawing lists), `fromFolder` (you installed it from a folder, so nobody checked where it comes
+from) and `kept` (items the catalog does not hold, which therefore always stay in the
+drawing); its `pack` objects are what `library.pack` takes, so a script can begin with them. `library.pack {"name",
+"address"?, "bytes"?, "sha256"?, "version"?, "license"?, "leaveOut"?, "items"?}` adds or changes an entry; what you leave out
+stays as listed, or as the installed catalog says. A version is numbers, with at most a short mark behind them: `1.2.0`,
+`2026-12-28`, `2.0-rc1`. The question shows only names of licences in `license` (`CC0-1.0`, `CC-BY-4.0`), and otherwise
+"see the catalog". `library.pack.delete {"name"}` removes one. A script you run in the window
+(SCRIPT) that lists missing catalogs waits for your answer first.
+
+**No command downloads**, whatever a plan, a script or an agent asks for. Outside the window a person allows it with a flag:
+
+- `cadcraft-cli packs plan.dxf` lists the catalogs the plan needs, as JSON. It downloads nothing.
+- `cadcraft-cli packs plan.dxf --download` downloads the ones you do not have.
+- `cadcraft-cli run plan.dxf --download-packs ...` does the same before the steps of a run.
+
+The agent server (`cadcraft-cli mcp`) has no such flag. It says what is missing (`missingCatalogs` in the reply of `open`) and
+how a person gets it. In the browser version you cannot download catalogs; it says so.
+
+To publish a catalog of your own: make the zip file (`tools/library/package.py`), put it at an `https` address, print its
+entry with `package.py --entry PACKAGE.zip --address URL --release 1.0.0`, and install the unpacked folder with those fields:
+`library.install {"path", "address", "bytes", "sha256", "version", "license"}`. Every plan you then draw with it lists it.
 
 ## How a guide section is written
 

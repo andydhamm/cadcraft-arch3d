@@ -41,6 +41,17 @@ fn check_keys(what: &str, obj: &Map<String, Value>, allowed: &[&str]) -> Result<
     }
 }
 
+/// `denoise`: false, true (the filter), "filter" or "learned".
+pub(super) fn parse_denoise(cmd: &str, v: &Value) -> Result<DenoiseMode, EngineError> {
+    match v {
+        Value::Bool(false) => Ok(DenoiseMode::None),
+        Value::Bool(true) => Ok(DenoiseMode::Filter),
+        Value::String(s) if s == "filter" => Ok(DenoiseMode::Filter),
+        Value::String(s) if s == "learned" => Ok(DenoiseMode::Learned),
+        _ => Err(crate::cmd::bad(cmd, format!("`denoise` must be false, true, \"filter\" or \"learned\", not {v}"))),
+    }
+}
+
 /// Read the photoreal keys of a `render` into settings, adjusting `look` and `path` to match.
 /// Returns the settings and whether the final must be path-traced (a `rung`, or technique
 /// photoreal unless the request says otherwise, i.e. `final_given`: by `final` or by a drawing style).
@@ -108,13 +119,7 @@ pub(crate) fn parse_photo(
         photo.time_budget = Some(number("timeBudget", v, 1.0, 86400.0)?);
     }
     if let Some(v) = params.get("denoise") {
-        photo.denoise = match v {
-            Value::Bool(false) => DenoiseMode::None,
-            Value::Bool(true) => DenoiseMode::Filter,
-            Value::String(s) if s == "filter" => DenoiseMode::Filter,
-            Value::String(s) if s == "learned" => DenoiseMode::Learned,
-            _ => return Err(err(format!("`denoise` must be false, true, \"filter\" or \"learned\", not {v}"))),
-        };
+        photo.denoise = parse_denoise("render", v)?;
         if photo.denoise == DenoiseMode::None {
             path.denoise = false;
         }

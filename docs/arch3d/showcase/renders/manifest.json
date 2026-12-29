@@ -269,13 +269,13 @@
   "exports": {},
   "contactSheet": "contact-sheet.png",
   "technicalSkipped": false,
-  "scriptSha256": "f6e27d51d1db7171fff0a2b59b6bc1d93751084c786dd4657778ab6beedc5519",
+  "scriptSha256": "19cd9f5e3c956c02ff57e45a5e42847d85f79270f4f9790abcdf658236cbd744",
   "setScripts": {
     "phase-20-showcase.json": "16ec1544e4d45ae7ea80a22c71ed80d1fa0bf28d5f4caec2e103be6037789a79",
-    "phase-21-showcase.json": "ad39596bfb2ebeb81d15f16213069ddf9c624318c4db58d3adbb814a3a4134bb"
+    "phase-21-showcase.json": "02c1c3b984663e12bf6dbf7ee7dd523e4a2440ed976877a0d72ae4a67f5bde30"
   },
   "drawingSet": "drawing-set.pdf",
-  "photoScript": "97d04eac2028468070e798ccc57e129b9d4d3875d90b63dc1165e37b0f800deb",
+  "photoScript": "8481ee4c98db5f10f8b217b08ae283ff4a693ed5e1b0134b2d41124f8f61dce6",
   "ladders": [
     "ladder-kitchen",
     "ladder-living",

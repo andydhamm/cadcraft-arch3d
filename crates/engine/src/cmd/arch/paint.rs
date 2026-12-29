@@ -20,6 +20,7 @@ use cadcraft_doc::arch::{
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad, run_within};
+use crate::library::packs;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 use cadcraft_geom::Vec2;
@@ -94,7 +95,8 @@ fn hex(c: [u8; 3]) -> String {
 // ---- paint.material ----
 
 /// A material resolved against the library: what to store, its mean colour and its image.
-pub(super) struct Resolved {
+#[derive(Clone)]
+pub(crate) struct Resolved {
     pub(super) material: MaterialRef,
     mean: [u8; 3],
     image: Option<(String, ImageRgba)>,
@@ -121,8 +123,13 @@ impl Resolved {
         }
     }
 
+    /// The library item it is, if it is one.
+    pub(crate) fn item(&self) -> &str {
+        if let MaterialRef::Item(id) = &self.material { id } else { "" }
+    }
+
     /// Put its spec and all its pictures into the drawing.
-    pub(super) fn store(self, arch: &mut ArchModel) {
+    pub(crate) fn store(self, arch: &mut ArchModel) {
         arch.image_files.extend(self.files);
         if let Some((id, spec)) = self.spec {
             // The texture key the spec names holds the same image the item loaded.
@@ -140,6 +147,11 @@ fn finish_mean(f: Finish) -> [u8; 3] {
 }
 
 pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
+    resolve(s, raw, false)
+}
+
+/// [`resolve_material`]; with `any` an item of the library is taken whatever package the drawing means by its id.
+fn resolve(s: &mut Session, raw: &str, any: bool) -> Result<Resolved> {
     const CMD: &str = "paint.material";
     let m = MaterialRef::parse(raw).ok_or_else(|| bad(CMD, format!("`{}` is not a material", clip(raw))))?;
     match m {
@@ -149,11 +161,18 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
             s.library.sync_io();
             // A library item id first, then a class word's default material.
             let (id, rec) = match s.library.item(&id).cloned() {
+                // The package the drawing means is not there, and another one has the id.
+                Some(_) if !any && packs::item_of(s, &id).is_none() => {
+                    return material_stand_in(s, &id).ok_or_else(|| bad(CMD, packs::no_item(s, &id)));
+                }
                 Some(rec) => (id, rec),
                 None => {
                     let by_class =
                         cadcraft_arch::material_library::class_default(&id).and_then(|cid| s.library.item(&cid).cloned().map(|rec| (cid, rec)));
-                    by_class.ok_or_else(|| bad(CMD, format!("no library item `{}`", clip(&id))))?
+                    match by_class {
+                        Some(found) => found,
+                        None => return material_stand_in(s, &id).ok_or_else(|| bad(CMD, packs::no_item(s, &id))),
+                    }
                 }
             };
             // A user copy of a material or finish is a group whose `of` names the real kind.
@@ -210,6 +229,18 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
             }
         }
     }
+}
+
+/// The plain color that stands for material `id` of a package that is not installed.
+fn material_stand_in(s: &Session, id: &str) -> Option<Resolved> {
+    let (_, item) = s.doc().ok()?.arch.pack_item(id).filter(|(_, i)| i.kind == "material")?;
+    let spec = item.plain_material(id);
+    Some(Resolved { mean: spec.colour, spec: Some((id.to_string(), spec)), ..Resolved::plain(MaterialRef::Item(id.to_string())) })
+}
+
+/// Material `id` of the library, with its pictures.
+pub(crate) fn material_of(s: &mut Session, id: &str) -> std::result::Result<Resolved, String> {
+    resolve(s, &MaterialRef::Item(id.to_string()).key(), true).map_err(|e| e.to_string())
 }
 
 /// Run `run`, a command that takes material keys under its params named `material` or `...Material`, with those
@@ -368,7 +399,7 @@ fn is_furnishing(sf: &Surface) -> bool {
 fn plan_replace(s: &mut Session, id: &str, target: &Surface, chosen: &[Surface]) -> Result<Replace> {
     const CMD: &str = "paint.object";
     s.library.sync_io();
-    let rec = s.library.item(id).cloned().ok_or_else(|| bad(CMD, format!("no library item `{}`", clip(id))))?;
+    let rec = s.library.item(id).cloned().ok_or_else(|| bad(CMD, packs::no_item(s, id)))?;
     let fits = |want: fn(&Surface) -> bool, what: &str| {
         if chosen.iter().all(want) { Ok(()) } else { Err(bad(CMD, format!("`{}` is {what}, which does not fit {}", clip(id), target.key()))) }
     };

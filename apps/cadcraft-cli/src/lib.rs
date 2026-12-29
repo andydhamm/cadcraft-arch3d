@@ -15,6 +15,7 @@ mod error;
 mod info;
 mod mcp;
 mod output;
+mod packs;
 mod perf;
 mod render;
 mod roundtrip;
@@ -142,7 +143,7 @@ where
         Command::Run(a) => a.settings.apply(),
         Command::Mcp(a) => a.settings.apply(),
         Command::Sample(a) => a.settings.apply(),
-        Command::Info(_) | Command::Commands(_) | Command::Perf(_) | Command::Roundtrip(_) | Command::Render(_) => {}
+        Command::Info(_) | Command::Commands(_) | Command::Perf(_) | Command::Roundtrip(_) | Command::Render(_) | Command::Packs(_) => {}
     }
     let mut io = Streams::new(out, err);
     let result = match &cli.command {
@@ -154,6 +155,7 @@ where
         Command::Perf(a) => perf(a.target.as_ref(), &mut io),
         Command::Sample(a) => sample(a, &mut io),
         Command::Roundtrip(a) => roundtrip(a, &mut io),
+        Command::Packs(a) => packs::packs(a, &mut io),
         Command::Render(a) => match render::render(a, &mut io) {
             Ok(()) => Ok(()),
             Err(render::RenderError::NoAdapter) => {

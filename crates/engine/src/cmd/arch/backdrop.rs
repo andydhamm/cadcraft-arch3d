@@ -4,9 +4,12 @@ use std::path::Path;
 
 use cadcraft_arch::hdr::{display_image, read_hdr, reading, stored};
 use cadcraft_arch::library::ItemKind;
-use cadcraft_doc::arch::{Backdrop, MAX_HDR_BYTES, MAX_HDR_IMAGES, MAX_IMAGE_FILES_BYTES, Projection, sky_detail_key};
+use cadcraft_doc::arch::{
+    ArchModel, Backdrop, ImageFile, ImageRgba, ImageRgbe, MAX_HDR_BYTES, MAX_HDR_IMAGES, MAX_IMAGE_FILES_BYTES, Projection, sky_detail_key,
+};
 use serde_json::{Map, Value, json};
 
+use crate::library::packs;
 use crate::{
     EngineError, Session,
     cmd::{CommandSpec, bad},
@@ -202,6 +205,76 @@ fn rotation_param(obj: &Map<String, Value>) -> Result<Option<f64>, EngineError> 
     Ok(Some(n.rem_euclid(360.0)))
 }
 
+/// An HDR image as the drawing keeps it: the small map that lights the scene with the detail of a finer source, and
+/// the picture a view without lighting shows.
+#[derive(Clone)]
+pub(crate) struct Sky {
+    light: ImageRgbe,
+    detail: Option<ImageFile>,
+    shown: ImageRgba,
+}
+
+impl Sky {
+    /// Read image `key` from the bytes of an HDR file.
+    fn read(key: &str, bytes: &[u8]) -> std::result::Result<Sky, String> {
+        let img = read_hdr(bytes).map_err(|e| format!("`{key}`: {e}"))?;
+        let (light, detail) = stored(&img);
+        if !light.is_valid() {
+            return Err(format!("`{key}` is not a valid HDR image"));
+        }
+        Ok(Sky { light, detail, shown: display_image(&img, 1024) })
+    }
+
+    /// Give the middle of the sky `luminance` (cd/m²).
+    fn set_luminance(&mut self, key: &str, luminance: f64) -> std::result::Result<(), String> {
+        let middle = reading(key, &self.light).middle;
+        if middle <= 0.0 {
+            return Err(format!("`{key}` has a black sky: `skyLuminance` cannot scale it"));
+        }
+        self.light.nits = Some(luminance / middle);
+        Ok(())
+    }
+
+    fn store(mut self, arch: &mut ArchModel, key: &str) {
+        if let Some(luminance) = arch.sky_luminance.remove(key)
+            && let Err(e) = self.set_luminance(key, luminance)
+        {
+            log::warn!("backdrop: {e}");
+        }
+        arch.image_files.remove(&sky_detail_key(key));
+        arch.image_files.extend(self.detail.map(|file| (sky_detail_key(key), file)));
+        arch.hdr_images.insert(key.to_string(), self.light);
+        arch.images.insert(key.to_string(), self.shown);
+    }
+}
+
+/// The picture of a backdrop as the drawing keeps it.
+#[derive(Clone)]
+pub(crate) enum Picture {
+    Sky(Sky),
+    Image(ImageRgba),
+}
+
+impl Picture {
+    pub(crate) fn store(self, arch: &mut ArchModel, item: &str) {
+        match self {
+            Picture::Sky(sky) => sky.store(arch, item),
+            Picture::Image(image) => drop(arch.images.insert(item.to_string(), image)),
+        }
+    }
+}
+
+/// The picture of backdrop `item` of the library.
+pub(crate) fn picture_of(s: &mut Session, item: &str) -> std::result::Result<Picture, String> {
+    let hdr = s.library.item(item).and_then(|r| r.file.as_deref()).is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr"));
+    if hdr { Sky::read(item, &s.library.file_bytes(item)?).map(Picture::Sky) } else { s.library.image(item).map(Picture::Image) }
+}
+
+/// Whether backdrop `item` is one of a package that is not installed and that the drawing's list knows as `kind`.
+fn is_listed(s: &Session, item: &str, kind: &str) -> bool {
+    s.doc().ok().and_then(|d| d.arch.pack_item(item)).is_some_and(|(_, i)| i.kind == kind)
+}
+
 fn hdr_item_from_library(s: &mut Session, item: &str) -> Result<(String, cadcraft_doc::arch::ImageRgbe), EngineError> {
     let record = s.library.item(item).ok_or_else(|| bad("backdrop", format!("no library item `{item}`")))?;
     if record.kind != ItemKind::Backdrop || record.file.as_deref().is_none_or(|f| !f.to_ascii_lowercase().ends_with(".hdr")) {
@@ -241,6 +314,8 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     }
     let mut image = None;
     let mut hdr_image = None;
+    // The luminance of a sky whose picture is still missing.
+    let mut later = None;
     let colour_str = obj.get("color").and_then(Value::as_str);
     let top_str = obj.get("topColor").and_then(Value::as_str);
     let bottom_str = obj.get("bottomColor").and_then(Value::as_str);
@@ -263,7 +338,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 return Err(bad("backdrop", "`horizon` applies only to equirectangular images"));
             }
             let horizon = horizon_param(obj, "horizon")?.unwrap_or(0.0);
-            match s.library.item(item) {
+            match packs::item_of(s, item) {
                 Some(r) if r.kind == ItemKind::Backdrop && r.file.is_some() => {
                     if r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
                         return Err(bad("backdrop", format!("`{item}` is an HDR image: use {{\"kind\": \"hdri\"}}")));
@@ -273,28 +348,32 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                     return Err(bad("backdrop", format!("`{item}` is a kind of backdrop (use `kind`), not an image")));
                 }
                 Some(_) => return Err(bad("backdrop", format!("`{item}` is not a backdrop"))),
-                None => return Err(bad("backdrop", format!("no library item `{item}`"))),
+                None if is_listed(s, item, "image") => {}
+                None => return Err(bad("backdrop", packs::no_item(s, item))),
             }
-            image = Some((item.to_string(), s.library.image(item).map_err(|e| bad("backdrop", e))?));
+            if packs::item_of(s, item).is_some() {
+                image = Some((item.to_string(), s.library.image(item).map_err(|e| bad("backdrop", e))?));
+            }
             Some(Backdrop::Image { item: item.to_string(), projection, horizon })
         }
         "hdri" => {
             let item = obj.get("item").and_then(Value::as_str).filter(|i| !i.is_empty());
             let file = obj.get("path").and_then(Value::as_str).filter(|f| !f.trim().is_empty());
             let (key, bytes) = match (item, file) {
+                (Some(item), None) if packs::item_of(s, item).is_none() && is_listed(s, item, "hdri") => (item.to_string(), None),
                 (Some(item), None) => {
-                    let record = s.library.item(item).ok_or_else(|| bad("backdrop", format!("no library item `{item}`")))?;
+                    let record = s.library.item(item).ok_or_else(|| bad("backdrop", packs::no_item(s, item)))?;
                     if record.kind != ItemKind::Backdrop || record.file.as_deref().is_none_or(|f| !f.to_ascii_lowercase().ends_with(".hdr")) {
                         return Err(bad("backdrop", format!("`{item}` is not an HDR backdrop item")));
                     }
-                    (item.to_string(), s.library.file_bytes(item).map_err(|e| bad("backdrop", e))?)
+                    (item.to_string(), Some(s.library.file_bytes(item).map_err(|e| bad("backdrop", e))?))
                 }
                 (None, Some(path)) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         crate::file_access::check_read(path).map_err(|e| bad("backdrop", e))?;
                         let bytes = std::fs::read(path).map_err(|e| bad("backdrop", format!("`path` `{path}`: {e}")))?;
-                        (Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("hdr").to_string(), bytes)
+                        (Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("hdr").to_string(), Some(bytes))
                     }
                     #[cfg(target_arch = "wasm32")]
                     {
@@ -304,23 +383,17 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 (Some(_), Some(_)) => return Err(bad("backdrop", "give only one of `item` or `path`")),
                 (None, None) => return Err(bad("backdrop", "one of `item` or `path` is required")),
             };
-            let img = read_hdr(&bytes).map_err(|e| bad("backdrop", format!("`{key}`: {e}")))?;
-            let (mut light, detail) = stored(&img);
-            if !light.is_valid() {
-                return Err(bad("backdrop", format!("`{key}` is not a valid HDR image")));
-            }
-            if let Some(brightness) = brightness_param(obj)? {
-                let middle = reading(&key, &light).middle;
-                if middle <= 0.0 {
-                    return Err(bad("backdrop", format!("`{key}` has a black sky: `skyLuminance` cannot scale it")));
-                }
-                light.nits = Some(brightness / middle);
+            let mut read = bytes.map(|b| Sky::read(&key, &b)).transpose().map_err(|e| bad("backdrop", e))?;
+            let brightness = brightness_param(obj)?;
+            match (&mut read, brightness) {
+                (Some(sky), Some(b)) => sky.set_luminance(&key, b).map_err(|e| bad("backdrop", e))?,
+                (None, Some(b)) => later = Some((key.clone(), b)),
+                _ => {}
             }
             let intensity = intensity_param(obj)?.unwrap_or(1.0);
             let rotation = rotation_param(obj)?.unwrap_or(0.0);
             let horizon = horizon_param(obj, "horizon")?.unwrap_or(0.0);
-            hdr_image = Some((key.clone(), light, detail));
-            image = Some((key.clone(), display_image(&img, 1024)));
+            hdr_image = read.map(|sky| (key.clone(), sky));
             Some(Backdrop::Hdri { image: key, intensity, rotation, horizon })
         }
         "sky" => Some(Backdrop::Sky),
@@ -332,10 +405,12 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     if let Some((id, img)) = image {
         d.arch.images.insert(id.clone(), img);
     }
-    if let Some((id, img, detail)) = hdr_image {
-        d.arch.image_files.remove(&sky_detail_key(&id));
-        d.arch.image_files.extend(detail.map(|file| (sky_detail_key(&id), file)));
-        d.arch.hdr_images.insert(id, img);
+    if let Some(Backdrop::Hdri { image, .. }) = &new {
+        d.arch.sky_luminance.remove(image);
+    }
+    d.arch.sky_luminance.extend(later);
+    if let Some((id, sky)) = hdr_image {
+        sky.store(&mut d.arch, &id);
     }
     d.arch.backdrop = new;
     d.arch.prune_hdr_images();

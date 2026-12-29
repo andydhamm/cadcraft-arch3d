@@ -46,6 +46,8 @@ pub const TABLE: &[(&str, Class)] = &[
     ("gpu-optin", Class::Layer(5)),
     ("io", Class::Layer(3)),
     ("engine", Class::Layer(4)),
+    // The downloads. A layer above the engine, which must not reach the network; only `ui-egui` and the apps may use it.
+    ("packs", Class::Layer(5)),
     ("ui-egui", Class::Layer(5)),
     ("mcp", Class::Layer(5)),
     ("render-host", Class::Layer(5)),
@@ -68,6 +70,7 @@ pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
     &["arch", "arch3d"],
     &["arch3d", "render3d"],
     &["render3d", "ui-egui"],
+    &["packs", "ui-egui"],
     &["render3d", "render-host"],
     &["gpu-optin", "render3d"],
 ];
@@ -83,6 +86,12 @@ fn intra_layer_allowed(from: &str, to: &str) -> bool {
 /// External crates that constitute a UI toolkit / windowing dependency.
 /// Entries ending in `*` are prefixes.
 pub const UI_CRATES: &[&str] = &["craft-ui", "egui", "eframe", "egui-wgpu", "wgpu", "winit", "egui_kittest", "rfd", "bevy*"];
+
+/// External crates that talk to the network.
+pub const NETWORK_CRATES: &[&str] = &["ureq", "reqwest", "hyper", "curl", "attohttpc", "minreq"];
+
+/// The one crate allowed to use them: it asks for nothing without a person's yes.
+pub const NETWORK_CRATE: &str = "packs";
 
 /// First layer allowed to use UI crates.
 pub const UI_MIN_LAYER: u8 = 5;
@@ -131,6 +140,7 @@ pub enum Violation {
     StandaloneHasWorkspaceDep { krate: String, dep: String },
     TestkitAsNormalDep { krate: String },
     UiBelowL6 { krate: String, dep: String, layer: u8 },
+    Network { krate: String, dep: String },
 }
 
 impl std::fmt::Display for Violation {
@@ -147,6 +157,9 @@ impl std::fmt::Display for Violation {
             }
             Violation::TestkitAsNormalDep { krate } => {
                 write!(f, "{krate}: cadcraft-testkit may only be a dev-dependency")
+            }
+            Violation::Network { krate, dep } => {
+                write!(f, "{krate} depends on `{dep}`; only cadcraft-{NETWORK_CRATE} may talk to the network")
             }
             Violation::UiBelowL6 { krate, dep, layer } => {
                 write!(f, "{krate} (L{layer}) depends on UI crate `{dep}`; UI toolkits are only allowed in L6+")
@@ -200,6 +213,8 @@ pub fn check(crates: &[Crate]) -> Vec<Violation> {
                 }
             } else if layer < UI_MIN_LAYER && is_ui_crate(&d.name) {
                 out.push(Violation::UiBelowL6 { krate: c.name.clone(), dep: d.name.clone(), layer });
+            } else if NETWORK_CRATES.contains(&d.name.as_str()) && short_name(&c.name) != NETWORK_CRATE {
+                out.push(Violation::Network { krate: c.name.clone(), dep: d.name.clone() });
             }
         }
     }
@@ -301,6 +316,16 @@ mod tests {
         }
         assert!(check(&[c("cadcraft-engine", &[("egui_extras_not", Normal, false)])]).is_empty());
         assert!(check(&[c("cadcraft-mcp", &[("winit", Normal, false)])]).is_empty());
+    }
+
+    #[test]
+    fn downloads_stay_in_one_crate_that_the_engine_and_the_agent_server_cannot_reach() {
+        assert!(check(&[c("cadcraft-packs", &[("ureq", Normal, false), ("cadcraft-engine", Normal, true)])]).is_empty());
+        assert!(check(&[c("cadcraft-ui-egui", &[("cadcraft-packs", Normal, true)])]).is_empty());
+        for krate in ["cadcraft-engine", "cadcraft-mcp"] {
+            assert!(matches!(check(&[c(krate, &[("ureq", Normal, false)])])[..], [Violation::Network { .. }]), "{krate}");
+            assert!(matches!(check(&[c(krate, &[("cadcraft-packs", Normal, true)])])[..], [Violation::Upward { .. }]), "{krate}");
+        }
     }
 
     #[test]

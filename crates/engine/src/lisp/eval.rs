@@ -193,6 +193,8 @@ pub struct Machine {
     pub(crate) used: u64,
     /// [`Frame::Walk`]s on the stack.
     walks: usize,
+    /// The folders a function it called is held to. What is left of the routine is held to them too.
+    pub(crate) roots: Option<std::sync::Arc<crate::file_access::AutomationRoots>>,
 }
 
 impl Machine {
@@ -204,12 +206,13 @@ impl Machine {
             need: None,
             used: 0,
             walks: 0,
+            roots: None,
         }
     }
 
     /// A machine calling `f` with `args`.
     pub fn calling(f: Value, args: Vec<Value>) -> Machine {
-        Machine { stack: Vec::new(), state: State::Call(f, args), need: None, used: 0, walks: 0 }
+        Machine { stack: Vec::new(), state: State::Call(f, args), need: None, used: 0, walks: 0, roots: None }
     }
 
     /// Give the value a [`Need`] waited for, and carry on.
@@ -693,6 +696,11 @@ impl Machine {
                 }
                 self.stack.push(Frame::Unbind { saved });
                 self.progn(func.body.clone(), Value::Nil);
+                if func.roots.is_some() && crate::file_access::current().is_none() {
+                    // Whoever runs the machine goes on under them.
+                    self.roots.clone_from(&func.roots);
+                    self.need = Some(Need::Yield);
+                }
             }
             other => return Err(LispError::new(format!("bad function: {}", to_text(other, true)))),
         }
@@ -773,5 +781,5 @@ fn make_func(name: Option<Sym>, def: Value) -> Result<Value, LispError> {
             params.push(s);
         }
     }
-    Ok(Value::Func(std::sync::Arc::new(Func { name, params, locals, body: def.cdr() })))
+    Ok(Value::Func(std::sync::Arc::new(Func { name, params, locals, body: def.cdr(), roots: crate::file_access::current() })))
 }

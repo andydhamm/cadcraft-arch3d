@@ -249,6 +249,9 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `library.install` | Install Catalog |  |
 | `library.item` | Library Item |  |
 | `library.local` | Local Catalog |  |
+| `library.pack` | Edit Catalog Entry (Catalogs of This Drawing) |  |
+| `library.pack.delete` | Delete Catalog Entry (Catalogs of This Drawing) |  |
+| `library.packs` | Catalog List (Catalogs of This Drawing) |  |
 | `library.place` | Place From Library |  |
 | `library.tag` | Tag Library Item |  |
 | `library.trash` | Library Trash (User Catalog) |  |

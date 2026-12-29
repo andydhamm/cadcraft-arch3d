@@ -15,7 +15,7 @@ cargo run --release -p cadcraft
 
 The app opens in the **Home Design** workspace: the Architecture tool sets on the left, the plan and
 the 3D view side by side, and the Library and Properties panes on the right. The start page offers
-New Home Plan, Open and Sample House. The status bar switches between Home Design and CADCraft's
+New Home Plan, Open, Sample House and five [sample plans](samples/README.md). The status bar switches between Home Design and CADCraft's
 Drafting workspace.
 
 ## 2. Draw a first house
@@ -117,7 +117,7 @@ The sessions write their files (such as `house.dxf`) into the current folder. CA
 
 ```sh
 cargo test -p cadcraft-arch -p cadcraft-arch3d -p cadcraft-render3d
-cargo test -p cadcraft-ui-egui --test guide_sections     # replays the 35 guide sections
+cargo test -p cadcraft-ui-egui --test guide_sections     # replays the 36 guide sections
 ```
 
 GPU tests skip themselves when there is no compute device. Each phase's acceptance checks are

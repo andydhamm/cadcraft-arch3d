@@ -27,8 +27,10 @@ pub mod attedit;
 pub mod attentry;
 pub mod autosave;
 pub mod bedit;
+mod by_hand;
 pub mod canvas;
 pub mod capture;
+pub mod catalogs;
 pub mod chrome;
 pub mod clipboard;
 pub mod closing;
@@ -42,6 +44,7 @@ mod drawing_fonts;
 pub mod fault;
 pub mod floor_control;
 pub mod framework;
+pub mod picture;
 pub mod qleaderdlg;
 pub mod tool_search;
 // The Find and Replace window behind the FIND command.
@@ -97,6 +100,7 @@ pub mod plotstyles;
 pub mod quick;
 pub mod regions;
 pub mod replay;
+pub mod sample_plans;
 pub mod save_changed;
 pub mod save_loss;
 pub mod saveas;
@@ -351,6 +355,12 @@ pub struct Services {
     /// macOS every quit ends the process inside AppKit's terminate, after `on_exit`, so code
     /// after `eframe::run_native` never runs there (the Nightly session record is finished here).
     pub at_exit: Option<AtExitFn>,
+    /// Asks servers for the catalogs of a drawing once a person has allowed it. `None`: the question says that this
+    /// build cannot.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub packs: Option<std::sync::Arc<dyn cadcraft_packs::Transport>>,
+    /// Makes the picture of a camera ([`picture`]). `None`: the 3D view says that this build cannot.
+    pub picture: Option<cadcraft_engine::PictureFn>,
 }
 
 /// Runs once when the app leaves ([`Services::at_exit`]).
@@ -533,6 +543,10 @@ pub struct CadApp {
     pub closing: Option<closing::Closing>,
     /// A save waiting for an answer about the content the file can't keep ([`save_loss`]).
     pub save_loss: Option<save_loss::Pending>,
+    /// The catalogs the open drawings need ([`catalogs`]).
+    pub catalogs: catalogs::State,
+    /// The picture being rendered ([`picture`]).
+    pub picture: picture::State,
     /// The loss the user last agreed to, so saving again doesn't ask again ([`save_loss`]).
     pub save_loss_accepted: Option<save_loss::Accepted>,
     /// A save waiting for an answer about a file another program changed ([`save_changed`]).
@@ -626,6 +640,7 @@ impl CadApp {
         // a prompt runs a slice per frame, so Esc reaches it.
         session.lisp_by_frames(true);
         session.no_file_system = services.no_file_system;
+        session.asks_for_catalogs = true;
         CadApp {
             system_languages: Vec::new(),
             system_animations: None,
@@ -691,6 +706,8 @@ impl CadApp {
             quit_confirmed: false,
             closing: None,
             save_loss: None,
+            catalogs: catalogs::State::default(),
+            picture: picture::State::default(),
             save_loss_accepted: None,
             save_changed: None,
             layout_template: None,
@@ -1193,6 +1210,9 @@ impl CadApp {
         if !self.ui.recent_files.is_empty() {
             prefs["recentFiles"] = json!(self.ui.recent_files);
         }
+        if !self.catalogs.quiet.is_empty() {
+            prefs["quietCatalogs"] = json!(self.catalogs.quiet);
+        }
         if let Some(dir) = &self.ui.last_lisp_dir {
             prefs["lispDir"] = json!(dir);
         }
@@ -1244,6 +1264,9 @@ impl CadApp {
         }
         if let Some(files) = v.get("recentFiles").and_then(Value::as_array) {
             self.ui.recent_files = files.iter().filter_map(Value::as_str).filter(|p| !p.is_empty()).take(RECENT_FILES).map(str::to_string).collect();
+        }
+        if let Some(quiet) = v.get("quietCatalogs").and_then(Value::as_array) {
+            self.catalogs.quiet = quiet.iter().filter_map(Value::as_str).map(str::to_string).collect();
         }
         if let Some(dir) = v.get("lispDir").and_then(Value::as_str).filter(|d| !d.is_empty()) {
             self.ui.last_lisp_dir = Some(dir.to_string());
@@ -1488,6 +1511,10 @@ impl CadApp {
     /// nothing else to cancel): nothing they read is added, the recent files stay as they are, and
     /// the command line and status bar say which open was cancelled. False when none was being read.
     pub fn cancel_opening(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if sample_plans::cancel(self) {
+            return true;
+        }
         let cancelled = self.opening.cancel_all();
         let Some(first) = cancelled.first() else { return false };
         let name = |p: &Path| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().to_string();
@@ -1695,7 +1722,8 @@ impl CadApp {
         if !self.synthetic.is_empty() || self.synthetic_injected {
             request_paint_while_hidden(ctx);
         }
-        if self.session.lisp_busy() || self.opening.busy() {
+        catalogs::tick(self, ctx);
+        if self.session.lisp_busy() || self.opening.busy() || self.catalogs.busy() {
             request_paint_while_hidden(ctx);
         }
         capture::request_hidden_paint(self, ctx);
@@ -1738,11 +1766,16 @@ impl CadApp {
     }
 
     /// Whether a modal dialog is up: the "Save changes?" prompt, the lossy-save warning, the
-    /// changed-file question, Layout from Template, Drawing Recovery or the alert for files that
-    /// could not be opened. The
+    /// changed-file question, Layout from Template, Drawing Recovery, the alert for files that
+    /// could not be opened or the question about catalogs. The
     /// floating panels' own OS windows take no input meanwhile (egui's `Modal` blocks only the
     /// main window). The app's other dialogs are ordinary windows that leave the drawing usable.
     pub fn shows_modal(&self) -> bool {
+        self.shows_other_modal() || self.catalogs.asks()
+    }
+
+    /// Whether a modal other than the question about catalogs is up; that one waits for it.
+    pub(crate) fn shows_other_modal(&self) -> bool {
         self.close_prompt().is_some()
             || self.save_loss.is_some()
             || self.save_changed.is_some()
@@ -1814,7 +1847,7 @@ impl CadApp {
             return;
         }
         let input_done = self.synthetic.is_empty() && !self.synthetic_injected;
-        let idle = input_done && !self.session.lisp_busy() && !self.opening.busy() && !self.canvas.building();
+        let idle = input_done && !self.session.lisp_busy() && !self.opening.busy() && !self.catalogs.busy() && !self.canvas.building();
         let frames = self.ui_frames;
         self.waits.retain_mut(|wait| !wait.settle(input_done, idle, frames));
         if !self.waits.is_empty() {
@@ -1994,6 +2027,8 @@ impl CadApp {
         if !has_doc {
             cmdline::start_page_escape(self, ui.ctx());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        sample_plans::tick(self, ui.ctx());
         if let Some(had_keyboard) = self.opening.show(ui.ctx()) {
             self.cancel_opening();
             // The Cancel button goes with the card: the keyboard goes back to the drawing.
@@ -2011,6 +2046,7 @@ impl CadApp {
         save_changed::prompt(self, ui.ctx());
         layout_template::prompt(self, ui.ctx());
         opening::failed_alert(self, ui.ctx());
+        catalogs::show(self, ui.ctx());
         autosave::show(self, ui.ctx());
         autosave::gpu_notice(self, ui.ctx());
         autosave::failure_notice(self, ui.ctx());

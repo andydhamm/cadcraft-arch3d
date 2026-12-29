@@ -46,7 +46,7 @@ pub enum Access {
 /// The folders automation may read and write; a kind with no root grants no access of its kind.
 /// Each kind may have several roots, in the order they were given; an access is allowed when any
 /// root of its kind allows it.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct AutomationRoots {
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
@@ -820,5 +820,45 @@ mod tests {
         let e = AutomationRoots::with_roots(&[&a, &base.join("nope")], &[base.join("out")]).unwrap_err();
         assert!(e.starts_with("cannot open the automation read root"), "{e}");
         assert!(AutomationRoots::with_roots::<&Path, &Path>(&[], &[]).unwrap().is_none());
+    }
+
+    /// What is stored under some roots and run later, by somebody no root holds, stays held to them.
+    #[test]
+    fn what_a_confined_agent_leaves_behind_stays_confined() {
+        let dir = crate::temp_dir::TempDir::new("file-access-later");
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        let roots = AutomationRoots::with_roots(&[dir.join("in")], &[dir.join("in")]).unwrap().unwrap();
+        let lisp = |name: &str, file: &Path| {
+            format!("(defun {name} ( / f) (setq f (open \"{}\" \"w\")) (if f (close f)) (princ))", file.display().to_string().replace('\\', "/"))
+        };
+        let mut s = crate::Session::new();
+        let (own, inside, outside) = (dir.join("own.txt"), dir.join("in/kept.txt"), dir.join("out.txt"));
+        // A person's function works as before, also after the agent's.
+        s.cmdline(&lisp("C:OWN", &own)).unwrap();
+        confine(Some(&roots), || {
+            s.cmdline(&lisp("C:LATER", &outside)).unwrap();
+            s.cmdline(&lisp("C:INSIDE", &inside)).unwrap();
+            s.cmdline(&lisp("HELPER", &outside)).unwrap();
+        });
+        s.cmdline("(defun C:MINE () (HELPER))").unwrap();
+        for name in ["LATER", "MINE"] {
+            let _ = s.cmdline(name);
+            assert!(!outside.exists(), "{name}: {:?}", s.log);
+        }
+        // Half done when the person goes on with it.
+        for (i, line) in ["(progn (getstring \"x\") (HELPER))", "(progn (getstring \"x\") (setq f (open \"OUT\" \"w\")))"].iter().enumerate() {
+            let line = line.replace("OUT", &outside.display().to_string().replace('\\', "/"));
+            confine(Some(&roots), || s.cmdline(&line)).unwrap();
+            assert!(s.lisp_running(), "{i}: it waits");
+            let _ = s.cmdline("hello");
+            assert!(!s.lisp_running() && !outside.exists(), "{i}: {:?}", s.log);
+        }
+        // By the key a person gave it, and repeated with Enter.
+        s.start_lisp("LATER").unwrap();
+        s.input(crate::Input::Enter).unwrap();
+        assert!(s.log.iter().filter(|l| l.contains("LATER")).count() >= 3 && !outside.exists(), "{:?}", s.log);
+        let _ = s.cmdline("INSIDE");
+        let _ = s.cmdline("OWN");
+        assert!(inside.exists() && own.exists() && current().is_none(), "{:?}", s.log);
     }
 }

@@ -69,8 +69,8 @@ pub use cmd::arch::level::next_level;
 pub use cmd::arch::look::{effective_look, effective_sun_dir};
 /// The app's 3D renderer behind `render` and `sunstudy` (phase 10): the CLI and the desktop app install it.
 pub use cmd::arch::render::{
-    FinalMode, IlluminanceRequest, LinearStageParam, PathParams, RenderHooks, RenderRequest, RenderStats, SunChoice, render_hooks, set_render_hooks,
-    snapshot_path, stats as render_stats,
+    FinalMode, IlluminanceRequest, LinearStageParam, MAX_CAMERA_SPP, PathParams, PictureError, PictureFn, PictureStep, RenderHooks, RenderRequest,
+    RenderStats, SunChoice, picture_request, render_hooks, set_render_hooks, snapshot_path, stats as render_stats,
 };
 pub use cmd::arch::roofstyle::own_pitch;
 pub use cmd::blocks::WblockPicks;
@@ -124,6 +124,7 @@ pub use last_used::{
 };
 pub use running::{PendingWindow, Running};
 pub use session::Checkpoint;
+pub use session::HeldScript;
 pub use settings::Settings;
 pub use view::{ModelTile, ModelTiles, View};
 
@@ -369,6 +370,12 @@ pub struct Session {
     pick_hint: Option<(Handle, Vec2)>,
     /// The library (phase 14): every catalog's items, tags, saved filters and the search history.
     pub library: library::Library,
+    /// A window that can ask about missing catalogs is there: a script a person runs waits for the answer
+    /// ([`Session::hold_script`]), and an opened drawing gets the models it left to an installed catalog from the window
+    /// ([`library::packs::Filler`]).
+    pub asks_for_catalogs: bool,
+    /// The script that waits.
+    held_script: Option<session::HeldScript>,
     /// The Attribute Definition dialog's answers for the ATTDEF it starts to pick the start point
     /// on screen (everything but the point); the command takes them when it begins.
     pub attdef_answers: Option<Value>,
@@ -464,6 +471,8 @@ impl Session {
             no_file_system: false,
             pick_hint: None,
             library: library::Library::new(),
+            asks_for_catalogs: false,
+            held_script: None,
             attdef_answers: None,
         }
     }

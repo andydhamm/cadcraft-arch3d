@@ -320,6 +320,13 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
     if s.docs.is_empty() {
         s.new_drawing(false);
     }
+    super::packs::forget_missing(&mut s);
+    if a.download_packs {
+        let text = |r: &Ready| if let Ready::Script(t) = r { Some(t.clone()) } else { None };
+        let scripts: Vec<String> = steps.iter().filter_map(text).collect();
+        let entries: Vec<Value> = steps.iter().filter_map(listed_pack).collect();
+        super::packs::download_for_run(&mut s, scripts, &entries, io)?;
+    }
     let before = model_views(&s);
     let mut last_handle: Option<Handle> = None;
     let mut failed: Option<CliError> = None;
@@ -439,7 +446,17 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
     }
     s.set_views_deferred(false);
     write_results(&s, a, &before, io)?;
+    super::packs::say_missing(&s, io);
     failed.map_or(Ok(()), Err)
+}
+
+/// The parameters of a step that lists a catalog (`library.pack`), when they are written out.
+fn listed_pack(step: &Ready) -> Option<Value> {
+    match step {
+        Ready::Cmd(c) if c.id == "library.pack" => Some(c.params.clone()),
+        Ready::FileCmd(c) if c.id == "library.pack" => fill_refs(&c.params, None, &Bindings::new(), &mut Budget::default()).ok(),
+        _ => None,
+    }
 }
 
 /// The steps to run, in order: those of the command line with their script files read, then the entries

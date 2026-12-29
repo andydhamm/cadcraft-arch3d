@@ -93,6 +93,9 @@ pub const REFUSED: &[(&str, &str)] = &[
 /// Commands that touch no file.
 pub const NO_FILES: &[&str] = &[
     "library",
+    "library.pack",
+    "library.pack.delete",
+    "library.packs",
     "illuminance",
     "look",
     "arch.default",

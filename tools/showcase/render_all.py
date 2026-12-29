@@ -33,6 +33,9 @@ STYLE_CAMERA = 'noon-hdri'
 # Kinds that run on set.dxf (the drawing set) rather than bilevel.dxf.
 SET_KINDS = ('planview', 'rcp', 'roofplan', 'siteplan', 'interior', 'sheet', 'drawingset')
 PLAN_LEVEL_KINDS = ('floor', 'landing')
+# The north arrow stands at the far end of the lot, and a picture takes in all that is drawn: the plan views of the small
+# entry landing would be nearly empty. Their exports put the arrow beside it; nothing is saved.
+ENTRY_LEVEL, ENTRY_NORTH_ARROW = 'Entry', [8, 4]
 ELECTRICAL_LEVELS = ['Lower', 'Main']
 PHOTO_CAMERA_NAMES = ['Kitchen-photo', 'Living-photo', 'Dusk-photo']
 PHOTO_FOLDERS = ('kitchen', 'living', 'dusk')
@@ -331,10 +334,11 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     for name, kind in lv_rows:
         if kind not in PLAN_LEVEL_KINDS:
             continue
+        near = set_alone + ([('site', {'northArrowAt': ENTRY_NORTH_ARROW})] if name == ENTRY_LEVEL else [])
         f = file_name('planview', f'{name}-floor', '.png')
-        add(f, 'planview', f'{name} Floor Plan', set_alone + [('export', {'path': f, 'planView': f'{name} Floor Plan'})])
+        add(f, 'planview', f'{name} Floor Plan', near + [('export', {'path': f, 'planView': f'{name} Floor Plan'})])
         f = file_name('planview', f'{name}-rcp', '.png')
-        add(f, 'rcp', f'{name} Reflected Ceiling', set_alone + [('export', {'path': f, 'planView': f'{name} Reflected Ceiling'})])
+        add(f, 'rcp', f'{name} Reflected Ceiling', near + [('export', {'path': f, 'planView': f'{name} Reflected Ceiling'})])
     add('planview-roof.png', 'roofplan', 'Roof Plan', set_alone + [('export', {'path': 'planview-roof.png', 'planView': 'Roof Plan'})])
     add('planview-site.png', 'siteplan', 'Site', set_alone + [('export', {'path': 'planview-site.png', 'planView': 'Site'})])
     for v in vws:
