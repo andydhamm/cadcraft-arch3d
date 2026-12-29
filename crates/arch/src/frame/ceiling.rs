@@ -98,6 +98,13 @@ pub(super) struct CeilingIn {
 
 type Tagged = (Vec2, Vec2, bool, bool);
 
+/// The least and the most x, and y.
+type Box2 = [(f64, f64); 2];
+
+fn box_of(ring: &[Vec2]) -> Box2 {
+    [crate::panelling::extent(ring, Vec2::X), crate::panelling::extent(ring, Vec2::Y)]
+}
+
 /// What a ceiling has to know of a slope over it.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct SlopeIn {
@@ -200,21 +207,21 @@ fn over(roofs: &[Slopes], level: u32) -> impl Iterator<Item = &Slope> {
 /// The rooms that are framed, with the walls beside them; those that inside walls part have one number.
 fn ceiled<'a>(model: &'a ArchModel, walls: &'a [WallAt<'a>], roofs: &[Slopes], storeys: &impl Fn(u32) -> Vec<Vec<Vec2>>) -> Vec<Ceiled<'a>> {
     let mut out: Vec<Ceiled> = Vec::new();
-    let levels: BTreeSet<u32> = roofs.iter().filter(|(_, s)| !s.is_empty()).map(|(l, _)| *l).collect();
+    let levels: BTreeMap<u32, Vec<Vec<Vec2>>> = roofs.iter().filter(|(_, s)| !s.is_empty()).map(|(l, _)| (*l, storeys(*l))).collect();
     // A hole in a floor is a room too: where it lies in another one that has the ceiling.
     let in_another = |r: &Room| {
         let mid = crate::poly::centre(&r.polygon);
         let holds = |o: &Room| o.id != r.id && o.level == r.level && o.room_type.has_ceiling() && cadcraft_geom::point_in_polygon(&o.polygon, mid);
         r.room_type == RoomType::OpenBelow && model.rooms.iter().any(holds)
     };
-    for room in model.rooms.iter().filter(|r| r.flat_ceiling && levels.contains(&r.level) && r.polygon.len() >= 3 && !in_another(r)) {
+    for room in model.rooms.iter().filter(|r| r.flat_ceiling && levels.contains_key(&r.level) && r.polygon.len() >= 3 && !in_another(r)) {
         let Some(height) = crate::ceiling::flat_ceiling_z(model, room) else { continue };
         // Over a tray the joists lie at its top.
         let lifts = room.polygon.iter().copied().chain([crate::poly::centre(&room.polygon)]).map(|p| crate::ceiling::tray::lift(model, room, p));
         let height = height + if model.trays.is_empty() { 0.0 } else { lifts.fold(0.0, f64::max) };
         // A roof or a storey is over all of it, and a roof over some.
         let roofed = |p: &Vec2| over(roofs, room.level).any(|s| s.rings.iter().any(|r| holds(r, *p)));
-        let inside = |p: &Vec2| storeys(room.level).iter().any(|r| holds(r, *p));
+        let inside = |p: &Vec2| levels.get(&room.level).into_iter().flatten().any(|r| holds(r, *p));
         let covered =
             room.polygon.iter().all(|p| roofed(p) || inside(p)) && room.polygon.iter().chain([&crate::poly::centre(&room.polygon)]).any(roofed);
         if covered && room.polygon.iter().all(|p| p.is_finite()) {
@@ -362,7 +369,7 @@ type Under<'a> = (&'a Inner, &'a BTreeMap<ArchId, Vec<Cap>>, &'a BTreeMap<ArchId
 /// The rooms `alike` as one outline, out to what their joists end on at every side.
 fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under: Under) -> Option<CeilingIn> {
     let mut tags: Vec<Tag> = Vec::new();
-    let mut outline: Vec<Vec<Vec2>> = Vec::new();
+    let mut wide: Vec<Vec<Vec2>> = Vec::with_capacity(alike.len());
     for c in alike {
         let ring = crate::poly::ensure_ccw(&c.room.polygon);
         let mut out: Vec<f64> = Vec::with_capacity(ring.len());
@@ -372,9 +379,12 @@ fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under:
             tags.push(Tag { a: a + off, b: b + off, along, held });
             out.push(by);
         }
-        let wide = spread(&ring, &out)?;
-        outline = if outline.is_empty() { vec![wide] } else { combined(&outline, &[wide], BoolOp::Union)?.concat() };
+        wide.push(spread(&ring, &out)?);
     }
+    let mut outline = match wide.split_at(1) {
+        (one, []) => one.to_vec(),
+        (one, others) => combined(one, others, BoolOp::Union)?.concat(),
+    };
     let tags: Vec<Tagged> = merged(tags).into_iter().map(|t| (t.a, t.b, t.along == Along::Ledger, t.held)).collect();
     outline.iter_mut().for_each(|r| *r = bends(r, &tags));
     let first = alike.first()?;
@@ -562,7 +572,7 @@ pub(super) fn lay(c: &CeilingIn, timber: &Timber) -> CeilingMade {
     let layout = &timber.layout;
     let size = c.size(timber);
     let spacing = c.own.ceiling_joist_spacing.unwrap_or(layout.ceiling_joist_spacing);
-    let mut made = Made { c, timber, size, spacing, boards: Vec::new(), notes: Vec::new(), far: false, taken: Vec::new() };
+    let mut made = Made { c, timber, size, spacing, boards: Vec::new(), boxes: Vec::new(), notes: Vec::new(), far: false, taken: Vec::new() };
     made.all();
     made.done()
 }
@@ -576,6 +586,8 @@ struct Made<'a> {
     size: LumberSize,
     spacing: f64,
     boards: Vec<Laid1>,
+    /// The boxes round them.
+    boxes: Vec<Box2>,
     notes: Vec<String>,
     /// Whether joists run further than a board is long, with nothing under them where two meet.
     far: bool,
@@ -906,10 +918,16 @@ impl Made<'_> {
         let into = |r: &[Vec2]| super::floor::field::into(r, &piece.ring) > CLEAR;
         if piece.role != MemberRole::Ledger {
             // Two pieces of the ceiling can each put one in the same place where they meet.
-            if self.boards.iter().any(|b| into(&b.0.ring)) {
+            let b = box_of(&piece.ring);
+            let near = |o: &Box2| b[0].0 < o[0].1 && b[0].1 > o[0].0 && b[1].0 < o[1].1 && b[1].1 > o[1].0;
+            if self.boxes.iter().zip(&self.boards).any(|(o, there)| near(o) && into(&there.0.ring)) {
                 return;
             }
-            return self.boards.push((piece, self.c.foot, self.size.clone()));
+            // A piece between two joists goes where no rafter and no stud stands.
+            if piece.role == MemberRole::Blocking && self.taken.iter().any(|t| into(&t.0)) {
+                return;
+            }
+            return self.lay((piece, self.c.foot, self.size.clone()));
         }
         let d = piece.along;
         let over = |p: &Vec2| {
@@ -931,21 +949,44 @@ impl Made<'_> {
             } else {
                 [(u.0, v.0), (u.1, v.0), (u.1, v.1), (u.0, v.1)].map(|(u, v)| d * u + d.perp() * v).to_vec()
             };
-            self.boards.push((Piece { ring, ..piece.clone() }, self.c.foot, size.clone()));
+            self.lay((Piece { ring, ..piece.clone() }, self.c.foot, size.clone()));
         }
+    }
+
+    fn lay(&mut self, board: Laid1) {
+        self.boxes.push(box_of(&board.0.ring));
+        self.boards.push(board);
+    }
+
+    /// The room `p` is in, else the nearest one; `boxes` are round the rooms.
+    fn room_at(&self, p: Vec2, boxes: &[Box2]) -> Option<ArchId> {
+        let mut best: Option<(ArchId, f64)> = None;
+        for ((id, ring), b) in self.c.rooms.iter().zip(boxes) {
+            let past = |v: f64, (lo, hi): (f64, f64)| (lo - v).max(v - hi).max(0.0);
+            let least = past(p.x, b[0]).max(past(p.y, b[1]));
+            if best.is_some_and(|b| least >= b.1) {
+                continue;
+            }
+            let off = if least == 0.0 && holds(ring, p) {
+                0.0
+            } else {
+                sides(ring).map(|(a, b)| crate::poly::point_segment_dist(p, a, b)).fold(f64::INFINITY, f64::min)
+            };
+            if best.is_none_or(|b| off < b.1) {
+                best = Some((*id, off));
+            }
+        }
+        best.map(|b| b.0)
     }
 
     /// The boards as members of the room under their middle.
     fn done(mut self) -> CeilingMade {
         let mut out: BTreeMap<ArchId, Laid> = BTreeMap::new();
         let id = self.c.id();
+        let boxes: Vec<Box2> = self.c.rooms.iter().map(|r| box_of(&r.1)).collect();
         for (piece, foot, size) in self.boards.clone() {
             let mid = crate::poly::centre(&piece.ring);
-            let off = |r: &&(ArchId, Vec<Vec2>)| {
-                let edge = sides(&r.1).map(|(a, b)| crate::poly::point_segment_dist(mid, a, b)).fold(f64::INFINITY, f64::min);
-                if holds(&r.1, mid) { 0.0 } else { edge }
-            };
-            let room = self.c.rooms.iter().min_by(|a, b| off(a).total_cmp(&off(b))).map_or(id, |r| r.0);
+            let room = self.room_at(mid, &boxes).unwrap_or(id);
             let trims = if piece.role == MemberRole::Ledger { Vec::new() } else { self.trims(&piece.ring, piece.along, foot + size.depth) };
             let (z, material) = ((foot, foot + size.depth), self.timber.material.clone());
             let board = Board { ring: piece.ring, z, along: piece.along, trims, material, ..Default::default() };
