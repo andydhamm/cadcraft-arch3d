@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-29 18:46 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-29 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 20 of 21 segments merged · 4 of 4 acceptance checks**
 
-24,702 workspace tests passing at the last merge · 2207 segments merged in all · 0 of 6 seats working · PAUSED
+24,702 workspace tests passing at the last merge · 2207 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -42,15 +42,15 @@ Updated 2026-12-29 18:46 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | 4 / 4 | 247.2 h so far · expected done Dec 29 23:34–Jan 25 13:59 UTC |
+| 32 | Phase 32 | pending | 4 / 4 | 247.4 h so far · expected done Dec 29 23:48–Jan 25 14:13 UTC |
 
 ## Phase 32 segments
 
-20 merged, 11 abandoned, 1 gate
+20 merged, 11 abandoned, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-4ef7468e8` | merge upstream upstream/main up to 4ef7468e8 (31 commits) | gate | darwin-ws3 |
+| `upstream-sync-4ef7468e8` | merge upstream upstream/main up to 4ef7468e8 (31 commits) | escalate |  |
 
 ## Recent merges
 
@@ -77,5 +77,14 @@ Updated 2026-12-29 18:46 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| qwen4-ws1 | qwen4 | idle | 628 |
+| bonsai-ws5 | bonsai2-27b | held | 396 |
+| claude-sonnet-a | sonnet | held | 294 |
+| claude-sonnet-b | sonnet | held | 304 |
+| claude-sonnet-c | sonnet | held | 201 |
+| claude-sonnet-d | sonnet | held | 232 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | down | 2201 |
+| qwen4-mac2 | qwen4 | idle | 9 |
+| qwen4-ws1 | qwen4 | agent | 628 |
+| qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | idle | 253 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1794 |
