@@ -173,6 +173,7 @@ fn nothing_of_a_ceiling_goes_through_the_studs_of_an_inner_corner() {
         let mut s = build(&[walls(ell.clone(), outside, 2.7), inside(json!([[0, 6], [6.5, 6]]), thickness), rooms(), roof("gable", 6.0)]);
         s.execute("framing", &json!({ "standard": standard })).unwrap();
         let h = frame(&s);
+        assert!(loose(&h).is_empty(), "{thickness} {standard}: {:?}", loose(&h));
         let studs: Vec<&Member> = h.members().filter(|m| m.key.host.framed == Framed::Wall && m.board.along == Vec2::ZERO).collect();
         for m in h.members().filter(|m| m.key.host.framed == Framed::Ceiling) {
             for s in &studs {

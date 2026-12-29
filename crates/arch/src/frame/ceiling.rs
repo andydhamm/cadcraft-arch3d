@@ -84,7 +84,7 @@ pub(super) struct CeilingIn {
     /// The middle of the timber of the walls under it, half its depth and whether they carry the joists.
     walls: Vec<(Vec2, Vec2, f64, Option<bool>)>,
     /// The timber of inside walls that go on up between the joists.
-    blocks: Vec<Vec<Vec2>>,
+    blocks: Vec<Block>,
     /// The underside of the joists.
     foot: f64,
     held: Held,
@@ -96,6 +96,14 @@ pub(super) struct CeilingIn {
     rests: Vec<Rest>,
     /// The boards of the roof, which the joists go beside.
     pub roofs: Vec<Members>,
+}
+
+/// The timber of a wall that goes up past the joists.
+#[derive(Clone, Debug, PartialEq)]
+struct Block {
+    /// With its last studs at a corner.
+    ring: Vec<Vec2>,
+    own: Vec<Vec2>,
 }
 
 type Tagged = (Vec2, Vec2, bool, bool);
@@ -531,7 +539,7 @@ fn carriers(walls: &[WallAt], c: &CeilingIn, (inner, caps): (&Inner, &BTreeMap<A
 }
 
 /// The timber of the walls beside or in the ceiling `c` that go up past its joists.
-fn blocks(walls: &[WallAt], c: &CeilingIn, (inner, heads, caps): Under) -> Vec<Vec<Vec2>> {
+fn blocks(walls: &[WallAt], c: &CeilingIn, (inner, heads, caps): Under) -> Vec<Block> {
     let mut out = Vec::new();
     for w in walls.iter().filter(|w| !w.wall.divider && w.wall.base_level == c.level) {
         let caps = if inner.has(w) { caps } else { heads };
@@ -543,10 +551,11 @@ fn blocks(walls: &[WallAt], c: &CeilingIn, (inner, heads, caps): Under) -> Vec<V
             let n = d.perp() * half;
             // At a corner its last studs stand in the wall it meets.
             let past = w.wall.thickness / 2.0;
-            let (u, v) = (if u < 0.01 { u - past } else { u }, if v > len - 0.01 { v + past } else { v });
-            let ring = vec![a + d * u - n, a + d * v - n, a + d * v + n, a + d * u + n];
+            let wide = (if u < 0.01 { u - past } else { u }, if v > len - 0.01 { v + past } else { v });
+            let of = |(u, v): (f64, f64)| vec![a + d * u - n, a + d * v - n, a + d * v + n, a + d * u + n];
+            let (ring, own) = (of(wide), of((u, v)));
             if c.outline.iter().any(|o| near(o, &ring)) {
-                out.push(ring);
+                out.push(Block { ring, own });
             }
         }
     }
@@ -709,7 +718,7 @@ impl Made<'_> {
         }
         self.taken = self.boards_of_the_roof();
         // What stands up between them is in the way of all.
-        let up = |r: &Vec<Vec2>| (r.clone(), (r[1] - r[0]).normalized());
+        let up = |b: &Block| (b.ring.clone(), (b.ring[1] - b.ring[0]).normalized());
         self.taken.extend(self.c.blocks.iter().map(up));
         let Some(region) = self.region() else {
             return self.say("the joists over its ceiling are not framed: its outline is too tangled".to_string());
@@ -1072,8 +1081,8 @@ impl Made<'_> {
             free = super::storeys::without(free, &[crate::panelling::extent(r, d)]);
         }
         // The studs of a wall are in its way whichever way that runs.
-        for r in self.c.blocks.iter().filter(|r| into(r)) {
-            free = super::storeys::without(free, &[crate::panelling::extent(r, d)]);
+        for b in self.c.blocks.iter().filter(|b| into(&b.own)) {
+            free = super::storeys::without(free, &[crate::panelling::extent(&b.own, d)]);
         }
         let v = crate::panelling::extent(&piece.ring, d.perp());
         for u in free.into_iter().filter(|u| u.1 - u.0 > 0.1) {
