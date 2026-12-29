@@ -879,7 +879,7 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<SheetPage> {
     let paper_mm = est * unit_mm;
     // Fitted to the extents, the scale is only known once the list is built: a layout's pens stay 1:1.
     let pen_scale = if fit && window.is_none() { 1.0 } else { est };
-    let ropts = cadcraft_render::Options { tolerance, view_height, plot_scale: pen_scale, ..ropts };
+    let ropts = cadcraft_render::Options { tolerance, view_height, paper_mm, plot_scale: pen_scale, ..ropts };
     let scale_of = |plotted: &Bounds2| plot_scale(&window_bounds.unwrap_or(*plotted), &sheet, fit, o.scale);
     let list = build_to_scale(d, space, ropts, |plotted| tolerance_at(scale_of(plotted)));
     let b = window_bounds.unwrap_or(list.bounds);
