@@ -587,6 +587,11 @@ impl Labels<'_> {
         let sides = if outside.is_some_and(|o| o.dot(n) < 0.0) { [-n, n] } else { [n, -n] };
         let count = (reach / SLIDE).floor().clamp(0.0, MOST_SLIDES) as i32;
         let slides: Vec<f64> = (0..=count).flat_map(|k| [k, -k]).skip(1).map(|k| SLIDE * f64::from(k)).collect();
+        // The place on the piece nearest to `p`.
+        let from = |p: Vec2| {
+            let to = p - c;
+            c + s.dir * to.dot(s.dir).clamp(-reach, reach) + n * to.dot(n).clamp(-half, half)
+        };
         // With space round it, else close between the lines.
         let near = |round: f64| {
             let (width, height) = (text_width(text, TEXT) + 2.0 * round, text_height(text, TEXT) + 2.0 * round);
@@ -601,12 +606,12 @@ impl Labels<'_> {
                 let end = reach + away + width / 2.0;
                 spots.extend([1.0, -1.0].map(|e| Spot::new(c + s.dir * (e * end), s.dir, (width, height))));
             }
-            self.drawn.best(spots, c)
+            // The line that ties it runs over no other label, where that can be.
+            let open = |s: &Spot| !self.drawn.is_taken(from(s.at), s.at);
+            self.drawn.best(spots.iter().copied().filter(open), c).or_else(|| self.drawn.best(spots, c))
         };
         let tie = |(spot, hits): (Spot, usize)| {
-            let to = spot.at - c;
-            let (u, v) = (to.dot(s.dir), to.dot(n));
-            let on = c + s.dir * u.clamp(-reach, reach) + n * v.clamp(-half, half);
+            let on = from(spot.at);
             let toward = (spot.at - on).normalized();
             let own = |half_width: f64, half_height: f64| {
                 let (x, y) = (toward.dot(spot.along).abs(), toward.dot(spot.along.perp()).abs());

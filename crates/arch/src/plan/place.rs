@@ -171,6 +171,14 @@ impl Drawn {
         found.len() + 100 * self.solids.iter().filter(|s| meets(s, spot)).count()
     }
 
+    /// Whether a line from `a` to `b` runs over a place that is taken.
+    pub fn is_taken(&self, a: Vec2, b: Vec2) -> bool {
+        a.dist(b) > 1e-6 && {
+            let line = Spot::new(a.lerp(b, 0.5), (b - a).normalized(), (a.dist(b), 1e-3));
+            self.solids.iter().any(|s| meets(s, &line))
+        }
+    }
+
     /// The first of `spots` nothing runs through, else the one with the fewest lines in it, and how many those are. What
     /// the text says is about something at `about`: the floors to keep off that this is not on are taken.
     pub fn best(&self, spots: impl IntoIterator<Item = Spot>, about: Vec2) -> Option<(Spot, usize)> {
