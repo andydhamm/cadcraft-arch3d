@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, LumberSize, Room, RoomFraming, RoomType};
+use cadcraft_doc::arch::{ArchId, ArchModel, LumberSize, Room, RoomFraming, RoomType, Wall};
 use cadcraft_geom::Vec2;
 use cadcraft_geom::bool2d::BoolOp;
 
@@ -253,6 +253,16 @@ fn clear(walls: &[(&WallAt, Box2)], level: u32, ring: Vec<Vec2>) -> Vec<Vec2> {
     if left.len() < 3 { ring } else { left }
 }
 
+/// Whether the outline `ring` of a room is all in one of `walls`.
+fn is_in_a_wall(walls: &[(&WallAt, Box2)], level: u32, ring: &[Vec2]) -> bool {
+    walls.iter().map(|(w, _)| w.wall).filter(|w| w.base_level == level && !w.divider && !w.is_curved()).any(|w| {
+        let d = (w.end - w.start).normalized();
+        let half = w.thickness / 2.0 + ON_FACE;
+        let (len, within) = (w.start.dist(w.end), |v: f64, lo: f64, hi: f64| v > lo - half && v < hi + half);
+        ring.iter().all(|p| within((*p - w.start).dot(d), 0.0, len) && within((*p - w.start).dot(d.perp()), 0.0, 0.0))
+    })
+}
+
 /// The slopes over `level`.
 fn over(roofs: &[Slopes], level: u32) -> impl Iterator<Item = &Slope> {
     roofs.iter().filter(move |(l, _)| *l == level).flat_map(|(_, s)| s)
@@ -301,7 +311,7 @@ fn ceiled<'a>(
         if some && !covered {
             bare.push(room.id);
         }
-        if covered && room.polygon.iter().all(|p| p.is_finite()) {
+        if covered && room.polygon.iter().all(|p| p.is_finite()) && !is_in_a_wall(&boxed, room.level, &room.polygon) {
             let ring = clear(&boxed, room.level, crate::poly::ensure_ccw(&room.polygon));
             let on = sides(&ring).map(|s| wall_at(&boxed, room.level, s)).collect();
             out.push(Ceiled { room, height, ring, sides: on, part: out.len() });
@@ -991,6 +1001,8 @@ impl Made<'_> {
         let nailed = self.c.held == Held::Rafters;
         let headers = self.c.roofs.iter().flat_map(|m| m.iter()).filter(|m| nailed && m.key.role == MemberRole::Header).map(|m| held::Body::of(m));
         let faces: Vec<held::Body> = headers.chain(self.dormers().map(|d| held::Body::rest(&d.front))).collect();
+        let studs: Vec<(f64, f64)> =
+            self.c.blocks.iter().filter(|b| p.rings.iter().any(|r| near(r, &b.ring))).map(|b| crate::panelling::extent(&b.ring, n)).collect();
         // First those along the edges beside a strip of short ones.
         let mut places = self.closing(p);
         let layout = if nailed { beside_the_rafters(&beside, w) } else { bay.lines.iter().map(|l| l.0).collect() };
@@ -1012,7 +1024,8 @@ impl Made<'_> {
             let mut tried: Vec<f64> = [mid].into_iter().chain(moved).collect();
             let away = |m: f64| if left { m < mid - 1e-6 } else { m > mid + 1e-6 };
             tried.sort_by(|a, b| away(*a).cmp(&away(*b)).then((a - mid).abs().total_cmp(&(b - mid).abs())));
-            let Some((mid, mut gaps)) = tried.into_iter().find_map(|m| Some((m, free(m)?))) else { continue };
+            let studs = studs.iter().find_map(|v| past_the_studs(*v, mid, w)).filter(|_| !nailed);
+            let Some((mid, mut gaps)) = studs.into_iter().chain(tried).find_map(|m| Some((m, free(m)?))) else { continue };
             if nailed {
                 // Both ends beside a rafter, or on something else that is there.
                 let by = |u: f64| {
@@ -1328,6 +1341,12 @@ fn beside_the_rafters(rafters: &[(&Vec<Vec2>, (f64, f64), (f64, f64))], w: f64) 
     out.sort_by(f64::total_cmp);
     out.dedup_by(|b, a| *b - *a < w);
     out
+}
+
+/// The place beside the studs over `v` for a joist `w` thick at `mid` that they are a part of the way of.
+fn past_the_studs(v: (f64, f64), mid: f64, w: f64) -> Option<f64> {
+    let shared = v.1.min(mid + w / 2.0) - v.0.max(mid - w / 2.0);
+    (shared > CLEAR && shared < w - CLEAR).then(|| if v.0 > mid - w / 2.0 { v.0 - w / 2.0 - 1e-5 } else { v.1 + w / 2.0 + 1e-5 })
 }
 
 /// What of the convex `ring` lies where the plane `z` = a x + b y + c is under `most`.

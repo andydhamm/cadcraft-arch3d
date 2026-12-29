@@ -456,3 +456,25 @@ fn the_order_of_the_rooms_does_not_matter() {
     model.rooms.reverse();
     assert_eq!(keys(&model), before);
 }
+
+/// A joist beside an inner corner lies on the end of the thin wall that goes on from it.
+#[test]
+fn no_joist_is_missing_beside_an_inner_corner() {
+    let outline = json!([[0, 0], [14.1732, 0], [14.1732, 5.7912], [10.0584, 5.7912], [10.0584, 9.4488], [0, 9.4488]]);
+    let mut roof = roof("gable", 3.0);
+    roof.1["thickness"] = json!(0.2);
+    let h = frame(&build(&[walls(outline, 0.1651, 2.7384), inside(json!([[0, 5.7912], [10.0584, 5.7912]]), 0.1), rooms(), roof]));
+    let mut at: Vec<f64> = of(&h, Framed::Ceiling, MemberRole::Joist).iter().map(middle).filter(|p| p.y < 5.0).map(|p| p.x).collect();
+    at.sort_by(f64::total_cmp);
+    assert!(at.len() > 30 && at.windows(2).all(|w| w[1] - w[0] < 0.5), "{at:?} {:?}", notes(&h));
+    assert!(!says(&h, "left out"), "{:?}", notes(&h));
+}
+
+/// Walls of half a metre can be taken for rooms themselves.
+#[test]
+fn a_room_that_is_the_body_of_a_wall_gets_no_joists() {
+    let h = frame(&build(&[walls(json!([[0, 0], [7.64, 0], [7.64, 8.67], [0, 8.67]]), 0.5, 2.7), rooms(), roof("gable", 3.0)]));
+    let joists = of(&h, Framed::Ceiling, MemberRole::Joist);
+    assert!(joists.len() > 15 && joists.iter().all(|m| m.board.ring.iter().all(|p| p.x < 7.65)), "{}", joists.len());
+    assert!(!says(&h, "on nothing"), "{:?}", notes(&h));
+}
