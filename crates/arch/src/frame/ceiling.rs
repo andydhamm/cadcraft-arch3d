@@ -834,9 +834,24 @@ impl Made<'_> {
         (field, Reach { longest })
     }
 
+    /// Where the joists of a piece are laid out from: its edge, or beside a rafter where fewer of them, with the ones that
+    /// lap beside them, then stand in the place of one.
     fn start(&self, p: &Patch) -> f64 {
-        let (lo, _) = crate::panelling::extent(&p.rings[0], p.way.perp());
-        lo + self.size.width / 2.0
+        let (n, w) = (p.way.perp(), self.size.width);
+        let (lo, hi) = crate::panelling::extent(&p.rings[0], n);
+        let there = self.taken.iter().filter(|(_, d)| d.cross(p.way).abs() <= SAME_WAY).map(|(r, _)| crate::panelling::extent(r, n));
+        let rafters: Vec<(f64, f64)> = there.filter(|v| v.1 > lo && v.0 < hi).collect();
+        let lap = if self.c.walls.is_empty() { 0.0 } else { w };
+        let count = (((hi - lo) / self.spacing).ceil() as usize).min(super::MOST);
+        let clash = |start: f64| {
+            let first = start + ((lo - start) / self.spacing).ceil() * self.spacing;
+            let hit = |mid: f64| rafters.iter().any(|v| mid - w / 2.0 < v.1 - 1e-6 && mid + w / 2.0 + lap > v.0 + 1e-6);
+            (0..count).filter(|k| hit(first + self.spacing * *k as f64)).count()
+        };
+        let edge = lo + w / 2.0;
+        let beside = rafters.iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|v| [v.1 + w / 2.0, v.0 - w / 2.0 - lap]);
+        let tried = std::iter::once(edge).chain(beside.into_iter().flatten().map(|s| s + 1e-5));
+        tried.min_by_key(|s| clash(*s)).unwrap_or(edge)
     }
 
     /// The middles of the joists along those edges of a piece that lie beside nothing it can end on.
@@ -885,10 +900,11 @@ impl Made<'_> {
                 (lines.iter().all(|l| (l.0 - mid).abs() >= apart - 1e-6) && !gaps.is_empty() && gaps.iter().all(|g| !hits(mid, (g.from, g.to))))
                     .then_some(gaps)
             };
-            // Beside a rafter that comes down to the plate in its place.
+            // Beside a rafter that comes down to the plate in its place: always on the side of the joist before it, so that
+            // two that move do not move apart.
             let moved = beside.iter().flat_map(|(_, v, _)| [v.0 - w / 2.0, v.1 + w / 2.0]).filter(|m| (m - mid).abs() < 2.0 * w);
             let mut tried: Vec<f64> = [mid].into_iter().chain(moved).collect();
-            tried.sort_by(|a, b| (a - mid).abs().total_cmp(&(b - mid).abs()));
+            tried.sort_by(|a, b| (*a > mid + 1e-6).cmp(&(*b > mid + 1e-6)).then((a - mid).abs().total_cmp(&(b - mid).abs())));
             let Some((mid, mut gaps)) = tried.into_iter().find_map(|m| Some((m, free(m)?))) else { continue };
             if nailed {
                 // Both ends beside a rafter, or on something else that is there.

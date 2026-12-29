@@ -34,6 +34,8 @@ const OVERHANG: f64 = 0.12;
 /// How far apart the studs under the board round a flat roof stand, and the least height of one (m).
 const POSTS: f64 = 0.4064;
 const LEAST_POST: f64 = 0.02;
+/// A small gable narrower than this between two hips gets no board at its foot (m).
+const LEAST_GABLE: f64 = 0.3;
 /// The deepest of these studs (m).
 const DEEPEST_POST: f64 = 0.14;
 
@@ -397,7 +399,7 @@ fn along_the_edges(slopes: &mut [Slope], lines: &mut Vec<Meeting>, rests: &[Rest
                 let (fold, by) = match side.what {
                     What::Eave | What::Top | What::Rake | What::Slant if s.walled => (Fold::Rim, beside().map_or(0.0, |(from, _)| from)),
                     What::Wall(_) if across => (Fold::Ledger, 0.0),
-                    What::Top if held(&side) => (Fold::Ledger, 0.0),
+                    What::Top if side.len() > LEAST_GABLE && held(&side) => (Fold::Ledger, 0.0),
                     What::Slant => (Fold::Edge, beside().map_or(0.0, |(from, _)| from)),
                     // Out past the wall a board goes across their ends.
                     What::Eave | What::Top if across && beside().is_none_or(|(from, _)| from >= OVERHANG) => (Fold::Fascia, 0.0),
