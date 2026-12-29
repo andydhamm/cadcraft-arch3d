@@ -173,6 +173,9 @@ pub(crate) struct Beside {
     /// Pictures are being made, or trees.
     pictures: bool,
     field: bool,
+    /// Pictures that are made. What is on the card names its pictures by their places in the old ones, so these are taken
+    /// when the scene is put together again, not before.
+    pictures_here: Option<(MaterialLayers, MaterialTextures)>,
     /// Counts what arrived, so that a frame that shows more has a key of its own.
     arrived: u64,
     /// Something arrived that no frame shows yet, and when the last one took in anything.
@@ -231,6 +234,7 @@ impl Beside {
             found: Vec::new(),
             pictures: false,
             field: false,
+            pictures_here: None,
             arrived: 0,
             news: false,
             last: None,
@@ -247,6 +251,7 @@ impl Beside {
     fn fail(&mut self) {
         self.failed = self.settled.take().map(|(asked, _)| asked);
         (self.pictures, self.field) = (false, false);
+        self.pictures_here = None;
         self.edges.clear();
         self.found.clear();
         self.on_the_way.clear();
@@ -474,7 +479,7 @@ impl Offscreen {
                 }
                 Parcel::Pictures(layers, made) => {
                     beside.pictures = false;
-                    self.gpu.take_textures(layers, made);
+                    beside.pictures_here = Some((layers, made));
                 }
                 Parcel::Field(field) => {
                     beside.field = false;
@@ -502,6 +507,9 @@ impl Offscreen {
         }
         beside.failed = None;
         beside.news = false;
+        if let Some((layers, made)) = beside.pictures_here.take() {
+            self.gpu.take_textures(layers, made);
+        }
         beside.arrived += 1;
         let extra = extra_meshes(scene, ground);
         let copies = self.finder.find(scene, self.worth_sharing);

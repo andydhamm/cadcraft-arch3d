@@ -136,6 +136,38 @@ fn the_house_is_drawn_first_and_the_whole_scene_as_ever() {
     }
 }
 
+/// New pictures give the old ones other places. Until the scene is put together again, what is drawn keeps its own.
+#[test]
+fn pictures_that_arrive_between_two_steps_change_nothing_yet() {
+    let mut m = house();
+    m.furnishings.retain(|f| f.symbol == "a");
+    let (mut cache, _) = SceneCache::new(&m);
+    let before = Arc::new(cache.scene().clone());
+    m.symbols.insert("A".into(), symbol("A", [200, 40, 20], 1.3));
+    for i in 0..4 {
+        place(&mut m, "A", [f64::from(i) * 1.4 + 0.5, 3.0], 10.0);
+    }
+    cache.update(&m);
+    let scene = Arc::new(cache.scene().clone());
+    let Some(mut off) = renderer() else { return };
+    off.work_beside(Arc::new(|| {}), false, FrameShare { pause: 1000.0, ..FrameShare::none() });
+    wait(&mut off, &before, 1);
+    let first = settle(&mut off, &scene, 2);
+    assert_eq!((first.whole, first.lacks), (false, 4));
+    let want = picture(&mut off, &first.scene, first.key);
+    let (mut frames, mut shown) = (0, settle(&mut off, &scene, 2));
+    while !shown.whole {
+        if shown.key == first.key {
+            assert!(picture(&mut off, &shown.scene, shown.key) == want, "frame {frames}");
+        }
+        frames += 1;
+        assert!(frames < 1000);
+        shown = settle(&mut off, &scene, 2);
+    }
+    assert!(frames > 1, "the pictures and the geometry come in one frame each");
+    assert!(picture(&mut off, &shown.scene, 2) == fresh(&scene));
+}
+
 /// Moving one model sends only that one, and painting one sends nothing.
 #[test]
 fn an_edit_sends_what_changed() {
