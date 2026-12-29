@@ -705,3 +705,57 @@ fn a_cabinet_edit_of_no_such_object_is_refused() {
     assert!(s.execute("cabinet.edit", &json!({ "id": "cb0", "width": 0.9 })).is_ok(), "the placed cabinet edits");
     assert_eq!(openings(&s), 0, "casework is not an opening");
 }
+
+/// A window tool carries its typed window mark through to the command, and the placed opening
+/// reports the mark and the decoded sashes.
+#[test]
+fn the_window_tool_places_a_typed_window_mark() {
+    let mut app = app_with_house();
+    app.start("window");
+    let mut h = harness(app);
+    type_mark(&mut h, "W20201");
+    {
+        let session = &mut h.state_mut().session;
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
+    }
+    let rows =
+        h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().expect("openings array").clone();
+    assert_eq!(rows.len(), 1, "the window tool placed one opening");
+    assert_eq!(rows[0]["mark"], json!("W20201"), "the window carries the typed mark");
+    assert_eq!(rows[0]["sashes"], json!(2), "the decoded mark reaches the placed window");
+}
+
+/// The door tool still has one Mark field, but a window mark is not decoded as door rows while the
+/// door tool runs. The command refuses that mismatch later; the Tool Sets must not imply otherwise.
+#[test]
+fn the_door_tool_does_not_show_window_decoded_rows() {
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, "W20201");
+    assert_eq!(h.query_all_by_label("Mark").count(), 1, "the Mark field is still there");
+    assert_eq!(h.query_all_by_label("Projection").count(), 0, "a window mark shows no door-tool projection row");
+    assert_eq!(h.query_all_by_label("Sashes").count(), 0, "a window mark shows no door-tool sashes row");
+}
+
+/// The garage-door tool is one of the three tools with the Type section and its Mark field.
+#[test]
+fn the_garage_door_tool_shows_a_type_section() {
+    let mut app = app_with_house();
+    app.start("garagedoor");
+    let texts = tool_sets(&mut app);
+    assert!(texts.iter().any(|t| t == "Type"), "the Type section is there; painted: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Mark"), "the Mark field is there; painted: {texts:?}");
+}
+
+/// A cased opening is an opening tool, but not one of the three tools the Type section is for; it
+/// keeps the Tool Sets free of a Mark field that its command does not accept.
+#[test]
+fn the_cased_opening_tool_shows_no_type_section() {
+    let mut app = app_with_house();
+    app.start("casedopening");
+    let texts = tool_sets(&mut app);
+    assert!(!texts.iter().any(|t| t == "Type"), "a cased opening shows no Type section; painted: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Mark"), "a cased opening shows no Mark field; painted: {texts:?}");
+}
