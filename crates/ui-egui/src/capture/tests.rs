@@ -160,7 +160,10 @@ fn a_capture_waits_for_the_models_of_the_3d_view() {
     frame(&mut app);
     assert_eq!(app.pane3d.loading().map(|l| (l.here, l.all)), Some((0, 6)));
     let _reply = admit_one(&mut app, &ctx);
+    app.shots.requests[0].deadline = Instant::now();
     assert_eq!((0..9).map(|_| frame(&mut app)).sum::<usize>(), 0, "a picture of half a house");
+    // Neither does the wait use up the time the capture has: it was up and is not.
+    assert!(app.shots.requests[0].deadline > Instant::now() + DEADLINE - Duration::from_secs(1));
     app.pane3d.loader.as_mut().unwrap().go_on();
     let frames = (0..200).find(|_| frame(&mut app) == 1);
     assert!(frames.is_some() && app.pane3d.loading().is_none());
