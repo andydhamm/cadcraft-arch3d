@@ -118,6 +118,7 @@ pub mod view;
 pub mod view_notes;
 pub mod views;
 pub mod wall;
+pub(crate) mod wall_clip;
 pub mod wall_edit;
 pub mod wall_split;
 pub mod walltype;

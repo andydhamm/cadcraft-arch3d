@@ -1,21 +1,23 @@
-//! `walltype`, `walltype.edit`, `walltype.delete`, `walltype.list`, `walltype.use`: the drawing's own wall types, layer by
+//! `walltype`, `walltype.edit`, `walltype.add`, `walltype.delete`, `walltype.list`, `walltype.use`: the drawing's own wall types, layer by
 //! layer from outside to inside. A type made or changed here rules its walls: they are as thick as its layers together, and
 //! they follow it in the same undo step.
 
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, BelowPart, CONCRETE_WALL_TYPE, DimensionTo, LayerFunction, LumberSize, MAX_WALL_TYPES, RefSide, Side, WallLayer, WallType, is_builtin_wall_type,
+    ArchId, ArchModel, BelowPart, CONCRETE_WALL_TYPE, DimensionTo, LayerFunction, LumberSize, MAX_WALL_LAYERS, MAX_WALL_TYPES, MaterialRef, RefSide, Side, WallLayer, WallType, is_builtin_wall_type,
     is_glass_type, wall_label,
 };
 use serde_json::{Map, Value, json};
 
+use super::paint::with_materials;
 use super::wall_edit::{change_walls, follow_types};
 use crate::cmd::{CommandSpec, bad};
-use crate::{Result, Session};
+use crate::{EngineError, Result, Session};
 
 const NEW: &str = "walltype";
 const EDIT: &str = "walltype.edit";
+const ADD: &str = "walltype.add";
 const DELETE: &str = "walltype.delete";
 const LIST: &str = "walltype.list";
 const USE: &str = "walltype.use";
@@ -25,8 +27,9 @@ const NAMED: usize = 12;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(NEW, "New Wall Type", run_new).menu(&["Architecture", "Walls", "New Wall Type"]),
-        CommandSpec::new(EDIT, "Edit Wall Type", run_edit).menu(&["Architecture", "Walls", "Edit Wall Type"]),
+        CommandSpec::new(NEW, "New Wall Type", |s, p| with_layers(NEW, s, p, run_new)).menu(&["Architecture", "Walls", "New Wall Type"]),
+        CommandSpec::new(EDIT, "Edit Wall Type", |s, p| with_layers(EDIT, s, p, run_edit)).menu(&["Architecture", "Walls", "Edit Wall Type"]),
+        CommandSpec::new(ADD, "Wall Type From User Catalog", run_add).menu(&["Architecture", "Walls", "Wall Type From User Catalog"]),
         CommandSpec::new(DELETE, "Delete Wall Type", run_delete).menu(&["Architecture", "Walls", "Delete Wall Type"]),
         CommandSpec::new(LIST, "List Wall Types", run_list).menu(&["Architecture", "Walls", "List Wall Types"]),
         CommandSpec::new(USE, "Draw With Wall Type", run_use).menu(&["Architecture", "Walls", "Draw With Wall Type"]),
@@ -126,6 +129,38 @@ fn read(cmd: &str, p: &Value, t: &mut WallType) -> Result<bool> {
     Ok(said)
 }
 
+/// Run `run` with the materials of the library that the layers name copied into the drawing. A layer's material may also be
+/// a finish, a colour, or any other text: that is only what it is called.
+fn with_layers(cmd: &str, s: &mut Session, p: &Value, run: fn(&mut Session, &Value) -> Result<Value>) -> Result<Value> {
+    let key = |i: usize| format!("layer {} Material", i + 1);
+    let layers = p.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut asked = p.clone();
+    let mut items = Vec::new();
+    for (i, l) in layers.iter().enumerate().take(MAX_WALL_LAYERS) {
+        let Some(name) = l.get("material").and_then(Value::as_str).map(str::trim) else { continue };
+        let Some(MaterialRef::Item(id)) = MaterialRef::parse(name) else { continue };
+        let called = s.library.item(&id).map(|r| r.name.clone());
+        if name.starts_with("item:") || called.is_some() {
+            asked[key(i)] = json!(format!("item:{id}"));
+            items.push((i, called));
+        }
+    }
+    if items.is_empty() {
+        return run(s, p);
+    }
+    with_materials(cmd, s, &asked, |s, found| {
+        let mut p = p.clone();
+        for (i, called) in items {
+            let Some(l) = p.pointer_mut(&format!("/layers/{i}")).and_then(Value::as_object_mut) else { continue };
+            l.insert("material".into(), found.get(key(i)).cloned().unwrap_or_default());
+            if l.get("name").is_none_or(Value::is_null) {
+                l.insert("name".into(), json!(called.unwrap_or_default()));
+            }
+        }
+        run(s, &p)
+    })
+}
+
 /// `t` as it can go into `m`: checked, with the name of the type below it as that type has it.
 fn checked(cmd: &str, m: &ArchModel, mut t: WallType) -> Result<WallType> {
     m.check_type(&t).map_err(|e| bad(cmd, e))?;
@@ -161,6 +196,68 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     d.touch_arch();
     let m = &s.doc()?.arch;
     Ok(json!({ "type": m.wall_type(&name).map(|t| type_row(m, t)) }))
+}
+
+/// The wall type `of` of `m` as an item of the user catalog called `name`, and after it the type below it.
+pub(super) fn for_the_catalog(m: &ArchModel, of: &str, name: &str) -> std::result::Result<Vec<WallType>, String> {
+    let t = m.wall_type(of).filter(|t| !is_glass_type(&t.name)).ok_or_else(|| format!("`{of}` is not a wall type of this drawing with layers"))?;
+    if own(name) {
+        return Err(format!("`{name}` is a type the program has itself: give another `name`"));
+    }
+    let mut out = vec![WallType { name: name.to_string(), ..t.clone() }];
+    out.extend(m.type_below(t).map(|(below, _)| below.clone()));
+    // Any drawing has to be able to take it.
+    out.iter().try_for_each(WallType::check)?;
+    Ok(out)
+}
+
+/// The call that makes `t`.
+fn as_call(t: &WallType, name: &str) -> Value {
+    let layers = t.layers.iter().map(|l| {
+        json!({
+            "name": l.name, "material": l.material, "thickness": l.thickness, "function": l.role().key(), "fill": l.fill,
+            "line": l.line, "rValue": l.r_value,
+        })
+    });
+    json!({
+        "name": name, "layers": layers.collect::<Vec<_>>(), "mainLayer": t.main_layer, "dimensionTo": t.dimension_to.key(),
+        "reference": t.reference.key(), "studSize": t.stud.as_ref().map(ToString::to_string), "studSpacing": t.stud_spacing,
+        "below": t.below.as_ref().map(|b| json!({ "type": b.wall_type, "height": b.height })),
+    })
+}
+
+/// Bring a wall type of the user catalog into the drawing, with the one below it.
+fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
+    let item = p.get("item").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+    s.library.sync_io();
+    let types = s.library.item(&item).map(|r| r.wall_types.clone()).ok_or_else(|| bad(ADD, format!("no library item `{item}`")))?;
+    let (Some(t), below) = (types.first(), types.get(1)) else { return Err(bad(ADD, format!("`{item}` is not a wall type"))) };
+    let name = if p.get("name").is_none_or(Value::is_null) { t.name.clone() } else { name_of(ADD, p, "name")? };
+    let before = s.doc()?.clone();
+    let named = |e: EngineError| match e {
+        EngineError::BadParams { msg, .. } => bad(ADD, msg),
+        e => e,
+    };
+    let mut call = as_call(t, &name);
+    let done = (|| {
+        if let Some(b) = below {
+            let has = s.doc()?.arch.wall_type(&b.name).cloned();
+            match has {
+                Some(has) if has == *b => {}
+                Some(has) => return Err(bad(ADD, format!("this drawing has another wall type `{}`, and `{name}` has one of that name below it: rename the one here first", has.name))),
+                None => with_layers(NEW, s, &as_call(b, &b.name), run_new).map(|_| ())?,
+            }
+        } else if let Some(o) = call.as_object_mut() {
+            o.remove("below");
+        }
+        with_layers(NEW, s, &call, run_new)
+    })();
+    done.map_err(|e| {
+        if let Ok(d) = s.doc_mut() {
+            *d = before;
+        }
+        named(e)
+    })
 }
 
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {

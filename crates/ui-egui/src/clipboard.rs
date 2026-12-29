@@ -63,7 +63,7 @@ impl LocalCopy {
 }
 
 fn matches_local_serial(session: &Session, serial: u64) -> bool {
-    !session.clipboard.is_empty() && session.clipboard_source.as_ref().is_some_and(|src| src.uid.is_some() && src.serial == serial)
+    !clipboard::is_empty(session) && session.clipboard_source.as_ref().is_some_and(|src| src.uid.is_some() && src.serial == serial)
 }
 
 /// Line endings normalised (pasted text arrives with `\n`), so our own text is recognised.
@@ -95,7 +95,7 @@ pub fn mirror(app: &CadApp, ctx: &egui::Context) {
             d.insert_temp(text_id(), hash(&text));
         });
         ctx.copy_text(text);
-    } else if !app.session.clipboard.is_empty() {
+    } else if !clipboard::is_empty(&app.session) {
         // If DXF encoding is unavailable, replace the old OS text with a marker for this copy.
         // Unlike a sticky fallback flag, the marker cannot swallow text copied in another app.
         let copy = LocalCopy::new(src.serial);
@@ -210,7 +210,7 @@ pub fn shortcut_actions(app: &mut CadApp, ctx: &egui::Context, fired: Vec<egui::
                 if !drawing_payload
                     && !command_line_owns
                     && !shift
-                    && app.session.clipboard.is_empty()
+                    && clipboard::is_empty(&app.session)
                     && held.as_ref().is_none_or(|p| p.id == "pasteclip")
                     // Cells copied in a spreadsheet are several lines or columns of text; the clipboard is not read for
                     // a picture beside one word.
@@ -320,7 +320,7 @@ fn protects_open_paste(app: &CadApp, unheld: bool, answered: Option<u64>) -> boo
 /// by an earlier answer with the same text). `keep` leaves the clipboard unchanged.
 fn system_drawing(app: &mut CadApp, text: &str, last_hash: &mut Option<u64>, keep: bool) -> (bool, bool) {
     let h = hash(text);
-    if *last_hash == Some(h) && !app.session.clipboard.is_empty() {
+    if *last_hash == Some(h) && !clipboard::is_empty(&app.session) {
         (true, app.session.clipboard_source.as_ref().is_some_and(|src| src.uid.is_none()))
     } else if !keep && clipboard::load_system_text(&mut app.session, text) {
         *last_hash = Some(h);
@@ -558,7 +558,7 @@ pub(crate) fn paste_id(id: &str) -> Option<&'static str> {
 /// and nothing was copied in this window, since the system clipboard may hold DXF text
 /// copied in another one; they report an empty clipboard when they run and it does not.
 pub fn offered(session: &Session, spec: &CommandSpec) -> bool {
-    (spec.enabled)(session).is_ok() || (ON_DEMAND && paste_id(spec.id).is_some() && session.clipboard.is_empty() && session.doc().is_ok())
+    (spec.enabled)(session).is_ok() || (ON_DEMAND && paste_id(spec.id).is_some() && clipboard::is_empty(session) && session.doc().is_ok())
 }
 
 /// Hold the paste command `id` (typed as `line`, if it was) until the system clipboard has been

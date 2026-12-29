@@ -75,6 +75,11 @@ pub(super) const TABLES: &[ParamTable] = &[
         ],
         "all walls of the type follow",
     ),
+    table(
+        "walltype.add",
+        &[&[must("item", "\"user:my-wall\"", "a wall type in the user catalog"), may("name", "text", "what the drawing calls it")]],
+        "",
+    ),
     table("walltype.delete", &[&[must("name", "a type of the drawing", "")]], "refused while a wall has it"),
     table("walltype.list", &[&[]], ""),
     table("walltype.use", &[&[must("name", "a type of the drawing|null", "")]], "what the Wall tool draws"),
