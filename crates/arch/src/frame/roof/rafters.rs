@@ -15,6 +15,8 @@ use crate::frame::member::MemberRole;
 const LEAST_OVERHANG: f64 = 0.1;
 /// Rafters nearer to one another than this to be nailed to both are one (m).
 const SQUEEZED: f64 = 0.012;
+/// How far the first rafter inside a gable moves to stand on the layout (m).
+const NEARLY: f64 = 0.12;
 /// The shortest rafter there is (m).
 pub(super) const SHORTEST: f64 = 0.15;
 /// Boards on each side of a hole, and in each header.
@@ -152,6 +154,15 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
         };
         let wall = if side.what == What::Rake { inside_the_wall(s, side, &lay.rests, (lookouts, lay.ceilings)) } else { None };
         let by = wall.map_or(0.0, |(_, by, _)| by);
+        // One of the layout that stands nearly there takes its place.
+        let snapped = |by: f64| {
+            let v = place(by);
+            let (mid, step) = ((v.0 + v.1) / 2.0 - start.dot(n), s.spacing.max(2.0 * w));
+            let moved = by + ((mid / step).round() * step - mid) * if left { 1.0 } else { -1.0 };
+            let clear = wall_beside(s, side, &lay.rests).is_some_and(|(_, to)| moved >= to);
+            if (moved - by).abs() < NEARLY && clear { moved } else { by }
+        };
+        let by = if matches!(wall, Some((.., true))) { snapped(by) } else { by };
         let first = here(by);
         if let (Some((.., true)), Some(first)) = (wall, &first)
             && let Some(fly) = here(0.0).and_then(|fly| fly.between(u))

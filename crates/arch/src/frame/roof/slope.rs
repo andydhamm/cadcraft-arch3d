@@ -360,7 +360,9 @@ pub(in crate::frame) fn meet(slopes: &mut [Slope], stops: &[Stop]) -> (Vec<Meeti
                         if found.is_some() || seam {
                             parts.push((u, v, found, j));
                         } else {
-                            stepped |= (s.under(p.mid(q)) - o.under(p.mid(q))).abs() < STEP;
+                            // Not where one rises from the other, as over the skirt of a Dutch gable.
+                            let (a, b) = (s.under(p) - o.under(p), s.under(q) - o.under(q));
+                            stepped |= a.abs().max(b.abs()) < STEP && (a - b).abs() < 0.05;
                         }
                     }
                 }

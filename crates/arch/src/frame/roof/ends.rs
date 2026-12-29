@@ -63,6 +63,12 @@ pub(super) fn lay(lay: &mut Lay, e: &End, spacing: f64) -> bool {
         (true, false) => (0.0, len * reach(0.0) / (reach(0.0) - reach(len))),
         _ => return true,
     };
+    // The ridge hangs lower than the rafters: the plates end at its sides.
+    let mut on_a_ridge = |u: f64| {
+        let ridges = lay.out.all().iter().filter(|m| m.key.role == MemberRole::Ridge);
+        ridges.map(|m| (&m.board.ring, m.size.width)).find(|(r, _)| cadcraft_geom::point_in_polygon(r, at(u, deep / 2.0))).map(|(_, w)| w / 2.0)
+    };
+    let (from, to) = (from + on_a_ridge(from + 1e-3).unwrap_or(0.0), to - on_a_ridge(to - 1e-3).unwrap_or(0.0));
     if to - from < 0.2 {
         return true;
     }
