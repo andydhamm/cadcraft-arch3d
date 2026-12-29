@@ -280,6 +280,17 @@ fn set<T>(target: &mut T, value: Option<T>) {
     }
 }
 
+/// The plan point a fixture's centre occupies.
+///
+/// The stored position is the middle of the fixture's back edge; its centre is half a depth in
+/// front of that point along its own rotation. A sink-base decision reads this, so the formula is
+/// explicit and follows the same rotation convention as the cabinet helpers.
+fn fixture_plan_centre(f: &Fixture) -> [f64; 2] {
+    let (sin, cos) = f.rotation.to_radians().sin_cos();
+    let v = f.depth / 2.0;
+    [f.position.x - sin * v, f.position.y + cos * v]
+}
+
 // ---------- cabinet ----------
 
 fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
@@ -521,11 +532,7 @@ fn run_fixture(session: &mut Session, params: &Value) -> Result<Value> {
 
     // A sink or lavatory over exactly one base cabinet makes that cabinet a sink base.
     let sink_host = matches!(fx.kind, FixtureKind::Sink | FixtureKind::Lavatory)
-        .then(|| {
-            let (s, co) = fx.rotation.to_radians().sin_cos();
-            let v = fx.depth / 2.0;
-            base_cabinet_under(&doc.arch, fx.level, [fx.position.x - s * v, fx.position.y + co * v])
-        })
+        .then(|| base_cabinet_under(&doc.arch, fx.level, fixture_plan_centre(&fx)))
         .flatten();
     let mut d = session.doc_mut()?;
     d.ensure_layer(fixture_layer(fx.kind));
@@ -2153,5 +2160,70 @@ mod tests {
         let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb0", "sinkBase": true })).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(msg.contains("sinkBase"), "{msg}");
         assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn sink_base_field_refuses_wall_and_tall_cabinets_by_name() {
+        let mut s = session();
+        assert!(run(&mut s, "cabinet", json!({ "kind": "wall", "at": [1.0, 1.0] })).is_ok());
+        assert!(run(&mut s, "cabinet", json!({ "kind": "tall", "at": [2.0, 1.0] })).is_ok());
+        for id in ["cb0", "cb1"] {
+            let msg = run(&mut s, "cabinet.edit", json!({ "id": id, "sinkBase": true })).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains("sinkBase"), "{id}: {msg}");
+        }
+        assert!(cabinets(&s).iter().all(|c| !c.sink_base));
+    }
+
+    #[test]
+    fn a_cleared_sink_base_stays_cleared_through_an_unrelated_edit() {
+        let mut s = session();
+        assert!(run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "sinkBase": true })).is_ok());
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "sinkBase": false })).is_ok());
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "height": 0.9 })).is_ok());
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "rotation": 15.0 })).is_ok());
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn a_sink_marks_bases_only_on_its_own_level() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.levels.push(cadcraft_doc::arch::Level {
+                index: 1,
+                name: "Level 2".to_string(),
+                elevation: 2.7,
+                ..cadcraft_doc::arch::Level::default()
+            });
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                level: 1,
+                position: Vec2::new(1.0, 1.0),
+                width: 0.6,
+                depth: 0.6,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                level: 0,
+                position: Vec2::new(2.0, 1.0),
+                width: 0.6,
+                depth: 0.6,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+
+        assert!(run(&mut s, "fixture", json!({ "kind": "sink", "at": [2.0, 1.0], "level": 0 })).is_ok());
+        let rows = cabinets(&s);
+        assert!(!rows.first().is_some_and(|c| c.sink_base), "the level-1 base is not under the level-0 sink");
+        assert!(rows.get(1).is_some_and(|c| c.sink_base));
+
+        assert!(run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.0, 1.0], "level": 1 })).is_ok());
+        let rows = cabinets(&s);
+        assert!(rows.first().is_some_and(|c| c.sink_base));
+        assert!(rows.get(1).is_some_and(|c| c.sink_base));
     }
 }

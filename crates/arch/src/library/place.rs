@@ -114,7 +114,15 @@ pub fn base_cabinet_under(model: &ArchModel, level: u32, centre: [f64; 2]) -> Op
     let mut hits = model
         .cabinets
         .iter()
-        .filter(|c| c.level == level && c.kind == CabinetKind::Base && c.width.is_finite() && c.depth.is_finite())
+        .filter(|c| {
+            c.level == level
+                && c.kind == CabinetKind::Base
+                && c.width.is_finite()
+                && c.depth.is_finite()
+                && c.position.x.is_finite()
+                && c.position.y.is_finite()
+                && c.rotation.is_finite()
+        })
         .filter(|c| {
             let (u, v) = cabinet_frame(c, centre);
             u.abs() <= c.width / 2.0 + NEAR && v >= -NEAR && v <= c.depth + NEAR
@@ -719,6 +727,24 @@ mod tests {
         assert_eq!(base_cabinet_under(&m, 0, [0.6, 0.3]), None);
         assert_eq!(base_cabinet_under(&m, 0, [0.29, 0.3]), Some(ArchId(0)));
         assert_eq!(base_cabinet_under(&m, 0, [0.31, 0.3]), Some(ArchId(1)));
+    }
+
+    #[test]
+    fn base_cabinet_under_accepts_an_unshared_edge() {
+        let m = model_with(vec![cab(0, 0.0)]);
+        assert_eq!(base_cabinet_under(&m, 0, [0.3, 0.3]), Some(ArchId(0)));
+        let two = model_with(vec![cab(0, 0.0), cab(1, 0.6)]);
+        assert_eq!(base_cabinet_under(&two, 0, [0.3, 0.3]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_ignores_non_finite_cabinet_frames() {
+        let mut m = model_with(vec![cab(0, 0.0)]);
+        m.cabinets[0].rotation = f64::NAN;
+        assert_eq!(base_cabinet_under(&m, 0, [0.1, 0.3]), None);
+        m.cabinets[0].rotation = 0.0;
+        m.cabinets[0].position.x = f64::INFINITY;
+        assert_eq!(base_cabinet_under(&m, 0, [0.1, 0.3]), None);
     }
 
     #[test]
