@@ -1009,11 +1009,16 @@ impl GpuPipeline {
             return false;
         }
         let made = crate::textures::MaterialTextures::with_layers(device, queue, &self.tex_bgl, scene, &layers);
+        self.take_textures(layers, made);
+        true
+    }
+
+    /// Bind arrays that were made for `layers`.
+    pub(crate) fn take_textures(&mut self, layers: MaterialLayers, made: crate::textures::MaterialTextures) {
         self.tex_bind_group = made.bind_group;
         self.texture_note = made.note;
         self.layers = layers;
         self.texture_builds += 1;
-        true
     }
 
     /// What a render says when the scene's images are drawn smaller than they are for want of memory.
