@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use cadcraft_arch3d::arrivals::{Arrival, Order};
+use cadcraft_arch3d::arrivals::{Arrival, Order, Work};
 use cadcraft_arch3d::{ObjectKind, Scene3d, SceneCache, object_key};
 use cadcraft_doc::arch::{Furnishing, MaterialRef, Paint, Room, SymbolMesh, SymbolPart, Wall};
 use cadcraft_doc::{ArchId, ArchModel};
@@ -68,7 +68,7 @@ fn shows(cache: &SceneCache, model: &ArchModel, what: &str) {
 }
 
 fn drain(cache: &mut SceneCache) {
-    let arrivals: Vec<Arrival> = cache.orders().into_iter().map(Order::make).collect();
+    let arrivals: Vec<Arrival> = cache.orders().into_iter().map(|o| o.make()).collect();
     cache.take_in(arrivals);
 }
 
@@ -87,6 +87,14 @@ fn the_house_is_there_first_and_then_everything() {
         assert_eq!(cache.missing().0, 6 - 3 * i);
         shows(&cache, &m, "on the way");
     }
+    // One at a time gives the same.
+    let (mut slow, _) = SceneCache::new_in_steps(m.clone(), 0);
+    for order in slow.orders() {
+        let mut work = Work::new(order);
+        slow.take_in(std::iter::repeat_with(|| work.step()).find_map(|a| a));
+    }
+    assert_eq!(slow.missing().0, 0);
+    shows(&slow, &m, "one at a time");
     // Few corners are made at once.
     let (cache, _) = SceneCache::new_in_steps(m.clone(), 10_000);
     assert_eq!(cache.missing().0, 0);
@@ -104,7 +112,7 @@ fn an_order_that_fails_leaves_boxes_and_a_plain_update_leaves_nothing_out() {
     let late: Vec<Order> = cache.orders();
     cache.update(&m);
     shows(&cache, &m, "after a plain update");
-    assert!(!cache.take_in(late.into_iter().map(Order::make)), "what is there does not arrive again");
+    assert!(!cache.take_in(late.into_iter().map(|o| o.make())), "what is there does not arrive again");
 }
 
 /// A furnishing with a place that is none can never arrive, so nothing waits for it.
@@ -210,7 +218,7 @@ fn whatever_happens_while_things_arrive_the_scene_is_of_the_model_as_it_is() {
             };
             shows(&cache, &m, &format!("seed {seed}, step {step}, {what}"));
         }
-        cache.take_in(on_the_way.into_iter().map(Order::make));
+        cache.take_in(on_the_way.into_iter().map(|o| o.make()));
         drain(&mut cache);
         assert_eq!(cache.missing().0, 0, "seed {seed}");
         shows(&cache, &m, &format!("seed {seed}, at the end"));

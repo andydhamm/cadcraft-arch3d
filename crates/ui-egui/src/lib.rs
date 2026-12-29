@@ -110,6 +110,7 @@ pub mod theme;
 pub mod title_bar;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
+mod view3d_load;
 mod view3d_panel;
 mod view3d_see;
 pub mod viewcube;
@@ -633,6 +634,12 @@ impl NumpadDecimal {
     }
 }
 
+/// Have the threads of the 3D view stop using the graphics card: for the program's last step.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn end_view3d_threads() {
+    cadcraft_render3d::settle::end_threads(std::time::Duration::from_secs(2));
+}
+
 impl CadApp {
     /// Construct `CadApp` from a session and services with default UI state, options, canvas and command line; no control channel, capture geometry or pending shots are installed.
     pub fn new(mut session: Session, services: Services) -> Self {
@@ -936,6 +943,13 @@ impl CadApp {
         self.canvas.gpu_device = Some(rs.device.clone());
         pane3d::install(&mut self.pane3d, rs, stencil);
         self.canvas.gpu_renderer = Some(rs.renderer.clone());
+    }
+
+    /// Let the 3D view make models and pictures beside the window, which goes on meanwhile. For the host: a browser has no
+    /// `threads`, and a test that does not call this has everything in the frame after it.
+    pub fn load_view3d_beside(&mut self, ctx: &egui::Context, threads: bool) {
+        let ctx = ctx.clone();
+        self.pane3d.work_beside(std::sync::Arc::new(move || ctx.request_repaint()), threads);
     }
 
     pub fn with_control(mut self, rx: Receiver<ControlRequest>) -> Self {
@@ -1847,7 +1861,12 @@ impl CadApp {
             return;
         }
         let input_done = self.synthetic.is_empty() && !self.synthetic_injected;
-        let idle = input_done && !self.session.lisp_busy() && !self.opening.busy() && !self.catalogs.busy() && !self.canvas.building();
+        let idle = input_done
+            && !self.session.lisp_busy()
+            && !self.opening.busy()
+            && !self.catalogs.busy()
+            && !self.canvas.building()
+            && !self.view3d_loading();
         let frames = self.ui_frames;
         self.waits.retain_mut(|wait| !wait.settle(input_done, idle, frames));
         if !self.waits.is_empty() {
@@ -1895,10 +1914,17 @@ impl CadApp {
         self.ui.docking.layout().contains(&docking::Panel::View3d)
     }
 
+    /// Whether the 3D panel still lacks something of the drawing. Behind another tab it is not drawn and nothing goes on
+    /// but the making of its models.
+    pub(crate) fn view3d_loading(&self) -> bool {
+        self.view3d_open() && self.pane3d.loading().is_some()
+    }
+
     /// Keep the 3D scene in step with the active drawing while the panel is open: rebuild when the
     /// arch model changed (by any command, undo, redo or another drawing), show an empty scene
     /// for a drawing with no arch objects or none at all, and highlight the plan's selection.
     pub(crate) fn sync_view3d(&mut self) {
+        self.pane3d.begin_frame();
         if !self.view3d_open() {
             return;
         }

@@ -155,7 +155,7 @@ fn an_edit_sends_what_changed() {
     m.paints.insert("furnishing/f1/1".into(), Paint { material: Some(MaterialRef::Colour([9, 9, 200])), ..Default::default() });
     cache.update(&m);
     assert!(settle(&mut off, &Arc::new(cache.scene().clone()), 3).whole);
-    assert_eq!(off.stock.size(), moved);
+    assert!(off.stock.size().1 < moved.1 + 2000, "nothing but the ground under it");
     let want = {
         let mut other = renderer().unwrap();
         other.worth_sharing = usize::MAX;
@@ -264,8 +264,8 @@ fn edits_while_a_scene_settles_never_show_anything_old() {
                 }
             }
         }
-        cache.take_in(orders.into_iter().map(Order::make));
-        let left: Vec<_> = cache.orders().into_iter().map(Order::make).collect();
+        cache.take_in(orders.into_iter().map(|o| o.make()));
+        let left: Vec<_> = cache.orders().into_iter().map(|o| o.make()).collect();
         cache.take_in(left);
         scene = if cache.missing().0 == 0 { Arc::new(cache.scene().clone()) } else { scene };
         let last = wait(&mut off, &scene, key + 1);

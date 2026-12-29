@@ -81,26 +81,53 @@ pub struct Arrival {
 }
 
 impl Order {
-    /// Make the meshes. What takes long to find out about them is found out here too.
-    pub fn make(self) -> Arrival {
+    /// Make the meshes, on several threads when they are many. What takes long to find out about them is found out here
+    /// too.
+    pub fn make(&self) -> Arrival {
         let shared = Shared::default();
-        let model = &self.model;
-        let one = |(id, input): (ArchId, FurnishingIn)| {
-            let meshes = furnishing_part(model, &input, &shared);
-            meshes.iter().for_each(Mesh::look_over);
-            (id, input, meshes)
-        };
-        let items = self.items.into_iter().map(one).collect();
-        Arrival { model: self.model, items }
+        let meshes = crate::at_once::map(&self.items, self.corners > HEAVY, |(_, input)| self.meshes(input, &shared));
+        self.with(meshes)
+    }
+
+    fn meshes(&self, input: &FurnishingIn, shared: &Shared) -> Vec<Mesh> {
+        let meshes = furnishing_part(&self.model, input, shared);
+        meshes.iter().for_each(Mesh::look_over);
+        meshes
+    }
+
+    fn with(&self, meshes: Vec<Vec<Mesh>>) -> Arrival {
+        let items = self.items.iter().zip(meshes).map(|((id, input), meshes)| (*id, input.clone(), meshes)).collect();
+        Arrival { model: self.model.clone(), items }
     }
 
     /// Boxes of their sizes in place of the meshes, for an order that could not be made.
     pub fn boxes(&self) -> Arrival {
-        let one = |(id, i): &(ArchId, FurnishingIn)| {
+        let one = |(_, i): &(ArchId, FurnishingIn)| {
             let floor = i.level.elevation + i.floor;
-            (*id, i.clone(), furnishing::missing_box(&i.furnishing, floor).into_iter().collect())
+            furnishing::missing_box(&i.furnishing, floor).into_iter().collect()
         };
-        Arrival { model: self.model.clone(), items: self.items.iter().map(one).collect() }
+        self.with(self.items.iter().map(one).collect())
+    }
+}
+
+/// An [`Order`] that is made one furnishing at a time, where there are no threads.
+pub struct Work {
+    order: Order,
+    shared: Shared,
+    made: Vec<Vec<Mesh>>,
+}
+
+impl Work {
+    pub fn new(order: Order) -> Self {
+        Work { order, shared: Shared::default(), made: Vec::new() }
+    }
+
+    /// Make the next one; the arrival when all are made.
+    pub fn step(&mut self) -> Option<Arrival> {
+        if let Some((_, input)) = self.order.items.get(self.made.len()) {
+            self.made.push(self.order.meshes(input, &self.shared));
+        }
+        (self.made.len() >= self.order.items.len()).then(|| self.order.with(std::mem::take(&mut self.made)))
     }
 }
 

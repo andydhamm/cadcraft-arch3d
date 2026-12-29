@@ -176,6 +176,7 @@ impl eframe::App for App {
         self.cad.catalogs.end_download();
         self.cad.picture.end();
         self.cad.shutdown_autosave();
+        cadcraft_ui_egui::end_view3d_threads();
         // The host's last step, once: on macOS Cmd+Q ends the process here, after this, so the
         // Nightly session record is finished by this hook and never by the code after `run_native`.
         if let Some(at_exit) = self.cad.services.at_exit.take() {
@@ -909,6 +910,7 @@ fn main() -> eframe::Result {
             }
             // On the GPU with the window's stencil buffer, or on the CPU when the GPU refuses the canvas.
             started.install(&mut app, cc.wgpu_render_state.as_ref());
+            app.load_view3d_beside(&cc.egui_ctx, true);
             if let Some(port) = control_port {
                 let rx = control_server::start(port, cc.egui_ctx.clone());
                 app = app.with_control(rx);

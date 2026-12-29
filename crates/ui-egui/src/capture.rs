@@ -416,7 +416,8 @@ pub(crate) fn issue(app: &mut CadApp, ctx: &egui::Context) {
         }
         app.shots.requests[i].frames = app.shots.requests[i].frames.saturating_add(1);
         let shot = &app.shots.requests[i];
-        if now < shot.ready_at || shot.frames < SETTLE_PASSES || (building && now < shot.ready_at + REBUILD_WAIT) {
+        if now < shot.ready_at || shot.frames < SETTLE_PASSES || (building && now < shot.ready_at + REBUILD_WAIT) || app.view3d_loading() {
+            // A picture of the window shows all of the house, however long that takes.
             continue;
         }
         if let Some(reason) = identity_change(app, ctx, shot) {

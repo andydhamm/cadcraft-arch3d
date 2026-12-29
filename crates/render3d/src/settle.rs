@@ -7,9 +7,9 @@
 //! leaves anything out, and only for a renderer that was told to work beside the window ([`Offscreen::work_beside`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cadcraft_arch3d::ArchId;
 use cadcraft_arch3d::pick::field::Field;
@@ -51,6 +51,22 @@ impl FrameShare {
     /// Everything but the house itself is left for later, for tests.
     pub fn none() -> Self {
         FrameShare { geometry: 0, pictures: 0, corners: 0, pause: 0.0, seconds: 0.0, ..Default::default() }
+    }
+}
+
+/// The program ends: no thread starts anything on the card any more.
+static ENDING: AtomicBool = AtomicBool::new(false);
+/// The threads that are using the card.
+static USING: AtomicUsize = AtomicUsize::new(0);
+
+/// Have every thread stop using the card, and wait for them for `most` at most: a driver does not like to be unloaded
+/// under a thread's feet. For the program's last step.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn end_threads(most: std::time::Duration) {
+    ENDING.store(true, Ordering::SeqCst);
+    let start = Clock::now();
+    while USING.load(Ordering::SeqCst) > 0 && start.elapsed() < most {
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
 
@@ -114,7 +130,8 @@ pub(crate) struct Beside {
     threads: bool,
     jobs: VecDeque<Job>,
     sender: Sender<Parcel>,
-    parcels: Receiver<Parcel>,
+    /// Locked by nobody else: a renderer may be looked at from several threads.
+    parcels: Mutex<Receiver<Parcel>>,
     /// Tells the threads that nobody waits for them any more.
     given_up: Arc<AtomicBool>,
     /// The geometry that is being made, held so that its addresses stay its own.
@@ -145,6 +162,13 @@ pub struct Settled {
     pub whole: bool,
 }
 
+impl Settled {
+    /// All of `scene` under its `key`: whoever draws it waits for all of it.
+    pub fn whole(scene: &Arc<Scene3d>, key: u64) -> Self {
+        Settled { scene: scene.clone(), key, lacks: 0, whole: true }
+    }
+}
+
 impl Drop for Beside {
     fn drop(&mut self) {
         self.given_up.store(true, Ordering::Relaxed);
@@ -160,7 +184,7 @@ impl Beside {
             threads,
             jobs: VecDeque::new(),
             sender,
-            parcels,
+            parcels: Mutex::new(parcels),
             given_up: Arc::new(AtomicBool::new(false)),
             on_the_way: HashMap::new(),
             pictures: false,
@@ -187,14 +211,32 @@ impl Beside {
             self.jobs.push_back(job);
             return (self.wake)();
         }
+        self.on_a_thread(job, device, queue);
+    }
+
+    /// A browser has no threads, and what stands for the card there cannot leave its own.
+    #[cfg(target_arch = "wasm32")]
+    fn on_a_thread(&mut self, job: Job, _: &wgpu::Device, _: &wgpu::Queue) {
+        self.jobs.push_back(job);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_a_thread(&mut self, job: Job, device: &wgpu::Device, queue: &wgpu::Queue) {
         let (device, queue, sender, wake, given_up) = (device.clone(), queue.clone(), self.sender.clone(), self.wake.clone(), self.given_up.clone());
-        let job = Arc::new(std::sync::Mutex::new(Some(job)));
+        let job = Arc::new(Mutex::new(Some(job)));
         let handed = job.clone();
         let work = move || {
             let Some(mut job) = handed.lock().ok().and_then(|mut j| j.take()) else { return };
             let mut more = true;
             while more && !given_up.load(Ordering::Relaxed) {
+                let on_the_card = !matches!(job, Job::Field(..));
+                USING.fetch_add(usize::from(on_the_card), Ordering::SeqCst);
+                if ENDING.load(Ordering::SeqCst) {
+                    USING.fetch_sub(usize::from(on_the_card), Ordering::SeqCst);
+                    return;
+                }
                 let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.step(&device, &queue)));
+                USING.fetch_sub(usize::from(on_the_card), Ordering::SeqCst);
                 let (parcel, left) = step.unwrap_or((Some(Parcel::Lost), false));
                 more = left;
                 if let Some(parcel) = parcel {
@@ -240,6 +282,11 @@ impl Offscreen {
         self.beside = Some(Beside::new(wake, threads && !cfg!(target_arch = "wasm32"), share));
     }
 
+    /// Whether [`Offscreen::work_beside`] was called.
+    pub fn works_beside(&self) -> bool {
+        self.beside.is_some()
+    }
+
     /// Give up what is being made and what is on the card: another drawing is shown.
     pub fn forget_scene(&mut self) {
         if let Some(b) = &self.beside {
@@ -255,7 +302,7 @@ impl Offscreen {
     /// way. `metered` when the frame sets its exposure by what it sees ([`MeterView::of`]): the scene is not whole before the
     /// meter has looked at it.
     pub fn settle(&mut self, scene: &Arc<Scene3d>, key: u64, ground: bool, metered: Option<MeterView>) -> Settled {
-        let whole = Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+        let whole = Settled::whole(scene, key);
         let Some(mut beside) = self.beside.take() else { return whole };
         beside.work(&self.device, &self.queue);
         self.take_in(&mut beside);
@@ -270,7 +317,8 @@ impl Offscreen {
 
     /// Put away what arrived.
     fn take_in(&mut self, beside: &mut Beside) {
-        while let Ok(parcel) = beside.parcels.try_recv() {
+        let arrived: Vec<Parcel> = beside.parcels.get_mut().unwrap_or_else(PoisonError::into_inner).try_iter().collect();
+        for parcel in arrived {
             beside.news = true;
             match parcel {
                 Parcel::Slab(keys, made) => {
@@ -309,14 +357,14 @@ impl Offscreen {
         let copies = self.finder.find(scene, self.worth_sharing);
         if crate::pipeline::fits(scene, &extra, &copies, self.device.limits().max_buffer_size).is_err() {
             beside.settled = None;
-            return Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+            return Settled::whole(scene, key);
         }
         let plan = Plan::of(scene, &extra, &copies);
         self.stock.keep(plan.wanted());
         let pictures = self.settle_pictures(beside, scene);
         if self.settle_geometry(beside, &plan, scene).is_err() {
             beside.failed = Some((key, ground));
-            return Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+            return Settled::whole(scene, key);
         }
 
         // What can be drawn: a copy of a model with its geometry and its pictures, and all of the house, which shows
@@ -350,7 +398,7 @@ impl Offscreen {
             Ok(meshes) => self.now_resident((shown_key, ground), meshes, copies),
             Err(_) => {
                 beside.failed = Some((key, ground));
-                return Settled { scene: scene.clone(), key, lacks: 0, whole: true };
+                return Settled::whole(scene, key);
             }
         }
         // Until the whole scene is there, the exposure is that of what the meter knows.

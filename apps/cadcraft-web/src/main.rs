@@ -241,6 +241,7 @@ mod web {
                             // eframe's web runner has no stencil buffer: clipped layout
                             // viewports stay in the layout's display list.
                             app.set_wgpu(rs, None);
+                            app.load_view3d_beside(&cc.egui_ctx, false);
                         }
                         if query().contains("sample") {
                             let _ = app.run("ui.sample", serde_json::json!({}));

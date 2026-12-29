@@ -16,6 +16,9 @@ use std::sync::Arc;
 use egui_wgpu::wgpu;
 use serde_json::json;
 
+use crate::theme::Tokens;
+use crate::view3d_load::{Beside, Loader};
+
 /// The name the Floor overview button saves its camera under.
 const OVERVIEW_NAME: &str = "Floor overview";
 
@@ -168,6 +171,8 @@ struct FinalUi {
     view_error: Option<String>,
     /// How long until the view tries the scene again: the card was full, which can pass.
     view_retry: Option<std::time::Duration>,
+    /// Something of the scene is still on its way to the card: how many furnishings.
+    lacks: Option<usize>,
     /// The scene key the pane last asked another frame for, to show what `view_error` became.
     view_key: u64,
     /// The view the running render was started for.
@@ -195,6 +200,7 @@ impl Default for FinalUi {
             error: None,
             view_error: None,
             view_retry: None,
+            lacks: None,
             view_key: 0,
             started: None,
             done: None,
@@ -325,7 +331,7 @@ pub struct Pane3d {
     /// The `arch_revision` the scene was last built at (0 = never built).
     pub last_revision: u64,
     /// The house the scene was last built from, and the revision of the drawing that was held against it last.
-    built_from: Option<Box<cadcraft_doc::ArchModel>>,
+    built_from: Option<Arc<cadcraft_doc::ArchModel>>,
     compared_at: Option<u64>,
     /// The house is another one than the scene shows, whatever its revision says ([`Self::follow`]).
     other_house: bool,
@@ -356,6 +362,19 @@ pub struct Pane3d {
     /// The incremental builder behind `base`: seeded by the first build of a document,
     /// updated by later revisions, dropped when the document changes.
     cache: Option<cadcraft_arch3d::SceneCache>,
+    /// Makes models beside the window ([`Pane3d::work_beside`]); without it a build waits for all of them.
+    loader: Option<Loader>,
+    /// Counts the times models arrived: the scene is another one each time.
+    arrivals: u64,
+    /// The drawing now shown is another one than the renderer knows.
+    drawing: u64,
+    /// The view was drawn in this frame, and in the one before.
+    drawn: bool,
+    was_drawn: bool,
+    /// The selected objects and the scene [`Pane3d::set_highlight`] looked for them in.
+    highlight_for: Option<(Vec<cadcraft_doc::Handle>, usize)>,
+    /// The scene with the selection tinted, and the scene and selection it was made for.
+    tint: std::cell::RefCell<Option<Tint>>,
     /// What the last rebuild did (`None` until a build).
     pub last_rebuild: Option<cadcraft_arch3d::RebuildStats>,
     /// The document the scene was built from ([`Pane3d::sync_doc`]).
@@ -440,6 +459,17 @@ pub struct Pane3d {
     /// The scene with its meshes left out, for the blank frame, and the scene it was made from
     /// (held weakly: a later scene may take the address of one that is gone).
     blank_scene: Option<(std::sync::Weak<cadcraft_render3d::Scene3d>, Arc<cadcraft_render3d::Scene3d>)>,
+}
+
+/// A scene, the objects tinted in it, and what came of it.
+type Tint = (std::sync::Weak<cadcraft_render3d::Scene3d>, Vec<cadcraft_doc::Handle>, Arc<cadcraft_render3d::Scene3d>);
+
+/// How far the view is with a drawing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Loading {
+    /// The things that are in the view, and all there will be. Equal while only pictures are missing.
+    pub here: usize,
+    pub all: usize,
 }
 
 /// The state of the 3D view the drop helpers read.
@@ -599,6 +629,13 @@ impl Pane3d {
             filter_key: 0,
             light_set_key: 0,
             cache: None,
+            loader: None,
+            arrivals: 0,
+            drawing: 0,
+            drawn: false,
+            was_drawn: false,
+            highlight_for: None,
+            tint: Default::default(),
             last_rebuild: None,
             doc: None,
             framed: false,
@@ -1289,11 +1326,132 @@ impl Pane3d {
             self.filter_key = hidden_key;
             self.scene = Some(draw);
             self.mesh_count = self.scene.as_ref().map_or(0, |s| s.meshes.len());
-            self.has_content = self.scene.as_ref().is_some_and(|s| !s.meshes.is_empty());
+            let to_come = self.cache.as_ref().is_some_and(|c| c.missing().0 > 0);
+            self.has_content = self.scene.as_ref().is_some_and(|s| !s.meshes.is_empty() || to_come);
         }
         if filter_changed || self.filter.is_none() {
             self.filter = Some(filter);
         }
+    }
+
+    /// Bring the scene up to `m`, but for the models that take long when those are made beside the window.
+    fn bring_up_to(&mut self, m: &cadcraft_doc::ArchModel) -> cadcraft_arch3d::RebuildStats {
+        let model = Arc::new(m.clone());
+        self.built_from = Some(model.clone());
+        // Models that are ready count for the scene there is.
+        self.take_in_models();
+        let at_once = self.loader.as_ref().map_or(usize::MAX, |l| l.beside.at_once);
+        let stats = match self.cache.as_mut() {
+            Some(cache) => cache.update_in_steps(model, at_once),
+            None => {
+                let (cache, stats) = cadcraft_arch3d::SceneCache::new_in_steps(model, at_once);
+                self.cache = Some(cache);
+                stats
+            }
+        };
+        if let Some((loader, cache)) = self.loader.as_mut().zip(self.cache.as_mut()) {
+            loader.send(cache.orders());
+        }
+        stats
+    }
+
+    /// Put the models that are ready into the scene; whether there were any.
+    fn take_in_models(&mut self) -> bool {
+        let Some((loader, cache)) = self.loader.as_mut().zip(self.cache.as_mut()) else { return false };
+        let new = cache.take_in(loader.arrivals());
+        self.arrivals += u64::from(new);
+        new
+    }
+
+    /// Make the scene the builder has the one to draw, with the lights and the backdrop of the view.
+    fn show(&mut self, m: &cadcraft_doc::ArchModel, base_state: (Option<String>, Option<cadcraft_doc::arch::Backdrop>)) {
+        let Some(cache) = self.cache.as_ref() else { return };
+        let mut scene = cache.scene().clone();
+        cadcraft_arch3d::set_backdrop(m, &mut scene, self.view.look.backdrop.as_ref());
+        let light_set_name = self.view.look.light_set.clone().unwrap_or_default();
+        self.light_set_key = 0;
+        if let Some(set) = m.light_sets.iter().find(|set| set.name == light_set_name) {
+            if !set.name.is_empty() {
+                cadcraft_arch3d::light::set_lights(&mut scene, cadcraft_arch3d::light::scene_lights_with(m, &set.lights));
+                use std::collections::BTreeMap;
+                use std::hash::{Hash, Hasher};
+                let mut ordered = BTreeMap::new();
+                for (label, state) in &set.lights {
+                    ordered.insert(label.clone(), (state.on, state.brightness.to_bits()));
+                }
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                set.name.hash(&mut h);
+                for (label, (on, bits)) in ordered {
+                    label.hash(&mut h);
+                    on.hash(&mut h);
+                    bits.hash(&mut h);
+                }
+                self.light_set_key = h.finish();
+            }
+        }
+        let mesh_count = scene.meshes.len();
+        // A garden without a house has nothing to show until its models are there, but it is no empty drawing.
+        let has_content = !scene.meshes.is_empty() || cache.missing().0 > 0;
+        let scene = Arc::new(scene);
+        let bounds = scene.bounds;
+        self.base_ptr = Some(Arc::as_ptr(&scene) as usize);
+        self.base = Some(scene);
+        self.base_state = Some(base_state);
+        if has_content {
+            if self.auto_fit && self.last_rect.is_some() {
+                self.auto_fit_scene(bounds);
+            }
+        } else {
+            // The next content, from empty, frames the camera again.
+            self.framed = false;
+            self.set_auto_fit(true);
+        }
+        // The base and the draw scene diverge by filter and active light-set; a rebuild can
+        // restore the base lights or turn a stale filter off, so we deliberately invalidate the
+        // current draw scene before reapplying the current look.
+        self.scene = None;
+        self.filter = None;
+        self.filter_key = 0;
+        self.mesh_count = mesh_count;
+        self.has_content = has_content;
+    }
+
+    /// Make what takes long beside the window from now on: `wake` is told, from any thread, when there is more to draw.
+    /// Without `threads` (in a browser) every frame does a little of it. Without this call a build and the frame after it
+    /// wait for everything, which is what a test wants.
+    pub fn work_beside(&mut self, wake: cadcraft_render3d::settle::Wake, threads: bool) {
+        self.loader = Some(Loader::new(wake, threads));
+    }
+
+    /// A frame begins: whether the view was drawn in the last one says whether anything goes onto the card.
+    pub(crate) fn begin_frame(&mut self) {
+        self.was_drawn = std::mem::take(&mut self.drawn);
+    }
+
+    /// What draws `scene` under `key` at `size` device pixels into the window.
+    fn callback(&self, scene: Arc<cadcraft_render3d::Scene3d>, key: u64, size: (u32, u32), lighting: cadcraft_render3d::Lighting) -> Pane3dCallback {
+        Pane3dCallback {
+            scene,
+            beside: self.loader.as_ref().filter(|_| !self.blank).map(|l| l.beside.clone()),
+            drawing: self.drawing,
+            complete: self.cache.as_ref().is_none_or(|c| c.missing().0 == 0),
+            blank: self.blank,
+            key,
+            camera: self.camera(),
+            size,
+            style: self.style,
+            lighting,
+            sky_and_ground: self.sky_and_ground(),
+            path: self.finalize_options(),
+            finalize: self.finalize.clone(),
+        }
+    }
+
+    /// How far the view is, while something is still missing.
+    pub fn loading(&self) -> Option<Loading> {
+        let (missing, all) = self.cache.as_ref().map_or((0, 0), cadcraft_arch3d::SceneCache::missing);
+        let lacks = lock_final(&self.finalize).lacks.filter(|_| self.loader.is_some() && self.has_content && (self.was_drawn || self.drawn));
+        (missing > 0 || lacks.is_some()).then(|| Loading { here: all.saturating_sub(missing + lacks.unwrap_or(0)), all })
     }
 
     /// Rebuild the scene for `revision` from `model` (`None` = no document).
@@ -1320,68 +1478,14 @@ impl Pane3d {
                 if self.last_revision != revision || self.other_house || self.base_state.as_ref() != Some(&base_state) {
                     rebuilt = true;
                     self.other_house = false;
-                    self.built_from = Some(Box::new(m.clone()));
-                    let stats = match self.cache.as_mut() {
-                        Some(cache) => cache.update(m),
-                        None => {
-                            let (cache, stats) = cadcraft_arch3d::SceneCache::new(m);
-                            self.cache = Some(cache);
-                            stats
-                        }
-                    };
-                    self.last_rebuild = Some(stats);
-                    let Some(cache) = self.cache.as_ref() else {
-                        return false;
-                    };
-                    let mut scene = cache.scene().clone();
-                    cadcraft_arch3d::set_backdrop(m, &mut scene, self.view.look.backdrop.as_ref());
-                    let light_set_name = self.view.look.light_set.clone().unwrap_or_default();
-                    self.light_set_key = 0;
-                    if let Some(set) = m.light_sets.iter().find(|set| set.name == light_set_name) {
-                        if !set.name.is_empty() {
-                            cadcraft_arch3d::light::set_lights(&mut scene, cadcraft_arch3d::light::scene_lights_with(m, &set.lights));
-                            use std::collections::BTreeMap;
-                            use std::hash::{Hash, Hasher};
-                            let mut ordered = BTreeMap::new();
-                            for (label, state) in &set.lights {
-                                ordered.insert(label.clone(), (state.on, state.brightness.to_bits()));
-                            }
-                            let mut h = std::collections::hash_map::DefaultHasher::new();
-                            set.name.hash(&mut h);
-                            for (label, (on, bits)) in ordered {
-                                label.hash(&mut h);
-                                on.hash(&mut h);
-                                bits.hash(&mut h);
-                            }
-                            self.light_set_key = h.finish();
-                        }
-                    }
-                    let mesh_count = scene.meshes.len();
-                    let has_content = !scene.meshes.is_empty();
-                    let scene = Arc::new(scene);
-                    let bounds = scene.bounds;
-                    self.base_ptr = Some(Arc::as_ptr(&scene) as usize);
-                    self.base = Some(scene);
-                    self.base_state = Some(base_state);
-                    if has_content {
-                        if self.auto_fit && self.last_rect.is_some() {
-                            self.auto_fit_scene(bounds);
-                        }
-                    } else {
-                        // The next content, from empty, frames the camera again.
-                        self.framed = false;
-                        self.set_auto_fit(true);
-                    }
-                    // The base and the draw scene diverge by filter and active light-set; a rebuild can
-                    // restore the base lights or turn a stale filter off, so we deliberately invalidate the
-                    // current draw scene before reapplying the current look.
-                    self.scene = None;
-                    self.filter = None;
-                    self.filter_key = 0;
+                    self.last_rebuild = Some(self.bring_up_to(m));
                     if !look_changed || self.scene_revision == 0 {
                         self.scene_revision = revision;
                     }
-                    self.mark_built(revision, mesh_count, has_content);
+                    self.show(m, base_state);
+                    self.last_revision = revision;
+                } else if self.take_in_models() {
+                    self.show(m, base_state);
                 }
                 if self.base.is_some() {
                     self.apply_filter(m);
@@ -1420,7 +1524,7 @@ impl Pane3d {
                 self.filter = None;
                 self.filter_key = 0;
                 self.light_set_key = 0;
-                self.cache = None;
+                self.forget_models();
                 self.last_rebuild = None;
                 self.mesh_count = 0;
                 self.has_content = false;
@@ -1437,14 +1541,14 @@ impl Pane3d {
         if self.compared_at.replace(drawing) == Some(drawing) || self.last_revision != revision {
             return;
         }
-        let Some(built) = self.built_from.as_mut() else { return };
+        let Some(built) = self.built_from.as_mut().map(Arc::make_mut) else { return };
         built.plan_level = m.plan_level;
         built.plan_views.clone_from(&m.plan_views);
         built.open_plan_views.clone_from(&m.open_plan_views);
         built.active_plan_view.clone_from(&m.active_plan_view);
         built.plan_layers.clone_from(&m.plan_layers);
         built.plan_layers_kept = m.plan_layers_kept;
-        self.other_house = **built != *m;
+        self.other_house = *built != *m;
     }
 
     /// [`Pane3d::sync`] for the document `doc` (the session's `DocState::uid`): switching to
@@ -1452,7 +1556,7 @@ impl Pane3d {
     pub fn sync_doc(&mut self, doc: u64, revision: u64, model: Option<&cadcraft_doc::ArchModel>) -> bool {
         if self.doc != Some(doc) {
             self.doc = Some(doc);
-            self.cache = None;
+            self.forget_models();
             self.last_revision = 0;
             self.loaded_camera = None;
             self.saved_cameras.clear();
@@ -1480,6 +1584,17 @@ impl Pane3d {
         self.base.is_some().then_some(self.last_revision)
     }
 
+    /// Give up the scene, and the models that are being made for it.
+    fn forget_models(&mut self) {
+        if self.cache.take().is_none() {
+            return;
+        }
+        self.loader = self.loader.take().map(|l| l.anew());
+        self.drawing += 1;
+        self.highlight_for = None;
+        lock_final(&self.finalize).lacks = None;
+    }
+
     /// Forget the document: no drawing is open, so the scene is empty and the next one rebuilds.
     pub fn clear_doc(&mut self) {
         self.doc = None;
@@ -1490,6 +1605,11 @@ impl Pane3d {
     /// Highlight the arch objects with the proxy handles `handles` (the plan's selection) in the
     /// scene. Handles that are not arch objects are ignored.
     pub fn set_highlight(&mut self, handles: &[cadcraft_doc::Handle]) {
+        let scene = self.base.as_ref().map_or(0, |b| Arc::as_ptr(b) as usize);
+        if self.highlight_for.as_ref().is_some_and(|(of, at)| *of == handles && *at == scene) {
+            return;
+        }
+        self.highlight_for = Some((handles.to_vec(), scene));
         let mut found: Vec<(cadcraft_doc::Handle, String)> = Vec::new();
         for &h in handles {
             if let Some(label) = arch_label(h, self.base.as_deref()) {
@@ -1520,6 +1640,12 @@ impl Pane3d {
         if self.highlight.is_empty() {
             return scene.clone();
         }
+        if let Some((of, handles, tinted)) = &*self.tint.borrow()
+            && *handles == self.highlight
+            && of.upgrade().is_some_and(|of| Arc::ptr_eq(&of, scene))
+        {
+            return tinted.clone();
+        }
         let mut out = (**scene).clone();
         for mesh in &mut out.meshes {
             let key = cadcraft_arch3d::incremental::object_key(mesh);
@@ -1529,7 +1655,9 @@ impl Pane3d {
         }
         let def = cadcraft_arch3d::MaterialDef { base_color: SELECT_TINT, roughness: 0.6, ..Default::default() };
         out.materials.insert(SELECT_MATERIAL.to_owned(), def);
-        Arc::new(out)
+        let out = Arc::new(out);
+        *self.tint.borrow_mut() = Some((Arc::downgrade(scene), self.highlight.clone(), out.clone()));
+        out
     }
 
     /// The scene currently held (`None` when nothing has been built).
@@ -1539,7 +1667,8 @@ impl Pane3d {
 
     /// Identifies the held scene's content for the renderer's mesh cache.
     fn scene_key(&self) -> u64 {
-        let today = self.doc.unwrap_or(0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.scene_revision;
+        let arrived = self.arrivals.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        let today = self.doc.unwrap_or(0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.scene_revision ^ arrived;
         // Include a hash of the lighting state (night, sun presence) so toggling night changes the key.
         let mut lighting_hash = 0u64;
         if self.night {
@@ -2042,6 +2171,7 @@ pub(crate) fn draw_with(ui: &mut egui::Ui, pane: &mut Pane3d, mut extra: impl Fn
         camera_picker(ui, pane);
     });
     if let Some(scene) = scene {
+        pane.drawn = true;
         draw_picture(ui, pane, scene, lighting, finalize);
     } else {
         egui::Frame::default().show(ui, |ui| {
@@ -2222,27 +2352,37 @@ fn draw_picture(
         }
         f.view_error.clone()
     };
-    let callback = Pane3dCallback {
-        scene,
-        blank,
-        key,
-        camera: pane.camera(),
-        size,
-        style: pane.style,
-        lighting,
-        sky_and_ground: pane.sky_and_ground(),
-        path: pane.finalize_options(),
-        finalize,
-    };
+    let callback = Pane3dCallback { finalize, ..pane.callback(scene, key, size, lighting) };
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, callback));
     if let Some(why) = view_error {
         let color = ui.visuals().error_fg_color;
         ui.put(rect.shrink(24.0), egui::Label::new(egui::RichText::new(why).color(color)).wrap());
     }
+    if let Some(loading) = pane.loading().filter(|_| !blank) {
+        loading_line(ui, rect, loading);
+    }
     if !blank {
         side_buttons(ui, pane, rect);
         picture_button(ui, pane, rect);
     }
+}
+
+/// The line at the bottom of the view that says how far it is.
+fn loading_line(ui: &mut egui::Ui, view: egui::Rect, loading: Loading) {
+    let t = Tokens::get();
+    let Loading { here, all } = loading;
+    let text = if here < all {
+        crate::tf!("Loading the 3D view: {done} of {count} things", done = here, count = all)
+    } else {
+        crate::tl!("Loading the 3D view: pictures and light").to_string()
+    };
+    let size = egui::vec2((view.width() - 32.0).clamp(0.0, 300.0), 34.0);
+    let place = egui::Rect::from_min_size(egui::pos2(view.left() + 16.0, view.bottom() - size.y - 60.0), size);
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place).layout(egui::Layout::top_down(egui::Align::Min)));
+    egui::Frame::NONE.fill(t.panel).corner_radius(4.0).inner_margin(6.0).show(&mut ui, |ui| {
+        let line = ui.add(egui::Label::new(egui::RichText::new(text).color(t.text).small()).truncate().selectable(false));
+        ui.add(egui::ProgressBar::new(here as f32 / all.max(1) as f32).desired_height(4.0)).labelled_by(line.id);
+    });
 }
 
 /// The button that renders the picture of the active camera, at the bottom of the view.
@@ -2325,6 +2465,8 @@ struct Resources {
     /// The compute device for path-traced Finalize: `None` until the first path Finalize asks
     /// for it, `Some(None)` when the adapter has no compute shaders.
     compute: Option<Option<cadcraft_render3d::pathtrace::ComputeGpu>>,
+    /// The drawing whose scene the card has ([`Pane3dCallback::drawing`]).
+    drawing: u64,
 }
 
 impl Resources {
@@ -2402,6 +2544,7 @@ impl Resources {
             final_render: None,
             final_image: None,
             compute: None,
+            drawing: 0,
         })
     }
 }
@@ -2412,6 +2555,12 @@ const BLANK_KEY: u64 = 0x9E37_79B9_7F4A_7C15;
 /// One frame's request: draw `scene` from `camera` at `size` device pixels.
 struct Pane3dCallback {
     scene: Arc<cadcraft_render3d::Scene3d>,
+    /// How to bring the scene onto the card beside the window; `None` waits for all of it.
+    beside: Option<Beside>,
+    /// Counts the drawings shown: what the card has of another one is given up.
+    drawing: u64,
+    /// The scene has all its models.
+    complete: bool,
     /// A blank frame (`view3d.blank`): `scene` holds no meshes and the exposure stays as it was.
     blank: bool,
     key: u64,
@@ -2479,6 +2628,13 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         // A renderer that cannot be made leaves the pane empty (the blit has nothing bound).
         let Some(off) = res.offscreen.as_mut() else { return Vec::new() };
         off.resize(self.size);
+        if res.drawing != self.drawing {
+            res.drawing = self.drawing;
+            off.forget_scene();
+        }
+        if let Some(Beside { wake, threads, share, .. }) = self.beside.clone().filter(|_| !off.works_beside()) {
+            off.work_beside(wake, threads, share);
+        }
         let (w, h) = off.size();
         let vp = cadcraft_render3d::camera::view_proj(&self.camera, f64::from(w) / f64::from(h));
         // The shadow maps and the light selection live in `off` and are remade only when the
@@ -2492,13 +2648,20 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             lighting.exposure = held;
         }
         let refused = off.problem().is_some();
-        let frame = off.lit_frame(&self.scene, self.key, [eye.x, eye.y, eye.z], &lighting, false);
+        // What of the scene is on the card; the rest is on its way. The blank frame has nothing to wait for.
+        let metered = cadcraft_render3d::frame_look::MeterView::of(&self.camera, (w, h), &lighting);
+        let settled = match self.beside {
+            Some(_) => off.settle(&self.scene, self.key, false, metered),
+            None => cadcraft_render3d::settle::Settled::whole(&self.scene, self.key),
+        };
+        let (scene, key) = (&settled.scene, settled.key);
+        let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &lighting, false);
         // The frame of a scene that fits by now shows it.
         if refused && off.problem().is_none() {
             res.drawn = None;
         }
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
-        let state: ViewState = (self.key, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
+        let state: ViewState = (key, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
             let opts = cadcraft_render3d::RenderOptions {
                 lit: frame.as_ref(),
@@ -2507,7 +2670,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                 ..Default::default()
             };
             let sun = self.lighting.sun.unwrap_or(cadcraft_render3d::Light::DEFAULT);
-            off.encode_with(encoder, &self.scene, self.key, &self.camera, &sun, &opts);
+            off.encode_with(encoder, scene, key, &self.camera, &sun, &opts);
             if !self.blank {
                 let scale = off.last_frame_look().exposure;
                 if scale.is_finite() && scale > 0.0 {
@@ -2523,12 +2686,22 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         // Finalize Render: a view change drops the still and cancels a running render.
         let mut ui_state = lock_final(&self.finalize);
         ui_state.observe(&state);
+        // Until the renderer says otherwise in this frame nothing is missing; the line that says so is laid out before it.
+        let lacks = (!settled.whole).then_some(settled.lacks);
+        if ui_state.lacks != lacks {
+            ui_state.lacks = lacks;
+            if let Some(beside) = &self.beside {
+                (beside.wake)();
+            }
+        }
         ui_state.view_error = view_error;
         ui_state.view_retry = view_retry;
         if res.final_image.as_ref().is_some_and(|(s, _)| *s != state) {
             res.final_image = None;
         }
-        if std::mem::take(&mut ui_state.request) && res.final_render.is_none() {
+        // A finished picture is of the whole scene: it waits for what is on its way.
+        let ready = settled.whole && self.complete;
+        if ready && std::mem::take(&mut ui_state.request) && res.final_render.is_none() {
             res.final_image = None;
             ui_state.done = None;
             ui_state.path_progress = None;
@@ -2536,7 +2709,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             ui_state.path_done = None;
             let render = match ui_state.mode {
                 cadcraft_engine::FinalMode::Raster => {
-                    cadcraft_render3d::FinalRender::start(off, &self.scene, self.key, &self.camera, &self.lighting, false, (w, h))
+                    cadcraft_render3d::FinalRender::start(off, scene, key, &self.camera, &self.lighting, false, (w, h))
                         .in_style(self.style.render_style(), cadcraft_render3d::Inks::default())
                 }
                 cadcraft_engine::FinalMode::Path => {
@@ -2549,18 +2722,8 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                     let spp = opts.spp;
                     let fallback_style = (self.style.render_style(), cadcraft_render3d::Inks::default());
                     let opts = cadcraft_render3d::pathtrace::PathOptions { fallback_style, ..opts.clone() };
-                    let render = cadcraft_render3d::FinalRender::start_path(
-                        compute,
-                        off,
-                        &self.scene,
-                        self.key,
-                        &self.camera,
-                        path_lighting,
-                        false,
-                        (w, h),
-                        &opts,
-                        None,
-                    );
+                    let render =
+                        cadcraft_render3d::FinalRender::start_path(compute, off, scene, key, &self.camera, path_lighting, false, (w, h), &opts, None);
                     if render.fallback().is_some() {
                         ui_state.fallback = true;
                     } else {
@@ -4277,18 +4440,8 @@ mod tests {
 
     /// One frame's callback for `pane` at `size` device pixels, in the default light.
     fn callback_for(pane: &Pane3d, size: (u32, u32)) -> Pane3dCallback {
-        Pane3dCallback {
-            scene: pane.scene.clone().expect("scene"),
-            blank: pane.blank,
-            key: pane.scene_key() ^ if pane.blank { BLANK_KEY } else { 0 },
-            camera: pane.camera(),
-            size,
-            style: pane.style,
-            lighting: cadcraft_render3d::Lighting::default(),
-            sky_and_ground: pane.sky_and_ground(),
-            path: pane.finalize_options(),
-            finalize: pane.finalize.clone(),
-        }
+        let key = pane.scene_key() ^ if pane.blank { BLANK_KEY } else { 0 };
+        pane.callback(pane.scene.clone().expect("scene"), key, size, cadcraft_render3d::Lighting::default())
     }
 
     /// A window target and the pane's callback resources on one device: runs the paint
@@ -7006,8 +7159,8 @@ mod tests {
         assert!(pane.sync(1, Some(&house())));
         let whole = callback_for(&pane, size);
         let mut big = cadcraft_render3d::Mesh::new("terrain", cadcraft_doc::ArchId(0));
-        big.positions = vec![[0.0; 3]; most / 32 + 1];
-        big.indices = vec![0, 1, 2];
+        big.positions = vec![[0.0; 3]; most / 32 + 1].into();
+        big.indices = vec![0, 1, 2].into();
         let scene = cadcraft_render3d::Scene3d { meshes: vec![big], ..Default::default() };
         rig.frame(&Pane3dCallback { scene: Arc::new(scene), key: whole.key ^ 1, ..callback_for(&pane, size) });
         let why = lock_final(&pane.finalize).view_error.clone();
