@@ -109,6 +109,17 @@ pub(crate) fn make(device: &wgpu::Device, all: Vec<Lists>) -> Result<Vec<Spot>, 
     Ok(places.into_iter().map(|(lists, first_index, index_count)| Spot { slab: slab.clone(), first_index, index_count, lists }).collect())
 }
 
+/// Slabs that are made at a time where a frame waits for them.
+pub(crate) const AT_ONCE: usize = 4;
+
+/// Have the card take what was written for it, and wait until it has. What it is written into first is a part of the little
+/// memory the processor and the card share: a program that holds much of it leaves none for the path tracer's device, whose
+/// pictures then take ten times as long.
+pub(crate) fn send(device: &wgpu::Device, queue: &wgpu::Queue) {
+    queue.submit([]);
+    let _ = device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(5)) });
+}
+
 /// Append a mesh. Triangles that point past its vertices are dropped instead of reading another mesh's.
 fn push(l: &Lists, vertices: &mut Vec<f32>, indices: &mut Vec<u32>) {
     let base = (vertices.len() / 8) as u32;

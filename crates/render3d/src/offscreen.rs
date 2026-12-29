@@ -589,11 +589,12 @@ impl Offscreen {
         let plan = Plan::of(scene, extra, copies);
         self.stock.keep(plan.wanted());
         let missing = plan.missing(&self.stock);
-        let bytes: u64 = missing.iter().map(Lists::bytes).sum();
-        let slabs = slabs::in_slabs(missing);
-        let made = cadcraft_arch3d::at_once::map(&slabs, bytes > 2 * slabs::SLAB, |slab| slabs::make(&self.device, slab.clone()));
-        for spots in made {
-            self.stock.add(spots.map_err(NoRoom::Now)?);
+        for some in slabs::in_slabs(missing).chunks(slabs::AT_ONCE) {
+            let made = cadcraft_arch3d::at_once::map(some, some.len() > 1, |slab| slabs::make(&self.device, slab.clone()));
+            for spots in made {
+                self.stock.add(spots.map_err(NoRoom::Now)?);
+            }
+            slabs::send(&self.device, &self.queue);
         }
         self.assemble(scene, extra, &plan)
     }

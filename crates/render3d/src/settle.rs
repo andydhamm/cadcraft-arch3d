@@ -117,7 +117,10 @@ impl Job {
             Job::Slabs(left) => {
                 let Some(lists) = left.pop_front() else { return (None, false) };
                 let keys = lists.iter().map(Lists::key).collect();
-                (Some(Parcel::Slab(keys, slabs::make(device, lists))), !left.is_empty())
+                let made = slabs::make(device, lists);
+                // Not waited for: another piece follows when the card has had time for this one.
+                queue.submit([]);
+                (Some(Parcel::Slab(keys, made)), !left.is_empty())
             }
             Job::Pictures(making, layers, scene, layout) => {
                 if !making.step(device, queue, scene) {
