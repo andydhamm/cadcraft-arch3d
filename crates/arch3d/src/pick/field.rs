@@ -123,7 +123,10 @@ impl Field {
         });
     }
 
-    fn strikes(&self, o: Vec3, d: Vec3, mut limit: f64, strike: &mut dyn FnMut(f64, u32, u32) -> f64) {
+    fn strikes(&self, o: Vec3, d: Vec3, limit: f64, strike: &mut dyn FnMut(f64, u32, u32) -> f64) {
+        // Of two things at one distance it matters which is hit: a box is not passed over for the last bits of a number.
+        let a_little_further = |limit: f64| if limit < f64::MAX / 2.0 { limit * (1.0 + 1e-12) } else { limit };
+        let mut limit = a_little_further(limit);
         let mut stack: Vec<u32> = if self.stands.is_empty() { Vec::new() } else { vec![0] };
         while let Some(node) = stack.pop().and_then(|n| self.nodes.get(n as usize)) {
             if !box_hit(node, o, d, limit) {
@@ -139,7 +142,7 @@ impl Field {
             }
             for s in self.stands.iter().skip(node.start as usize).take(node.count as usize) {
                 if box_hit(&s.bounds, o, d, limit) {
-                    limit = s.strikes(o, d, limit, strike);
+                    limit = a_little_further(s.strikes(o, d, limit, strike)).min(limit);
                 }
             }
         }
