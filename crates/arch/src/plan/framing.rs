@@ -13,7 +13,7 @@ use cadcraft_doc::arch::{
 use cadcraft_doc::{Handle, Layer};
 use cadcraft_geom::Vec2;
 
-use super::place::{Drawn, Spot, text_height, text_width, upright};
+use super::place::{Drawn, Spot, TAKEN, text_height, text_width, upright};
 use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
 use crate::frame::{Framed, HouseFrame, Member, MemberRole, floor_level};
 
@@ -65,22 +65,30 @@ pub struct FrameParts {
     pub labels: bool,
     /// The level whose roofs are shown; those of every level without one.
     pub roof_level: Option<u32>,
+    /// Whether distances are in inches, not in millimetres.
+    pub inches: bool,
 }
 
 impl FrameParts {
     /// All that one plan can show together: the joists over the ceilings lie over those of the floor.
-    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, ceilings: false, roofs: true, labels: true, roof_level: None };
+    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, ceilings: false, roofs: true, labels: true, roof_level: None, inches: false };
 
     /// The parts whose layers are `on`.
     pub fn of(on: impl Fn(&str) -> bool) -> FrameParts {
         FrameParts {
             walls: on(LAYER_FRAME_WALL),
             floors: on(LAYER_FRAME_FLOOR),
-            ceilings: on(LAYER_FRAME_CEILING),
+            // One over the other neither could be read: with both on it is the floor.
+            ceilings: on(LAYER_FRAME_CEILING) && !on(LAYER_FRAME_FLOOR),
             roofs: on(LAYER_FRAME_ROOF),
             labels: on(LAYER_FRAME_LABEL),
-            roof_level: None,
+            ..Default::default()
         }
+    }
+
+    /// The same in the units lengths are shown in in the drawing `d`: in inches where it shows feet and inches.
+    pub fn in_units_of(self, d: &cadcraft_doc::Drawing) -> FrameParts {
+        FrameParts { inches: matches!(d.header.i64("LUNITS", 2), 3 | 4), ..self }
     }
 
     /// The parts whose layers are `on` in the open plan of `model`: the roofs of its level alone when it has one.
@@ -401,6 +409,17 @@ fn word(role: MemberRole) -> String {
     letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
 }
 
+/// The distance `gap` between two pieces: in millimetres, or in inches to a sixteenth.
+fn distance(gap: f64, inches: bool) -> String {
+    if !inches {
+        return format!("{:.0}", gap * 1000.0);
+    }
+    let parts = (gap / 0.0254 * 16.0).round() as i64;
+    let (whole, rest) = (parts / 16, parts % 16);
+    let shared = (0..4).map(|k| 1 << k).filter(|by| rest % by == 0).max().unwrap_or(1);
+    if rest == 0 { format!("{whole}\"") } else { format!("{whole}-{}/{}\"", rest / shared, 16 / shared) }
+}
+
 /// A place for a label beside a piece: how many lines are in its way, and the line that ties it to the piece.
 struct Tied {
     spot: Spot,
@@ -422,6 +441,8 @@ struct Labels<'a> {
     /// The same without the outlines of the walls, which an arrow may cross.
     pieces: Drawn,
     out: &'a mut PlanAnnotation,
+    /// Whether distances are written in inches.
+    inches: bool,
 }
 
 impl Labels<'_> {
@@ -458,8 +479,10 @@ impl Labels<'_> {
         // Of boards that lap some lie side by side: a double one is where they all do.
         let Some(first) = field.sticks.iter().filter_map(|k| list.get(*k)).min_by_key(|s| s.boards) else { return };
         // No distance where they stand at none.
-        let short = field.bays.first().map_or_else(|| first.text(), |bay| format!("{} @ {:.0}", first.text(), bay.gap * 1000.0));
+        let short = field.bays.first().map_or_else(|| first.text(), |bay| format!("{} @ {}", first.text(), distance(bay.gap, self.inches)));
         let long = format!("{}s {short}", word(first.role));
+        // What is neither a joist nor a rafter is not to be taken for one.
+        let short = if matches!(first.role, MemberRole::Joist | MemberRole::Rafter) { short } else { long.clone() };
         let mid = (gaps_middle(&field.bays, |b| b.across), gaps_middle(&field.bays, |b| (b.along.0 + b.along.1) / 2.0));
         let mut bays: Vec<Bay> = field.bays.iter().filter(|b| b.clear > TEXT + 0.02).copied().collect();
         bays.sort_by(|a, b| {
@@ -494,6 +517,9 @@ impl Labels<'_> {
                 all.iter().filter(|(wide, _)| gap.is_some_and(|gap| (gap - wide).abs() > EVEN)).for_each(|(_, bay)| self.drawn.take(bay));
                 let tied = self.tied(s, &short, None);
                 self.drawn = drawn;
+                // Over no other text; rather in such a bay.
+                let clear = |t: &Tied| self.drawn.hits(&t.spot) < TAKEN;
+                let tied = tied.filter(clear).or_else(|| self.tied(s, &short, None).filter(clear));
                 if let Some(tied) = tied {
                     self.tie(s, &short, &tied);
                 }
@@ -549,7 +575,7 @@ impl Labels<'_> {
 
     /// `text` beside `s`, along it or across it, on the side `outside` first; a line ties it to `s` from further off.
     fn beside(&mut self, s: &Stick, text: &str, outside: Option<Vec2>) {
-        if let Some(tied) = self.tied(s, text, outside) {
+        if let Some(tied) = self.tied(s, text, outside).filter(|t| t.hits < TAKEN) {
             self.tie(s, text, &tied);
         }
     }
@@ -568,7 +594,7 @@ impl Labels<'_> {
                 }
             }
         }
-        if let Some((s, tied)) = best {
+        if let Some((s, tied)) = best.filter(|(_, t)| t.hits < TAKEN) {
             self.tie(s, text, &tied);
         }
     }
@@ -835,7 +861,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     let pieces = drawn.clone();
     garage_floors(model, level).into_iter().for_each(|ring| drawn.keep_off(ring));
     crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
-    let mut labels = Labels { drawn, pieces, out: &mut out };
+    let mut labels = Labels { drawn, pieces, out: &mut out, inches: parts.inches };
     let sizes = named_sizes(sticks.iter().map(|s| &s.size));
     size_labels((model, house), level, sticks, &mut labels);
     if parts.floors {
@@ -1029,8 +1055,22 @@ mod tests {
         let list = all.values().next().unwrap();
         let field = fields(list, &[], &[0.4]).into_iter().max_by_key(|f| f.sticks.len()).unwrap();
         let mut out = PlanAnnotation::default();
-        Labels { drawn: Drawn::default(), pieces: Drawn::default(), out: &mut out }.field(list, &field, &[]);
+        Labels { drawn: Drawn::default(), pieces: Drawn::default(), out: &mut out, inches: false }.field(list, &field, &[]);
         let texts: Vec<&str> = out.labels.iter().map(|l| l.text.as_str()).collect();
         assert!(matches!(texts.as_slice(), [one] if one.starts_with("Joists 2x") && one.ends_with(" @ 400")), "{texts:?}");
+    }
+
+    #[test]
+    fn distances_are_in_millimetres_or_in_inches() {
+        for (gap, mm, inches) in [(0.4064, "406", "16\""), (0.6096, "610", "24\""), (0.48768, "488", "19-3/16\""), (0.0127, "13", "0-1/2\"")] {
+            assert_eq!((distance(gap, false).as_str(), distance(gap, true).as_str()), (mm, inches));
+        }
+    }
+
+    #[test]
+    fn a_plan_with_every_layer_of_the_frame_shows_the_floor_and_not_the_ceiling_over_it() {
+        let all = FrameParts::of(|_| true);
+        assert!(all.floors && !all.ceilings && all.roofs);
+        assert!(FrameParts::of(|l| l == LAYER_FRAME_CEILING).ceilings);
     }
 }

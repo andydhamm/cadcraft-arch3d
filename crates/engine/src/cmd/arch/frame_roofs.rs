@@ -335,6 +335,26 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_of_a_house_has_what_is_set_for_the_slopes_of_the_first() {
+        let mut s = house();
+        let id = over(&s, 2).unwrap();
+        s.execute(CMD, &json!({ "id": id, "rafterSize": "2x6" })).unwrap();
+        let m = &s.doc().unwrap().arch;
+        let of = |kind: &str, id: ArchId| cadcraft_doc::arch::object_handle(kind, id).unwrap().hex();
+        let walls = m.walls.iter().map(|w| of("wall", w.id));
+        let all: Vec<String> = walls.chain(m.rooms.iter().map(|r| of("room", r.id))).chain([of("roof", ArchId(0))]).collect();
+        s.execute("copy", &json!({ "handles": all, "delta": [20, 0] })).unwrap();
+        let row = s.execute(CMD, &json!({ "ids": ["r0"] })).unwrap()["roofs"][0].clone();
+        let planes = row["planes"].as_array().unwrap();
+        assert!(planes.len() == 2 && planes.iter().all(|p| p["rafterSize"] == "2x6"), "{row}");
+        let back = |p: &RoofPlane| p.base_edge[1] > 3.0 && p.base_edge[3] > 3.0;
+        for p in planes {
+            let k: usize = p["id"].as_str().unwrap().trim_start_matches("r0p").parse().unwrap();
+            assert!(back(&s.doc().unwrap().arch.roofs[0].planes[k]), "{p}");
+        }
+    }
+
+    #[test]
     fn what_was_set_for_a_slope_that_is_gone_is_dropped_and_the_reply_says_so() {
         let mut s = house();
         let id = over(&s, 2).unwrap();

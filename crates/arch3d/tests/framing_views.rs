@@ -66,7 +66,9 @@ fn a_section_has_the_finish_as_an_outline_and_the_cut_members_inside_it() {
     let mut m = house();
     let plain = made(&mut m, section(false, 8.4));
     let g = made(&mut m, section(true, 8.4));
-    assert_eq!(g.extent, plain.extent);
+    // As large, but for the line of text under it.
+    let [x0, low, x1, y1] = plain.extent;
+    assert!((g.extent[1] - low + 0.25).abs() < 1e-6 && [g.extent[0], g.extent[2], g.extent[3]] == [x0, x1, y1], "{:?}", g.extent);
     let (members, finish): (Vec<_>, Vec<_>) = g.rings.iter().partition(|r| r.material.starts_with("frame-"));
     // The same finish but for the piece that closes the wall over the window, and only what has no frame is still filled.
     assert_eq!(finish.len(), plain.rings.len() - 1);

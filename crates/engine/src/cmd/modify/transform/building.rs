@@ -251,7 +251,16 @@ fn drop_spare_roofs(m: &mut ArchModel, done: &mut Placed) {
         standing.is_subset(&outline)
     };
     let remade = |m: &ArchModel, id: ArchId| m.roofs.iter().find(|r| r.id == id && !r.manual && !r.hand_edited).is_some_and(|r| enclosed(r.level));
-    let spare: Vec<ArchId> = done.made.iter().filter(|((kind, was), _)| *kind == "roof" && remade(m, *was)).map(|(_, (_, now))| *now).collect();
+    let pairs = done.made.iter().filter(|((kind, was), _)| *kind == "roof" && remade(m, *was));
+    let pairs: Vec<(ArchId, ArchId)> = pairs.map(|((_, was), (_, now))| (*was, *now)).collect();
+    // What is set for single slopes of the copy goes on in the one roof over both.
+    for (was, now) in &pairs {
+        let own = m.roofs.iter().find(|r| r.id == *now).and_then(|r| r.framing.as_ref()).map_or_else(Vec::new, |f| f.planes.clone());
+        if let Some(f) = m.roofs.iter_mut().find(|r| r.id == *was).and_then(|r| r.framing.as_mut()) {
+            f.planes.extend(own);
+        }
+    }
+    let spare: Vec<ArchId> = pairs.into_iter().map(|p| p.1).collect();
     m.roofs.retain(|r| !spare.contains(&r.id));
     done.made.retain(|(_, (kind, now))| *kind != "roof" || !spare.contains(now));
 }

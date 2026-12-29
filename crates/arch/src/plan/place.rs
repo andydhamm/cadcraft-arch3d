@@ -85,6 +85,9 @@ impl Spot {
     }
 }
 
+/// What a place with another text in it counts as, in lines.
+pub(super) const TAKEN: usize = 100;
+
 /// What is drawn already.
 #[derive(Clone, Debug, Default)]
 pub struct Drawn {
@@ -168,7 +171,7 @@ impl Drawn {
         };
         found.sort_unstable();
         found.dedup();
-        found.len() + 100 * self.solids.iter().filter(|s| meets(s, spot)).count()
+        found.len() + TAKEN * self.solids.iter().filter(|s| meets(s, spot)).count()
     }
 
     /// Whether a line from `a` to `b` runs over a place that is taken.
