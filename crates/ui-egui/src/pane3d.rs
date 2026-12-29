@@ -363,7 +363,7 @@ pub struct Pane3d {
     /// updated by later revisions, dropped when the document changes.
     cache: Option<cadcraft_arch3d::SceneCache>,
     /// Makes models beside the window ([`Pane3d::work_beside`]); without it a build waits for all of them.
-    loader: Option<Loader>,
+    pub(crate) loader: Option<Loader>,
     /// Counts the times models arrived: the scene is another one each time.
     arrivals: u64,
     /// The drawing now shown is another one than the renderer knows.
@@ -3291,7 +3291,7 @@ fn locate(scene: &cadcraft_render3d::Scene3d, hit: &cadcraft_arch3d::pick::PickH
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -4578,7 +4578,7 @@ mod tests {
     }
 
     /// A house with a garden of `plants` things from three models, each with a picture of its own.
-    fn garden(plants: u32) -> cadcraft_doc::ArchModel {
+    pub(crate) fn garden(plants: u32) -> cadcraft_doc::ArchModel {
         use cadcraft_doc::arch::{Furnishing, ImageRgba, LightFixture, LightKind, SymbolMesh, SymbolPart};
         let mut m = house();
         for (key, high, colour) in [("chair", 0.9f32, 90u8), ("bush", 1.3, 160), ("tree", 3.0, 30)] {

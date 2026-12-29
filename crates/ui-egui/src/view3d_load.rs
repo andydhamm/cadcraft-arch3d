@@ -84,6 +84,19 @@ impl Loader {
         Loader::of(self.beside.clone())
     }
 
+    /// Leave the orders alone, as a thread does that takes long, until [`Loader::go_on`].
+    #[cfg(test)]
+    pub fn hold(&self) {
+        self.at_work.store(true, Ordering::SeqCst);
+    }
+
+    /// Make in the frames what was held.
+    #[cfg(test)]
+    pub fn go_on(&mut self) {
+        self.at_work.store(false, Ordering::SeqCst);
+        self.beside.threads = false;
+    }
+
     /// Have `orders` made.
     pub fn send(&mut self, orders: Vec<Order>) {
         if orders.is_empty() {

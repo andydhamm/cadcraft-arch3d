@@ -1998,7 +1998,7 @@ menu	View	视图
 	a folder, or an unknown address	文件夹或未知地址
 	Your catalog comes from	您的目录来自
 	The catalog for this plan comes from	此平面图的目录来自
-	Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.	正在将真实物品放入您的平面图。CADCraft 可能会有一两分钟没有响应。请稍候。
+	Putting the real things into your plan.	正在将真实物品放入您的平面图。
 	Loading things from your catalogs: {done} of {count}	正在从您的目录加载物品：{done}/{count}
 	This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them.	此图形使用这些目录中的物品。没有这些目录的人打开此图形时，会被询问是否要下载。
 	None yet. When you use something from a catalog that can be downloaded, the catalog is added here.	暂无。当您使用可下载目录中的物品时，该目录会添加到此处。
@@ -2054,6 +2054,8 @@ menu	View	视图
 	Open Sample Plan	打开示例平面图
 	Opening {name}...	正在打开 {name}...
 	Building the house	正在建造房屋
+	Loading the 3D view: {done} of {count} things	正在加载三维视图：{done}/{count} 件物品
+	Loading the 3D view: pictures and light	正在加载三维视图：图片和光线
 	A sample opens as a new drawing of your own.	示例会作为您自己的新图形打开。
 	Craftsman house	工匠风格住宅
 	Modern house	现代住宅

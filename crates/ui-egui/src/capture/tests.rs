@@ -129,6 +129,39 @@ fn admission_counts_completed_but_undrained_and_never_evicts() {
 }
 
 /// A completed callback whose deadline has passed is rejected: the reply reports "timeout" and the request is removed from `Shots`; the test does not inspect the filesystem.
+/// A picture of the window, and a wait for it to be idle, wait for the models of the 3D view however long they take.
+#[test]
+fn a_capture_waits_for_the_models_of_the_3d_view() {
+    use crate::view3d_load::{Beside, Loader};
+    let mut app = app();
+    app.run("ui.show3d", json!({"on": true})).unwrap();
+    let share = cadcraft_render3d::settle::FrameShare::none();
+    let loader = Loader::of(Beside { wake: Arc::new(|| {}), threads: true, at_once: 0, share });
+    loader.hold();
+    app.pane3d.loader = Some(loader);
+    let st = app.session.state_mut().unwrap();
+    let doc = Arc::make_mut(&mut st.doc);
+    doc.arch = crate::pane3d::tests::garden(6);
+    doc.touch_arch();
+    st.revision += 1;
+    let ctx = egui::Context::default();
+    ui_frame(&mut app, &ctx).drop_without_applying_deltas();
+    assert_eq!(app.pane3d.loading().map(|l| (l.here, l.all)), Some((0, 6)));
+    let _reply = admit_one(&mut app, &ctx);
+    for _ in 0..3 {
+        assert!(issue_after_settling(&mut app, &ctx).1.is_empty(), "a picture of half a house");
+    }
+    app.pane3d.loader.as_mut().unwrap().go_on();
+    let mut taken = 0;
+    for _ in 0..200 {
+        taken += issue_after_settling(&mut app, &ctx).1.len();
+        if taken > 0 {
+            break;
+        }
+    }
+    assert!(taken == 1 && app.pane3d.loading().is_none());
+}
+
 #[test]
 fn deadline_is_checked_before_writing_a_completed_image() {
     let ctx = egui::Context::default();

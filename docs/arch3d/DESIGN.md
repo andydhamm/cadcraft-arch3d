@@ -1302,11 +1302,33 @@ A drawing lists the installed catalogs its library items come from, so that whoe
 - `library::packs::follow_use` keeps the list after each command. An entry nothing has used yet stays: somebody wrote it.
 - Drawings and their lists are looked at when they become active, however they were opened, so a sample inside the program asks
   like any other plan.
-- Open: the window does not answer while the 3D view takes many models in. For the craftsman house (2,800 placed models, 124
-  different, on a software renderer) the parts were: placing the meshes 8 s, decoding and shrinking pictures 5 s, sorting out
-  copies 3 s, shadow planning 2 s, then the renderer's first frame. A card says so before it begins. To do it in steps, the
-  scene and the texture arrays must be made on another thread while the old ones are drawn (the pane's scene cache,
-  `MaterialTextures::with_layers`).
 - Open: hinges and latches of a missing package (`cabinet {hinge, latch}`) are refused, not stood in for; `library.install`
   reads a whole package into memory before it writes it; there is no resume of a broken download.
 
+## The 3D view loads beside the window
+
+The window's 3D view (`Pane3d::work_beside`, called by the programs) never waits for a whole house. Everything else does: a pane
+in a test, a render, an export and Render This Picture build and draw the complete scene at once.
+
+- **Models** (`arch3d::arrivals`, `view3d_load::Loader`). `SceneCache::new_in_steps` and `update_in_steps` leave out furnishings
+  when more than `AT_ONCE` corners are new. `orders` says what is missing, a symbol an order; a thread makes them, `take_in`
+  puts them into the scene. An arrival carries the inputs it was made from: when the drawing has moved on, what no longer fits is
+  dropped. So the scene is always a part of the present drawing, and when nothing is missing it equals a build at once.
+- **The card** (`render3d::settle`). `Offscreen::settle` gives the part of a scene that can be drawn now. New geometry, the arrays
+  of pictures, the sky's pictures, the light meter's trees and the edges of the line styles are made on threads when they are
+  more than a `FrameShare`; the house itself always goes at once. Geometry lies in slabs of 8 MiB keyed by what it is made of
+  (`slabs::Stock`), so the next scene finds what the last one had, and an edit sends only what it changed.
+- **Shadows of lamps** follow a few layers a frame (`ShadowAtlas::set_pace`) while things are only added. When something went or
+  moved, all are drawn again in that frame: no shadow is left of what is gone.
+- **Lists are shared** (`Held`). A mesh, the scene, the cache and the renderer hold the same corners, and the number and the box
+  of a list are worked out once.
+- **When a frame is whole** (`Settled::whole`, `Offscreen::lacks_details`) the scene and its key are those of a renderer that
+  waited, and so is every pixel. Finalize Render and `ui.screenshot` wait for that.
+- **Another drawing** gives everything up (`Loader::anew`, `Offscreen::forget_scene`). Threads look at a flag between two pieces.
+  On exit the window waits up to 2 s for those that use the card.
+- **When something fails** on a thread, the scene is drawn as without all this, which reports what is wrong as ever.
+- **In a browser** there are no threads: the same pieces are made in the frames, 12 ms at a time. One large piece (a model, a
+  picture) can take longer.
+- The renderer of the view and its pipelines are made on a thread when the program starts.
+- Open: a frame still waits for the graphics card. A house of eight million triangles takes a small card longer than a tenth of a
+  second for each new group. The first list of the 2D plan is made in the frame.
