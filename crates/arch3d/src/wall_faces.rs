@@ -2,7 +2,8 @@
 //! has a finish or a paint of its own.
 
 use cadcraft_doc::arch::paint::Side;
-use cadcraft_doc::arch::{Finish, MaterialRef, Wall, WallPart};
+use cadcraft_arch::wall_layers::layer_material;
+use cadcraft_doc::arch::{MaterialRef, Wall, WallPart};
 use cadcraft_doc::{ArchId, ArchModel};
 
 use crate::mesh::Mesh;
@@ -26,22 +27,11 @@ pub(crate) fn faces(model: &ArchModel, wall: &Wall) -> Vec<LayerFace> {
     let mut out = Vec::new();
     for p in model.layered_parts(wall) {
         for (outside, layer) in [(true, p.ty.layers.first()), (false, p.ty.layers.last())] {
-            let material = layer.and_then(|l| shown(model, &l.material));
+            let material = layer.and_then(|l| layer_material(model, l));
             out.extend(material.map(|material| LayerFace { part: p.part, outside, material }));
         }
     }
     out
-}
-
-/// The material a layer's own name stands for: a finish, a colour, or a material of the drawing. Any other name is only a
-/// name.
-fn shown(model: &ArchModel, name: &str) -> Option<MaterialRef> {
-    let name = name.trim();
-    let found = Finish::parse(&name.to_ascii_lowercase()).map(MaterialRef::Finish).or_else(|| MaterialRef::parse(name))?;
-    match &found {
-        MaterialRef::Item(id) if !model.materials.contains_key(id) => None,
-        _ => Some(found),
-    }
 }
 
 /// `meshes`, made for `wall` or for its part `part`, with the faces of its layers as meshes of their own. `thickness` is

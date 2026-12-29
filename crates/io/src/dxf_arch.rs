@@ -438,6 +438,25 @@ pub(crate) fn proxy_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
         .collect()
 }
 
+/// The lines between the layers of the walls that have layers, one open LWPOLYLINE each, marked as [`proxy_polylines`] marks
+/// the outlines. Of a wall with another type below, these are the layers of the lower part.
+pub(crate) fn proxy_layer_lines(m: &ArchModel) -> Vec<Vec<Tag>> {
+    let mut out = Vec::new();
+    for w in cadcraft_arch::wall_layers::wall_layers(m, true) {
+        if w.part == cadcraft_doc::arch::WallPart::Above {
+            continue;
+        }
+        let between = (1..w.offsets.len().saturating_sub(1)).flat_map(|k| w.boundary_lines(k));
+        for line in between.filter(|l| l.len() > 1 && l.iter().all(|p| p.is_finite())) {
+            let mut t = vec![Tag::i(90, i64::try_from(line.len()).unwrap_or_default()), Tag::i(70, 0)];
+            t.extend(line.iter().flat_map(|p| [Tag::f(10, p.x), Tag::f(20, p.y)]));
+            t.extend([Tag::s(1001, crate::dxf_ext::APP), Tag::s(1000, ARCH_PROXY_MARKER), Tag::s(1000, w.wall.to_string())]);
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// The DXF groups (after the common entity groups) of the whole plan symbol per opening:
 /// every polyline of `cadcraft_arch::symbol::opening_symbol` (jambs, leaf, the swing
 /// arc, frame and glass lines) is written as its own LWPOLYLINE on the opening's layer

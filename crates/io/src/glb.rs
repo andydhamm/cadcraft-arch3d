@@ -117,7 +117,7 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
     let mut foundation_stems: HashMap<u32, u32> = HashMap::new();
     let mut foundation_footings: HashMap<u32, u32> = HashMap::new();
     let mut wall_bodies: HashMap<u32, u32> = HashMap::new();
-    let (mut roof_caps, mut roof_walls, mut dormer_walls) = (HashMap::new(), HashMap::new(), HashMap::new());
+    let (mut roof_caps, mut roof_walls, mut dormer_walls, mut wall_faces) = (HashMap::new(), HashMap::new(), HashMap::new(), HashMap::new());
     let mut names = Vec::new();
     for m in scene.meshes.iter().filter(|m| !m.positions.is_empty()) {
         let name = match m.material.as_str() {
@@ -166,6 +166,8 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             "slab" => format!("slab-r{}", m.object.0),
             "ceiling-layer" => format!("ceiling-r{}-layer", m.object.0),
             mat if mat.starts_with("wall-") && finish_of(mat).is_some() => format!("wall-{}-exterior", m.object),
+            // The outer layers of a wall, each face of each part by itself.
+            mat if mat.starts_with("wall-face:") => format!("wall-{}-face-{}", m.object, next_index(&mut wall_faces, m.object.0)),
             mat if mat.starts_with("roof-") && finish_of(mat).is_some() => {
                 let plane = roof_planes.entry(m.object.0).or_insert(0);
                 let i = *plane;

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::curve::WallPath;
-use cadcraft_doc::arch::{DimensionTo, LayerFunction, LayeredPart, OpeningKind, Side, WallPart, WallType};
+use cadcraft_doc::arch::{DimensionTo, Finish, LayerFunction, LayeredPart, MaterialRef, OpeningKind, Side, WallLayer, WallPart, WallType};
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Bounds2, Vec2, line_line_infinite};
 
@@ -89,6 +89,22 @@ impl WallLayers<'_> {
         let Some(&n) = self.offsets.get(k) else { return Vec::new() };
         self.boundary_spans(k).into_iter().map(|(a, b)| self.path.line(a, b, n)).collect()
     }
+}
+
+/// The material a layer shows in 3D: a finish, a colour, or a material of the drawing (`item:<id>`). Any other text is only
+/// what it is called.
+pub fn layer_material(model: &ArchModel, layer: &WallLayer) -> Option<MaterialRef> {
+    let name = layer.material.trim();
+    match Finish::parse(&name.to_ascii_lowercase()).map(MaterialRef::Finish).or_else(|| MaterialRef::parse(name))? {
+        MaterialRef::Item(id) if !name.starts_with("item:") || !model.materials.contains_key(&id) => None,
+        found => Some(found),
+    }
+}
+
+/// The material that the layers of `w` show on `side`; of a split wall that of its lower part.
+pub(crate) fn face_material(model: &ArchModel, outer: Side, w: &Wall, side: Side) -> Option<MaterialRef> {
+    let part = model.layered_parts(w).into_iter().next()?;
+    layer_material(model, if side == outer { part.ty.layers.first() } else { part.ty.layers.last() }?)
 }
 
 /// The layers of every wall that has some, in the order of the walls; the lower part of a wall before the upper one. With

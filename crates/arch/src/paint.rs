@@ -181,6 +181,13 @@ pub fn opening_parts(o: &Opening) -> Vec<OpeningPart> {
 fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
     let finish = |f: Finish| format!("finish:{}", f.name());
     let default = |n: &str| format!("default:{n}");
+    // The layer that is outermost there, but for a wall with a finish of its own on that side.
+    if let Surface::WallSide { wall, side } = s
+        && let Some(w) = model.wall(*wall).filter(|w| w.finish.is_none_or(|f| !f.for_walls()) || *side != outer.of_id(*wall))
+        && let Some(m) = crate::wall_layers::face_material(model, outer.of_id(*wall), w, *side)
+    {
+        return m.key();
+    }
     match s {
         Surface::WallSide { .. } | Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::Roof(_) => {
             match crate::room_finish::unpainted_finish_in(model, outer, s) {
