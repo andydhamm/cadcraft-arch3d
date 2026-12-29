@@ -596,7 +596,12 @@ impl Piece {
     fn read(s: &mut Session, id: &str) -> Result<Piece, String> {
         let rec = s.library.item(id).cloned().ok_or("not in the library")?;
         match rec.kind {
-            ItemKind::Symbol => Ok(Piece::Model(Box::new(rec), Arc::new(s.library.symbol(id)?))),
+            ItemKind::Symbol => {
+                let mesh = Arc::new(s.library.symbol(id)?);
+                // Its outline is found here, a model at a time, and not for all of them in the frame that shows them.
+                cadcraft_arch::furnishing::look_over_symbol(&mesh);
+                Ok(Piece::Model(Box::new(rec), mesh))
+            }
             ItemKind::Material => crate::cmd::arch::paint::material_of(s, id).map(|m| Piece::Material(Box::new(m))),
             ItemKind::Backdrop => crate::cmd::arch::backdrop::picture_of(s, id).map(|p| Piece::Backdrop(id.to_string(), Box::new(p))),
             _ => Err("it has no model or picture".into()),

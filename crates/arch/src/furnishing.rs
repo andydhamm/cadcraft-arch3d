@@ -64,7 +64,12 @@ fn hull_of(symbol: &Arc<SymbolMesh>) -> Arc<Hull> {
 
 /// Find the outlines of the symbols of `model` now, where nobody waits for them: the first plan is then drawn at once.
 pub fn look_over(model: &ArchModel) {
-    model.symbols.all_shared().for_each(|symbol| drop(hull_of(symbol)));
+    model.symbols.all_shared().for_each(look_over_symbol);
+}
+
+/// [`look_over`] for one symbol.
+pub fn look_over_symbol(symbol: &Arc<SymbolMesh>) {
+    hull_of(symbol);
 }
 
 /// [`PlanOutlines::of`], with the size and the hull of the symbols met so far.
