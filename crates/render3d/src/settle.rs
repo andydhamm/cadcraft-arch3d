@@ -234,8 +234,8 @@ pub(crate) struct Beside {
     visible: bool,
     /// The drawing (`drawing` of [`Offscreen::settle`]), the ground, the meshes and the key of the last scene that lacked something.
     partial: Option<(u64, bool, usize, u64)>,
-    /// The scene of the last frame, with ground or without.
-    asked: Option<(u64, bool)>,
+    /// The next scene that is asked for is drawn at once.
+    at_once: bool,
     /// Something went wrong for this scene: it is drawn as it would be without this, which says what.
     failed: Option<(u64, bool)>,
     settled: Option<((u64, bool), Settled)>,
@@ -292,7 +292,7 @@ impl Beside {
             redraw: 0.0,
             visible: false,
             partial: None,
-            asked: None,
+            at_once: false,
             failed: None,
             settled: None,
         }
@@ -438,7 +438,7 @@ impl Offscreen {
         self.parcels
     }
 
-    /// Wait for nothing any more: the scene of the last frame is drawn at once, as without [`Offscreen::work_beside`]. That
+    /// Wait for nothing any more: the next scene is drawn at once, as without [`Offscreen::work_beside`]. That
     /// does all that is missing, or says what is wrong and when it is tried again.
     pub fn draw_at_once(&mut self) {
         if let Some(mut beside) = self.beside.take() {
@@ -447,10 +447,16 @@ impl Offscreen {
         }
     }
 
+    /// The scene that was asked for cannot be brought in steps.
+    fn whole_at_once(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, asked: (u64, bool)) -> Settled {
+        self.give_up(beside);
+        (beside.at_once, beside.failed) = (false, Some(asked));
+        Settled::whole(scene, asked.0)
+    }
+
     fn give_up(&mut self, beside: &mut Beside) {
-        let asked = beside.asked;
         *beside = beside.anew();
-        (beside.asked, beside.failed) = (asked, asked);
+        beside.at_once = true;
         self.edges = None;
         self.meter.give_up();
         self.failures += 1;
@@ -497,7 +503,9 @@ impl Offscreen {
         let (asked, whole) = ((key, ground), Settled::whole(scene, key));
         self.take_in();
         let Some(mut beside) = self.beside.take() else { return whole };
-        beside.asked = Some(asked);
+        if std::mem::take(&mut beside.at_once) {
+            beside.failed = Some(asked);
+        }
         let settled = if beside.failed == Some(asked) {
             whole
         } else if crate::faults::lost(&self.device).is_some() {
@@ -616,15 +624,13 @@ impl Offscreen {
         let extra = extra_meshes(scene, ground);
         let copies = self.finder.find(scene, self.worth_sharing);
         if crate::pipeline::fits(scene, &extra, &copies, self.device.limits().max_buffer_size).is_err() {
-            self.give_up(beside);
-            return Settled::whole(scene, key);
+            return self.whole_at_once(beside, scene, asked);
         }
         let plan = Plan::of(scene, &extra, &copies);
         self.stock.keep(plan.wanted());
         let pictures = self.settle_pictures(beside, scene);
         if self.settle_geometry(beside, &plan, scene).is_err() {
-            self.give_up(beside);
-            return Settled::whole(scene, key);
+            return self.whole_at_once(beside, scene, asked);
         }
 
         // What can be drawn: a copy of a model with its geometry and its pictures, and all of the house, which shows
@@ -646,8 +652,7 @@ impl Offscreen {
         let whole = all_drawn && pictures.is_none() && ready && beside.without_sky.is_none();
         if !whole && !beside.waits() {
             // Nothing would ever end this.
-            self.give_up(beside);
-            return Settled::whole(scene, key);
+            return self.whole_at_once(beside, scene, asked);
         }
         let (shown, copies, plan) = if lacking.is_empty() {
             (scene.clone(), copies, plan)
@@ -670,8 +675,7 @@ impl Offscreen {
         match self.assemble(&shown, &extra, &plan) {
             Ok(meshes) => self.now_resident((shown_key, ground), meshes, copies),
             Err(_) => {
-                self.give_up(beside);
-                return Settled::whole(scene, key);
+                return self.whole_at_once(beside, scene, asked);
             }
         }
         beside.last = Some(Clock::now());
@@ -760,7 +764,7 @@ impl Offscreen {
         self.beside.as_ref().is_some_and(|b| b.without_sky.as_ref().is_some_and(|sky| sky.key == key))
     }
 
-    /// Whether the scene of the last frame is drawn at once, because something went wrong beside the window.
+    /// Whether the scene is drawn at once, because something went wrong beside the window.
     pub(crate) fn draws_at_once(&self) -> bool {
         self.beside.as_ref().is_some_and(|b| b.failed.is_some())
     }
