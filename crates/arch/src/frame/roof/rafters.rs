@@ -24,6 +24,8 @@ const EVEN: f64 = 0.02;
 pub(super) const SHORTEST: f64 = 0.15;
 /// Boards on each side of a hole, and in each header.
 const DOUBLE: usize = 2;
+/// The least length of a slanted edge of a hole with a board along it (m).
+const LEAST_CORNER: f64 = 0.3;
 
 /// What stands in a slope, along its rafters and left of the origin, and whether a header goes under and over it.
 #[derive(Clone, Copy, Debug)]
@@ -148,6 +150,7 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
         let ring = run.ring();
         hips.iter().any(|h| crate::poly::ring_area(&super::cut::common(&ring, &h.ring)) > 1e-5)
     };
+    let slanted = holes;
     let holes = wells(s, holes, w);
     let mut around: Vec<Well> = Vec::new();
     for h in &holes {
@@ -171,6 +174,15 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
             }
         }
         around.push(Well { v, u, heads });
+    }
+    // Where there is no room for a header over it, up to the board the slope ends at.
+    let top = |h: &Well| {
+        let at = |v: f64| strip(v).into_iter().find(|r| overlaps(r.along(), (h.u.1 - w, h.u.1))).map_or(h.u.1, |r| r.along().1);
+        if h.heads[1] { h.u.1 } else { [h.v.0, (h.v.0 + h.v.1 - w) / 2.0, h.v.1 - w].map(at).into_iter().fold(f64::INFINITY, f64::min) }
+    };
+    let corners: Vec<Corner> = around.iter().flat_map(|h| h.corners(s, slanted, top(h))).collect();
+    for c in &corners {
+        lay.board(MemberRole::Valley, (c.board.clone(), c.along), ([s.grad.x, s.grad.y, s.z0], s.deep()), &s.size);
     }
     for side in s.sides.iter().flatten() {
         let along = side.dir().cross(d).abs() < super::slope::SAME_WAY;
@@ -239,6 +251,9 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
         for k in 0..count {
             let mid = start.dot(n) + step * (first + k as f64);
             let v = (mid - w / 2.0, mid + w / 2.0);
+            for run in corners.iter().flat_map(|c| runs(&c.free, d, v)) {
+                lay.piece(MemberRole::Rafter, s, &run);
+            }
             // Out past a gable wall only the lookouts are.
             for run in strip(v.0).iter().flat_map(|run| beside_rakes(run, v, rakes.iter())) {
                 let close = |f: &Fixed| v.0 < f.v.1 + SQUEEZED && v.1 > f.v.0 - SQUEEZED && overlaps(f.run.along(), run.along());
@@ -270,6 +285,47 @@ fn standing(fixed: &[Fixed], rakes: &[Rake], around: &[Well]) -> Vec<Fixed> {
         }
     }
     stand
+}
+
+/// The part of a well beside a slanted edge of its hole: the board along that edge, and what is left up to the header.
+struct Corner {
+    board: Vec<Vec2>,
+    along: Vec2,
+    free: Vec<(Vec2, Vec2)>,
+}
+
+impl Well {
+    /// The corners over the roof of a dormer, whose hole in the slope `s` narrows as it goes up, as far as `top`.
+    fn corners(&self, s: &Slope, holes: &[&[Vec2]], top: f64) -> Vec<Corner> {
+        let (d, n, w) = (s.along, s.along.perp(), s.size.width);
+        let at = |u: f64, v: f64| d * u + n * v;
+        let whole = crate::poly::ensure_ccw(&[at(self.u.0, self.v.0), at(top, self.v.0), at(top, self.v.1), at(self.u.0, self.v.1)]);
+        let inside = |hole: &&&[Vec2]| overlaps(crate::panelling::extent(hole, n), self.v) && overlaps(crate::panelling::extent(hole, d), self.u);
+        let mut out = Vec::new();
+        for hole in holes.iter().filter(inside) {
+            let ring = crate::poly::ensure_ccw(hole);
+            for (a, b) in super::cut::sides(&ring) {
+                let dir = (b - a).normalized();
+                let outward = -dir.perp();
+                let slanted = dir.cross(d).abs() > super::slope::SAME_WAY
+                    && outward.dot(d) > super::slope::SAME_WAY
+                    && dir.dot(d).abs() > super::slope::SAME_WAY;
+                if !slanted || a.dist(b) < LEAST_CORNER {
+                    continue;
+                }
+                let (low, high) = if a.dot(d) < b.dot(d) { (a, b) } else { (b, a) };
+                // Up to the line up the slope through the upper end of the edge.
+                let past = if low.dot(n) < high.dot(n) { -d } else { d };
+                let there = super::cut::left_of(&super::cut::left_of(&whole, a, -dir), high, past);
+                let board = super::cut::left_of(&there, a + outward * w, dir);
+                let free = super::cut::left_of(&there, a + outward * w, -dir);
+                if board.len() >= 3 {
+                    out.push(Corner { board, along: (high - low).normalized(), free: super::cut::sides(&free).collect() });
+                }
+            }
+        }
+        out
+    }
 }
 
 /// What is left of the rafter `run` at `v` beside the wells: it ends at their headers.
@@ -313,7 +369,7 @@ fn rake(lay: &mut Lay, s: &Slope, r: &Rake, (edges, wells, stand): (&[(Vec2, Vec
     };
     // From the ridge down.
     let mut rows: Vec<(f64, (Run, LumberSize))> =
-        (1..=count).map(|k| r.u.1 - step * k as f64 - w).filter(|u| *u > r.u.0 + w).filter_map(|u| Some((u, clear(u)?))).collect();
+        (1..=count).map(|k| r.u.1 - step * k as f64).filter(|u| *u > r.u.0 + w).filter_map(|u| Some((u, clear(u)?))).collect();
     // At a jog, where the roof goes on, one at the end holds the rafters that stop there.
     let goes_on = |u: f64| s.holds(s.along * u + n * ((r.v.0 + r.v.1) / 2.0));
     for (u, on) in [(r.u.0, goes_on(r.u.0 - 0.05)), (r.u.1 - w, goes_on(r.u.1 + 0.05))] {

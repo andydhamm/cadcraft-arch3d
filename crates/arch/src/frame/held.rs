@@ -26,6 +26,8 @@ const LEAST_NAILED: f64 = 0.04;
 const MEETING: f64 = 0.03;
 /// The longest free end of a rafter past the wall under it (m).
 const LONGEST_TAIL: f64 = 1.8;
+/// The furthest a rafter goes up past the last thing under it, and the longest one with nothing under it at a corner (m).
+const LONGEST_HEAD: f64 = 0.9;
 
 /// A thing that holds others, as they see it.
 #[derive(Clone, Copy)]
@@ -231,8 +233,10 @@ pub(super) fn without_a_wall(members: &[Member], beside: &[Body]) -> [usize; 2] 
         let hold = Hold::of(me, others.chain(beside), Kind::Rafter);
         let rises = Vec2::new(me.foot[0], me.foot[1]).dot(me.along) >= 0.0;
         for (e, far) in [(0, hold.on.first().map(|u| u - hold.u.0)), (1, hold.on.last().map(|u| hold.u.1 - u))] {
-            if !hold.ends[e] && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_TAIL {
-                out[usize::from((e == 1) == rises)] += 1;
+            let upper = (e == 1) == rises;
+            let most = if upper { LONGEST_HEAD } else { LONGEST_TAIL };
+            if !hold.ends[e] && far.map_or(hold.u.1 - hold.u.0 > LONGEST_HEAD, |far| far > most) {
+                out[usize::from(upper)] += 1;
             }
         }
     }

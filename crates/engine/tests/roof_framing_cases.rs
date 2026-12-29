@@ -234,3 +234,38 @@ fn a_roof_without_rafters_stays_and_has_joists_under_it() {
         assert!(of(&h, Framed::Ceiling, MemberRole::Joist).len() > 15, "{edit}: joists do not hang on rafters");
     }
 }
+
+/// The hole of a dormer narrows as it goes up: jack rafters stand on boards along its edges there.
+#[test]
+fn the_roof_beside_a_gable_dormer_is_framed_down_to_the_edges_of_its_hole() {
+    let dormer = |x: f64, kind: &str| ("dormer", json!({ "at": [x, 1.0], "kind": kind, "width": 2.0 }));
+    let mut steps = vec![walls(json!([[0, 0], [10, 0], [10, 7], [0, 7]]), 0.2, 2.7), rooms(), roof("gable", 12.0)];
+    steps.extend([dormer(3.0, "gable"), dormer(7.0, "gable")]);
+    let h = frame(&build(&steps));
+    let valleys = of(&h, Framed::Roof, MemberRole::Valley);
+    assert_eq!(valleys.len(), 4, "two boards at each");
+    for v in &valleys {
+        let d = v.board.along.normalized();
+        let beside = |m: &&Member| ends(m).iter().any(|(_, past)| point_in_polygon(&v.board.ring, *past));
+        let own = of(&h, Framed::Roof, MemberRole::Rafter).iter().filter(beside).count();
+        assert!((1..=3).contains(&own), "{own} jacks on {}, which runs {d:?}", v.key);
+    }
+    assert!(!says(&h, "stand further apart") && !says(&h, "left out"), "{:?}", notes(&h));
+}
+
+/// Counted by hand: a gable of 10 x 7 at 6 in 12 with an overhang of 0.4.
+#[test]
+fn both_slopes_of_a_plain_gable_have_the_lookouts_one_counts_by_hand() {
+    let h = frame(&build(&[walls(json!([[0, 0], [10, 0], [10, 7], [0, 7]]), 0.2, 2.4), rooms(), roof("gable", 6.0)]));
+    let lookouts = of(&h, Framed::Roof, MemberRole::Lookout);
+    let at = |low: bool, left: bool| {
+        let mid = |m: &&Member| m.board.ring.iter().fold(Vec2::ZERO, |a, p| a + *p) / m.board.ring.len() as f64;
+        lookouts.iter().filter(|m| (mid(m).y < 3.5) == low && (mid(m).x < 5.0) == left).count()
+    };
+    assert_eq!([at(true, true), at(true, false), at(false, true), at(false, false)], [6; 4]);
+    // They reach in at least as far as they reach out past the studs.
+    for m in &lookouts {
+        let x = m.board.ring.iter().map(|p| if p.x < 5.0 { p.x } else { 10.0 - p.x }).fold(f64::MIN, f64::max);
+        assert!(x > 0.38, "{} reaches in to {x:.3}", m.key);
+    }
+}
