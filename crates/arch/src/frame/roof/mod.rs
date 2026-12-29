@@ -253,7 +253,7 @@ impl Lay<'_> {
             // Right under the board where the wall is thicker than a stud.
             let mid = crate::poly::centre(&b.ring).dot(d.perp());
             let deep = (whole.1 - whole.0).min(DEEPEST_POST);
-            let from = (mid - deep / 2.0).clamp(whole.0, whole.1 - deep);
+            let from = (mid - deep / 2.0).min(whole.1 - deep).max(whole.0);
             let across = (from, from + deep);
             let size = lines::named(self.timber.standard, w, across.1 - across.0);
             for k in 0..=count as usize {
