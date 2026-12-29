@@ -8,7 +8,8 @@ model, the elevations, the sections and the sheets are built from them. This gui
 
 On a first run, Home Design opens with the tool sets on the left, the plan and the 3D view side by side in the
 middle, and the Library and Properties panes on the right. The plan area is the working canvas; the 3D panel
-shows the live 3D scene for the same model. The start page offers New Home Plan, Open and Sample House.
+shows the live 3D scene for the same model. The start page offers New Home Plan, Open and Sample House,
+and the sample plans. With a plan open you find these on the **Start** tab and under **File > Sample Plans...**.
 
 Under them are the sample plans: a craftsman house and a modern house, each by day and at dusk, and a kitchen. A click
 on one opens it as a new drawing without a file, so Save asks for a name and the sample stays as it is. **File > Sample
@@ -1902,6 +1903,7 @@ stays as listed, or as the installed catalog says. A version is numbers, with at
 - `cadcraft-cli packs plan.dxf` lists the catalogs the plan needs, as JSON. It downloads nothing.
 - `cadcraft-cli packs plan.dxf --download` downloads the ones you do not have.
 - `cadcraft-cli run plan.dxf --download-packs ...` does the same before the steps of a run.
+- A terminal shows how far a download is. That goes to stderr, so what a script reads from stdout stays as it is.
 
 The agent server (`cadcraft-cli mcp`) has no such flag. It says what is missing (`missingCatalogs` in the reply of `open`) and
 how a person gets it. In the browser version you cannot download catalogs; it says so.

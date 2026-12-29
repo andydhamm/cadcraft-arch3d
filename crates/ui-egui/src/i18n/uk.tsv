@@ -2529,3 +2529,10 @@
 	Bounces	Відбиття світла
 	Save with Camera {name}	Зберегти з камерою {name}
 	Remove from Camera	Видалити з камери
+	{name} was not downloaded.	{name} не завантажено.
+	{site} cannot be reached. Check your internet connection.	Не вдається зв’язатися з {site}. Перевірте з’єднання з інтернетом.
+	{site} does not accept the connection. It may work later.	{site} не приймає з’єднання. Можливо, це запрацює пізніше.
+	{site} did not answer in time. Check your internet connection, or wait a while.	{site} не відповідає вчасно. Перевірте з’єднання з інтернетом або трохи зачекайте.
+	There is no secure connection to {site}. Check your internet connection and the date and time of your computer.	Немає безпечного з’єднання з {site}. Перевірте з’єднання з інтернетом, а також дату й час на комп’ютері.
+	{site} did not answer as expected. Check your internet connection and whether you have to sign in to the network.	{site} відповідає не так, як очікувалося. Перевірте з’єднання з інтернетом і чи не потрібно ввійти в мережу.
+	The connection to {site} was lost. Check your internet connection.	З’єднання з {site} втрачено. Перевірте з’єднання з інтернетом.

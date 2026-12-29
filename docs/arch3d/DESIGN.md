@@ -1261,6 +1261,9 @@ A drawing lists the installed catalogs its library items come from, so that whoe
   `.hdr`, `.md`, `.txt`; 60,000 files, 4 GiB in all, 256 MiB each, a ratio of 200 over 1 MiB; no size but the listed one. Only
   then is anything written, into `installed/.fetch-*`, and `library.install`'s own checks follow. The folder goes when the fetch
   ends, however it ends; one left by a crash is swept a day later.
+- **What the network says.** `Trouble` tells apart a website that cannot be reached, takes no connection, is silent, is not
+  secure, answers strangely or is lost, and has a sentence for each that says what to do. The system's own words go to the log
+  of the window and to a note of the command line, never into the sentence.
 - **What the check says.** That the file is the one the drawing names, not who made it: whoever wrote the drawing wrote the
   address and the checksum. The question and the guide say so.
 - **Memory and time.** `install` reads and checks each file once, however many entries name it, and writes it at once, so one

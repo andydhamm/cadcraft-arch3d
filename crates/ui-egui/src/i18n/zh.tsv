@@ -2138,3 +2138,10 @@ menu	View	视图
 	Bounces	光线反弹次数
 	Save with Camera {name}	随相机 {name} 保存
 	Remove from Camera	从相机中移除
+	{name} was not downloaded.	{name} 未下载。
+	{site} cannot be reached. Check your internet connection.	无法连接到 {site}。请检查您的互联网连接。
+	{site} does not accept the connection. It may work later.	{site} 不接受连接。稍后可能会恢复。
+	{site} did not answer in time. Check your internet connection, or wait a while.	{site} 未及时响应。请检查您的互联网连接，或稍等片刻。
+	There is no secure connection to {site}. Check your internet connection and the date and time of your computer.	无法与 {site} 建立安全连接。请检查您的互联网连接以及计算机的日期和时间。
+	{site} did not answer as expected. Check your internet connection and whether you have to sign in to the network.	{site} 的响应不符合预期。请检查您的互联网连接，以及是否需要登录网络。
+	The connection to {site} was lost. Check your internet connection.	与 {site} 的连接已断开。请检查您的互联网连接。
