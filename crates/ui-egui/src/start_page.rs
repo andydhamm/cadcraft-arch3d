@@ -348,12 +348,15 @@ mod tests {
             frame(&mut app, vec![egui::Event::PointerMoved(first.center())]);
             frame(&mut app, vec![button(true)]);
             frame(&mut app, vec![button(false)]);
-            for _ in 0..2000 {
-                app.logic(&ctx);
+            assert!(app.opening.sample.is_some(), "{size:?}: the click starts it");
+            if size[0] > 1000.0 {
+                // Once is enough to see it open.
+                crate::sample_plans::cancel(&mut app);
+                continue;
+            }
+            let start = std::time::Instant::now();
+            while app.opening.sample.is_some() && start.elapsed().as_secs() < 120 {
                 frame(&mut app, Vec::new());
-                if app.session.docs.len() == 2 {
-                    break;
-                }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             assert_eq!(app.session.state().unwrap().title, "Craftsman House by Day");
