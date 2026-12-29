@@ -347,6 +347,50 @@ fn build_two_storeys() -> ArchModel {
     m
 }
 
+/// The upper storey of [`build_two_storeys`] with rooms and a hip roof over it: 72 rooms under one roof.
+fn build_roofed() -> ArchModel {
+    let mut m = build_two_storeys();
+    let rooms = cadcraft_arch::room::detect_rooms_at_level(&m, 1);
+    let one = |(k, r): (usize, cadcraft_doc::arch::Room)| cadcraft_doc::arch::Room { id: ArchId(k as u32), ceiling_height: Some(2.4), ..r };
+    m.rooms = rooms.into_iter().enumerate().map(one).collect();
+    let wish = cadcraft_doc::arch::Roof { level: 1, pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
+    let roof = cadcraft_arch::roof::build_roof(&m, 1, &wish).expect("a roof");
+    m.push_roof(roof);
+    m
+}
+
+/// A roof of 108 by 12 m with the ceilings of 72 rooms under it: the frame by itself < 40 ms, and < 1 ms when a wall of
+/// the lower storey is changed (medians of 5, release).
+#[test]
+fn a_long_roof_and_the_ceilings_under_it_are_framed_in_time() {
+    use cadcraft_arch::frame::HouseFrame;
+    let mut model = build_roofed();
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let middle = |mut times: Vec<f64>| {
+        times.sort_by(f64::total_cmp);
+        times[times.len() / 2]
+    };
+    let mut frame = HouseFrame::make(&model, None);
+    let count = frame.roof(ArchId(0)).map_or(0, |r| r.len());
+    assert!(count > 350, "{count} pieces of the roof");
+    assert!(model.rooms.iter().all(|r| frame.ceiling(r.id).is_some_and(|c| !c.is_empty())));
+    let full = middle((0..5).map(|_| (Instant::now(), HouseFrame::make(&model, None).members().count()).0).map(ms).collect());
+    let mut one = Vec::new();
+    for k in 0..5 {
+        model.walls[20].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
+        let old = std::mem::take(&mut frame);
+        let t = Instant::now();
+        frame = HouseFrame::make(&model, Some(old));
+        one.push(ms(t));
+    }
+    let one = middle(one);
+    println!("roof and ceilings, full: {full:.2} ms, one wall below: {one:.2} ms");
+    if !cfg!(debug_assertions) {
+        assert!(full < 40.0, "the frame took {full:.2} ms (budget 40 ms)");
+        assert!(one < 1.0, "one wall took {one:.2} ms (budget 1 ms)");
+    }
+}
+
 /// 300 walls with their framing switched on (and shown or not): a full build < 50 ms, one wall changed < 5 ms, and the
 /// frame by itself < 10 ms and < 1 ms (medians of 5, release).
 #[test]

@@ -590,6 +590,14 @@ impl<'a> Bay<'a> {
 
 /// How deep the boards `a` and `b` lie in one another; not above zero when they do not.
 pub(in crate::frame) fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
+    // Most lie nowhere near one another.
+    let apart = |d: Vec2| {
+        let ((s, t), (u, v)) = (crate::panelling::extent(a, d), crate::panelling::extent(b, d));
+        Some(t.min(v) - s.max(u)).filter(|by| *by <= 0.0)
+    };
+    if let Some(by) = apart(Vec2::X).or_else(|| apart(Vec2::Y)) {
+        return by;
+    }
     let over = |(p, q): (Vec2, Vec2)| {
         let n = (q - p).normalized().perp();
         let ((s, t), (u, v)) = (crate::panelling::extent(a, n), crate::panelling::extent(b, n));

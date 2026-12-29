@@ -375,6 +375,7 @@ fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under:
         let wide = spread(&ring, &out)?;
         outline = if outline.is_empty() { vec![wide] } else { combined(&outline, &[wide], BoolOp::Union)?.concat() };
     }
+    outline.iter_mut().for_each(|r| *r = bends(r));
     let first = alike.first()?;
     Some(CeilingIn {
         level: first.room.level,
@@ -386,6 +387,22 @@ fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under:
         own,
         ..Default::default()
     })
+}
+
+/// The corners of `ring` where it bends: where an inside wall ended at an outside one it does not, and the same outline is
+/// the same whatever stood under it.
+fn bends(ring: &[Vec2]) -> Vec<Vec2> {
+    let n = ring.len();
+    let off = |i: usize| {
+        let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+        (b - a).cross(c - a).abs() / a.dist(c).max(1e-9)
+    };
+    let mut out: Vec<Vec2> = (0..n).filter(|i| off(*i) > 1e-6).map(|i| ring[i]).collect();
+    // From the same corner on.
+    if let Some(first) = (0..out.len()).min_by(|i, j| out[*i].x.total_cmp(&out[*j].x).then(out[*i].y.total_cmp(&out[*j].y))) {
+        out.rotate_left(first);
+    }
+    if out.len() < 3 { ring.to_vec() } else { out }
 }
 
 /// How far the joists over a room go on past the face of the wall `s` beside it, what stands along them there and whether

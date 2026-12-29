@@ -727,11 +727,26 @@ fn roof_inputs(model: &ArchModel, plate: f64, (rests, stops): (&[roof::Rest], &[
         let heights = r.planes.iter().flat_map(|p| p.ring.iter().filter_map(|q| crate::ceiling::underside_z_of(p, *q)));
         let (lo, hi) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), z| (a.min(z), b.max(z)));
         let within = |q: &roof::Rest| near(&q.ring) && q.foot < hi + 0.5 && q.ring.iter().any(|p| q.top(*p) > lo - 0.5);
+        let by: Vec<&roof::Rest> = rests.iter().filter(|q| within(q)).collect();
+        // Those that reach its underside, and of the others those higher than the lowest of these: ties go round them. The
+        // roof stays as it is when one of the rest moves.
+        let reaches = |q: &roof::Rest| {
+            let points = q.ring.iter().zip(q.ring.iter().cycle().skip(1)).flat_map(|(a, b)| [*a, a.lerp(*b, 0.5)]);
+            points.into_iter().any(|p| {
+                let over = r.planes.iter().filter(|f| cadcraft_geom::point_in_polygon(&f.ring, p));
+                let under = over.filter_map(|f| crate::ceiling::underside_z_of(f, p)).fold(f64::INFINITY, f64::min);
+                q.top(p) > under - 0.06
+            })
+        };
+        let reach: Vec<bool> = by.iter().map(|q| reaches(q)).collect();
+        let top = |q: &roof::Rest| q.ring.iter().map(|p| q.top(*p)).fold(f64::NEG_INFINITY, f64::max);
+        let lowest = by.iter().zip(&reach).filter(|(_, r)| **r).map(|(q, _)| top(q)).fold(f64::INFINITY, f64::min);
+        let own = by.into_iter().zip(reach).filter(|(q, reaches)| *reaches || top(q) > lowest + 1e-3).map(|(q, _)| q.clone()).collect();
         let vaulted = |q: &&Room| q.level == r.level && !q.flat_ceiling && q.room_type.has_ceiling() && near(&q.polygon);
         roof::RoofIn {
             roof: r.clone(),
             holes: holes.iter().filter(|b| b.roof == r.id).map(|b| (b.plane, b.hole.clone())).collect(),
-            rests: rests.iter().filter(|q| within(q)).cloned().collect(),
+            rests: own,
             stops: stops.iter().filter(|s| near(&[s.a, s.b]) && s.z.1 > lo && s.z.0 < hi + 0.5).copied().collect(),
             beside: beside(r),
             dormers: holes.iter().any(|b| b.roof == r.id && b.kind != cadcraft_doc::arch::DormerKind::Skylight),

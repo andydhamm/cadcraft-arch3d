@@ -33,14 +33,12 @@ pub(super) fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(PLAN, "Framing Plan", run_plan).menu(&["Architecture", "Views and Sheets", "Plan Views", "Framing Plan"]),
         CommandSpec::new(CEILINGS, "Ceiling Framing Plan", |s, p| open_plan(s, CEILINGS, p, Of::Ceiling)).menu(&[
             "Architecture",
-            "Views and Sheets",
-            "Plan Views",
+            "Roof and Ceilings",
             "Ceiling Framing Plan",
         ]),
         CommandSpec::new(ROOFS, "Roof Framing Plan", |s, p| open_plan(s, ROOFS, p, Of::Roof)).menu(&[
             "Architecture",
-            "Views and Sheets",
-            "Plan Views",
+            "Roof and Ceilings",
             "Roof Framing Plan",
         ]),
         CommandSpec::new(WALLS, "Wall Framing Drawings", run_walls)

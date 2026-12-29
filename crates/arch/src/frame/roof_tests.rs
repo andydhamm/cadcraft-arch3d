@@ -38,9 +38,7 @@ fn over(corners: &[(f64, f64)], h: House) -> ArchModel {
     let middle = turn(&[(0.0, 3.2), (8.0, 3.2)], h.turn);
     inside(&mut m, middle[0], middle[1]);
     m.walls.iter_mut().for_each(|w| w.height = h.wall);
-    for r in crate::room::detect_rooms_at_level(&m, 0) {
-        m.rooms.push(Room { ceiling_height: Some(h.ceiling), id: ArchId(m.rooms.len() as u32), ..r });
-    }
+    find_rooms(&mut m, h.ceiling);
     let broken = matches!(h.style, RoofStyle::Gambrel | RoofStyle::Mansard);
     let shape = RoofShape { style: h.style, upper_rise: broken.then_some(4.0), break_height: broken.then_some(1.8), ..Default::default() };
     let pitch_rise = if broken { 18.0 } else { h.pitch };
@@ -48,6 +46,12 @@ fn over(corners: &[(f64, f64)], h: House) -> ArchModel {
     let roof = crate::roof::build_roof(&m, 0, &wish).expect("a roof");
     m.push_roof(roof);
     m
+}
+
+/// Gives `m` the rooms between its walls, their flat ceilings at `ceiling`.
+fn find_rooms(m: &mut ArchModel, ceiling: f64) {
+    let found = crate::room::detect_rooms_at_level(m, 0);
+    m.rooms = found.into_iter().enumerate().map(|(k, r)| Room { ceiling_height: Some(ceiling), id: ArchId(k as u32), ..r }).collect();
 }
 
 const SQUARE: [(f64, f64); 4] = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)];
@@ -294,6 +298,23 @@ fn the_frame_is_the_same_however_the_walls_are_drawn_and_whatever_was_there_befo
     let moved = HouseFrame::make(&higher, Some(frame(&m)));
     assert_eq!(boards(&moved), boards(&frame(&higher)));
     assert_eq!(boards(&HouseFrame::make(&m, Some(moved))), boards(&whole));
+}
+
+/// A wall that ends under the ceiling joists says nothing about the roof over them.
+#[test]
+fn an_inside_wall_that_moves_leaves_the_roof_alone() {
+    for wall in [2.4, 2.7] {
+        let mut m = over(&SQUARE, House { wall, ..PLAIN });
+        let before = frame(&m);
+        for d in [0.0, 0.1] {
+            m.walls[4].start.y += d;
+            m.walls[4].end.y += d;
+            find_rooms(&mut m, PLAIN.ceiling);
+            let after = HouseFrame::make(&m, Some(before.clone()));
+            let (a, b) = (before.roof(m.roofs[0].id).unwrap(), after.roof(m.roofs[0].id).unwrap());
+            assert!(std::ptr::eq(a.as_ptr(), b.as_ptr()), "{wall} {d}: the roof is framed again");
+        }
+    }
 }
 
 /// Joists on the plates have their ends cut along the rafters, and a piece between them stands over the inside wall.
