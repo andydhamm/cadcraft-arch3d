@@ -596,7 +596,7 @@ pub(crate) fn mitred_prism(
             normals[i] = [0.0, 0.0, 1.0];
         }
     }
-    mesh.normals = normals;
+    mesh.normals = normals.into();
 
     // World box UVs: [x, z].
     for i in 0..n {

@@ -1903,8 +1903,8 @@ mod tests {
         // A mesh with one good triangle among a non-finite corner, an index out of range and a
         // zero-area triangle: only the good one is kept.
         let mut bad = Mesh::new("wall", ArchId(99));
-        bad.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [f32::NAN, 0.0, 0.0], [2.0, 0.0, 0.0]];
-        bad.indices = vec![0, 1, 2, 0, 1, 3, 0, 1, 9, 0, 1, 4, 0, 0, 1];
+        bad.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [f32::NAN, 0.0, 0.0], [2.0, 0.0, 0.0]].into();
+        bad.indices = vec![0, 1, 2, 0, 1, 3, 0, 1, 9, 0, 1, 4, 0, 0, 1].into();
         scene.meshes.push(bad);
         let gpu = build_gpu_scene(&scene, false, None);
         assert_eq!(gpu.tris.len(), 6 * 12 + 1);
@@ -1998,7 +1998,7 @@ mod tests {
         check_tree(&gpu);
         // Triangles that cannot be told apart (one centroid, one box) are still split to leaves of four.
         let mut stack = Mesh::new("wall", ArchId(1));
-        stack.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        stack.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
         for _ in 0..23 {
             stack.indices.extend([0, 1, 2]);
         }
@@ -2400,8 +2400,8 @@ mod tests {
     fn gpu_scene_horizon_is_single_sided() {
         let mut scene = Scene3d::default();
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(horizon);
         let gpu = build_gpu_scene(&scene, false, None);
         // The horizon material should have the single-sided flag.
@@ -2423,8 +2423,8 @@ mod tests {
     fn gpu_scene_horizon_material_flags() {
         let mut scene = Scene3d::default();
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(horizon);
         let gpu = build_gpu_scene(&scene, false, None);
         // The horizon material is the last one (no meshes, no ground).
@@ -2439,8 +2439,8 @@ mod tests {
     fn gpu_scene_includes_horizon() {
         let mut scene = random_prisms(&mut Rng(5), 3);
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         let without = build_gpu_scene(&scene, true, None);
         scene.horizon = Some(horizon);
         let with = build_gpu_scene(&scene, true, None);
@@ -2463,8 +2463,8 @@ mod tests {
     fn gpu_scene_horizon_traces_correctly() {
         let mut scene = Scene3d::default();
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(horizon);
         let gpu = build_gpu_scene(&scene, false, None);
         // Ray from above should hit the horizon
@@ -2480,8 +2480,8 @@ mod tests {
     fn gpu_scene_horizon_with_furnace() {
         let mut scene = Scene3d::default();
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(horizon);
         let gpu = build_gpu_scene(&scene, false, Some(Furnace { albedo: 0.5, emission: 1.0, ..Default::default() }));
         // In furnace mode, the horizon material should be the furnace material
@@ -2642,8 +2642,8 @@ mod tests {
     fn trace_origin_on_triangle_is_not_a_hit() {
         // A ray starting on a triangle (t = 0 < TRACE_EPS) must not report a hit.
         let mut mesh = Mesh::new("wall", ArchId(1));
-        mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        mesh.indices = vec![0, 1, 2];
+        mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        mesh.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
         let gpu = build_gpu_scene(&scene, false, None);
         // Ray from a point on the triangle, along its normal: t = 0, rejected by epsilon.
@@ -2709,8 +2709,8 @@ mod tests {
         let mut scene = Scene3d::default();
         scene.meshes.push(prism("wall", 1, [0.0; 3], [1.0; 3]));
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(horizon);
 
         // Without ground: horizon material index = meshes.len() = 1
@@ -2734,8 +2734,8 @@ mod tests {
     fn far_hit_shadow_rays_do_not_self_intersect() {
         let mut scene = Scene3d::default();
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, -0.5], [9500.0, -9500.0, -0.5], [9500.0, 9500.0, -0.5], [-9500.0, 9500.0, -0.5]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(horizon);
         let gpu = build_gpu_scene(&scene, false, None);
 
@@ -2776,8 +2776,8 @@ mod tests {
     fn horizon_with_nan_positions_is_skipped() {
         let mut scene = Scene3d::default();
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[f32::NAN, 0.0, 0.0], [0.0, f32::NAN, 0.0], [0.0, 0.0, f32::NAN], [0.0, 0.0, 0.0]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[f32::NAN, 0.0, 0.0], [0.0, f32::NAN, 0.0], [0.0, 0.0, f32::NAN], [0.0, 0.0, 0.0]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
         scene.horizon = Some(horizon);
         let gpu = build_gpu_scene(&scene, false, None);
         // Every triangle has at least one NaN vertex, so no triangles are pushed.
@@ -2800,8 +2800,8 @@ mod tests {
     #[test]
     fn trace_cpu_t_max_zero_or_negative_misses() {
         let mut mesh = Mesh::new("wall", ArchId(1));
-        mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        mesh.indices = vec![0, 1, 2];
+        mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        mesh.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
         let gpu = build_gpu_scene(&scene, false, None);
         // t_max = 0 should miss.
@@ -2828,8 +2828,8 @@ mod tests {
     #[test]
     fn bvh_with_one_triangle_is_a_leaf() {
         let mut mesh = Mesh::new("wall", ArchId(1));
-        mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        mesh.indices = vec![0, 1, 2];
+        mesh.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        mesh.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
         let gpu = build_gpu_scene(&scene, false, None);
         assert_eq!(gpu.tris.len(), 1);

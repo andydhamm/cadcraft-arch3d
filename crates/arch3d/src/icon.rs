@@ -790,9 +790,9 @@ mod tests {
             .zip(colours)
             .zip(texture_of)
             .map(|((m, c), t)| SymbolPart {
-                positions: m.positions.clone(),
-                uvs: m.uvs.clone(),
-                indices: m.indices.clone(),
+                positions: m.positions.clone().into(),
+                uvs: m.uvs.clone().into(),
+                indices: m.indices.clone().into(),
                 base_color: *c,
                 texture: *t,
                 ..Default::default()
@@ -871,17 +871,20 @@ mod tests {
         assert!(is_transparent(&render_symbol(&SymbolMesh::default(), &view), ICON_SIZE));
 
         // Nothing with a size, nothing finite and nothing indexable draw nothing either.
-        let point = Mesh { positions: vec![[1.0, 2.0, 3.0]; 3], indices: vec![0, 1, 2], ..Mesh::new("point", ArchId(0)) };
+        let point = Mesh { positions: vec![[1.0, 2.0, 3.0]; 3].into(), indices: vec![0, 1, 2].into(), ..Mesh::new("point", ArchId(0)) };
         let nan = Mesh {
-            positions: vec![[f32::NAN, 0.0, 0.0], [1.0, f32::INFINITY, 0.0], [0.0, 1.0, f32::NEG_INFINITY]],
-            indices: vec![0, 1, 2],
+            positions: vec![[f32::NAN, 0.0, 0.0], [1.0, f32::INFINITY, 0.0], [0.0, 1.0, f32::NEG_INFINITY]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("nan", ArchId(0))
         };
-        let flat =
-            Mesh { positions: vec![[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]], indices: vec![0, 1, 2], ..Mesh::new("line", ArchId(0)) };
+        let flat = Mesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]].into(),
+            indices: vec![0, 1, 2].into(),
+            ..Mesh::new("line", ArchId(0))
+        };
         let stray = Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-            indices: vec![0, 1, 7, 2, 1],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]].into(),
+            indices: vec![0, 1, 7, 2, 1].into(),
             ..Mesh::new("stray", ArchId(0))
         };
         let size = IconView::new(64, 10.0, 80.0, 2.0).unwrap();
@@ -1193,7 +1196,7 @@ mod tests {
         assert_eq!(s.indices.len(), 3 * 48 * 46);
         assert_eq!(s.positions[0], [0.0, 0.0, 1.0]);
         assert_eq!(s.positions[49 * 24], [0.0, 0.0, -1.0]);
-        let m = Mesh { positions: s.positions.clone(), indices: s.indices.clone(), ..Mesh::new("sphere", ArchId(0)) };
+        let m = Mesh { positions: s.positions.clone().into(), indices: s.indices.clone().into(), ..Mesh::new("sphere", ArchId(0)) };
         assert!(m.is_manifold());
         for p in &s.positions {
             let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();

@@ -40,12 +40,16 @@ fn picture_key(env: &Environment) -> u64 {
 /// The picture of a valid `env`.
 pub(crate) fn levels(env: &Environment) -> Arc<SkyLevels> {
     let key = picture_key(env);
-    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(l) = last.as_ref().filter(|l| l.key == key) {
+    let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(l) = last().as_ref().filter(|l| l.key == key) {
         return Arc::clone(l);
     }
+    // Not under the lock: a frame does not wait for the picture of another sky, which takes half a second.
     let made = Arc::new(make(env, key));
-    *last = Some(Arc::clone(&made));
+    // A tiny one is made again sooner than a large one.
+    if env.rgb.len() > 4096 {
+        *last() = Some(Arc::clone(&made));
+    }
     made
 }
 

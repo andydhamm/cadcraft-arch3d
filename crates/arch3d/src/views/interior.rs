@@ -242,10 +242,10 @@ mod tests {
     /// A vertical quad in the plane x = `x` spanning y0..y1 and z0..z1, two triangles.
     fn quad_x(x: f32, y0: f32, y1: f32, z0: f32, z1: f32, object: u32, level: f64) -> Mesh {
         let mut m = Mesh::new("wall", ArchId(object));
-        m.positions = vec![[x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1]];
-        m.normals = vec![[1.0, 0.0, 0.0]; 4];
-        m.uvs = vec![[0.0, 0.0]; 4];
-        m.indices = vec![0, 1, 2, 0, 2, 3];
+        m.positions = vec![[x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1]].into();
+        m.normals = vec![[1.0, 0.0, 0.0]; 4].into();
+        m.uvs = vec![[0.0, 0.0]; 4].into();
+        m.indices = vec![0, 1, 2, 0, 2, 3].into();
         m.level_elevation = level;
         m
     }

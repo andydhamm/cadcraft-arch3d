@@ -36,11 +36,13 @@ pub mod offscreen;
 pub mod pathtrace;
 pub mod picture_sun;
 pub mod pipeline;
+pub mod settle;
 pub mod sh;
 pub mod shader_registry;
 pub mod shadow;
 pub mod shadow_atlas;
 mod sky_map;
+mod slabs;
 pub(crate) mod texels;
 pub mod textures;
 #[cfg(test)]
@@ -58,6 +60,8 @@ mod drawing_tests;
 pub(crate) mod gputest;
 #[cfg(test)]
 mod raster_look_tests;
+#[cfg(test)]
+mod settle_tests;
 
 #[cfg(test)]
 mod tests {

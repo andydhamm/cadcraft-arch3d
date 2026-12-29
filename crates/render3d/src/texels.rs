@@ -9,6 +9,7 @@ use crate::shadow_atlas::ShadowAtlas;
 use crate::types::Scene3d;
 use cadcraft_doc::arch::ImageRgba;
 use std::borrow::Cow;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 /// What the texels of a layer are.
@@ -277,16 +278,21 @@ pub(crate) fn pack_surface(maps: [Option<Cow<'_, ImageRgba>>; 3], edge: u32) -> 
     out
 }
 
-/// Run `make` for every layer, on several threads where there are threads, and hand each layer's
-/// levels to `take` in order. At most a few layers are held at a time.
-pub(crate) fn for_each_layer(layers: u32, make: &(dyn Fn(u32) -> Vec<Vec<u8>> + Sync), take: &mut dyn FnMut(u32, Vec<Vec<u8>>)) {
+/// How many layers are made at a time.
+pub(crate) fn at_a_time() -> u32 {
     #[cfg(not(target_arch = "wasm32"))]
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) as u32;
+    return std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) as u32;
     #[cfg(target_arch = "wasm32")]
-    let threads = 1u32;
-    let mut first = 0;
-    while first < layers {
-        let batch = first..(first + threads).min(layers);
+    1
+}
+
+/// Run `make` for every one of `layers`, on several threads where there are threads, and hand each layer's
+/// levels to `take` in order. At most a few layers are held at a time.
+pub(crate) fn for_each_layer(layers: Range<u32>, make: &(dyn Fn(u32) -> Vec<Vec<u8>> + Sync), take: &mut dyn FnMut(u32, Vec<Vec<u8>>)) {
+    let threads = at_a_time();
+    let mut first = layers.start;
+    while first < layers.end {
+        let batch = first..(first + threads).min(layers.end);
         first = batch.end;
         if threads == 1 {
             batch.for_each(|l| take(l, make(l)));
@@ -325,7 +331,14 @@ pub(crate) fn upload_array(
     shape: &ArrayShape<'_>,
     make: &(dyn Fn(u32) -> Vec<Vec<u8>> + Sync),
 ) -> wgpu::Texture {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
+    let texture = empty_array(device, shape);
+    fill_array(queue, &texture, shape.edge, 0..shape.layers, make);
+    texture
+}
+
+/// The array of [`upload_array`] before anything is written to it.
+pub(crate) fn empty_array(device: &wgpu::Device, shape: &ArrayShape<'_>) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
         label: Some(shape.label),
         size: wgpu::Extent3d { width: shape.edge, height: shape.edge, depth_or_array_layers: ShadowAtlas::texture_layers(shape.layers) },
         mip_level_count: mip_levels(shape.edge),
@@ -334,13 +347,17 @@ pub(crate) fn upload_array(
         format: shape.format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
-    });
-    for_each_layer(shape.layers, make, &mut |layer, levels| {
+    })
+}
+
+/// Write `layers` of `texture`, whose edge is `edge`: layer `i` gets the levels `make(i)` gives.
+pub(crate) fn fill_array(queue: &wgpu::Queue, texture: &wgpu::Texture, edge: u32, layers: Range<u32>, make: &(dyn Fn(u32) -> Vec<Vec<u8>> + Sync)) {
+    for_each_layer(layers, make, &mut |layer, levels| {
         for (level, bytes) in levels.iter().enumerate() {
-            let side = (shape.edge >> level).max(1);
+            let side = (edge >> level).max(1);
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
+                    texture,
                     mip_level: level as u32,
                     origin: wgpu::Origin3d { x: 0, y: 0, z: layer },
                     aspect: wgpu::TextureAspect::All,
@@ -351,11 +368,10 @@ pub(crate) fn upload_array(
             );
         }
         // Send what is staged on its way, so the staging memory of a large set can be used again.
-        if shape.edge >= 1024 {
+        if edge >= 1024 {
             queue.submit([]);
         }
     });
-    texture
 }
 
 /// The `D2Array` view of `texture`.
@@ -425,7 +441,7 @@ mod tests {
     #[test]
     fn layers_arrive_in_order() {
         let mut seen = Vec::new();
-        for_each_layer(21, &|l| vec![vec![l as u8]], &mut |l, levels| seen.push((l, levels[0][0])));
+        for_each_layer(0..21, &|l| vec![vec![l as u8]], &mut |l, levels| seen.push((l, levels[0][0])));
         assert_eq!(seen, (0..21).map(|l| (l, l as u8)).collect::<Vec<_>>());
     }
 

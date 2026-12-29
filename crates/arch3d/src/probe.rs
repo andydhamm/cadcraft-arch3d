@@ -940,7 +940,7 @@ mod tests {
 
         let indices: Vec<u32> = vec![0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2];
 
-        Mesh { positions, normals, uvs, indices, ..Mesh::new(material, object) }
+        Mesh { positions: positions.into(), normals: normals.into(), uvs: uvs.into(), indices: indices.into(), ..Mesh::new(material, object) }
     }
 
     /// A flat ceiling quad at z = `z0`, spanning `(x0, y0)` to `(x0+s, y0+s)`.
@@ -958,7 +958,7 @@ mod tests {
 
         let indices: Vec<u32> = vec![0, 1, 2, 0, 2, 3];
 
-        Mesh { positions, normals, uvs, indices, ..Mesh::new("ceiling", object) }
+        Mesh { positions: positions.into(), normals: normals.into(), uvs: uvs.into(), indices: indices.into(), ..Mesh::new("ceiling", object) }
     }
 
     #[test]
@@ -1342,10 +1342,10 @@ mod tests {
     fn mesh_label_uses_the_material_prefix() {
         // Floor material → room label (starts with 'r').
         let floor_mesh = Mesh {
-            positions: vec![],
-            normals: vec![],
-            uvs: Vec::new(),
-            indices: Vec::new(),
+            positions: vec![].into(),
+            normals: vec![].into(),
+            uvs: Vec::new().into(),
+            indices: Vec::new().into(),
             material: "floor-slab".to_string(),
             object: ArchId(42),
             ..Mesh::new("", ArchId(42))
@@ -1354,10 +1354,10 @@ mod tests {
 
         // Ceiling material → room label (starts with 'r').
         let ceil_mesh = Mesh {
-            positions: vec![],
-            normals: vec![],
-            uvs: Vec::new(),
-            indices: Vec::new(),
+            positions: vec![].into(),
+            normals: vec![].into(),
+            uvs: Vec::new().into(),
+            indices: Vec::new().into(),
             material: "ceiling".to_string(),
             object: ArchId(42),
             ..Mesh::new("", ArchId(42))
@@ -1366,10 +1366,10 @@ mod tests {
 
         // Door material → opening label.
         let door_mesh = Mesh {
-            positions: vec![],
-            normals: vec![],
-            uvs: Vec::new(),
-            indices: Vec::new(),
+            positions: vec![].into(),
+            normals: vec![].into(),
+            uvs: Vec::new().into(),
+            indices: Vec::new().into(),
             material: "door-frame".to_string(),
             object: ArchId(42),
             ..Mesh::new("", ArchId(42))
@@ -1379,10 +1379,10 @@ mod tests {
 
         // Wall material → wall label.
         let wall_mesh = Mesh {
-            positions: vec![],
-            normals: vec![],
-            uvs: Vec::new(),
-            indices: Vec::new(),
+            positions: vec![].into(),
+            normals: vec![].into(),
+            uvs: Vec::new().into(),
+            indices: Vec::new().into(),
             material: "wall".to_string(),
             object: ArchId(42),
             ..Mesh::new("", ArchId(42))
@@ -1392,10 +1392,10 @@ mod tests {
 
         // Unknown material → wall label (fallback).
         let mystery_mesh = Mesh {
-            positions: vec![],
-            normals: vec![],
-            uvs: Vec::new(),
-            indices: Vec::new(),
+            positions: vec![].into(),
+            normals: vec![].into(),
+            uvs: Vec::new().into(),
+            indices: Vec::new().into(),
             material: "mystery-thing".to_string(),
             object: ArchId(42),
             ..Mesh::new("", ArchId(42))

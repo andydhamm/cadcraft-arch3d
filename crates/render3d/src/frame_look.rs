@@ -6,8 +6,9 @@
 //! exactly as [`PbrUniform::new`] made it. Later packages fill the stubs below, each labelled with
 //! the package that owns it; none of them changes a layout or a signature.
 
+use cadcraft_arch3d::copies::{Finder, WORTH_SHARING};
 use cadcraft_arch3d::light::{direct_illuminance, is_light_material};
-use cadcraft_arch3d::pick::Bvh;
+use cadcraft_arch3d::pick::field::{Field, Trees};
 use cadcraft_geom::Vec3;
 
 use crate::camera::{Camera, ray_at};
@@ -17,6 +18,7 @@ use crate::pathtrace::luminance;
 use crate::pipeline::{PBR_FLAG_CLIP, PBR_FLAG_LAMBERT, PBR_FLAG_NORMAL_UP, PbrUniform, STYLE_HIDDEN_LINE, STYLE_TECHNICAL};
 use crate::types::{ArchId, Mesh, Scene3d};
 use cadcraft_doc::arch::ExposureSetting;
+use std::sync::Arc;
 
 /// What one frame looks like, decided once and written into every draw.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,69 +45,149 @@ pub struct FrameLook {
 
 /// Rays the exposure meter casts across the frame.
 const METER_COLUMNS: u32 = 32;
-const METER_ROWS: u32 = 24;
+pub(crate) const METER_ROWS: u32 = 24;
 /// Most fixtures the meter adds up per ray.
 const METER_MAX_LIGHTS: usize = 256;
 
-/// What exposure metering remembers between frames: the BVH of the scene (and the ground quad)
-/// it casts rays against, rebuilt only when the scene or the ground flag changes.
-#[derive(Default)]
+/// What exposure metering remembers between frames: the meshes of the scene (and the ground quad)
+/// it casts rays against, gathered only when the scene or the ground flag changes.
 pub struct Meter {
     /// The scene key the frame is drawn under (`Offscreen::encode_with` sets it before each frame).
     pub scene_key: u64,
-    /// What the BVH below was built for: scene key, ground, mesh count, scene revision.
-    key: Option<(u64, bool, usize, u64)>,
-    bvh: Option<Bvh>,
-    /// Per BVH object id: the index of the scene mesh, or `GROUND` / `HORIZON` for the extras.
-    sources: Vec<usize>,
-    ground: Option<Mesh>,
+    /// Go on with what it knows while the scene is not whole ([`crate::settle`]).
+    pub(crate) hold: bool,
+    seen: Option<Seen>,
+    /// What is looked at beside the window.
+    coming: Option<Seen>,
+    trees: Trees,
+    finder: Finder,
     /// The radiance SH of the environment with this key, for the ambient term of a ray.
     sh: Option<(u64, [[f32; 3]; 9])>,
-    /// The rooms of the scene the BVH is of, for the clip box they were found with.
+    /// The rooms of the scene it knows, for the clip box they were found with.
     indoors: Option<(Option<[[f32; 3]; 2]>, crate::indoors::Indoors)>,
 }
 
-const GROUND: usize = usize::MAX;
+impl Default for Meter {
+    fn default() -> Self {
+        Meter { scene_key: 0, hold: false, seen: None, coming: None, trees: Trees::default(), finder: Finder::default(), sh: None, indoors: None }
+    }
+}
+
+/// A scene as the meter sees it.
+struct Seen {
+    /// Scene key, ground, mesh count, scene revision.
+    key: (u64, bool, usize, u64),
+    /// The meshes whose light counts, each with its number here as its object.
+    meshes: Vec<Mesh>,
+    field: Arc<Field>,
+}
+
+/// The rays of a frame's exposure meter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeterView {
+    pub camera: Camera,
+    pub size: (u32, u32),
+    /// The direction to a sun that casts shadows.
+    pub sun: Option<[f32; 3]>,
+}
+
+impl MeterView {
+    /// The meter's rays for a frame of `camera` at `size` pixels, lit by `lighting`; `None` when its exposure does not
+    /// depend on what it sees.
+    pub fn of(camera: &Camera, size: (u32, u32), lighting: &Lighting) -> Option<Self> {
+        let sun = lighting.sun.filter(|_| lighting.sun_shadow).map(|l| l.normalized().dir);
+        meters(lighting).then_some(MeterView { camera: *camera, size, sun })
+    }
+
+    fn rays(self) -> impl Iterator<Item = (Vec3, Vec3)> {
+        (0..METER_ROWS).flat_map(move |j| self.row(j))
+    }
+
+    fn row(self, j: u32) -> impl Iterator<Item = (Vec3, Vec3)> {
+        let MeterView { camera, size, .. } = self;
+        (0..METER_COLUMNS).filter_map(move |i| {
+            let px = (i as f32 + 0.5) / METER_COLUMNS as f32 * size.0 as f32;
+            let py = (j as f32 + 0.5) / METER_ROWS as f32 * size.1 as f32;
+            ray_at(&camera, size, [px, py])
+        })
+    }
+
+    /// Send the rays of row `j` through `field` once: what they come near is looked at now and not in the frame.
+    pub(crate) fn warm(&self, field: &Field, j: u32) {
+        for (origin, dir) in self.row(j) {
+            let hit = field.ray(origin, dir, 1.0e9);
+            if let (Some(hit), Some([x, y, z])) = (hit, self.sun) {
+                field.ray(hit.point - dir * 1.0e-3, Vec3::new(f64::from(x), f64::from(y), f64::from(z)), 1.0e6);
+            }
+        }
+    }
+}
+
+/// Whether a frame lit by `lighting` sets its exposure by the geometry it sees.
+fn meters(lighting: &Lighting) -> bool {
+    legacy_exposure(lighting).is_none() && lighting.look.exposure == ExposureSetting::Auto && (daylight(lighting) || lighting.meter_night)
+}
+
+/// A bare-number exposure of the request, which arrives as a `Lighting::exposure` off the default.
+fn legacy_exposure(lighting: &Lighting) -> Option<f64> {
+    (lighting.exposure.to_bits() != crate::lights::DEFAULT_EXPOSURE.to_bits() && lighting.exposure.is_finite()).then(|| f64::from(lighting.exposure))
+}
 
 impl Meter {
-    /// Build the BVH for `scene` (housings left out), plus the ground quad when `ground` and the
+    fn key_of(scene: &Scene3d, scene_key: u64, ground: bool) -> (u64, bool, usize, u64) {
+        (scene_key, ground, scene.meshes.len(), scene.revision)
+    }
+
+    /// Look at the meshes of `scene` (housings left out), plus the ground quad when `ground` and the
     /// scene's horizon slab.
+    fn see(&mut self, scene: &Scene3d, scene_key: u64, ground: bool) -> Seen {
+        let usable = |m: &&Mesh| !m.positions.is_empty() && !m.indices.is_empty();
+        // What is seen through clear glass sets the exposure, not the glass.
+        let counts = |m: &&Mesh| usable(m) && !is_light_material(&m.material) && !crate::pipeline::is_clear_glass(scene, &m.material);
+        let ground_quad = ground.then(|| crate::shadow::ground_mesh(&scene.bounds));
+        let all = scene.meshes.iter().filter(counts).chain(ground_quad.iter().chain(&scene.horizon).filter(usable));
+        let meshes: Vec<Mesh> = (0u32..).zip(all).map(|(i, m)| Mesh { object: ArchId(i), ..m.clone() }).collect();
+        let seen = Scene3d { meshes, ..Default::default() };
+        let copies = self.finder.find(&seen, WORTH_SHARING);
+        let field = Arc::new(self.trees.over(&seen, &copies));
+        Seen { key: Self::key_of(scene, scene_key, ground), meshes: seen.meshes, field }
+    }
+
     fn prepare(&mut self, scene: &Scene3d, ground: bool) {
-        let key = (self.scene_key, ground, scene.meshes.len(), scene.revision);
-        if self.key == Some(key) {
+        let key = Self::key_of(scene, self.scene_key, ground);
+        if self.seen.as_ref().is_some_and(|s| self.hold || s.key == key) {
             return;
         }
-        let mut meshes: Vec<Mesh> = Vec::new();
-        self.sources.clear();
         self.indoors = None;
-        self.ground = None;
-        let usable = |m: &Mesh| !m.positions.is_empty() && !m.indices.is_empty();
-        let push = |source: usize, m: &Mesh, meshes: &mut Vec<Mesh>, sources: &mut Vec<usize>| {
-            let Ok(id) = u32::try_from(sources.len()) else { return };
-            // Every mesh gets its own object id, so a hit says which mesh it struck.
-            let mut c = m.clone();
-            c.object = ArchId(id);
-            meshes.push(c);
-            sources.push(source);
-        };
-        for (i, m) in scene.meshes.iter().enumerate() {
-            // What is seen through clear glass sets the exposure, not the glass.
-            if usable(m) && !is_light_material(&m.material) && !crate::pipeline::is_clear_glass(scene, &m.material) {
-                push(i, m, &mut meshes, &mut self.sources);
-            }
+        self.seen = Some(self.see(scene, self.scene_key, ground));
+    }
+
+    /// Get ready for the frames of `scene` under `scene_key`. Returned is what is to be looked at first when that takes
+    /// long: more than `at_once` corners. [`Meter::take_field`] then takes it.
+    pub(crate) fn look_at(&mut self, scene: &Scene3d, scene_key: u64, ground: bool, at_once: usize) -> Option<Arc<Field>> {
+        if self.seen.as_ref().is_some_and(|s| s.key == Self::key_of(scene, scene_key, ground)) {
+            return None;
         }
-        if ground {
-            let g = crate::shadow::ground_mesh(&scene.bounds);
-            if usable(&g) {
-                push(GROUND, &g, &mut meshes, &mut self.sources);
-                self.ground = Some(g);
-            }
+        let seen = self.see(scene, scene_key, ground);
+        if seen.field.corners_ahead() > at_once {
+            let field = seen.field.clone();
+            self.coming = Some(seen);
+            return Some(field);
         }
-        if let Some(h) = scene.horizon.as_ref().filter(|h| usable(h)) {
-            push(GROUND - 1, h, &mut meshes, &mut self.sources);
+        (self.seen, self.indoors) = (Some(seen), None);
+        None
+    }
+
+    /// Nobody looks at anything any more.
+    pub(crate) fn give_up(&mut self) {
+        self.coming = None;
+    }
+
+    /// `field` was looked at.
+    pub(crate) fn take_field(&mut self, field: &Arc<Field>) {
+        if let Some(seen) = self.coming.take_if(|s| Arc::ptr_eq(&s.field, field)) {
+            (self.seen, self.indoors) = (Some(seen), None);
         }
-        self.bvh = Some(Bvh::build(&Scene3d { meshes, ..Default::default() }));
-        self.key = Some(key);
     }
 
     /// Log-average luminance (nits) over a grid of rays through the frame's pixel centres, for a
@@ -136,76 +218,66 @@ impl Meter {
         if self.indoors.as_ref().is_none_or(|(clip, _)| *clip != f.clip) {
             self.indoors = Some((f.clip, crate::indoors::Indoors::of(scene, f.clip)));
         }
-        let bvh = self.bvh.as_ref()?;
+        let Seen { meshes, field, .. } = self.seen.as_ref()?;
+        let view = MeterView { camera: *camera, size, sun: None };
         let sun = lighting.sun.map(|l| {
             let d = l.normalized().dir;
             Vec3::new(f64::from(d[0]), f64::from(d[1]), f64::from(d[2]))
         });
         let (mut sum, mut count) = (0.0f64, 0usize);
-        for j in 0..METER_ROWS {
-            for i in 0..METER_COLUMNS {
-                let px = (i as f32 + 0.5) / METER_COLUMNS as f32 * size.0 as f32;
-                let py = (j as f32 + 0.5) / METER_ROWS as f32 * size.1 as f32;
-                let Some((origin, dir)) = ray_at(camera, size, [px, py]) else { continue };
-                let Some(hit) = bvh.ray(origin, dir, 1.0e9) else { continue };
-                // Skip hits outside the frame's clip box.
-                if let Some([lo, hi]) = f.clip {
-                    let p = hit.point;
-                    if p.x < f64::from(lo[0])
-                        || p.x > f64::from(hi[0])
-                        || p.y < f64::from(lo[1])
-                        || p.y > f64::from(hi[1])
-                        || p.z < f64::from(lo[2])
-                        || p.z > f64::from(hi[2])
-                    {
-                        continue;
+        for (origin, dir) in view.rays() {
+            let Some(hit) = field.ray(origin, dir, 1.0e9) else { continue };
+            // Skip hits outside the frame's clip box.
+            if let Some([lo, hi]) = f.clip {
+                let p = hit.point;
+                if p.x < f64::from(lo[0])
+                    || p.x > f64::from(hi[0])
+                    || p.y < f64::from(lo[1])
+                    || p.y > f64::from(hi[1])
+                    || p.z < f64::from(lo[2])
+                    || p.z > f64::from(hi[2])
+                {
+                    continue;
+                }
+            }
+            let Some(mesh) = meshes.get(hit.object.0 as usize) else { continue };
+            let mut n = triangle_normal(mesh, hit.point).unwrap_or(dir * -1.0);
+            if n.dot(dir) > 0.0 {
+                n = n * -1.0;
+            }
+            let albedo = lighting.lambert.unwrap_or_else(|| luminance(crate::pipeline::material_albedo(&mesh.material)));
+            let mut irradiance = match &sh {
+                // The environment lights the surface instead of the stand-in ambient.
+                Some(sh) => {
+                    let off = hit.point + n * 0.05;
+                    let rooms = self.indoors.as_ref().map(|(_, r)| r);
+                    let inside = rooms.is_some_and(|r| r.holds([off.x as f32, off.y as f32, off.z as f32]));
+                    // As `room_light` in lit.wgsl.
+                    let (toward, share) = if inside {
+                        ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.15 * n.z))
+                    } else {
+                        ([n.x as f32, n.y as f32, n.z as f32], 1.0)
+                    };
+                    f64::from(luminance(crate::sh::irradiance(sh, toward)).max(0.0)) * share
+                }
+                None => f64::from(f.ambient_lux),
+            };
+            if let Some(s) = sun {
+                let ndl = n.dot(s).max(0.0);
+                if ndl > 0.0 && f.sun_lux > 0.0 {
+                    let blocked = lighting.sun_shadow && field.ray(hit.point + n * 1.0e-3, s, 1.0e6).is_some();
+                    if !blocked {
+                        irradiance += f64::from(f.sun_lux) * ndl;
                     }
                 }
-                let Some(&source) = self.sources.get(hit.object.0 as usize) else { continue };
-                let mesh = match source {
-                    GROUND => self.ground.as_ref(),
-                    s if s == GROUND - 1 => scene.horizon.as_ref(),
-                    s => scene.meshes.get(s),
-                };
-                let Some(mesh) = mesh else { continue };
-                let mut n = triangle_normal(mesh, hit.point).unwrap_or(dir * -1.0);
-                if n.dot(dir) > 0.0 {
-                    n = n * -1.0;
-                }
-                let albedo = lighting.lambert.unwrap_or_else(|| luminance(crate::pipeline::material_albedo(&mesh.material)));
-                let mut irradiance = match &sh {
-                    // The environment lights the surface instead of the stand-in ambient.
-                    Some(sh) => {
-                        let off = hit.point + n * 0.05;
-                        let rooms = self.indoors.as_ref().map(|(_, r)| r);
-                        let inside = rooms.is_some_and(|r| r.holds([off.x as f32, off.y as f32, off.z as f32]));
-                        // As `room_light` in lit.wgsl.
-                        let (toward, share) = if inside {
-                            ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.15 * n.z))
-                        } else {
-                            ([n.x as f32, n.y as f32, n.z as f32], 1.0)
-                        };
-                        f64::from(luminance(crate::sh::irradiance(sh, toward)).max(0.0)) * share
-                    }
-                    None => f64::from(f.ambient_lux),
-                };
-                if let Some(s) = sun {
-                    let ndl = n.dot(s).max(0.0);
-                    if ndl > 0.0 && f.sun_lux > 0.0 {
-                        let blocked = lighting.sun_shadow && bvh.ray(hit.point + n * 1.0e-3, s, 1.0e6).is_some();
-                        if !blocked {
-                            irradiance += f64::from(f.sun_lux) * ndl;
-                        }
-                    }
-                }
-                for light in scene.lights.iter().take(METER_MAX_LIGHTS) {
-                    irradiance += direct_illuminance(light, hit.point, n);
-                }
-                let l = f64::from(albedo) / std::f64::consts::PI * irradiance;
-                if l.is_finite() {
-                    sum += (1.0e-4 + l.max(0.0)).ln();
-                    count += 1;
-                }
+            }
+            for light in scene.lights.iter().take(METER_MAX_LIGHTS) {
+                irradiance += direct_illuminance(light, hit.point, n);
+            }
+            let l = f64::from(albedo) / std::f64::consts::PI * irradiance;
+            if l.is_finite() {
+                sum += (1.0e-4 + l.max(0.0)).ln();
+                count += 1;
             }
         }
         (count > 0).then(|| (sum / count as f64).exp() as f32)
@@ -308,18 +380,12 @@ pub fn exposure_look(f: &mut FrameLook, scene: &Scene3d, camera: &Camera, size: 
         (false, true, true) => 0.0,
         (false, _, _) => crate::lights::NIGHT_AMBIENT * std::f32::consts::PI / crate::lights::DEFAULT_EXPOSURE,
     };
-    // A bare-number exposure of the request arrives as a `Lighting::exposure` off the default.
-    let legacy = (lighting.exposure.to_bits() != crate::lights::DEFAULT_EXPOSURE.to_bits() && lighting.exposure.is_finite())
-        .then(|| f64::from(lighting.exposure));
+    let legacy = legacy_exposure(lighting);
     let is_auto = look.exposure == ExposureSetting::Auto;
     // Meter the geometry once, exactly when an automatic exposure would meter today (no
     // legacy number, daylight or night metering); the stored result feeds both the regular
     // auto scale and the backdrop fallback, so no ray is cast twice.
-    let geometry = if legacy.is_none() && is_auto && (daylight(lighting) || lighting.meter_night) {
-        meter.log_average(scene, camera, size, lighting, ground, f)
-    } else {
-        None
-    };
+    let geometry = if meters(lighting) { meter.log_average(scene, camera, size, lighting, ground, f) } else { None };
     let (scale, mode) = {
         // A backdrop-only frame (no geometry in view) meters the visible environment instead
         // of falling to the day exposure: auto, no legacy number, daylight, a visible and
@@ -403,12 +469,18 @@ pub fn fill_exposure(p: &mut PbrUniform, f: &FrameLook) {
 /// frame's default look) and the keep-as-is styles (hidden-line, technical) draw flat, so
 /// pre-phase-19 pictures do not change.
 pub fn fill_normal_map(p: &mut PbrUniform, f: &FrameLook, scene: &Scene3d, material: &str) {
+    let up = scene.materials.get(material).is_some_and(|d| d.normal_up);
+    put_normal_map(p, f, crate::textures::normal_layer_for(scene, material).map(|(layer, strength)| (layer + 1, strength, up)));
+}
+
+/// The normal map `map` (its layer plus one, its strength, whether its green runs up) into the draw, or none.
+fn put_normal_map(p: &mut PbrUniform, f: &FrameLook, map: Option<(u32, f32, bool)>) {
     let keep = f.tone_map == 0 || p.style == STYLE_HIDDEN_LINE || p.style == STYLE_TECHNICAL;
-    match crate::textures::normal_layer_for(scene, material).filter(|(_, s)| !keep && s.is_finite()) {
-        Some((layer, strength)) => {
-            p.normal_layer = layer + 1;
+    match map.filter(|(layer, s, _)| !keep && *layer > 0 && s.is_finite()) {
+        Some((layer, strength, up)) => {
+            p.normal_layer = layer;
             p.normal_strength = strength;
-            if scene.materials.get(material).is_some_and(|d| d.normal_up) {
+            if up {
                 p.flags |= PBR_FLAG_NORMAL_UP;
             }
         }
@@ -417,6 +489,13 @@ pub fn fill_normal_map(p: &mut PbrUniform, f: &FrameLook, scene: &Scene3d, mater
             p.normal_strength = 0.0;
         }
     }
+}
+
+/// [`fill_draw`] for draw `d`, which knows its normal map.
+pub fn fill_look(p: &mut PbrUniform, f: &FrameLook, d: &crate::pipeline::Draw) {
+    fill_exposure(p, f);
+    put_normal_map(p, f, Some((d.normal, d.normal_strength, d.normal_up)));
+    fill_clip(p, f);
 }
 
 /// The clip box and `PBR_FLAG_CLIP` into the draw; a frame without a clip leaves the block as it is.
@@ -528,10 +607,10 @@ mod tests {
     fn meter_looks_through_clear_glass() {
         let level = |material: &str, z: f32| {
             let mut m = Mesh::new(material, ArchId(1));
-            m.positions = vec![[-50.0, -50.0, z], [50.0, -50.0, z], [50.0, 50.0, z], [-50.0, 50.0, z]];
-            m.normals = vec![[0.0, 0.0, 1.0]; 4];
-            m.uvs = vec![[0.0; 2]; 4];
-            m.indices = vec![0, 1, 2, 0, 2, 3];
+            m.positions = vec![[-50.0, -50.0, z], [50.0, -50.0, z], [50.0, 50.0, z], [-50.0, 50.0, z]].into();
+            m.normals = vec![[0.0, 0.0, 1.0]; 4].into();
+            m.uvs = vec![[0.0; 2]; 4].into();
+            m.indices = vec![0, 1, 2, 0, 2, 3].into();
             m
         };
         let camera = Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 80.0, 6.0, 45.0));

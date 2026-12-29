@@ -19,8 +19,9 @@
 use crate::texels::{self, ArrayShape, Texel};
 use crate::types::{MaterialDef, Scene3d};
 use cadcraft_arch3d::texture::{TEXTURE_SIZE, texture};
-use cadcraft_doc::arch::{Finish, ImageRgba};
-use std::collections::BTreeSet;
+use cadcraft_doc::arch::{Finish, ImageFile, ImageRgba};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// Layers of the phase-13 array: white plus one per finish. A scene's textures follow them.
 pub const LAYERS: u32 = 1 + Finish::ALL.len() as u32;
@@ -188,6 +189,18 @@ impl NormalLayers {
     /// Layers of the array.
     pub fn layer_count(&self) -> u32 {
         LAYERS + self.keys.len().min(MAX_SCENE_LAYERS as usize) as u32
+    }
+
+    /// The layer of this array that `material` of `scene` shows, and the map's strength ([`normal_layer_for`]).
+    pub fn of_material(&self, scene: &Scene3d, material: &str) -> Option<(u32, f32)> {
+        let own = scene.materials.get(material).and_then(|d| Some((d.normal_texture.as_deref()?, d.normal_scale)));
+        match own.filter(|(key, _)| finish_of_normal_key(key).is_none()) {
+            Some((key, scale)) => {
+                let i = self.keys.binary_search_by(|k| k.as_str().cmp(key)).ok()?;
+                Some((LAYERS + u32::try_from(i).ok()?, scale))
+            }
+            None => normal_layer_for(scene, material),
+        }
     }
 }
 
@@ -404,21 +417,31 @@ pub struct MaterialLayers {
     pub surface: SurfaceLayers,
     /// Tells the picture files apart that take the same places: two scenes with equal
     /// `MaterialLayers` share the arrays.
-    files: u64,
+    files: Arc<BTreeMap<String, (u64, bool)>>,
 }
 
 impl MaterialLayers {
     /// The layers of `scene`, within [`MAX_ARRAYS_BYTES`].
     pub fn of(scene: &Scene3d) -> Self {
-        use std::hash::{DefaultHasher, Hash, Hasher};
-        let mut files = DefaultHasher::new();
-        for (key, file) in &scene.image_files {
-            (key, file.stamp(), texels::colour_texel(scene, key) == Texel::Sheer).hash(&mut files);
-        }
-        let files = if scene.image_files.is_empty() { 0 } else { files.finish() };
+        let stamp = |(key, file): (&String, &ImageFile)| (key.clone(), (file.stamp(), texels::colour_texel(scene, key) == Texel::Sheer));
+        let files = Arc::new(scene.image_files.iter().map(stamp).collect());
         let mut layers = MaterialLayers { colour: SceneLayers::of(scene), normal: NormalLayers::of(scene), surface: SurfaceLayers::of(scene), files };
         while layers.bytes() > MAX_ARRAYS_BYTES && layers.shrink() {}
         layers
+    }
+
+    /// Whether a picture has a place in both but is another one there.
+    pub fn differ_in(&self, other: &Self) -> bool {
+        self.files.iter().any(|(key, file)| other.files.get(key).is_some_and(|f| f != file))
+    }
+
+    /// Whether every picture of `material` of `scene` that has a place in `all` has one here.
+    pub fn show(&self, all: &Self, scene: &Scene3d, material: &str) -> bool {
+        let Some(def) = scene.materials.get(material) else { return true };
+        let colour = |l: &Self| def.texture.as_deref().and_then(|k| l.colour.layer_of(k)).is_some();
+        let normal = |l: &Self| l.normal.of_material(scene, material).is_some();
+        let surface = |l: &Self| l.surface.layer_of(scene, def) > 0;
+        (colour(self) || !colour(all)) && (normal(self) || !normal(all)) && (surface(self) || !surface(all))
     }
 
     /// Bytes the three arrays take with their mips.
@@ -474,34 +497,65 @@ impl MaterialTextures {
     /// [`MaterialTextures::new`] with `layers`' images of `scene`, smaller while the device has no
     /// room for them.
     pub fn with_layers(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, scene: &Scene3d, layers: &MaterialLayers) -> Self {
-        let mut layers = layers.clone();
+        let mut making = Making::new(device, layers.clone());
+        while !making.step(device, queue, scene) {}
+        making.finish(device, layout, scene)
+    }
+}
+
+/// The arrays while they are filled, a few layers at a time.
+pub(crate) struct Making {
+    layers: MaterialLayers,
+    arrays: [wgpu::Texture; 3],
+    /// The array and the layer that come next.
+    next: (usize, u32),
+}
+
+impl Making {
+    /// Empty arrays for `layers`, smaller while the device has no room for them. A browser cannot wait for the
+    /// device's answer; there the budget alone keeps them small.
+    pub fn new(device: &wgpu::Device, mut layers: MaterialLayers) -> Self {
         loop {
-            // A browser cannot wait for the answer; there the budget alone keeps the arrays small.
-            #[cfg(not(target_arch = "wasm32"))]
-            let scopes = (device.push_error_scope(wgpu::ErrorFilter::OutOfMemory), device.push_error_scope(wgpu::ErrorFilter::Validation));
-            let made = Self::made(device, queue, layout, scene, &layers);
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                use futures::FutureExt;
-                let (memory, valid) = scopes;
-                // Both answers are there at once; a device may be made inside an executor, where blocking panics.
-                let failed = [valid.pop().now_or_never(), memory.pop().now_or_never()].into_iter().flatten().flatten().next();
-                if failed.is_some() && layers.shrink() {
-                    continue;
-                }
+            let watch = crate::faults::Watch::on(device);
+            let MaterialLayers { colour, normal, surface, .. } = &layers;
+            let array = |label, format, edge, count| texels::empty_array(device, &ArrayShape::new(label, format, edge, count));
+            let arrays = [
+                array("render3d material textures", TEXTURE_FORMAT, colour.edge, colour.layer_count()),
+                array("render3d normal maps", NORMAL_FORMAT, normal.edge, normal.layer_count()),
+                array("render3d surface maps", NORMAL_FORMAT, surface.edge, surface.layer_count()),
+            ];
+            if watch.end().is_some() && layers.shrink() {
+                continue;
             }
-            return made;
+            return Making { layers, arrays, next: (0, 0) };
         }
     }
 
-    fn made(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, scene: &Scene3d, layers: &MaterialLayers) -> Self {
-        let MaterialLayers { colour, normal, surface, .. } = layers;
-        let array = |label, format, edge, count, levels: &(dyn Fn(u32) -> Vec<Vec<u8>> + Sync)| {
-            texels::upload_array(device, queue, &ArrayShape::new(label, format, edge, count), levels)
+    /// Fill the next few layers from the images of `scene`; whether all are filled.
+    pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene3d) -> bool {
+        let (array, first) = self.next;
+        let Some(texture) = self.arrays.get(array) else { return true };
+        let MaterialLayers { colour, normal, surface, .. } = &self.layers;
+        let make = |i: u32| match array {
+            0 => colour_levels(scene, colour, i),
+            1 => normal_levels(scene, normal, i),
+            _ => surface.levels(scene, i),
         };
-        let texture = array("render3d material textures", TEXTURE_FORMAT, colour.edge, colour.layer_count(), &|i| colour_levels(scene, colour, i));
-        let normals = array("render3d normal maps", NORMAL_FORMAT, normal.edge, normal.layer_count(), &|i| normal_levels(scene, normal, i));
-        let surfaces = array("render3d surface maps", NORMAL_FORMAT, surface.edge, surface.layer_count(), &|i| surface.levels(scene, i));
+        let (edge, count, _) = self.layers.arrays().get(array).copied().unwrap_or((1, 1, 1));
+        let to = (first + texels::at_a_time()).min(count);
+        let watch = crate::faults::Watch::on(device);
+        texels::fill_array(queue, texture, edge, first..to, &make);
+        let mut smaller = self.layers.clone();
+        if watch.end().is_some() && smaller.shrink() {
+            *self = Making::new(device, smaller);
+            return false;
+        }
+        self.next = if to < count { (array, to) } else { (array + 1, 0) };
+        self.next.0 >= self.arrays.len()
+    }
+
+    /// The filled arrays with their sampler, bound over `layout`.
+    pub fn finish(self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout, scene: &Scene3d) -> MaterialTextures {
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("render3d material sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -514,7 +568,7 @@ impl MaterialTextures {
             anisotropy_clamp: 16,
             ..Default::default()
         });
-        let views = [&texture, &normals, &surfaces].map(texels::array_view);
+        let views = self.arrays.each_ref().map(texels::array_view);
         let view = |i: usize| wgpu::BindingResource::TextureView(&views[i]);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render3d material textures group 3"),
@@ -526,7 +580,8 @@ impl MaterialTextures {
                 wgpu::BindGroupEntry { binding: 3, resource: view(2) },
             ],
         });
-        MaterialTextures { texture, normals, surfaces, bind_group, note: layers.note(scene) }
+        let [texture, normals, surfaces] = self.arrays;
+        MaterialTextures { texture, normals, surfaces, bind_group, note: self.layers.note(scene) }
     }
 }
 
@@ -1081,8 +1136,8 @@ mod tests {
         }
         let floor = cadcraft_arch3d::uv::face_uvs(
             &Mesh {
-                positions: vec![[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]],
-                indices: vec![0, 1, 2, 0, 2, 3],
+                positions: vec![[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]].into(),
+                indices: vec![0, 1, 2, 0, 2, 3].into(),
                 ..Mesh::new("floor-wood", ArchId(4))
             },
             texture(Finish::Wood).tile,

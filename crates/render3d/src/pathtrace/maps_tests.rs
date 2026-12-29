@@ -39,7 +39,7 @@ pub(super) fn plate(material: &str, object: u32, z: f32) -> Mesh {
         m.normals.push([0.0, 0.0, 1.0]);
         m.uvs.push([p[0] + 1.0, p[1] + 1.0]);
     }
-    m.indices = vec![0, 1, 2, 0, 2, 3];
+    m.indices = vec![0, 1, 2, 0, 2, 3].into();
     m
 }
 

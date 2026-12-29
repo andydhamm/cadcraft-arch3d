@@ -32,13 +32,13 @@ pub fn room_molding_meshes(room: ArchId, level: f64, runs: &[MoldingRun]) -> Vec
                 mesh.positions.extend(swept.positions);
                 if !swept.normals.is_empty() {
                     if mesh.normals.is_empty() {
-                        mesh.normals = vec![[0.0, 0.0, 0.0]; offset as usize];
+                        mesh.normals = (vec![[0.0, 0.0, 0.0]; offset as usize]).into();
                     }
                     mesh.normals.extend(swept.normals);
                 }
                 if !swept.uvs.is_empty() {
                     if mesh.uvs.is_empty() {
-                        mesh.uvs = vec![[0.0, 0.0]; offset as usize];
+                        mesh.uvs = (vec![[0.0, 0.0]; offset as usize]).into();
                     }
                     mesh.uvs.extend(swept.uvs);
                 }

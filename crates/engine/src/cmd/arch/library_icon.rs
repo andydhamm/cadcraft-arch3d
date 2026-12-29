@@ -121,9 +121,9 @@ fn render_item_icon(lib: &mut Library, item: &ItemRecord, view: &IconView) -> Re
                 .ok_or_else(|| EngineError::Other(format!("`{}` has an unusable profile", item.id)))?;
             let part = cadcraft_doc::arch::SymbolPart {
                 name: "molding".to_string(),
-                positions: mesh.positions,
-                normals: mesh.normals,
-                indices: mesh.indices,
+                positions: mesh.positions.into(),
+                normals: mesh.normals.into(),
+                indices: mesh.indices.into(),
                 base_color: [0.8, 0.78, 0.72, 1.0],
                 metallic: 0.0,
                 roughness: 0.6,

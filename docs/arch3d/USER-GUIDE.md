@@ -1067,6 +1067,11 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --save large-model.dxf
 ```
 
+A house with many models shows itself first: walls, floors and roof are there at once, and the furniture and plants follow in
+groups while a line at the bottom of the 3D view says how many are there. You can go on meanwhile: turn the view, draw, undo,
+open another plan or close this one. A picture of the window, **Finalize Render** and **Render This Picture** are always of the whole
+house.
+
 ## MCP examples for agents
 
 The `docs/arch3d/mcp-examples/` directory contains JSONL sessions that demonstrate how to use the MCP server to build houses, detect plans, and export models. Each file is a sequence of JSON-RPC requests that can be replayed with `cadcraft-cli mcp < FILE.jsonl`. See the README in that directory for details.

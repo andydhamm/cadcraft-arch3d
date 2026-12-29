@@ -17,10 +17,10 @@ fn picture(n: u32, c: [u8; 3], hole: bool) -> ImageFile {
 
 fn scene(def: MaterialDef, files: &[(&str, ImageFile)]) -> Scene3d {
     let mut m = Mesh::new("scan", ArchId(1));
-    m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]];
-    m.normals = vec![[0.0, -1.0, 0.0]; 3];
-    m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
-    m.indices = vec![0, 1, 2];
+    m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]].into();
+    m.normals = vec![[0.0, -1.0, 0.0]; 3].into();
+    m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]].into();
+    m.indices = vec![0, 1, 2].into();
     let mut s = Scene3d { meshes: vec![m], ..Default::default() };
     s.materials.insert("scan".into(), def);
     s.image_files.extend(files.iter().map(|(k, f)| ((*k).to_string(), f.clone())));

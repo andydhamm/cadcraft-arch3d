@@ -129,6 +129,46 @@ fn admission_counts_completed_but_undrained_and_never_evicts() {
 }
 
 /// A completed callback whose deadline has passed is rejected: the reply reports "timeout" and the request is removed from `Shots`; the test does not inspect the filesystem.
+/// A picture of the window, and a wait for it to be idle, wait for the models of the 3D view however long they take.
+#[test]
+fn a_capture_waits_for_the_models_of_the_3d_view() {
+    use crate::view3d_load::{Beside, Loader};
+    let mut app = app();
+    app.run("ui.show3d", json!({"on": true})).unwrap();
+    let share = cadcraft_render3d::settle::FrameShare::none();
+    let loader = Loader::of(Beside { wake: Arc::new(|| {}), threads: true, at_once: 0, share });
+    loader.hold();
+    app.pane3d.loader = Some(loader);
+    let st = app.session.state_mut().unwrap();
+    let doc = Arc::make_mut(&mut st.doc);
+    doc.arch = crate::pane3d::tests::garden(6);
+    doc.touch_arch();
+    st.revision += 1;
+    let ctx = egui::Context::default();
+    // A frame without its panels: the screenshots it takes.
+    let frame = |app: &mut CadApp| {
+        for shot in &mut app.shots.requests {
+            shot.ready_at = Instant::now() - REBUILD_WAIT - Duration::from_millis(1);
+        }
+        let mut out = ctx.run_ui(raw(800.0, 600.0), |ui| {
+            app.sync_view3d();
+            issue(app, ui.ctx());
+        });
+        out.textures_delta.clear();
+        screenshot_callbacks(&out).len()
+    };
+    frame(&mut app);
+    assert_eq!(app.pane3d.loading().map(|l| (l.here, l.all)), Some((0, 6)));
+    let _reply = admit_one(&mut app, &ctx);
+    app.shots.requests[0].deadline = Instant::now();
+    assert_eq!((0..9).map(|_| frame(&mut app)).sum::<usize>(), 0, "a picture of half a house");
+    // Neither does the wait use up the time the capture has: it was up and is not.
+    assert!(app.shots.requests[0].deadline > Instant::now() + DEADLINE - Duration::from_secs(1));
+    app.pane3d.loader.as_mut().unwrap().go_on();
+    let frames = (0..200).find(|_| frame(&mut app) == 1);
+    assert!(frames.is_some() && app.pane3d.loading().is_none());
+}
+
 #[test]
 fn deadline_is_checked_before_writing_a_completed_image() {
     let ctx = egui::Context::default();

@@ -1167,7 +1167,7 @@ mod tests {
         // A 1 m cube of a symbol 0.5 m wide, no UVs, turned 30 degrees.
         let mut cube = Mesh::new("cube", ArchId(0));
         cube.push_prism(&[[-0.25, -0.25], [0.25, -0.25], [0.25, 0.25], [-0.25, 0.25]].map(|p| Vec2::new(p[0], p[1])), 0.0, 0.5);
-        let part = SymbolPart { positions: cube.positions, normals: cube.normals, indices: cube.indices, ..Default::default() };
+        let part = SymbolPart { positions: cube.positions.into(), normals: cube.normals.into(), indices: cube.indices.into(), ..Default::default() };
         model.symbols.insert("cube".into(), SymbolMesh { key: "cube".into(), parts: vec![part], ..Default::default() });
         model.push_furnishing(Furnishing { symbol: "cube".into(), size: [1.0; 3], rotation: 30.0, ..Default::default() });
         paint(&mut model, "furnishing/f0/0", Some(MaterialRef::Item("tweed".to_string())), None);

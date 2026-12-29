@@ -28,6 +28,8 @@ const READY_DELAY: Duration = Duration::from_millis(120);
 const SETTLE_PASSES: u32 = 3;
 const DEADLINE: Duration = Duration::from_secs(8);
 const REBUILD_WAIT: Duration = Duration::from_secs(6);
+/// A picture waits this long for the 3D view to have all of the house; the caller waits a minute for its answer.
+const VIEW3D_WAIT: Duration = Duration::from_secs(45);
 const REPAINT_INTERVAL: Duration = Duration::from_millis(16);
 
 /// The host surface as reported by one `RawInput`. `RawInput` is the fresh source on hidden
@@ -415,10 +417,16 @@ pub(crate) fn issue(app: &mut CadApp, ctx: &egui::Context) {
             continue;
         }
         app.shots.requests[i].frames = app.shots.requests[i].frames.saturating_add(1);
-        let shot = &app.shots.requests[i];
-        if now < shot.ready_at || shot.frames < SETTLE_PASSES || (building && now < shot.ready_at + REBUILD_WAIT) {
+        // A picture of the window shows all of the house. The time that takes is none of its deadline's.
+        let loading = app.view3d_loading();
+        let shot = &mut app.shots.requests[i];
+        if loading {
+            shot.deadline = shot.deadline.max((now + DEADLINE).min(shot.ready_at + VIEW3D_WAIT));
+        }
+        if loading || now < shot.ready_at || shot.frames < SETTLE_PASSES || (building && now < shot.ready_at + REBUILD_WAIT) {
             continue;
         }
+        let shot = &app.shots.requests[i];
         if let Some(reason) = identity_change(app, ctx, shot) {
             failures.push((i, reason.to_string()));
             continue;
@@ -488,7 +496,12 @@ pub(crate) fn drain(app: &mut CadApp, ctx: &egui::Context) {
             if let Some(slot) = shot.slot {
                 slot.cancel();
             }
-            reject(shot.reply, shot.token, "no frame was presented before the screenshot timeout");
+            let why = if app.view3d_loading() && !shot.issued {
+                "the 3D view is still loading; try again when it has all of the house"
+            } else {
+                "no frame was presented before the screenshot timeout"
+            };
+            reject(shot.reply, shot.token, why);
             continue;
         }
         if let Some(reason) = identity_change(app, ctx, &app.shots.requests[i]) {

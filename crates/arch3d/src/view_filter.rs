@@ -523,20 +523,20 @@ mod tests {
         use crate::mesh::Mesh;
 
         let mut wall0 = Mesh::new("wall", ArchId(0));
-        wall0.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        wall0.indices = vec![0, 1, 2];
+        wall0.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        wall0.indices = vec![0, 1, 2].into();
 
         let mut ceiling0 = Mesh::new("ceiling", ArchId(0));
-        ceiling0.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        ceiling0.indices = vec![0, 1, 2];
+        ceiling0.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        ceiling0.indices = vec![0, 1, 2].into();
 
         let mut floor0 = Mesh::new("floor", ArchId(0));
-        floor0.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        floor0.indices = vec![0, 1, 2];
+        floor0.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        floor0.indices = vec![0, 1, 2].into();
 
         let mut wall1 = Mesh::new("wall", ArchId(1));
-        wall1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        wall1.indices = vec![0, 1, 2];
+        wall1.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        wall1.indices = vec![0, 1, 2].into();
 
         let scene = Scene3d { meshes: vec![wall0, ceiling0, floor0, wall1], ..Scene3d::default() };
 
@@ -665,12 +665,12 @@ mod tests {
         use crate::mesh::Mesh;
 
         let mut wall2 = Mesh::new("wall", ArchId(2));
-        wall2.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        wall2.indices = vec![0, 1, 2];
+        wall2.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        wall2.indices = vec![0, 1, 2].into();
 
         let mut opening2 = Mesh::new("frame", ArchId(2));
-        opening2.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        opening2.indices = vec![0, 1, 2];
+        opening2.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        opening2.indices = vec![0, 1, 2].into();
 
         assert_eq!(object_kind_of(&opening2), ObjectKind::Opening);
 
@@ -927,8 +927,8 @@ mod tests {
     fn clip_and_near_reach_the_pick_not_the_scene() {
         use crate::mesh::Mesh;
         let mut wall = Mesh::new("wall", ArchId(1));
-        wall.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        wall.indices = vec![0, 1, 2];
+        wall.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        wall.indices = vec![0, 1, 2].into();
         let scene = Scene3d { meshes: vec![wall], ..Scene3d::default() };
         let f = ViewFilter {
             hidden: Hidden::default(),

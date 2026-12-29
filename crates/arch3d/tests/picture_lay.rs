@@ -63,7 +63,7 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
     m.fixtures.push(Fixture { id: ArchId(0), rotation: 180.0, width: 0.6, depth: 0.5, height: 0.8, ..Default::default() });
     let mut cube = cadcraft_arch3d::Mesh::new("cube", ArchId(0));
     cube.push_prism(&corners([-0.25, -0.25], 0.5, 0.5), 0.0, 0.5);
-    let part = SymbolPart { positions: cube.positions, normals: cube.normals, indices: cube.indices, ..Default::default() };
+    let part = SymbolPart { positions: cube.positions.into(), normals: cube.normals.into(), indices: cube.indices.into(), ..Default::default() };
     m.symbols.insert("cube".into(), SymbolMesh { key: "cube".into(), parts: vec![part], ..Default::default() });
     m.push_furnishing(Furnishing { symbol: "cube".into(), size: [1.0; 3], rotation: 30.0, ..Default::default() });
     m.push_post(Post { material: Some("item:m".into()), ..Default::default() });

@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn a_scene_that_does_not_fit_names_its_largest_things() {
         let mut wall = Mesh::new("wall", ArchId(1));
-        wall.indices = vec![0; 3000];
+        wall.indices = vec![0; 3000].into();
         let scene = Scene3d { meshes: vec![wall], ..Default::default() };
         let said = too_big(&scene, "it needs 2 MB and has 1 MB", |_, m| m.triangle_count());
         assert!(said.contains("needs 2 MB and has 1 MB") && said.contains("1 x wall (1,000 triangles)"), "{said}");

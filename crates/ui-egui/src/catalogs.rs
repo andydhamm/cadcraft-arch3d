@@ -712,7 +712,7 @@ fn show_filling(app: &CadApp, ctx: &egui::Context) {
     let Some(filler) = &app.catalogs.filler else { return };
     let (done, of) = filler.parts();
     let text = if filler.is_read() {
-        crate::tl!("Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.").to_string()
+        crate::tl!("Putting the real things into your plan.").to_string()
     } else {
         crate::tf!("Loading things from your catalogs: {done} of {count}", done = done, count = of)
     };
