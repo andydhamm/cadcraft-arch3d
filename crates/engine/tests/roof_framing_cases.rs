@@ -81,15 +81,15 @@ fn says(h: &HouseFrame, what: &str) -> bool {
     notes(h).iter().any(|n| n.contains(what))
 }
 
-fn wing(between: f64) -> Session {
+fn wing(between: f64, thick: f64) -> Session {
     build(&[
-        walls(json!([[0, 0], [14, 0], [14, 6.5], [8, 6.5], [8, 9], [0, 9]]), 0.2, 2.7),
+        walls(json!([[0, 0], [14, 0], [14, 6.5], [8, 6.5], [8, 9], [0, 9]]), thick, 2.7),
         inside(json!([[8, 0], [8, 6.5]]), between),
         rooms(),
         ("level", json!({ "above": 0, "name": "Upper" })),
         (
             "wall",
-            json!({ "points": [[0, 0], [8, 0], [8, 9], [0, 9]], "closed": true, "thickness": 0.2, "exterior": true, "height": 2.7, "level": 1 }),
+            json!({ "points": [[0, 0], [8, 0], [8, 9], [0, 9]], "closed": true, "thickness": thick, "exterior": true, "height": 2.7, "level": 1 }),
         ),
         ("roomdetect", json!({ "level": 1 })),
         ("roofauto", json!({ "style": "gable", "pitch": 6, "overhang": 0.4, "thickness": 0.25, "level": 1 })),
@@ -100,7 +100,7 @@ fn wing(between: f64) -> Session {
 #[test]
 fn a_wing_beside_a_higher_storey_has_its_joists_whatever_the_wall_between_is_thick() {
     for between in [0.09, 0.1, 0.12, 0.14, 0.2, 0.25] {
-        let h = frame(&wing(between));
+        let h = frame(&wing(between, 0.2));
         let own = of(&h, Framed::Ceiling, MemberRole::Joist).into_iter().filter(|m| m.board.ring.iter().all(|p| p.x > 7.5)).count();
         assert!(own > 10, "{between}: {own} joists over the wing; {:?}", notes(&h));
         assert!(!says(&h, "left out"), "{between}: {:?}", notes(&h));
@@ -477,4 +477,24 @@ fn a_room_that_is_the_body_of_a_wall_gets_no_joists() {
     let joists = of(&h, Framed::Ceiling, MemberRole::Joist);
     assert!(joists.len() > 15 && joists.iter().all(|m| m.board.ring.iter().all(|p| p.x < 7.65)), "{}", joists.len());
     assert!(!says(&h, "on nothing"), "{:?}", notes(&h));
+}
+
+/// The floor of the higher storey lies as far behind the face of its wall as that is thick outside its studs.
+#[test]
+fn a_wing_beside_a_higher_storey_with_thick_walls_has_its_joists() {
+    for thick in [0.3, 0.4, 0.5] {
+        let h = frame(&wing(0.12, thick));
+        let own = of(&h, Framed::Ceiling, MemberRole::Joist).into_iter().filter(|m| m.board.ring.iter().all(|p| p.x > 7.5)).count();
+        assert!(own > 10 && !says(&h, "left out"), "{thick}: {own} joists over the wing; {:?}", notes(&h));
+        assert!(loose(&h).is_empty(), "{thick}: {:?}", loose(&h));
+    }
+}
+
+/// A shed roof goes 0.8 m out past the high wall, as it does past the low one.
+#[test]
+fn a_wide_overhang_over_the_high_wall_is_no_missing_wall() {
+    let mut roof = roof("shed", 4.0);
+    roof.1["overhang"] = json!(0.8);
+    let h = frame(&build(&[walls(json!([[0, 0], [8, 0], [8, 6], [0, 6]]), 0.25, 2.4), rooms(), roof]));
+    assert!(of(&h, Framed::Roof, MemberRole::Rafter).len() > 8 && !says(&h, "on nothing"), "{:?}", notes(&h));
 }

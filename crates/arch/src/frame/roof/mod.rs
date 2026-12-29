@@ -658,7 +658,7 @@ fn left_out(
     };
     // Lookouts carry the roof past the end of a rafter as past the edge.
     let is_open = |p: Vec2| !slopes.iter().any(|s| s.holds(p)) || rakes.iter().any(|r| cadcraft_geom::point_in_polygon(r, p));
-    let out = held::prune(members, (&beside, held::Kind::Rafter), counts, is_open);
+    let out = held::prune(members, (&beside, held::Kind::Rafter), counts, &is_open);
     // The rafters end at a hip or a valley: it stays.
     let carries = |m: &Member| matches!(m.key.role, MemberRole::Hip | MemberRole::Valley) || on_lines.contains(&m.key);
     let said = match held::hanging(members, (&beside, &i.stops), carries) {
@@ -666,7 +666,7 @@ fn left_out(
         1 => Some("one of the boards where its slopes meet or end has an end that nothing holds".to_string()),
         n => Some(format!("{n} of the boards where its slopes meet or end have an end that nothing holds")),
     };
-    let [low, high] = held::without_a_wall(members, &beside);
+    let [low, high] = held::without_a_wall(members, &beside, is_open);
     // One that ends at the edge of another roof hangs on that.
     let edge = |p: &Vec2| {
         let near = |r: &&Roof| r.planes.iter().any(|q| cut::sides(&q.ring).any(|(a, b)| crate::poly::point_segment_dist(*p, a, b) < AT_THE_EDGE));

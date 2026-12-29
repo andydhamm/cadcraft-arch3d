@@ -95,6 +95,8 @@ pub(super) struct CeilingIn {
     own: RoomFraming,
     /// The storeys over a part of it.
     over: Vec<Vec<Vec2>>,
+    /// How far the floors of those may lie behind the outer faces of their walls.
+    past: f64,
     slopes: Vec<SlopeIn>,
     /// The plates and beams at the height of the joists' feet.
     rests: Vec<Rest>,
@@ -373,6 +375,8 @@ pub(super) fn plan(
     };
     out.caps = caps(&rooms, &inner, &feet, is_open);
     let usual = RoomFraming::default();
+    let cover = |w: &WallAt| w.strips.iter().map(|s| (s.hi - s.lo).abs()).reduce(f64::min).map_or(0.0, |studs| w.wall.thickness - studs);
+    let past = walls.iter().filter(|w| w.wall.exterior).map(cover).fold(PAST_THE_FACE, f64::max);
     for part in &parts {
         let mut left: Vec<&Ceiled> = rooms.iter().filter(|c| c.part == *part).collect();
         while let Some(first) = left.first() {
@@ -391,6 +395,7 @@ pub(super) fn plan(
                 ceiling.walls = carriers(walls, &ceiling, (&inner, &out.caps));
                 ceiling.blocks = blocks(walls, &ceiling, (&inner, heads, &out.caps));
                 ceiling.over = storeys(level);
+                ceiling.past = past;
                 out.ceilings.push(ceiling);
             }
         }
@@ -855,7 +860,7 @@ impl Made<'_> {
             // It goes on to the storey its rafters end at.
             for storey in &c.over {
                 // The roof ends at the face of its wall, the floor behind that.
-                let wide = spread(&crate::poly::ensure_ccw(storey), &vec![PAST_THE_FACE; storey.len()])?;
+                let wide = spread(&crate::poly::ensure_ccw(storey), &vec![c.past; storey.len()])?;
                 if !c.outline.iter().any(|o| near(o, &wide)) {
                     continue;
                 }

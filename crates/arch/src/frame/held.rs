@@ -28,6 +28,8 @@ const MEETING: f64 = 0.03;
 const LONGEST_TAIL: f64 = 1.8;
 /// The furthest a rafter goes up past the last thing under it, and the longest one with nothing under it at a corner (m).
 const LONGEST_HEAD: f64 = 0.9;
+/// The furthest it goes up past the wall under it where the roof ends there (m).
+const LONGEST_OVERHANG: f64 = 1.2;
 
 /// A thing that holds others, as they see it.
 #[derive(Clone, Copy)]
@@ -228,8 +230,9 @@ pub(super) fn hanging(members: &[Member], (beside, stops): (&[Body], &[Stop]), c
 }
 
 /// The ends of the rafters of `members` that have nothing under them, first the lower and then the upper ones: by more than a
-/// rafter hangs out past a wall. The board across their ends hangs on them and carries none.
-pub(super) fn without_a_wall(members: &[Member], beside: &[Body]) -> [Vec<Vec2>; 2] {
+/// rafter hangs out past a wall. The board across their ends hangs on them and carries none. `is_open` tells whether nothing
+/// of the roof goes on past a point.
+pub(super) fn without_a_wall(members: &[Member], beside: &[Body], is_open: impl Fn(Vec2) -> bool) -> [Vec<Vec2>; 2] {
     let bodies: Vec<(MemberRole, Body)> = members.iter().map(|m| (m.key.role, Body::of(m))).collect();
     let mut out = [Vec::new(), Vec::new()];
     for (k, (_, me)) in bodies.iter().enumerate().filter(|(_, b)| b.0 == MemberRole::Rafter) {
@@ -238,10 +241,15 @@ pub(super) fn without_a_wall(members: &[Member], beside: &[Body]) -> [Vec<Vec2>;
         let rises = Vec2::new(me.foot[0], me.foot[1]).dot(me.along) >= 0.0;
         for (e, far) in [(0, hold.on.first().map(|u| u - hold.u.0)), (1, hold.on.last().map(|u| hold.u.1 - u))] {
             let upper = (e == 1) == rises;
-            let most = if upper { LONGEST_HEAD } else { LONGEST_TAIL };
+            let across = crate::poly::centre(&members[k].board.ring).dot(me.along.perp());
+            let tip = |past: f64| me.along * if e == 0 { hold.u.0 - past } else { hold.u.1 + past } + me.along.perp() * across;
+            let most = match upper {
+                true if is_open(tip(0.05)) => LONGEST_OVERHANG,
+                true => LONGEST_HEAD,
+                false => LONGEST_TAIL,
+            };
             if !hold.ends[e] && far.map_or(hold.u.1 - hold.u.0 > LONGEST_HEAD, |far| far > most) {
-                let across = crate::poly::centre(&members[k].board.ring).dot(me.along.perp());
-                out[usize::from(upper)].push(me.along * if e == 0 { hold.u.0 } else { hold.u.1 } + me.along.perp() * across);
+                out[usize::from(upper)].push(tip(0.0));
             }
         }
     }
