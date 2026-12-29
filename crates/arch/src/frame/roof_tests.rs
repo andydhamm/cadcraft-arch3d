@@ -41,8 +41,10 @@ fn over(corners: &[(f64, f64)], h: House) -> ArchModel {
     for r in crate::room::detect_rooms_at_level(&m, 0) {
         m.rooms.push(Room { ceiling_height: Some(h.ceiling), id: ArchId(m.rooms.len() as u32), ..r });
     }
-    let shape = RoofShape { style: h.style, ..Default::default() };
-    let wish = Roof { shape, pitch_rise: h.pitch, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
+    let broken = matches!(h.style, RoofStyle::Gambrel | RoofStyle::Mansard);
+    let shape = RoofShape { style: h.style, upper_rise: broken.then_some(4.0), break_height: broken.then_some(1.8), ..Default::default() };
+    let pitch_rise = if broken { 18.0 } else { h.pitch };
+    let wish = Roof { shape, pitch_rise, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
     let roof = crate::roof::build_roof(&m, 0, &wish).expect("a roof");
     m.push_roof(roof);
     m
@@ -212,7 +214,7 @@ fn a_hip_roof_has_four_hips_and_an_ell_a_valley() {
     let count = |h: &HouseFrame, role| of(h, Framed::Roof, role).len();
     assert_eq!((count(&h, Hip), count(&h, Ridge), count(&h, Valley), count(&h, Lookout)), (4, 1, 0, 0));
     let h = frame(&over(&ELL, House { style: RoofStyle::Hip, ..PLAIN }));
-    assert_eq!((count(&h, Hip), count(&h, Valley)), (5, 1));
+    assert_eq!((count(&h, Hip), count(&h, Valley)), (6, 1), "one of them joins the two ridges");
     let h = frame(&over(&SQUARE, PLAIN));
     assert_eq!((count(&h, Hip), count(&h, Ridge)), (0, 1));
     assert!(count(&h, Lookout) >= 8 && count(&h, MemberRole::FlyRafter) == 4);
@@ -255,9 +257,10 @@ fn a_curved_roof_is_not_framed_and_says_so() {
 
 #[test]
 fn a_dormer_leaves_its_hole_free_and_says_that_its_walls_have_no_frame() {
-    let mut m = over(&SQUARE, House { pitch: 8.0, ..PLAIN });
+    let mut m = over(&SQUARE, House { pitch: 12.0, ..PLAIN });
     let whole = of(&frame(&m), Framed::Roof, Rafter).len();
-    m.push_dormer(Dormer { kind: DormerKind::Gable, at: Vec2::new(4.0, 1.5), width: 1.6, ..Default::default() });
+    let at = Vec2::new(4.0, 1.0);
+    m.push_dormer(Dormer { at, width: 1.6, wall_height: 0.7, pitch: 6.0, window_height: 0.5, ..Dormer::of(DormerKind::Gable) });
     let built = crate::dormer::standing_in(&m);
     let Some(hole) = built.first().map(|b| b.hole.clone()) else { panic!("the dormer stands") };
     let h = frame(&m);
@@ -294,7 +297,10 @@ fn the_frame_is_the_same_however_the_walls_are_drawn_and_whatever_was_there_befo
 /// Joists on the plates have their ends cut along the rafters, and a piece between them stands over the inside wall.
 #[test]
 fn joists_on_low_plates_are_cut_along_the_rafters() {
-    let h = frame(&over(&SQUARE, House { wall: 2.4, pitch: 3.0, ..PLAIN }));
+    let mut m = over(&SQUARE, House { wall: 2.4, pitch: 3.0, ..PLAIN });
+    let rafter = cadcraft_doc::arch::LumberSize::named("2x4");
+    m.roofs[0].framing = Some(Box::new(RoofFraming { rafter, ..Default::default() }));
+    let h = frame(&m);
     let joists = of(&h, Framed::Ceiling, Joist);
     assert!(joists.iter().any(|j| !j.board.trims.is_empty()));
     for j in &joists {

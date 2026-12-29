@@ -390,9 +390,14 @@ fn fields(list: &[Stick], others: &[&Stick], laid: &[f64]) -> Vec<Field> {
     out.into_values().collect()
 }
 
-/// The word for `role` with a capital: `Joist`, `Ridge`.
+/// The word for `role` with a capital: `Joist`, `Sub-fascia`.
 fn word(role: MemberRole) -> String {
-    let mut letters = role.word().chars();
+    let word = match role {
+        MemberRole::FlyRafter => "fly rafter",
+        MemberRole::SubFascia => "sub-fascia",
+        _ => role.word(),
+    };
+    let mut letters = word.chars();
     letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
 }
 
@@ -956,12 +961,14 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     for (k, f) in &large {
         labels.field(lists[*k].1, f, &bays);
     }
-    for (k, ((framed, ..), list)) in lists.iter().enumerate().filter(|(k, _)| !large.iter().any(|l| l.0 == *k)) {
+    for (k, ((framed, role, ..), list)) in lists.iter().enumerate().filter(|(k, _)| !large.iter().any(|l| l.0 == *k)) {
         let Some(s) = list.first() else { continue };
         // A few pieces in the corners round a stair are like the joists beside them.
         let same = |j: usize| j != k && lists[j].0.0 == *framed && *framed != Framed::Roof && lists[j].0.2 == s.size.to_string();
         if !(0..lists.len()).any(|j| same(j) && large.iter().any(|l| l.0 == j)) {
-            labels.beside(s, &s.text(), None);
+            // On a roof several kinds of pieces have one size.
+            let text = if *framed == Framed::Roof && *role != MemberRole::Rafter { format!("{} {}", word(*role), s.text()) } else { s.text() };
+            labels.beside(s, &text, None);
         }
     }
 }

@@ -829,7 +829,9 @@ impl Made<'_> {
             self.far = true;
             self.say(format!("the joists over its ceiling run {far:.2} m with nothing under them, further than a board is long"));
         }
-        for piece in std::mem::take(&mut bay.out) {
+        // Along a wall beside them the joists need no ledger.
+        let ends_on = |piece: &Piece| piece.role != MemberRole::Ledger || piece.along.normalized().cross(p.way).abs() > SAME_WAY;
+        for piece in std::mem::take(&mut bay.out).into_iter().filter(ends_on) {
             // The short ones beside it end at the long ones.
             if p.short.is_none() && piece.role == MemberRole::Joist {
                 self.taken.push((piece.ring.clone(), p.way));
