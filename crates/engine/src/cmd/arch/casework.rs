@@ -2263,10 +2263,75 @@ mod tests {
         run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
         run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0] })).unwrap();
         assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
-        run(&mut s, "cabinet.edit", json!({ "id": "cb0", "kind": "wall" })).unwrap();
+        // A wall cabinet has no counter, so the edit asks for one; the kind change clears the mark.
+        run(&mut s, "cabinet.edit", json!({ "id": "cb0", "kind": "wall", "counter": false })).unwrap();
         assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base), "a wall cabinet is no sink base");
         let rows = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
         assert_eq!(rows["cabinets"][0]["sinkBase"], json!(false), "{rows}");
+    }
+
+    /// Moving a sink away from the base it marked leaves the mark: only a deletion or a kind change
+    /// of the cabinet could clear it, and neither happens here. The row still reports it.
+    #[test]
+    fn a_sink_edit_away_from_the_base_does_not_clear_it() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        run(&mut s, "fixture.edit", json!({ "id": "fx0", "at": [9.0, 9.0] })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the mark is stored, not derived");
+        let rows = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(rows["cabinets"][0]["sinkBase"], json!(true), "{rows}");
+    }
+
+    /// A sink centred on the middle cabinet of a three-cabinet run marks that cabinet alone: the
+    /// neighbours' footprints are on either side of it and the shared edges are not near it.
+    #[test]
+    fn a_sink_centred_in_the_middle_of_a_run_marks_that_cabinet_only() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "widths": [0.6, 0.6, 0.6] })).unwrap();
+        // The run spans x 0.7..2.5, sharing edges at 1.3 and 1.9; the middle one is 1.3..1.9.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.6, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![false, true, false]);
+    }
+
+    /// A sink base cabinet with no depth at all still takes the mark when the sink's centre lies on
+    /// its footprint's zero-thickness band, so a degenerate cabinet does not lose the mark.
+    #[test]
+    fn a_zero_depth_base_cabinet_takes_the_mark() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                position: Vec2::new(1.0, 1.0),
+                width: 0.6,
+                depth: 0.0,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+        // The fixture's centre is depth/2 in front of its position: (1.0, 1.0) with depth 0 is the
+        // cabinet's own footprint.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.0 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    /// Anything that is not `true` or `false` is refused for `sinkBase`, naming the field, and a
+    /// refusal places no cabinet at all.
+    #[test]
+    fn a_hostile_sink_base_value_is_refused_by_name() {
+        let mut s = Session::new();
+        for value in [json!("yes"), json!(1), json!([]), json!({})] {
+            let msg = run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "sinkBase": value.clone() }))
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            assert!(msg.contains("sinkBase"), "{value}: {msg}");
+        }
+        let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb9", "sinkBase": "yes" })).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(msg.contains("sinkBase") || msg.contains("cb9"), "{msg}");
+        assert!(cabinets(&s).is_empty());
     }
 
     /// A sink base stays a sink base when the cabinet is resized: the mark is stored, never derived
