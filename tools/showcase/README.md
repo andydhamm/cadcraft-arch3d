@@ -47,7 +47,7 @@ It replays `bilevel.json` into `DIR/bilevel.dxf`, writes the house images from i
 | `set.dxf` | the replayed drawing set (input to the steps above) |
 | `manifest.json`, `contact-sheet.png` | index, and a grid of every image at 320 px wide |
 
-A plan's picture is taken with the elevations, sections and schedules deleted first (`view.delete`, `schedule.delete`), so that the plan fills it; nothing is saved.
+A plan's picture is taken with the elevations, sections and schedules deleted first (`view.delete`, `schedule.delete`), so that the plan fills it, and the two plan views of the entry landing move the north arrow beside it (`site`); nothing is saved.
 
 The electrical plan views are the `electrical-*.png` images; no second set is written. A look camera the drawing does not have fails the step naming it.
 
