@@ -1236,10 +1236,11 @@ impl Made<'_> {
             out.entry(room).or_insert_with(|| Laid::new(Framed::Ceiling, room)).add(piece.role, Place::At(mid), size, board);
         }
         let mut all: Vec<Member> = out.into_values().flat_map(Laid::done).collect();
-        if self.far && self.ends_at_nothing(&all) {
+        let (loose, left_out) = self.left_out(&mut all);
+        if loose {
             self.say("some joists over its ceiling end at nothing: the roof is too low there for a board to hold them".to_string());
         }
-        if let Some(text) = self.left_out(&mut all) {
+        if let Some(text) = left_out {
             self.say(text);
         }
         let laid = all.iter().any(|m| m.key.role == MemberRole::Joist);
@@ -1285,27 +1286,19 @@ impl Made<'_> {
         super::gaps::is_open(&self.c.outline, all.iter().map(|m| &m.board), self.spacing.max(nailed), counts)
     }
 
-    /// Whether nothing holds an end of one of the joists `all`.
-    fn ends_at_nothing(&self, all: &[Member]) -> bool {
-        self.beside(|beside| held::is_a_joist_loose(all, beside))
-    }
-
-    /// Gives `then` what holds the joists besides each other.
-    fn beside<T>(&self, then: impl FnOnce(&[held::Body]) -> T) -> T {
-        let roof = self.c.roofs.iter().flat_map(|m| m.iter()).map(|m| held::Body::of(m));
+    /// Leaves the boards out that nothing holds; whether nothing holds an end of one of the joists that stay, and what there is
+    /// to say about the others.
+    fn left_out(&self, all: &mut Vec<Member>) -> (bool, Option<String>) {
+        let roof = self.c.roofs.iter().flat_map(|m| m.iter()).filter(|m| m.board.z.0 < self.top()).map(|m| held::Body::of(m));
         let fronts = self.dormers().map(|d| held::Body::rest(&d.front));
         let beside: Vec<held::Body> = self.c.rests.iter().map(held::Body::rest).chain(roof).chain(fronts).collect();
-        then(&beside)
-    }
-
-    /// Leaves the boards out that nothing holds; what there is to say about them.
-    fn left_out(&self, all: &mut Vec<Member>) -> Option<String> {
+        let loose = self.far && held::is_a_joist_loose(all, &beside);
         let counts = |m: &Member| match m.key.role {
             MemberRole::Joist => !self.far,
             role => matches!(role, MemberRole::Rim | MemberRole::Header | MemberRole::Trimmer),
         };
-        let out = self.beside(|beside| held::prune(all, (beside, held::Kind::Joist), counts, |_| false));
-        held::said(&out, "rest")
+        let out = held::prune(all, (&beside, held::Kind::Joist), counts, |_| false);
+        (loose, held::said(&out, "rest"))
     }
 }
 
