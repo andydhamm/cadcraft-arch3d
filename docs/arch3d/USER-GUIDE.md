@@ -584,18 +584,24 @@ cargo run -q -p cadcraft-cli -- run --metric \
     where the slopes allow it, and meet at a ridge board one size deeper. Hips, valleys and the shorter rafters between
     them and the eave are cut to one another, and where slopes of unlike pitch meet the boards follow the line they are
     drawn at. A board goes across the ends of rafters that reach out past the wall. A gable that overhangs has short
-    level pieces (lookouts) from the first rafter inside over the wall to a rafter at the edge. Round dormers and
-    skylights stand two rafters on each side with double headers. A roof that ends at a higher storey ends on a board on that wall. Gable, hip, shed,
-    gambrel, mansard, Dutch gable, half hip and flat roofs are framed, and planes drawn by hand; a curved roof is not.
+    level pieces (lookouts) from the first rafter inside over the wall to a rafter at the edge, as far in as out where the
+    ceiling leaves room; they are less deep where they would stand in the wall. Round dormers and
+    skylights stand two rafters on each side with double headers, and over the roof of a gable or hip dormer the shorter
+    rafters end on boards along the edges of its hole. A roof that ends at a higher storey ends on a board on that wall. Gable, hip, shed,
+    gambrel, mansard, Dutch gable, half hip and flat roofs are framed, and planes drawn by hand. A curved roof is not, nor
+    one thinner than 0.1 m, nor many roofs in one place: these stay the finished roof where the frame shows.
   - **Ceilings under a roof.** A flat ceiling has joists of 2x6, 16 inches between their middles, across the ridge or the
     way that is much shorter. Where the plates lie less than 89 mm over the ceiling the joists lie on them and the space
     under them is filled out; where the plates are higher they hang on a board on the studs, and where they are lower, as
     in a storey and a half, they are nailed to the rafters. Inside walls end under them and carry them. Beside a hipped
-    end short joists go the other way. Where the ceiling joists do not lie on the plates, ties of 2x6 from plate to plate
+    end short joists go the other way, up to the first long one, and at an inner corner under a low roof the long ones end
+    at a header between their neighbours. Where the ceiling joists do not lie on the plates, ties of 2x6 from plate to plate
     stand beside every second pair of rafters. A vaulted room has neither.
   - What cannot be framed cleanly is left out, and `notes` says so with the roof or the room it is about: pieces with
     nothing to rest on, slopes that lie beside each other at different heights, the walls and the roof of a dormer, joists
-    longer than a board.
+    longer than a board. It also names rafters with no wall or beam under an end, as in a porch without posts, how far a
+    hip between slopes of unlike pitch hangs under them, and rafters or joists that stand further apart than asked for.
+    In the window each note is said once on the command line and stands in the Properties of the roof or the room.
   - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
     (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
     `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two
@@ -609,13 +615,16 @@ cargo run -q -p cadcraft-cli -- run --metric \
     `ceilingJoistDirection`, `ceilingJoistSize` and `ceilingJoistSpacing` are for the joists over its ceiling.
   - **One roof** (`roof.framing {"ids":["r0"], ...}`): `rafterSize`, `rafterSpacing`, `ridgeSize`, `lookouts` (`false`: no
     level pieces over the gable walls) and `ties`. An id such as `r0p1` is one slope: it takes `rafterSize` and
-    `rafterSpacing` for that slope alone.
+    `rafterSpacing` for that slope alone. It stays with the slope over the same wall when the roof is made again; when
+    that slope is gone it is dropped, and the reply says so. The reply and Properties give the size that is there.
   - **One opening** (`opening.framing {"ids":["o0"], ...}`): `headerSize`, `headerPlies`, `headerKind` (`onEdge` or
     `flat`), `headerSide` (`outside`, `inside` or `middle` of the studs), `kingStuds` and `trimmers` on each side.
   - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The four are tools too (**Wall
     Framing**, **Opening Framing**, **Room Framing** and **Roof Framing** in the Foundation and Deck group of the tool set: choose what
     to set, then click walls, openings, rooms or roofs; for the direction of joists draw a line in the room), and the
-    Properties of a wall, an opening, a room and a roof show the same values while the house has a frame. What depends on the
+    Properties of a wall, an opening, a room and a roof show the same values while the house has a frame, those of a roof
+    also for each of its slopes. With nothing selected they show the sizes of the whole house. A click on a rafter or on a joist
+    over a ceiling in its framing plan selects the roof or the room. What depends on the
     size of the opening stays empty there until you set it; the reply says what it is.
   - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one
     with its size and length, and `floorFraming` says for each level how its joists run and how high they are. Walls
@@ -623,7 +632,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its
     place.
   - The frame is a drawing aid. Its sizes are common starting points and are not calculated: a builder, an engineer or
-    the local code has to confirm them.
+    the local code has to confirm them. Framing plans, drawings of walls, and elevations and sections with `framing` say so,
+    and so do the files with a frame in them: IFC in the description of each member, glTF in `asset.extras`, OBJ in a comment.
   - **Framing plan** (`framing.plan`): opens the framing plan of the shown level, `{"level":"Upper"}` that of another one
     and `{"roof":true}` that of the roofs, seen from above: what lies under another roof does not show. With a `level`
     beside it, it is the plan of the roofs of that level alone, all of them to be seen. `{"ceiling":true}` is that of the
@@ -631,11 +641,12 @@ cargo run -q -p cadcraft-cli -- run --metric \
     Plan** in the Roof and Ceilings group open them, and the menu Framing under that name has **Ceiling Framing Plan** too
     (`framing.roofs`, `framing.ceilings`). Walls are thin lines, bearing walls are shaded, studs are filled, headers are
     dashed, joists and rafters are double lines, and bearing walls and beams below that carry the floor are dashed
-    outlines. Each field of joists has its size and distance with an arrow along them (`Joists 2x10 @ 406`), each header
+    outlines. Each field of joists has its size and distance with an arrow along them (`Joists 2x10 @ 406`, in inches where the drawing's
+    lengths are in feet or inches: `@ 16"`), each header
     its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"name":"My framing","kind":"framing"}` makes one of your own), so it
     goes on a sheet and into `export {"planView":...}`. The text can be read at 1:50 and at 1:100.
   - **Layers:** `S-FRAM-WALL`, `S-FRAM-FLOR`, `S-FRAM-CLNG` for the joists over ceilings, `S-FRAM-ROOF`, and `S-FRAM-IDEN` for the sizes and arrows. They are off in every
-    other plan view until a layer rule names them (`{"pattern":"S-FRAM-*","on":true}`) or you turn them on. DXF files
+    other plan view until a layer rule names them (`{"pattern":"S-FRAM-*","on":true}`) or you turn them on. With both on, the joists of the floor show and not those over the ceilings. DXF files
     hold what is on: the pieces as lines, the sizes as text.
   - **Drawing of a wall** (`elevation {"wall":"w0","framing":true}`): the studs of one wall, from outside or from the side
     `look` gives, with the size over each opening, the hole left for it, and under each stud its distance from the left

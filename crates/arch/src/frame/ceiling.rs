@@ -1053,7 +1053,10 @@ impl Made<'_> {
             on.map(|s| s.under(*p) + if s.along.cross(d).abs() < SAME_WAY { s.deep } else { 0.0 }).fold(f64::INFINITY, f64::min)
         };
         let room = piece.ring.iter().map(over).fold(f64::INFINITY, f64::min) - self.c.foot;
-        let Some(size) = self.size.fitting(self.timber.standard, room.max(0.0)) else { return };
+        let Some(size) = self.size.fitting(self.timber.standard, room.max(0.0)) else {
+            self.ends_open = true;
+            return;
+        };
         let span = crate::panelling::extent(&piece.ring, d);
         let mut free = vec![span];
         let ledgers = self.boards.iter().filter(|b| b.0.role == MemberRole::Ledger).map(|b| (&b.0.ring, b.0.along));
@@ -1112,7 +1115,7 @@ impl Made<'_> {
         }
         let mut all: Vec<Member> = out.into_values().flat_map(Laid::done).collect();
         if self.ends_open && self.far {
-            self.say("some joists over its ceiling end at nothing beside a low part of the roof".to_string());
+            self.say("some joists over its ceiling end at nothing: the roof is too low there for a board to hold them".to_string());
         }
         if let Some(text) = self.left_out(&mut all) {
             self.say(text);

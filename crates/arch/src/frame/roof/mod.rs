@@ -24,6 +24,8 @@ mod ties;
 
 /// What is left over the rafters in the thickness of a roof for the boards on them (m).
 const SHEATHING: f64 = 0.011;
+/// A ridge that hangs less than this under the rafters, or goes out less past a wall, stays whole there (m).
+const CLEAR_TAIL: f64 = 0.005;
 /// The deepest notch over a plate, by the depth of the rafter.
 const DEEPEST_NOTCH: f64 = 0.7;
 /// Heights this near are one (m).
@@ -283,8 +285,8 @@ impl Lay<'_> {
         }
     }
 
-    /// The board of a line, without what would go through a wall.
-    fn beam(&mut self, b: &Beam) {
+    /// The board of a line between `slopes`, without what would go through a wall.
+    fn beam(&mut self, b: &Beam, slopes: &[Slope]) {
         let (d, foot, deep) = (b.dir(), [b.grad.x, b.grad.y, b.foot], b.top - b.foot);
         let under = |p: &Vec2| b.foot + b.grad.dot(*p);
         let mut parts = vec![b.ring.clone()];
@@ -303,8 +305,30 @@ impl Lay<'_> {
             }
         }
         for ring in parts {
-            self.board(b.role(), (ring, d), (foot, deep), &b.size);
+            let tails = self.tails(b, &ring, slopes);
+            self.notched(b.role(), (ring, d), (foot, deep), &b.size, tails);
         }
+    }
+
+    /// Where the board `ring` of a ridge goes out past the gable walls it is no deeper than the rafters beside it: under the
+    /// overhang nothing hides it.
+    fn tails(&self, b: &Beam, ring: &[Vec2], slopes: &[Slope]) -> Vec<Seat> {
+        let d = b.dir();
+        if b.role() != MemberRole::Ridge || b.grad.len() > 1e-6 {
+            return Vec::new();
+        }
+        let mid = crate::poly::centre(ring);
+        let under = b.slopes.iter().filter_map(|k| slopes.get(*k)).map(|s| s.under(mid) - s.grad.len() * b.size.width / 2.0);
+        let z = under.fold(f64::NEG_INFINITY, f64::max);
+        let on = self.rests.iter().filter(|r| r.foot < b.foot && boxes_meet(ring, &r.ring)).map(|r| cut::common(ring, &r.ring));
+        let walls: Vec<(f64, f64)> = on.filter(|r| crate::poly::ring_area(r) > 1e-5).map(|r| crate::panelling::extent(&r, d)).collect();
+        let (from, to) = crate::panelling::extent(ring, d);
+        let (first, last) = (walls.iter().map(|w| w.0).fold(f64::INFINITY, f64::min), walls.iter().map(|w| w.1).fold(f64::NEG_INFINITY, f64::max));
+        if walls.is_empty() || z <= b.foot + CLEAR_TAIL || z > b.top - LEVEL {
+            return Vec::new();
+        }
+        let ends = [(from - LEVEL, first), (last, to + LEVEL)];
+        ends.into_iter().filter(|u| u.1 - u.0 > LEVEL + CLEAR_TAIL && u.1 - u.0 < (to - from) / 2.0).map(|u| Seat::new(u, z)).collect()
     }
 
     /// Studs from the plates up to the board `b` round a flat roof that rises over them.
@@ -368,13 +392,19 @@ impl Lay<'_> {
     }
 
     /// A board over `ring` along `d`, `deep` upright over the plane `foot`.
-    fn board(&mut self, role: MemberRole, (ring, d): (Vec<Vec2>, Vec2), (foot, deep): ([f64; 3], f64), size: &LumberSize) {
+    fn board(&mut self, role: MemberRole, on: (Vec<Vec2>, Vec2), of: ([f64; 3], f64), size: &LumberSize) {
+        self.notched(role, on, of, size, Vec::new());
+    }
+
+    /// A board with `more` notches than those over the plates.
+    fn notched(&mut self, role: MemberRole, (ring, d): (Vec<Vec2>, Vec2), (foot, deep): ([f64; 3], f64), size: &LumberSize, more: Vec<Seat>) {
         if ring.len() < 3 || self.out.len() >= super::MOST || !ring.iter().all(|p| p.is_finite()) {
             return;
         }
         let at = |p: &Vec2| foot[0] * p.x + foot[1] * p.y + foot[2];
         let low = ring.iter().map(at).fold(f64::INFINITY, f64::min);
-        let seats = self.seats(&ring, d, foot, deep);
+        let mut seats = self.seats(&ring, d, foot, deep);
+        seats.extend(more);
         let place = Place::At(crate::poly::centre(&ring));
         let tilt = (foot[0].abs() + foot[1].abs() > 1e-9).then(|| [foot, [foot[0], foot[1], foot[2] + deep]]);
         let material = self.timber.material.clone();
@@ -520,7 +550,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     let mut lay = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber, rakes: Vec::new() };
     let first = |b: &Beam| b.slopes.iter().filter_map(|k| slopes.get(*k)).map(|s| s.roof).min();
     for b in beams.iter().filter(|b| first(b) == Some(id)) {
-        lay.beam(b);
+        lay.beam(b, &slopes);
         if b.fold == Fold::Rim {
             if let Some(s) = b.slopes.first().and_then(|k| slopes.get(*k)) {
                 lay.posts(b, s);
@@ -529,7 +559,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     }
     // Those of the roofs that go on from it hold its rafters too.
     let mut others = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber, rakes: Vec::new() };
-    beams.iter().filter(|b| first(b) != Some(id)).for_each(|b| others.beam(b));
+    beams.iter().filter(|b| first(b) != Some(id)).for_each(|b| others.beam(b, &slopes));
     let others = others.out.done();
     let on_lines: Vec<MemberKey> = if stepped { lay.out.all().iter().map(|m| m.key).collect() } else { Vec::new() };
     let starts = starts(&slopes, &beams, &i.rests, (lookouts, &i.ceilings, timber.standard));
