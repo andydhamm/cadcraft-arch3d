@@ -4,8 +4,8 @@
 use cadcraft_geom::Vec2;
 
 use super::member::{Member, MemberRole};
-use super::roof::Rest;
 use super::roof::cut::{common, inside, sides};
+use super::roof::{Rest, Stop};
 use crate::boards::{Board, Seat, Trim};
 use crate::panelling::extent;
 use crate::poly::ring_area;
@@ -24,8 +24,6 @@ const ON_A_ROOF: f64 = 0.06;
 const LEAST_NAILED: f64 = 0.04;
 /// How far the cut ends of boards that meet in a point are apart (m).
 const MEETING: f64 = 0.03;
-/// The longest free end of a hip or a valley (m).
-const LONGEST_FREE: f64 = 1.2;
 /// The longest free end of a rafter past the wall under it (m).
 const LONGEST_TAIL: f64 = 1.8;
 
@@ -112,6 +110,14 @@ impl<'a> Body<'a> {
 }
 
 impl Body<'_> {
+    /// Whether its end `e` is at the face of a wall that goes on up.
+    fn is_at_a_wall(&self, e: usize, stops: &[Stop]) -> bool {
+        let at = |w: &Stop, p: Vec2| {
+            w.z.0 < self.lo(p) + MEETING && w.z.1 > self.hi(p) - MEETING && crate::poly::point_segment_dist(p, w.a, w.b) < MEETING
+        };
+        self.ends()[e].iter().any(|p| stops.iter().any(|w| at(w, *p)))
+    }
+
     /// Whether its end `e` is cut to a point that another one of `others` is cut to as well: a hip, a valley and a ridge
     /// meet so.
     fn meets_in_a_point<'a>(&self, e: usize, others: impl Iterator<Item = &'a Body<'a>>) -> bool {
@@ -199,8 +205,8 @@ impl Hold {
 }
 
 /// How many of the sloping `members` that `counts` names hang in the air at an end, with more of them free than a rafter
-/// hangs out past a wall.
-pub(super) fn hanging(members: &[Member], beside: &[Body], counts: impl Fn(&Member) -> bool) -> usize {
+/// hangs out past a wall. `stops` are the faces of the walls that go on up.
+pub(super) fn hanging(members: &[Member], (beside, stops): (&[Body], &[Stop]), counts: impl Fn(&Member) -> bool) -> usize {
     let bodies: Vec<Body> = members.iter().map(|m| Body::of(m)).collect();
     let hangs = |k: usize| {
         let me = &bodies[k];
@@ -208,7 +214,7 @@ pub(super) fn hanging(members: &[Member], beside: &[Body], counts: impl Fn(&Memb
         let hold = Hold::of(me, others().chain(beside), Kind::Rafter);
         let loose = |e: usize| {
             let far = if e == 0 { hold.on.first().map(|u| u - hold.u.0) } else { hold.on.last().map(|u| hold.u.1 - u) };
-            !hold.ends[e] && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_FREE && !me.meets_in_a_point(e, others())
+            !hold.ends[e] && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_TAIL && !me.meets_in_a_point(e, others()) && !me.is_at_a_wall(e, stops)
         };
         loose(0) || loose(1)
     };

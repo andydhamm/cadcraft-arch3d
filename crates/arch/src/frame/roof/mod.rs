@@ -522,7 +522,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     if stepped {
         notes.push("two of its slopes lie beside each other at different heights: each has a rafter of its own along that line".to_string());
     }
-    notes.extend(left_out(&mut members, (&on_lines, &others), (&i.rests, &rakes), (&slopes, &under)));
+    notes.extend(left_out(&mut members, (&on_lines, &others), (i, &rakes), (&slopes, &under)));
     if !notes.iter().any(|n| n.contains("left out")) && has_gaps(&slopes, i, (&members, &others)) {
         notes.push("some of its rafters stand further apart than asked for: there is no room for one between them".to_string());
     }
@@ -552,12 +552,12 @@ fn has_gaps(slopes: &[Slope], i: &RoofIn, (members, others): (&[Member], &[Membe
 fn left_out(
     members: &mut Vec<Member>,
     (on_lines, others): (&[MemberKey], &[Member]),
-    (rests, rakes): (&[Rest], &[Vec<Vec2>]),
+    (i, rakes): (&RoofIn, &[Vec<Vec2>]),
     (slopes, under): (&[Slope], &[Slope]),
 ) -> Vec<String> {
     let top = |s: &Slope| [s.grad.x, s.grad.y, s.z0 + s.whole_depth()];
     let covers = under.iter().chain(slopes).filter_map(|s| Some(held::Body::cover(s.rings.first()?, top(s))));
-    let beside: Vec<held::Body> = rests.iter().map(held::Body::rest).chain(covers).chain(others.iter().map(|m| held::Body::of(m))).collect();
+    let beside: Vec<held::Body> = i.rests.iter().map(held::Body::rest).chain(covers).chain(others.iter().map(|m| held::Body::of(m))).collect();
     let counts = |m: &Member| {
         matches!(m.key.role, MemberRole::Rafter | MemberRole::Lookout | MemberRole::Trimmer | MemberRole::Header) && !on_lines.contains(&m.key)
     };
@@ -566,7 +566,7 @@ fn left_out(
     let out = held::prune(members, (&beside, held::Kind::Rafter), counts, is_open);
     // The rafters end at a hip or a valley: it stays.
     let carries = |m: &Member| matches!(m.key.role, MemberRole::Hip | MemberRole::Valley) || on_lines.contains(&m.key);
-    let said = match held::hanging(members, &beside, carries) {
+    let said = match held::hanging(members, (&beside, &i.stops), carries) {
         0 => None,
         1 => Some("one of the boards where its slopes meet or end has an end that nothing holds".to_string()),
         n => Some(format!("{n} of the boards where its slopes meet or end have an end that nothing holds")),
