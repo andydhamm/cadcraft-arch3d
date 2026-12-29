@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-29 14:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-29 14:16 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 20 of 21 segments merged · 4 of 4 acceptance checks**
 
-24,702 workspace tests passing at the last merge · 2207 segments merged in all · 0 of 7 seats working · PAUSED
+24,702 workspace tests passing at the last merge · 2207 segments merged in all · 0 of 6 seats working · PAUSED
 
 ## Phases
 
@@ -42,7 +42,7 @@ Updated 2026-12-29 14:00 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | 4 / 4 | 242.4 h so far · expected done Dec 29 18:48–Jan 25 09:13 UTC |
+| 32 | Phase 32 | pending | 4 / 4 | 242.7 h so far · expected done Dec 29 19:04–Jan 25 09:29 UTC |
 
 ## Phase 32 segments
 
@@ -77,6 +77,5 @@ Updated 2026-12-29 14:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2201 |
 | qwen4-ws1 | qwen4 | down | 628 |
 | qwen4-ws5 | qwen4 | down | 253 |
