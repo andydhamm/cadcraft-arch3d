@@ -15,10 +15,15 @@ use cadcraft_arch3d::ArchId;
 use cadcraft_arch3d::pick::field::Field;
 use web_time::Instant as Clock;
 
-use crate::faults::Fault;
+use crate::backdrop::BackdropPass;
+use crate::environment::Environment;
+use crate::faults::{Fault, Watch};
 use crate::frame_look::MeterView;
+use crate::lit::SkyMirror;
+use crate::lit_frame::Lighting;
 use crate::offscreen::{NoRoom, Offscreen, extra_meshes};
 use crate::pipeline::Plan;
+use crate::sky_map::{self, SkyTexture};
 use crate::slabs::{self, Key, Lists, Spot};
 use crate::textures::{Making, MaterialLayers, MaterialTextures};
 use crate::types::Scene3d;
@@ -79,6 +84,7 @@ enum Job {
     Pictures(Box<Making>, MaterialLayers, Arc<Scene3d>, wgpu::BindGroupLayout),
     /// The trees under the light meter's rays, then the others.
     Field(Arc<Field>, Option<MeterView>),
+    Sky(Arc<Environment>),
 }
 
 /// What came of it.
@@ -86,6 +92,8 @@ enum Parcel {
     Slab(Vec<Key>, Result<Vec<Spot>, Fault>),
     Pictures(MaterialLayers, MaterialTextures),
     Field(Arc<Field>),
+    /// The pictures of the environment of this key: what metal mirrors, and what is seen behind the model.
+    Sky(u64, Option<SkyMirror>, Option<SkyTexture>),
     /// The thread that made it failed.
     Lost,
 }
@@ -107,6 +115,11 @@ impl Job {
                 let empty = Box::new(Making::new(device, MaterialLayers::default()));
                 let made = std::mem::replace(making, empty).finish(device, layout, scene);
                 (Some(Parcel::Pictures(layers, made)), false)
+            }
+            Job::Sky(env) => {
+                let mirror = SkyMirror::of(device, queue, env);
+                let (behind, _) = SkyTexture::renewed(None, device, queue, env);
+                (Some(Parcel::Sky(env.key, mirror, behind)), false)
             }
             Job::Field(field, view) => match view.take() {
                 Some(view) => {
@@ -235,7 +248,9 @@ impl Beside {
                     USING.fetch_sub(usize::from(on_the_card), Ordering::SeqCst);
                     return;
                 }
+                let watch = Watch::on(&device);
                 let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.step(&device, &queue)));
+                let step = if watch.end().is_some() { Ok((Some(Parcel::Lost), false)) } else { step };
                 USING.fetch_sub(usize::from(on_the_card), Ordering::SeqCst);
                 let (parcel, left) = step.unwrap_or((Some(Parcel::Lost), false));
                 more = left;
@@ -301,11 +316,13 @@ impl Offscreen {
     /// `scene` as far as it can be drawn now, for a frame with the ground quad when `ground`. What is missing is on its
     /// way. `metered` when the frame sets its exposure by what it sees ([`MeterView::of`]): the scene is not whole before the
     /// meter has looked at it.
-    pub fn settle(&mut self, scene: &Arc<Scene3d>, key: u64, ground: bool, metered: Option<MeterView>) -> Settled {
+    pub fn settle(&mut self, scene: &Arc<Scene3d>, key: u64, ground: bool, lighting: &Lighting, metered: Option<MeterView>) -> Settled {
+        let sky = lighting.environment.as_ref();
         let whole = Settled::whole(scene, key);
         let Some(mut beside) = self.beside.take() else { return whole };
         beside.work(&self.device, &self.queue);
         self.take_in(&mut beside);
+        self.settle_sky(&mut beside, sky);
         let settled = if beside.failed == Some((key, ground)) || crate::faults::lost(&self.device).is_some() {
             whole
         } else {
@@ -328,7 +345,22 @@ impl Offscreen {
                         Err(_) => beside.fail(),
                     }
                 }
-                Parcel::Lost => beside.fail(),
+                Parcel::Sky(key, mirror, behind) => {
+                    if self.sky_to_come == Some(key) {
+                        self.sky_to_come = None;
+                        self.lit_state.sky = mirror;
+                        if self.backdrop.is_none() {
+                            self.backdrop = BackdropPass::new(&self.device, &self.queue);
+                        }
+                        if let Some(b) = &mut self.backdrop {
+                            b.take_sky(key, behind);
+                        }
+                    }
+                }
+                Parcel::Lost => {
+                    self.sky_to_come = None;
+                    beside.fail();
+                }
                 Parcel::Pictures(layers, made) => {
                     beside.pictures = false;
                     self.gpu.take_textures(layers, made);
@@ -345,7 +377,7 @@ impl Offscreen {
         let asked = (key, ground);
         let since = beside.last.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64());
         if let Some((_, settled)) = beside.settled.as_ref().filter(|(a, _)| *a == asked) {
-            let all_here = beside.on_the_way.is_empty() && !beside.pictures && !beside.field;
+            let all_here = beside.on_the_way.is_empty() && !beside.pictures && !beside.field && self.sky_to_come.is_none();
             if settled.whole || !beside.news || (since < beside.share.pause && !all_here) {
                 return settled.clone();
             }
@@ -383,7 +415,7 @@ impl Offscreen {
             }
         }
         let ready = metered.is_none_or(|view| all_drawn && self.settle_meter(beside, scene, asked, &view));
-        let whole = all_drawn && pictures.is_none() && ready;
+        let whole = all_drawn && pictures.is_none() && ready && self.sky_to_come.is_none();
         let (shown, copies, plan) = if lacking.is_empty() {
             (scene.clone(), copies, plan)
         } else {
@@ -452,6 +484,22 @@ impl Offscreen {
             beside.begin(Job::Pictures(making, all.clone(), without, self.gpu.tex_bgl.clone()), &self.device, &self.queue);
         }
         Some(all)
+    }
+
+    /// Have the pictures of the environment `sky` made when they are not there.
+    fn settle_sky(&mut self, beside: &mut Beside, sky: Option<&Arc<Environment>>) {
+        let Some(sky) = sky.filter(|e| e.is_valid()) else {
+            self.sky_to_come = None;
+            return;
+        };
+        let here = self.lit_state.sky.as_ref().is_some_and(|s| s.key == sky.key) && self.backdrop.as_ref().is_some_and(|b| b.has_sky(sky));
+        let little = sky_map::bytes(sky) <= beside.share.pictures;
+        if here || little || self.sky_to_come == Some(sky.key) {
+            return;
+        }
+        self.sky_to_come = Some(sky.key);
+        beside.settled = None;
+        beside.begin(Job::Sky(sky.clone()), &self.device, &self.queue);
     }
 
     /// Whether the light meter knows the whole `scene`; else it is on its way.

@@ -104,6 +104,7 @@ pub use cadcraft_doc::ArchId;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::walls::{RoofClip, WallProfile, elevation_profile, roof_top_polyline};
 use cadcraft_arch::join::solve_joins;
@@ -291,6 +292,8 @@ pub struct Scene3d {
     pub exits: Vec<exits::Exit>,
     /// What is indoors between a wall and the panels of a bay window, under no room's ceiling. No part of the digest.
     pub bays: Vec<spaces::Space>,
+    /// What is known of the copies among its meshes already. No part of the digest.
+    pub notes: Arc<copies::Notes>,
 }
 
 /// How a named mesh material looks (phase 14): base colour, metallic and roughness, an optional
@@ -476,6 +479,7 @@ impl Scene3d {
             spaces: self.spaces.clone(),
             exits: self.exits.clone(),
             bays: self.bays.clone(),
+            notes: self.notes.clone(),
             ..Default::default()
         }
     }

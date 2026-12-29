@@ -364,6 +364,8 @@ pub struct Offscreen {
     /// The copies in the scene that is resident, and what finds them.
     pub(crate) copies: Copies,
     pub(crate) finder: Finder,
+    /// The environment whose pictures are being made: a frame does without them.
+    pub(crate) sky_to_come: Option<u64>,
     /// The work beside the window ([`Offscreen::work_beside`]).
     pub(crate) beside: Option<crate::settle::Beside>,
     /// The triangles sharing a geometry must save ([`Copies::of`]).
@@ -473,6 +475,7 @@ impl Offscreen {
             stock: Stock::default(),
             copies: Copies::default(),
             finder: Finder::default(),
+            sky_to_come: None,
             beside: None,
             worth_sharing: WORTH_SHARING,
             edges: None,
@@ -494,6 +497,15 @@ impl Offscreen {
             warp_src: None,
             drawing: None,
         })
+    }
+
+    /// Make the pipelines of the shaded view now, on whatever thread this is: a driver takes a second for them. `false`
+    /// when the device refuses one.
+    pub fn warm_up(&mut self) -> bool {
+        let watch = crate::faults::Watch::on(&self.device);
+        self.lit_pipelines = self.lit_pipelines.take().or_else(|| crate::lit::LitPipelines::new(&self.device, &self.gpu));
+        self.backdrop = self.backdrop.take().or_else(|| BackdropPass::new(&self.device, &self.queue));
+        watch.end().is_none()
     }
 
     /// Current target size in pixels.
@@ -962,6 +974,7 @@ impl Offscreen {
         let visible_env = opts
             .lit
             .and_then(|frame| frame.lighting.environment.clone())
+            .filter(|e| self.sky_to_come != Some(e.key))
             .filter(|e| e.visible && e.is_valid() && self.last_look.tone_map != 0 && opts.style != Style::HiddenLine);
         match (&scene.backdrop, opts.style) {
             (_, style) if opts.sky_and_ground && style != Style::HiddenLine => {

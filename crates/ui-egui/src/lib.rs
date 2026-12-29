@@ -946,8 +946,15 @@ impl CadApp {
     }
 
     /// Let the 3D view make models and pictures beside the window, which goes on meanwhile. For the host: a browser has no
-    /// `threads`, and a test that does not call this has everything in the frame after it.
-    pub fn load_view3d_beside(&mut self, ctx: &egui::Context, threads: bool) {
+    /// `threads`, and a test that does not call this has everything in the frame after it. `rs` is what the window draws
+    /// with, when it draws with a graphics card.
+    pub fn load_view3d_beside(&mut self, ctx: &egui::Context, rs: Option<&egui_wgpu::RenderState>, threads: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(rs) = rs.filter(|_| threads) {
+            pane3d::warm_up(rs);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = rs;
         let ctx = ctx.clone();
         self.pane3d.work_beside(std::sync::Arc::new(move || ctx.request_repaint()), threads);
     }

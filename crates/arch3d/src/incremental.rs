@@ -455,7 +455,8 @@ impl SceneCache {
         let made_up = at_once.is_none() && self.missing().0 > 0;
         if !changed.is_empty() || made_up {
             self.sections = Sections::make_in_steps(&model, Some(std::mem::take(&mut self.sections)), at_once);
-            self.scene = self.sections.scene(&model);
+            let notes = std::mem::take(&mut self.scene.notes);
+            self.scene = Scene3d { notes, ..self.sections.scene(&model) };
         }
         fill_materials(&model, &mut self.scene);
         self.model = model;
@@ -483,9 +484,18 @@ impl SceneCache {
         &mut self.sections.furnishings
     }
 
+    /// Remember what was found out about furnishings that arrived, for the symbols there still are.
+    pub(crate) fn add_notes(&mut self, new: crate::copies::Notes) {
+        let used: BTreeSet<&str> = self.model.furnishings.iter().map(|f| f.symbol.as_str()).collect();
+        let notes = Arc::make_mut(&mut self.scene.notes);
+        notes.add(new);
+        notes.keep(|symbol| used.contains(symbol));
+    }
+
     /// Put the scene together again from its parts.
     pub(crate) fn assemble(&mut self) {
-        self.scene = self.sections.scene(&self.model);
+        let notes = std::mem::take(&mut self.scene.notes);
+        self.scene = Scene3d { notes, ..self.sections.scene(&self.model) };
         fill_materials(&self.model, &mut self.scene);
     }
 }

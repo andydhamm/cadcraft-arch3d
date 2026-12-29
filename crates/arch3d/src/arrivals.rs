@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use cadcraft_doc::{ArchId, ArchModel};
 
+use crate::copies::Notes;
 use crate::furnishing::Shared;
 use crate::incremental::{FurnishingIn, Part, SceneCache, furnishing_part};
 use crate::mesh::Bounds3;
@@ -78,6 +79,7 @@ pub struct Order {
 pub struct Arrival {
     model: Arc<ArchModel>,
     items: Vec<(ArchId, FurnishingIn, Vec<Mesh>)>,
+    notes: Notes,
 }
 
 impl Order {
@@ -96,8 +98,9 @@ impl Order {
     }
 
     fn with(&self, meshes: Vec<Vec<Mesh>>) -> Arrival {
+        let notes = Notes::of(meshes.iter().flatten().cloned().collect());
         let items = self.items.iter().zip(meshes).map(|((id, input), meshes)| (*id, input.clone(), meshes)).collect();
-        Arrival { model: self.model.clone(), items }
+        Arrival { model: self.model.clone(), items, notes }
     }
 
     /// Boxes of their sizes in place of the meshes, for an order that could not be made.
@@ -157,7 +160,9 @@ impl SceneCache {
     /// Put what arrived into the scene, but for what is no longer wanted as it was ordered. Whether the scene changed.
     pub fn take_in(&mut self, arrivals: impl IntoIterator<Item = Arrival>) -> bool {
         let mut by_id: BTreeMap<ArchId, Vec<(FurnishingIn, Vec<Mesh>)>> = BTreeMap::new();
+        let mut notes = Notes::default();
         for a in arrivals {
+            notes.add(a.notes);
             // A symbol may have gone and come back as another one of its name.
             let as_ordered = |i: &FurnishingIn| {
                 let symbol = |m: &'_ Arc<ArchModel>| m.symbols.get(&i.furnishing.symbol).map(std::ptr::from_ref);
@@ -176,6 +181,7 @@ impl SceneCache {
             }
         }
         if changed {
+            self.add_notes(notes);
             self.assemble();
         }
         changed

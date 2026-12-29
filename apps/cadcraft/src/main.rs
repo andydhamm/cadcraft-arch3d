@@ -910,7 +910,7 @@ fn main() -> eframe::Result {
             }
             // On the GPU with the window's stencil buffer, or on the CPU when the GPU refuses the canvas.
             started.install(&mut app, cc.wgpu_render_state.as_ref());
-            app.load_view3d_beside(&cc.egui_ctx, true);
+            app.load_view3d_beside(&cc.egui_ctx, cc.wgpu_render_state.as_ref(), true);
             if let Some(port) = control_port {
                 let rx = control_server::start(port, cc.egui_ctx.clone());
                 app = app.with_control(rx);

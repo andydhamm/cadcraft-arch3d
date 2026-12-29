@@ -29,7 +29,7 @@ pub struct LitState {
     /// The convolved SH of the environment with this key (p19-env-raster).
     sh: Option<(u64, [[f32; 3]; 9])>,
     /// The environment as metals mirror it.
-    sky: Option<crate::lit::SkyMirror>,
+    pub(crate) sky: Option<crate::lit::SkyMirror>,
     /// The rooms of the scene uploaded under this key, for this clip box.
     rooms: Option<((u64, Option<[[f32; 3]; 2]>), crate::indoors::Indoors)>,
 }
@@ -224,7 +224,8 @@ impl Offscreen {
                 None
             }
         };
-        let environment = lighting.environment.as_deref();
+        // A sky that is being made is not mirrored yet.
+        let environment = lighting.environment.as_deref().filter(|e| self.sky_to_come != Some(e.key));
         if self.lit_state.sky.as_ref().map(|s| s.key) != environment.map(|e| e.key) {
             self.lit_state.sky = environment.and_then(|e| crate::lit::SkyMirror::of(&self.device, &self.queue, e));
         }

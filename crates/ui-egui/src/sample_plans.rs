@@ -157,6 +157,7 @@ pub fn build(plan: &SamplePlan, tell: &mut dyn FnMut(usize, usize) -> bool) -> R
     }
     s.set_views_deferred(false);
     let state = s.docs.drain(..).next().ok_or("the plan made no drawing")?;
+    cadcraft_arch::furnishing::look_over(&state.doc.arch);
     let missing = state.doc.arch.stand_ins().len();
     Ok(Some(Built { drawing: (*state.doc).clone(), missing }))
 }

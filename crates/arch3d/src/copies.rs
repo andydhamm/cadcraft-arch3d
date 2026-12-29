@@ -298,11 +298,33 @@ struct Known {
     is_one: HashMap<Vec<usize>, (bool, Lists)>,
 }
 
+/// What was found out about some objects when they were made, for the [`Finder`] of whoever draws them.
+#[derive(Clone, Debug, Default)]
+pub struct Notes(BTreeMap<Kind, Arc<Known>>);
+
+impl Notes {
+    /// Look at `meshes`, whole objects in the order they will have in a scene.
+    pub fn of(meshes: Vec<Mesh>) -> Notes {
+        let mut finder = Finder::default();
+        finder.find(&Scene3d { meshes, ..Default::default() }, WORTH_SHARING);
+        Notes(finder.known)
+    }
+
+    pub fn add(&mut self, other: Notes) {
+        self.0.extend(other.0);
+    }
+
+    /// Keep those of the symbols `wanted` is true for.
+    pub fn keep(&mut self, wanted: impl Fn(&str) -> bool) {
+        self.0.retain(|(symbol, _), _| wanted(symbol));
+    }
+}
+
 /// Finds [`Copies`] and remembers what it compared: after an edit only the objects that changed are looked at again. What
 /// it finds in a scene does not depend on what it saw before.
 #[derive(Clone, Debug, Default)]
 pub struct Finder {
-    known: BTreeMap<Kind, Known>,
+    known: BTreeMap<Kind, Arc<Known>>,
 }
 
 /// Corners to compare from which it is worth sharing the work out to several threads.
@@ -319,7 +341,8 @@ impl Finder {
             if !saves(list.len()) {
                 continue;
             }
-            let Some(known) = compared(scene, &list, before.remove(&kind)) else { continue };
+            let noted = before.remove(&kind).or_else(|| scene.notes.0.get(&kind).cloned());
+            let Some(known) = compared(scene, &list, noted) else { continue };
             let place = |o: &Object| o.placed.place.from_size(known.size);
             let is_one = |o: &&Object| known.is_one.get(&o.addresses(scene)).is_some_and(|(is_one, _)| *is_one);
             let copies: Vec<_> = list.iter().filter(is_one).map(|o| (o.meshes.clone(), place(o))).collect();
@@ -346,7 +369,7 @@ impl Finder {
 }
 
 /// `list`, the objects of one kind, against the one of them a source is taken from, using what was found out `before`.
-fn compared(scene: &Scene3d, list: &[Object], before: Option<Known>) -> Option<Known> {
+fn compared(scene: &Scene3d, list: &[Object], before: Option<Arc<Known>>) -> Option<Arc<Known>> {
     let size = list.iter().flat_map(|o| o.placed.place.lengths()).fold(0.0, f64::max);
     if !(size.is_finite() && size > 0.0) {
         return None;
@@ -359,10 +382,12 @@ fn compared(scene: &Scene3d, list: &[Object], before: Option<Known>) -> Option<K
     let best = (0..list.len()).min_by(|a, b| rounding(a).total_cmp(&rounding(b))).filter(|i| rounding(i).is_finite())?;
     let best = list.get(best)?;
     let from = best.addresses(scene);
-    let (source, mut before) = match before.filter(|k| k.size == size && k.from == from) {
-        Some(known) => (known.source, known.is_one),
-        None => (Arc::new(shapes(best.parts(scene), &place(best))?), HashMap::new()),
+    let before = before.filter(|k| k.size == size && k.from == from);
+    let source = match &before {
+        Some(known) => known.source.clone(),
+        None => Arc::new(shapes(best.parts(scene), &place(best))?),
     };
+    let mut before = before.map(|k| Arc::try_unwrap(k).map_or_else(|k| k.is_one.clone(), |k| k.is_one)).unwrap_or_default();
     let mut is_one = HashMap::with_capacity(list.len());
     let mut new = Vec::new();
     for (o, reach) in list.iter().zip(&reach) {
@@ -376,7 +401,7 @@ fn compared(scene: &Scene3d, list: &[Object], before: Option<Known>) -> Option<K
     let check = |(_, o, reach): &(Vec<usize>, &Object, f64)| o.parts(scene).iter().zip(source.iter()).all(|(m, s)| is_copy(m, s, &place(o), *reach));
     let checked = crate::at_once::map(&new, corners > HEAVY, check);
     is_one.extend(new.into_iter().zip(checked).map(|((at, o, _), is_one)| (at, (is_one, o.lists(scene)))));
-    Some(Known { size, from, source, is_one })
+    Some(Arc::new(Known { size, from, source, is_one }))
 }
 
 impl Copies {
