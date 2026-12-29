@@ -56,6 +56,20 @@ pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>, uid: Option
     ids
 }
 
+/// Takes the materials that `arch` has got since `was` off the floors of its garages when they turn out to be wood: until its
+/// model or picture came, nobody could tell. What was known to be wood there stays, as in [`settle`].
+pub(crate) fn arrived(was: &ArchModel, arch: &mut ArchModel) -> Vec<ArchId> {
+    let found = |r: &&Room| paint_of(arch, r.id).is_some_and(|m| is_wood(arch, m) && !is_wood(was, m));
+    let wooden: Vec<&Room> = arch.rooms.iter().filter(found).collect();
+    if wooden.is_empty() {
+        return Vec::new();
+    }
+    let doors = GarageDoors::of(arch);
+    let ids: Vec<ArchId> = wooden.into_iter().filter(|r| doors.is_garage(r)).map(|r| r.id).collect();
+    ids.iter().for_each(|id| take_off(arch, *id));
+    ids
+}
+
 /// What says that the wood of the garages `ids` is gone.
 pub(crate) fn says(ids: &[ArchId]) -> String {
     let (names, one) = (ids.iter().map(|id| room_label(*id)).collect::<Vec<_>>().join(", "), ids.len() == 1);

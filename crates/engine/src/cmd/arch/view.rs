@@ -11,6 +11,7 @@ use cadcraft_doc::{EntityKind, Line};
 use cadcraft_geom::Vec2;
 
 use super::look::{LOOK_KEYS, apply_look_params, apply_look_params_with, effective_look};
+use super::render::{PICTURE_KEYS, apply_picture_params, picture_json};
 use crate::{
     Accept, EngineError, Input, Interactive, Prompt, Session, Step,
     cmd::{CommandSpec, bad},
@@ -251,6 +252,7 @@ fn run_camera(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     apply_look_params_with("camera", params, &s.doc()?.arch, &mut look, false, true)?;
     cam.light_set = look.light_set.clone();
     cam.look = Some(look);
+    apply_picture_params("camera", params, &mut cam.picture)?;
     cam.saved = Some(Box::new(cam.clone()));
     let name = cam.name.clone();
     let doc = s.doc_mut()?;
@@ -380,16 +382,26 @@ fn run_camera_orbit(s: &mut Session, params: &Value) -> Result<Value, EngineErro
 fn run_camera_edit(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "camera.edit";
     let name = target_camera(CMD, s, params)?;
-    if !POSE_KEYS.iter().chain(LOOK_KEYS).any(|k| params.get(*k).is_some()) {
+    let viewed = POSE_KEYS.iter().chain(LOOK_KEYS).any(|k| params.get(*k).is_some());
+    if !viewed && !PICTURE_KEYS.iter().any(|k| params.get(*k).is_some()) {
         return Err(bad(
             CMD,
-            "nothing to change: give pose keys (target, azimuth, elevation, distance, eye, eyeHeight, fov, level, lowerLevels) or look keys",
+            "nothing to change: give pose keys (target, azimuth, elevation, distance, eye, eyeHeight, fov, level, lowerLevels), look keys or picture \
+             keys (size, spp, bounces, denoise)",
         ));
     }
     let doc = s.doc()?;
     let Some(mut cam) = doc.arch.camera_by_name(&name).cloned() else {
         return Err(bad(CMD, format!("no camera named `{name}`")));
     };
+    apply_picture_params(CMD, params, &mut cam.picture)?;
+    if !viewed {
+        // The picture settings alone: a view that was turned and not saved stays that way.
+        if let Some(saved) = cam.saved.as_mut() {
+            saved.picture = cam.picture;
+        }
+        return store_camera(s, cam);
+    }
     if let Some(t) = opt_vec::<3>(params, "target")? {
         cam.target = Some(t);
     }
@@ -657,7 +669,7 @@ fn cameras_json(s: &Session) -> Result<Value, EngineError> {
             } else {
                 json!(c.eye)
             };
-            json!({
+            let mut camera = json!({
                 "name": c.name,
                 "kind": kind,
                 "target": c.target.unwrap_or([0.0, 0.0, 0.0]),
@@ -671,7 +683,11 @@ fn cameras_json(s: &Session) -> Result<Value, EngineError> {
                 "level": c.level,
                 "lowerLevels": c.lower_levels,
                 "look": c.look.as_ref().map_or(Value::Null, super::look::describe_look),
-            })
+            });
+            if let Some(m) = camera.as_object_mut() {
+                picture_json(&c.picture, m);
+            }
+            camera
         })
         .collect();
     Ok(json!({ "ok": true, "cameras": cams, "active": arch.active_camera }))
@@ -1422,6 +1438,74 @@ mod tests {
         });
         doc.touch_arch();
         assert!(s.execute("camera.reset", &json!({ "name": "a" })).is_err());
+    }
+
+    /// A drawing with a wall and a camera that has the settings of its picture.
+    fn pictured() -> Session {
+        let mut s = Session::new();
+        s.execute(
+            "camera",
+            &json!({"name": "Main", "kind": "full", "eye": [9, -9, 2], "target": [0, 0, 1],
+            "size": [320, 180], "spp": 24, "bounces": 6, "denoise": "learned"}),
+        )
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn a_render_takes_the_picture_settings_of_its_camera() {
+        use crate::cmd::arch::render::{FinalMode, build_request};
+        use cadcraft_doc::arch::DenoiseMode;
+        let s = pictured();
+        let ask = |p: Value| {
+            let r = build_request(s.doc().unwrap(), &p).unwrap();
+            let traced = r.final_render && r.final_mode == FinalMode::Path;
+            (r.size, r.path.spp, r.path.bounces, r.photo.denoise, traced)
+        };
+        let own = ((320, 180), 24, 6, DenoiseMode::Learned, true);
+        assert_eq!(ask(json!({"camera": "Main"})), own);
+        assert_eq!(ask(json!({})), own, "the active camera is the one it renders");
+        assert_eq!(
+            ask(json!({"camera": "Main", "size": [64, 64], "spp": 2, "bounces": 0, "denoise": false})),
+            ((64, 64), 2, 0, DenoiseMode::None, true)
+        );
+        assert_eq!(ask(json!({"spp": 2})), ((320, 180), 2, 6, DenoiseMode::Learned, true), "the others stay the camera's");
+        for quick in [json!({"final": false}), json!({"final": "raster"}), json!({"style": "hidden-line"}), json!({"technique": "clay"})] {
+            let (size, .., traced) = ask(quick.clone());
+            assert!(size == (320, 180) && !traced, "{quick}");
+        }
+        let rung = ask(json!({"rung": 7}));
+        assert!(rung.0 == (320, 180) && rung.1 != 24, "a step of the ladder has samples of its own: {rung:?}");
+        let loose = build_request(s.doc().unwrap(), &json!({"camera": {"kind": "full", "eye": [9, -9, 2], "target": [0, 0, 1]}})).unwrap();
+        assert!(loose.size == (1200, 800) && !loose.final_render, "a camera given in place has none");
+    }
+
+    #[test]
+    fn picture_settings_are_saved_changed_and_taken_away() {
+        let mut s = pictured();
+        let text = String::from_utf8(serde_json::to_vec(&s.doc().unwrap().arch).unwrap()).unwrap();
+        let back: ArchModel = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.cameras, s.doc().unwrap().arch.cameras);
+        // The view is turned and not saved: other picture settings leave it alone, and so its saved state.
+        s.execute("camera.orbit", &json!({"azimuthBy": 30})).unwrap();
+        let turned = s.doc().unwrap().arch.cameras[0].clone();
+        let r = s.execute("camera.edit", &json!({"spp": 48, "denoise": null})).unwrap();
+        let c = &r["cameras"][0];
+        assert_eq!((&c["size"], &c["spp"], c.get("denoise")), (&json!([320, 180]), &json!(48), None));
+        let now = &s.doc().unwrap().arch.cameras[0];
+        assert!(now.eye == turned.eye && now.saved.as_ref().unwrap().eye == turned.saved.as_ref().unwrap().eye);
+        s.execute("camera.reset", &json!({})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.cameras[0].picture.spp, Some(48), "Reset camera keeps the settings");
+        s.execute("camera.edit", &json!({"size": null, "spp": null, "bounces": null})).unwrap();
+        assert!(s.doc().unwrap().arch.cameras[0].picture.is_empty());
+        let text = serde_json::to_string(&s.doc().unwrap().arch.cameras).unwrap();
+        assert!(!text.contains("picture"), "a camera without them is saved as before: {text}");
+        for wrong in
+            [json!({"size": [0, 9]}), json!({"size": 9}), json!({"spp": 0}), json!({"spp": 70000}), json!({"bounces": 33}), json!({"denoise": "x"})]
+        {
+            let e = s.execute("camera.edit", &wrong).unwrap_err().to_string();
+            assert!(e.contains("camera.edit") && e.contains(wrong.as_object().unwrap().keys().next().unwrap().as_str()), "{e}");
+        }
     }
 
     #[test]

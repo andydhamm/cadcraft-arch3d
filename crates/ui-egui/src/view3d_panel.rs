@@ -1,16 +1,25 @@
 //! The 3D view as a dock panel: the viewport and its controls, beside the plan.
 
-use crate::{electrical_tools, pane3d};
+use crate::{electrical_tools, pane3d, picture};
 
 /// Draw the panel body: sync the scene with the drawing, the controls, the viewport and the clicks it reports.
 pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     // Rebuilds only when the arch model's revision (or the document) changed.
     app.sync_view3d();
+    if app.picture.is_shown() {
+        picture::body(app, ui);
+        return;
+    }
+    app.pane3d.picture_label = picture::button_label(app);
     // The light-set picker sits in the More menu, so it never adds a row above the picture.
-    let (session, electrical) = (&mut app.session, &mut app.electrical);
+    let (session, electrical, picture) = (&mut app.session, &mut app.electrical, &mut app.picture);
     pane3d::draw_with(ui, &mut app.pane3d, |ui| {
         ui.horizontal(|ui| electrical_tools::light_set_chooser(ui, session, electrical));
+        picture::settings(ui, session, picture);
     });
+    if std::mem::take(&mut app.pane3d.picture_pressed) {
+        picture::pressed(app, ui.ctx());
+    }
     if let Some(resp) = app.pane3d.menu_response.take() {
         crate::context_menu::show_in_3d(app, &resp);
     }

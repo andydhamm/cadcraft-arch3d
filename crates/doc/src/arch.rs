@@ -32,6 +32,7 @@ pub mod lumber;
 pub mod material_spec;
 pub mod molding;
 pub mod opening_type;
+pub mod packs;
 pub mod paint;
 pub mod photo;
 pub mod planview;
@@ -69,6 +70,7 @@ pub use material_spec::*;
 pub use molding::*;
 // `opening_type::Projection` clashes with `backdrop::Projection`; reach it by its module path.
 pub use opening_type::{DOOR_LEAF_GAP, DoorOperation, DoorType, LeafKind, OpeningType, TypeError, WindowOperation, WindowType, leaves_by_width};
+pub use packs::*;
 pub use paint::*;
 pub use photo::*;
 pub use planview::*;
@@ -2157,6 +2159,50 @@ pub struct Camera3d {
     /// Overview cameras: whether the levels below are shown; `None` = true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lower_levels: Option<bool>,
+    /// How large and how fine the picture of this camera is rendered.
+    #[serde(default, skip_serializing_if = "PictureSettings::is_empty")]
+    pub picture: PictureSettings,
+}
+
+/// How large and how fine a camera's picture is rendered. `None` leaves the choice to `render`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PictureSettings {
+    /// Width and height, in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<[u32; 2]>,
+    /// Samples per pixel of the path tracer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spp: Option<u32>,
+    /// Light bounces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounces: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub denoise: Option<DenoiseMode>,
+}
+
+impl PictureSettings {
+    pub fn is_empty(&self) -> bool {
+        *self == PictureSettings::default()
+    }
+
+    /// Whether `a` and `b` are the same camera but for these settings: the same view.
+    pub fn alone_differ(a: &Camera3d, b: &Camera3d) -> bool {
+        let view = |c: &Camera3d| {
+            let mut c = c.clone();
+            c.picture = PictureSettings::default();
+            if let Some(saved) = c.saved.as_mut() {
+                saved.picture = PictureSettings::default();
+            }
+            c
+        };
+        view(a) == view(b)
+    }
+
+    /// Whether they say how the light is traced, and not only how large the picture is.
+    pub fn is_traced(&self) -> bool {
+        self.spp.is_some() || self.bounces.is_some() || self.denoise.is_some()
+    }
 }
 
 impl Default for Camera3d {
@@ -2176,6 +2222,7 @@ impl Default for Camera3d {
             saved: None,
             level: None,
             lower_levels: None,
+            picture: PictureSettings::default(),
         }
     }
 }
@@ -2419,6 +2466,13 @@ pub struct ArchModel {
     /// Sheet-set project data.
     #[serde(default, skip_serializing_if = "SheetSet::is_default")]
     pub sheet_set: SheetSet,
+    /// The catalog packages the drawing's library items come from, skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "packs::read_packs")]
+    pub packs: Vec<PlanPack>,
+    /// The luminance (cd/m²) the middle of a sky is to have whose picture is missing, by the picture's key. It is applied
+    /// when the picture comes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sky_luminance: std::collections::BTreeMap<String, f64>,
 }
 
 impl Default for ArchModel {
@@ -2499,6 +2553,8 @@ impl Default for ArchModel {
             next_schedule_id: 0,
             sheets: Vec::new(),
             sheet_set: SheetSet::default(),
+            packs: Vec::new(),
+            sky_luminance: std::collections::BTreeMap::new(),
             plant_species: Vec::new(),
             levels: vec![Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, kind: LevelKind::Floor }],
             types: vec![
@@ -2629,6 +2685,8 @@ impl ArchModel {
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()
             && self.materials.is_empty()
+            && self.packs.is_empty()
+            && self.sky_luminance.is_empty()
     }
 
     /// Ensure there is always a ground level at index 0 for plan operations.
@@ -3138,6 +3196,7 @@ impl ArchModel {
         }
 
         self.hdr_images.retain(|key, img| keep.contains(key) && img.is_valid());
+        self.sky_luminance.retain(|key, nits| keep.contains(key) && (1e-4..=1e6).contains(nits));
 
         let mut ordered: Vec<_> = self.hdr_images.iter().map(|(k, v)| (k.clone(), v.rgbe.len())).collect();
         ordered.sort_by(|a, b| a.0.cmp(&b.0));

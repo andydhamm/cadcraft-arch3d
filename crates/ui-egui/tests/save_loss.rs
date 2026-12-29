@@ -184,3 +184,54 @@ fn a_hostile_list_of_types_is_capped() {
     assert!(s.ends_with("42 more types"), "{s}");
     cleanup(&path);
 }
+
+/// A save that an agent asked for stays held to the agent's folders when a person agrees to it, and says so; the person's
+/// own save is not.
+#[test]
+fn a_held_save_keeps_the_folders_of_whoever_asked_for_it() {
+    use cadcraft_engine::file_access::{AutomationRoots, confine};
+    let (mut app, path) = opened("confined", &["MLINE"]);
+    let inside = path.with_file_name("in");
+    std::fs::create_dir_all(&inside).unwrap();
+    let roots = AutomationRoots::with_roots(&[&inside], &[&inside]).unwrap().unwrap();
+    confine(Some(&roots), || menus::activate(&mut app, "qsave"));
+    assert!(app.save_loss.is_some(), "it asks");
+    app.answer_save_loss(Choice::SaveAnyway);
+    assert_eq!(std::fs::read(&path).unwrap(), ORIGINAL);
+    assert!(app.session.log.iter().any(|l| l.contains("outside the write root")), "{:?}", app.session.log);
+
+    app.save_loss_accepted = None;
+    menus::activate(&mut app, "qsave");
+    app.answer_save_loss(Choice::SaveAnyway);
+    assert_ne!(std::fs::read(&path).unwrap(), ORIGINAL);
+    cleanup(&path);
+}
+
+/// Nothing runs behind the questions about a save: no shortcut and nothing that is typed.
+#[test]
+fn no_shortcut_and_no_typing_reach_the_drawing_behind_a_save_question() {
+    let (mut app, path) = opened("behind", &["MLINE"]);
+    app.session.cmdline("(defun c:zap () (setq zapped 1) (princ))").unwrap();
+    app.ui.shortcuts.insert("c:zap".into(), "Ctrl+Shift+J".into());
+    menus::activate(&mut app, "qsave");
+    assert!(app.save_loss.is_some());
+    let ctx = egui::Context::default();
+    let modifiers = egui::Modifiers { ctrl: true, command: true, shift: true, ..Default::default() };
+    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let none = egui::Modifiers::NONE;
+    let press = |app: &mut CadApp| {
+        for events in [vec![key(egui::Key::J, modifiers)], vec![egui::Event::Text("zap".into())], vec![key(egui::Key::Enter, none)]] {
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                menus::shortcuts(app, ui.ctx());
+                cadcraft_ui_egui::cmdline::keyboard(app, ui.ctx());
+            });
+            out.textures_delta.clear();
+        }
+    };
+    press(&mut app);
+    assert!(app.session.lisp_var("ZAPPED").is_nil());
+    app.answer_save_loss(Choice::Cancel);
+    press(&mut app);
+    assert!(!app.session.lisp_var("ZAPPED").is_nil(), "it runs again once the question is gone");
+    cleanup(&path);
+}

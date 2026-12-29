@@ -1,6 +1,15 @@
 //! Parameters of the commands for the library, furnishings, materials and paint.
 
-use super::{ParamTable, may, must, table};
+use super::{Param, ParamTable, may, must, table};
+
+/// Where a package can be downloaded.
+const SOURCE: &[Param] = &[
+    may("address", "https address", "where the package can be downloaded"),
+    may("bytes", "whole number", "its size"),
+    may("sha256", "64 hexadecimal digits", "its checksum"),
+    may("version", "\"1.2.0\"", ""),
+    may("license", "text", "its licenses in a line"),
+];
 
 pub(super) const TABLES: &[ParamTable] = &[
     table(
@@ -22,7 +31,42 @@ pub(super) const TABLES: &[ParamTable] = &[
     table("library.filter", &[&[may("name", "text", "name to keep the present search under; without it the filters are listed")]], ""),
     table("library.filter.apply", &[&[must("name", "text", "")]], ""),
     table("library.filter.delete", &[&[must("name", "text", "")]], ""),
-    table("library.install", &[&[must("path", "folder", "")]], ""),
+    table("library.install", &[&[must("path", "folder", "")], SOURCE], "with `address`, `bytes` and `sha256` a drawing that uses it lists it"),
+    table("library.packs", &[], ""),
+    table(
+        "library.pack",
+        &[
+            &[must("name", "\"garden-set\"", "the catalog's name")],
+            SOURCE,
+            &[
+                may("leaveOut", "bool", "the saved drawing leaves out its models and pictures"),
+                may("items", "", "its items in this drawing").by_label(&[&[
+                    must("kind", "\"symbol\"|\"material\"|\"image\"|\"hdri\"", ""),
+                    may("name", "text", ""),
+                    may("category", "\"Furniture\"", ""),
+                    may("symbolType", "\"chair\"", ""),
+                    may("placement", "floor|wall|ceiling|counter|in-cabinet", ""),
+                    may("size", "[w,d,h]", "m"),
+                    may("elevation", "m above the floor", ""),
+                    may("cutout", "[w,d]", "m"),
+                    may("outline", "[[x,y], ...]", "what the plan draws, at `size`"),
+                    may("color", "\"#rrggbb\"", "a material's or model's mean color"),
+                    may("standIn", "\"none\"|\"walls\"", "nothing in place of a missing model, or its sides alone"),
+                    may("light", "", "the light it gives").of(&[&[
+                        may("kind", "point|spot", ""),
+                        may("lumens", "lm", "light output"),
+                        may("kelvin", "K", "color temperature"),
+                        may("cone", "degrees", "beam angle"),
+                        may("falloff", "degrees", "angle over which the beam fades"),
+                        may("on", "bool", ""),
+                    ]]),
+                    may("kept", "bool", "the catalog does not hold it: it always stays in the drawing"),
+                ]]),
+            ],
+        ],
+        "what is left out stays as listed, or as the installed catalog says; nothing is downloaded",
+    ),
+    table("library.pack.delete", &[&[must("name", "\"garden-set\"", "the catalog's name")]], ""),
     table(
         "library.local",
         &[&[

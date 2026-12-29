@@ -617,7 +617,7 @@ Phase-1 house, walls 2.4, 6/12 gable roof with gables on x = 0 and x = 10 (under
 - **The 3D view as a panel** (decision 88): `docking::Panel::View3d`, `view3d_panel.rs` over `pane3d.rs`; a View menu entry and a status bar toggle; `ui.show3d` unchanged.
 - **Plan and 3D in step** (decision 92): the panel rebuilds when `arch_revision` moves; selection is linked through the proxy handles; the wall tool commits each wall per click; a library item can be placed by a click on the 3D view.
 - **Tool set and menu** (decisions 90, 91): twelve groups in house-drawing order, at most 8 tools each; every Architecture command's `.menu(…)` path gained its group; `fixtures/architecture_commands.txt` pins the ids. `workspace.catalog {}` reads the real tab and menu tree.
-- **Start page, Properties, context menus:** `start_page.rs` (New Home Plan, Open, Sample House, recent drawings); `home.new {}` → `{units, level, planView, tool: wall}`; `home.sample {}` → `{walls}` (decision 93); arch fields in Properties; arch entries first in the context menu.
+- **Start page, Properties, context menus:** `start_page.rs` (New Home Plan, Open, Sample House, recent drawings); `home.new {}` → `{units, level, planView, tool: wall}`; `home.sample {}` → `{walls}` (decision 93); `sample_plans.rs` (the plans of `docs/arch3d/samples`, on the start page and in File > Sample Plans): `home.sampleplan {"name", "wait"?}` → `{name, opening}`, with `wait` `{name, walls, missing}`; arch fields in Properties; arch entries first in the context menu.
 - **Observables and the driver** (decisions 89, 90): `ui.inspect` key `workspaceView` (`name`, `toolsetTab`, `startPage`, `panels[{id, open, floating, group, rect}]`, `view3d {revision, docRevision}`, `levels`, `planViews`, `selection {plan, view3d}`; phases 24 and 25 add more). `tests/ui_script.rs::script_runs` with `CADCRAFT_UI_SCRIPT` and `CADCRAFT_UI_OUT`; the contract is the header of `tests/acceptance/phase-23/p23lib.inc`.
 - **Docs and demo:** USER-GUIDE.md *Home Design workspace*; `uk.tsv` rows; `docs/arch3d/showcase/phase-23-demo.json` (a UI script) run by `--test home_design_demo`, which writes ten PNGs with `CADCRAFT_DEMO_SHOTS=DIR`.
 
@@ -1185,3 +1185,125 @@ unit's centre; each edit is one statement and passes on the old single pane too)
 - Open: the learned denoiser still smears small bright reflections in glass whose room is noisy. A layer of its own for
   what the first pane mirrors, with its own guides, denoised apart, would need two more buffers and a second run of the
   network. The normal view draws none of this section.
+
+## Catalog packages a drawing needs
+
+A drawing lists the installed catalogs its library items come from, so that whoever opens it can fetch them. The list is
+`ArchModel.packs` (`doc/src/arch/packs.rs`) in the `CADCRAFT_ARCH` record, absent when empty; the version of the record stays
+9, an older program ignores the key and drops it when it saves.
+
+```json
+"packs": [{
+  "name": "garden-set",
+  "version": "1.2.0",
+  "address": "https://packs.example.com/garden-set-1.2.0.zip",
+  "bytes": 48211034,
+  "sha256": "<64 hexadecimal digits of the zip>",
+  "license": "CC0-1.0, CC-BY-4.0",
+  "leaveOut": true,
+  "items": {
+    "gs:bench": {"kind": "symbol", "name": "Bench", "category": "Furniture", "symbolType": "chair", "placement": "floor",
+                 "size": [1.6, 0.6, 0.85], "outline": [[-0.8, -0.3], [0.8, -0.3], [0.8, 0.3], [-0.8, 0.3]]},
+    "gs:slate": {"kind": "material", "name": "Slate", "category": "Materials", "color": "#5a6066"}
+  }
+}]
+```
+
+- `name` is the installed catalog's name: `[A-Za-z0-9._-]`, at most 64 characters, equal to the package's own
+  `catalog.json` `name` once other characters are `-`. One entry for each name, at most 64.
+- `address`, `bytes`, `sha256` are needed for a download; `version` and `license` are for the reader. All are plain ASCII.
+- `items` holds the items the drawing uses and what a stand-in needs of each: `kind` (`symbol`, `material`, `image`,
+  `hdri`), `size` in metres, `outline` (at most 32 points, centred, at `size`) for the plan, `elevation`, `cutout`, `color`
+  (the mean of a material; for a model, of what its faces show, by area), `light` (as a placed lamp has it), and `standIn`
+  (`"none"`: nothing in the 3D view while the model is missing; `"walls"`: the sides of its outline, free in front of doors
+  and windows). A furnishing has its own size, place, name and category in the drawing already.
+- `kept` marks an item that the listed package does not hold, or may not. It is set when an entry changes to another package
+  than its items came from (`settle_kept`): `leaveOut` never strips such an item, for no address would bring it back.
+- `leaveOut` (absent: false) says that the saved file leaves out the models and pictures of these items. Without it the
+  drawing carries them, as before, and opens whole on a machine without the package; with it the file is small and needs the
+  package to show more than stand-ins. The open drawing keeps everything either way.
+- An entry that cannot be read or shown (a wrong type, hidden characters, a second entry of a name) is left out when the
+  drawing is read; the drawing opens.
+
+### Who may download, and how
+
+- **A person's yes, and nothing else.** `cadcraft-packs` (L5) is the only crate that may use a network library, and only
+  `ui-egui` and the apps may use it; `cargo xtask layers` refuses anything else. So the engine, where every command, script,
+  drawing and agent request runs, and the agent server have no way to start a download: there is no parameter to guard. The two
+  callers are the Download button and the flags `packs --download` and `run --download-packs`.
+- **An agent cannot answer.** Agents drive the window through synthetic input. `CadApp::take_synthetic_batch`, the one way in
+  for it, marks the pass that gets it (`synthetic_injected`), and `by_hand::Gate` looks at the origin of the input itself: an
+  answer counts when the mouse button went down and up again, or a key was pressed, or a screen reader asked, in passes with no
+  program's input in them. No clock takes part in that. All that speaks for a person goes through the gate: Download,
+  Replace, Keep Mine, the ticks, the wish not to be asked again, and Not Now where a script waits for it. A program can put
+  the keyboard nowhere in the question. A program may open the question from the list; it then says that a program did. Not
+  Now without a script is open to everybody. `mcp` has no download flag, for whoever starts the server is often a program too.
+  Somebody who can run any program on the computer can download without us; this keeps permission from being given by a
+  drawing, a command or a connected agent.
+- **Nothing is answered by accident.** The question takes no answer until it was on the screen unchanged for half a second and
+  three frames: a click that was on its way, or that was made during a slow frame, was meant for something else.
+- **A script is put aside only for somebody free.** SCRIPT that lists missing catalogs waits for the answer. One that an agent
+  held to folders starts is run at once, with stand-ins: later, nothing would hold it to its folders.
+- **What is asked for.** `PackAddress`: ASCII, `https`, a public host name, port 443, no user name, no number for a host.
+  Redirects (at most 5) are taken one at a time and held to the same rule. The resolver that the connection uses refuses a name
+  if any of its addresses is not public (`is_public`), so a second look-up cannot differ. No proxy: it would do the look-up.
+  The request has `User-Agent: CADCraft`, no cookies and no encodings; an answer with any `Content-Encoding` is refused, and so is one
+  without a size, for ureq takes both headers away when it unpacks. Reading ends one byte after the size the plan names. The
+  whole download may take three minutes and a second for each 24 KiB (`Pace`), so a server that drips is left. The button names
+  the websites; the result names the one the file came from in the end, for each may send on to another.
+- **What is taken.** Exactly `bytes` bytes, then the SHA-256, then the archive's list (metered: at most 16 MiB of it is read),
+  then every entry: relative names without `..`, dot files, device names (`doc::arch::awkward_name`) or links; `catalog.json`, `.glb`, `.png`, `.jpg`,
+  `.hdr`, `.md`, `.txt`; 60,000 files, 4 GiB in all, 256 MiB each, a ratio of 200 over 1 MiB; no size but the listed one. Only
+  then is anything written, into `installed/.fetch-*`, and `library.install`'s own checks follow. The folder goes when the fetch
+  ends, however it ends; one left by a crash is swept a day later.
+- **What the check says.** That the file is the one the drawing names, not who made it: whoever wrote the drawing wrote the
+  address and the checksum. The question and the guide say so.
+- **Memory and time.** `install` reads and checks each file once, however many entries name it, and writes it at once, so one
+  file is in memory at a time. A model's pictures are decoded once each. Cancel is looked at inside a model too
+  (`cadcraft_doc::work`).
+- **One name, one address.** `installed/<name>/pack.json`, written by the installer, says where a catalog came from. Another
+  address for the same name needs a yes of its own (`replaces`), and a name that differs by case is the same name. What is there
+  is looked at when the fetch begins and again after it was moved aside for the swap; it goes back when it may not go. The zip must
+  hold the catalog it was listed as, and an item id another catalog has is left out, as with any install.
+- **An address is not a proof either.** `pack.json` also says whether the catalog was downloaded. What `library.install` is told of
+  an address fills `library.pack` in, and no more: the list shows such a catalog as installed from a folder, and a download of
+  its name asks before it replaces it.
+- **What a plan can say.** A version is numbers with at most a mark such as `rc1`, and the licence line shows names of licences or
+  "see the catalog", so that neither can say something in the program's name. The samples a render takes from a camera are capped
+  (`MAX_CAMERA_SPP`), for a plan can come from anybody.
+- **An id is not a proof.** An item counts as one of a listed package only when the library has it from the installed catalog of
+  that name and address (`packs::own_item`; a catalog installed from a folder has no address and is taken at its name). If
+  another catalog took the ids, the drawing shows stand-ins, and the list, the question and the log name that catalog.
+
+### Stand-ins
+
+- `ArchModel::stand_ins` are the used items without a model or picture. A furnishing the list does not know is a box of its size,
+  as ever. For one it knows, `cadcraft_arch3d::stand_in` uses the outline and the colour in the list, and gives plants a crown.
+- **Nothing swallows the house.** Trim, cladding or a planted bed goes around other things, and its box would hide them. An item
+  3 m long or more that holds half a metre of wall, or a post, beam, room or roof, is drawn as the edges of its box. One at
+  least 3 m wide that holds only furnishings, each of a twentieth of its area or less, is a sheet when it lies on the ground
+  (under 0.35 m high), else edges too; so a table with its chairs stays a table. A plant whose crown would cover another
+  furnishing is drawn as edges. This looks at the drawing, not at the package, so it holds for
+  anybody's package. An entry can also say `"standIn": "none"`; the sample houses do for three parts that are only lines without
+  their model, and `"standIn": "walls"` for the boards of the modern house.
+- A missing sky picture shows as a plain sky with the sun the look names, or an evening sky where the drawing gives the picture
+  under 200 cd/m2. `skyLuminance` is kept in the drawing's `sky_luminance` until the picture comes. An exposure the drawing or its
+  camera sets was set for the picture, so until then the view meters its own; the setting itself stays.
+- A sun a look names lights the 3D view of a drawing without a site too, with a backdrop or without, as it always did a render: the sample houses by day are
+  lit by one.
+- A stand-in's shape depends on what is around it, so it is an input of the furnishing in `SceneCache`. `library.place`, `paint.material`, every
+  `material` parameter, `backdrop` and a cabinet's `pull` take an item the list knows and the library does not.
+- `library::packs::Filler` puts the real things in: it reads one item at a time (the window gives it 25 ms of a frame), then
+  changes every open drawing and its undo steps at once. The elevations and schedules of the open drawings follow at once,
+  those of a step when somebody goes back to it. A drawing without unsaved changes stays one.
+- `library::packs::follow_use` keeps the list after each command. An entry nothing has used yet stays: somebody wrote it.
+- Drawings and their lists are looked at when they become active, however they were opened, so a sample inside the program asks
+  like any other plan.
+- Open: the window does not answer while the 3D view takes many models in. For the craftsman house (2,800 placed models, 124
+  different, on a software renderer) the parts were: placing the meshes 8 s, decoding and shrinking pictures 5 s, sorting out
+  copies 3 s, shadow planning 2 s, then the renderer's first frame. A card says so before it begins. To do it in steps, the
+  scene and the texture arrays must be made on another thread while the old ones are drawn (the pane's scene cache,
+  `MaterialTextures::with_layers`).
+- Open: hinges and latches of a missing package (`cabinet {hinge, latch}`) are refused, not stood in for; `library.install`
+  reads a whole package into memory before it writes it; there is no resume of a broken download.
+

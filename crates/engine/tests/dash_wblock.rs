@@ -326,3 +326,28 @@ fn the_replace_prompt_says_nothing_about_a_file_outside_the_roots() {
         assert!(!s.prompt_text().contains("already exists"), "{}", s.prompt_text());
     });
 }
+
+/// Half answered by an agent that is held to some folders, it is held to them until its end: the answers with which a person
+/// writes the file do not write the agent's.
+#[test]
+fn a_half_answered_command_keeps_the_folders_of_whoever_began_it() {
+    use cadcraft_engine::file_access::{AutomationRoots, confine};
+    let dir = TempDir::new("dash-wblock-roots");
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    let roots = AutomationRoots::with_roots(&[dir.join("in")], &[dir.join("in")]).unwrap().unwrap();
+    let (mut s, ..) = drawing();
+    for (name, held, written) in [("person.dwg", None, true), ("agent.dwg", Some(&roots), false), ("in/agent.dwg", Some(&roots), true)] {
+        let out = file(&dir, name);
+        confine(held, || {
+            s.start("-wblock").unwrap();
+            s.cmdline(&out).unwrap();
+        });
+        assert!(s.running.is_some(), "{name}: it waits for more");
+        for answer in ["", "0,0", "all", ""] {
+            let _ = s.cmdline(answer);
+        }
+        s.cancel();
+        assert_eq!(std::path::Path::new(&out).exists(), written, "{name}: {:?}", s.log);
+        s.undo();
+    }
+}

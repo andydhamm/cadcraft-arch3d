@@ -25,6 +25,7 @@ cadcraft-geom = { workspace = true }
 cadcraft-engine = { workspace = true }
 cadcraft-io = { workspace = true }
 cadcraft-mcp = { workspace = true }
+cadcraft-packs = { workspace = true }
 cadcraft-render3d = { workspace = true }
 cadcraft-render-host = { workspace = true }
 clap = { workspace = true }

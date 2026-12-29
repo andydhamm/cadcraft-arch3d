@@ -384,7 +384,7 @@ impl Session {
 
     fn lisp_start(
         &mut self,
-        machine: Machine,
+        mut machine: Machine,
         print: bool,
         blocking: bool,
         inputs: Vec<Value>,
@@ -402,6 +402,10 @@ impl Session {
         let before = Some((st.doc.clone(), st.selection.clone()));
         let uid = st.uid;
         self.lisp.active = true;
+        // Whoever answers what it asks, it stays held to the folders it was started under.
+        if machine.roots.is_none() {
+            machine.roots = crate::file_access::current();
+        }
         let hosts = u8::from(self.running.is_some()) + u8::from(self.suspended.is_some());
         self.lisp.steps = RoutineSteps { uid, hosts, ..RoutineSteps::default() };
         // What an earlier routine left when it ended in a later frame or at a later input, where
@@ -507,8 +511,19 @@ impl Session {
         }
     }
 
+    /// The folders the routine is held to, when nothing holds this thread to any.
+    fn lisp_unbound_roots(&self) -> Option<std::sync::Arc<crate::file_access::AutomationRoots>> {
+        if crate::file_access::current().is_some() {
+            return None;
+        }
+        self.lisp.run.as_ref()?.machine.roots.clone()
+    }
+
     /// Run the machine until it finishes or waits.
     fn lisp_drive(&mut self) {
+        if let Some(roots) = self.lisp_unbound_roots() {
+            return crate::file_access::confine(Some(&roots), || self.lisp_drive());
+        }
         loop {
             let Some(mut run) = self.lisp.run.take() else { return };
             if run.waiting.is_some() {
@@ -578,6 +593,10 @@ impl Session {
                     self.lisp.run = Some(run);
                     self.lisp_error(e);
                     return;
+                }
+                Outcome::Wait(Need::Yield) if run.machine.roots.is_some() && crate::file_access::current().is_none() => {
+                    self.lisp.run = Some(run);
+                    return self.lisp_drive();
                 }
                 Outcome::Wait(Need::Yield) => {
                     // An answer gives the interface a frame where there is one, so Esc reaches

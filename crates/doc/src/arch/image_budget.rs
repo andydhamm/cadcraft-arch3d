@@ -109,7 +109,7 @@ impl ArchModel {
     }
 
     /// Every material an object names itself, painted or not.
-    fn own_materials(&self) -> Vec<&str> {
+    pub(super) fn own_materials(&self) -> Vec<&str> {
         let mut out: Vec<&Option<String>> = Vec::new();
         for p in &self.posts {
             out.extend([&p.material, &p.parts.trim_material]);

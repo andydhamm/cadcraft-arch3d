@@ -104,12 +104,14 @@ const PHASE30_SECTIONS: [&str; 6] = [
 ];
 /// The sections phase 31 adds: listed like the planned ones, with their own setup rule.
 const PHASE31_SECTIONS: [&str; 1] = ["35-types-and-marks"];
+/// Sections that belong to no phase, listed like the planned ones.
+const LATER_SECTIONS: [&str; 1] = ["36-catalogs-a-plan-needs"];
 /// Library id prefixes a `text` step may not type.
 const LIBRARY_PREFIXES: [&str; 8] = ["item:", "finish:", "material:", "device:", "hardware:", "fixture:", "user:", "local:"];
 
 /// Whether `name` is a planned or a phase-30 section folder.
 fn is_known_section(name: &str) -> bool {
-    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name) || PHASE31_SECTIONS.contains(&name)
+    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name) || PHASE31_SECTIONS.contains(&name) || LATER_SECTIONS.contains(&name)
 }
 
 /// A step's kind: the one runner kind or `expect` among its keys.
@@ -145,6 +147,8 @@ fn is_probe(step: &Value, kind: &str) -> bool {
             id.ends_with(".inspect")
                 || id == "workspace.catalog"
                 || id == "library.item"
+                // Without parameters it opens the list.
+                || (id == "library.packs" && step.get("params") == Some(&json!({})))
                 || (id == "library" && step.get("params").is_none_or(|p| p.get("for").is_none()))
                 || (id == "workspace" && step.get("params").is_none_or(|p| p == &json!({})))
         }
@@ -3783,6 +3787,9 @@ fn is_probe_for_library_commands_with_various_param_shapes() {
     assert!(!is_probe(&json!({"run": "library", "params": {"for": "wall"}}), "run"));
     assert!(!is_probe(&json!({"run": "library", "params": {"for": null}}), "run"));
     assert!(!is_probe(&json!({"run": "library", "params": {"for": 7}}), "run"));
+    assert!(is_probe(&json!({"run": "library.packs", "params": {}}), "run"));
+    assert!(!is_probe(&json!({"run": "library.packs"}), "run"), "it opens the list");
+    assert!(!is_probe(&json!({"run": "library.pack", "params": {}}), "run"));
     assert!(is_probe(&json!({"run": "library.item"}), "run"));
     assert!(is_probe(&json!({"run": "library.item", "params": {"item": "x"}}), "run"));
     assert!(is_probe(&json!({"control": "library"}), "control"));

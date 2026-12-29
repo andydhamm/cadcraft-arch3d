@@ -305,6 +305,10 @@ pub struct Pane3d {
     orbit_fov: Option<f64>,
     /// The saved camera last loaded from the drawing.
     loaded_camera: Option<cadcraft_doc::arch::Camera3d>,
+    /// What stands on the button that renders the active camera's picture; `None` = no button.
+    pub(crate) picture_label: Option<&'static str>,
+    /// That button was pressed.
+    pub(crate) picture_pressed: bool,
     /// While the Floor overview is the loaded camera: the saved camera that was loaded before it
     /// (`None` inside = the automatic fit) and the orbit pose it loaded with.
     before_overview: Option<(Option<String>, [f64; 3])>,
@@ -387,6 +391,8 @@ pub struct Pane3d {
     view: cadcraft_engine::ViewLook,
     /// The drawing names no backdrop and the view has no look of its own: the default sky shows.
     default_sky: bool,
+    /// The picture of its sky is missing: a plain sky shows, and the exposure set for the picture does not count.
+    lacks_sky: bool,
     /// The moon's direction for the view look (`None` under an HDRI backdrop or with no moon).
     moon_dir: Option<[f64; 3]>,
     /// The sky or HDRI environment built for `environment_for`.
@@ -569,6 +575,8 @@ impl Pane3d {
             orbit_target: None,
             orbit_fov: None,
             loaded_camera: None,
+            picture_label: None,
+            picture_pressed: false,
             before_overview: None,
             saved_cameras: Vec::new(),
             picked: None,
@@ -616,6 +624,7 @@ impl Pane3d {
             hdri: None,
             finalize: Arc::default(),
             default_sky: false,
+            lacks_sky: false,
             tool: PaintTool::Off,
             scope: 0,
             blend: false,
@@ -666,6 +675,9 @@ impl Pane3d {
     /// `Err` when the date or time does not parse.
     fn look_and_sun(&self) -> (cadcraft_doc::arch::Look, Result<Option<[f64; 3]>, ()>) {
         let mut look = self.view.look.clone();
+        if self.lacks_sky {
+            (look.exposure, look.window_stops) = (cadcraft_doc::arch::ExposureSetting::Auto, 0.0);
+        }
         if self.night {
             look.sun.on = false;
         }
@@ -677,8 +689,14 @@ impl Pane3d {
         if !site_valid {
             // The default look of a drawing with no site is daylight under the default sun, the
             // one its sky is baked for; an invalid site or Night has none.
-            if self.default_sky && !self.night && self.site.is_none() {
+            // A sun the look names needs no site, as in a render. The plain sky for a missing picture has a sun of its own
+            // where the look names none.
+            let named = self.view.sun_dir.filter(|d| d.iter().all(|v| v.is_finite()));
+            if self.default_sky && !self.night && self.site.is_none() && named.is_none() {
                 return (look, Ok(None));
+            }
+            if !self.night && self.site.is_none() && (self.lacks_sky || named.is_some()) {
+                return (look, Ok(named));
             }
             look.sun.on = false;
             return (look, Ok(None));
@@ -745,6 +763,7 @@ impl Pane3d {
     /// Take the view look, moon and environment from `m`.
     fn refresh_look(&mut self, m: &cadcraft_doc::ArchModel) {
         self.view = view_of(m);
+        self.lacks_sky = m.lacks_sky(&self.view.look);
         // The effective look decides: a saved camera always stores a look, which must not turn the
         // default sky off.
         // With a site the saved camera's look is the drawing's own (a named sun, a moonlit night),
@@ -773,7 +792,7 @@ impl Pane3d {
             let eff_sky = match backdrop {
                 Some(cadcraft_doc::arch::Backdrop::Sky) => true,
                 None => self.default_sky,
-                _ => false,
+                _ => self.lacks_sky,
             };
             if !self.night && eff_sky {
                 let look = self.env_look(&look);
@@ -915,7 +934,7 @@ impl Pane3d {
     /// Load the drawing's active saved camera when it differs from the one last loaded.
     /// Returns `true` when the pane's camera changed.
     pub fn load_active_camera(&mut self, model: &cadcraft_doc::ArchModel) -> bool {
-        use cadcraft_doc::arch::CameraKind;
+        use cadcraft_doc::arch::{CameraKind, PictureSettings};
         use cadcraft_render3d::camera::FullCamera;
         let Some(cam) = model.active_camera.as_deref().and_then(|n| model.camera_by_name(n)) else {
             // A scene can legitimately have no active camera while still auto-fitting.
@@ -924,6 +943,11 @@ impl Pane3d {
             return false;
         };
         if self.loaded_camera.as_ref() == Some(cam) {
+            return false;
+        }
+        // Other settings for its picture leave the view where it was turned.
+        if let Some(loaded) = self.loaded_camera.as_mut().filter(|c| PictureSettings::alone_differ(c, cam)) {
+            loaded.clone_from(cam);
             return false;
         }
         let fov = cam.fov_deg.filter(|f| f.is_finite() && *f > 0.0 && *f < 180.0);
@@ -2217,7 +2241,24 @@ fn draw_picture(
     }
     if !blank {
         side_buttons(ui, pane, rect);
+        picture_button(ui, pane, rect);
     }
+}
+
+/// The button that renders the picture of the active camera, at the bottom of the view.
+fn picture_button(ui: &mut egui::Ui, pane: &mut Pane3d, view: egui::Rect) {
+    let Some(label) = pane.picture_label else { return };
+    let view = view.intersect(ui.clip_rect());
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, ui.visuals().text_color()).size();
+    let size = text + 2.0 * egui::vec2(12.0, 6.0);
+    if view.width() < size.x + 16.0 || view.height() < 4.0 * size.y {
+        return;
+    }
+    let rect = egui::Rect::from_min_size(egui::pos2(view.left() + 8.0, view.bottom() - 8.0 - size.y), size);
+    let t = crate::theme::Tokens::get();
+    let button = egui::Button::new(egui::RichText::new(label).color(t.text)).fill(t.accent);
+    pane.picture_pressed |= ui.put(rect, button).clicked();
 }
 
 /// Ask for a file and write the finished still there as PNG.
@@ -4572,6 +4613,31 @@ mod tests {
         Some(lit)
     }
 
+    /// While the picture of the sky is missing, a plain sky and the sun the look names light the house, and the exposure
+    /// that was set for the picture waits for it.
+    #[test]
+    fn a_missing_sky_picture_is_a_plain_sky_with_the_named_sun_and_a_metered_exposure() {
+        let mut arch = house();
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: "sky".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let sky = cadcraft_doc::arch::PackItem { kind: "hdri".into(), ..Default::default() };
+        arch.packs = vec![cadcraft_doc::arch::PlanPack { name: "skies".into(), items: [("sky".to_string(), sky)].into(), ..Default::default() }];
+        arch.sun_angles =
+            vec![cadcraft_doc::arch::SunAngle { name: "Picture".into(), azimuth: Some(157.0), elevation: Some(24.0), ..Default::default() }];
+        arch.look.sun.angle = Some("Picture".into());
+        arch.look.exposure = ExposureSetting::Manual { ev100: 13.65 };
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        let l = pane.lighting();
+        assert!(l.environment.is_some() && l.sun.is_some(), "a sky and a sun");
+        assert_eq!(l.look.exposure, ExposureSetting::Auto);
+        let rgbe = [128u8, 128, 128, 129].repeat(4);
+        arch.hdr_images.insert("sky".into(), cadcraft_doc::arch::ImageRgbe { width: 2, height: 2, rgbe, ..Default::default() });
+        assert!(pane.sync(2, Some(&arch)));
+        let l = pane.lighting();
+        assert!(l.environment.is_some() && l.sun.is_some());
+        assert_eq!(l.look.exposure, ExposureSetting::Manual { ev100: 13.65 }, "the setting itself stayed");
+    }
+
     #[test]
     fn a_saved_camera_keeps_the_default_sky() {
         let arch = house_with_saved_camera();
@@ -6456,6 +6522,26 @@ mod tests {
         // The combo box should still offer "Auto" (angle: null).
         let cmd = look_edit(&pane, "sun", serde_json::json!({ "angle": null }));
         assert_eq!(cmd, ("look", serde_json::json!({ "sun": { "angle": null } })));
+    }
+
+    /// Without a site and without a backdrop, too, the sun that the look names is the sun.
+    #[test]
+    fn a_named_sun_lights_a_drawing_without_a_site() {
+        let mut dirs = Vec::new();
+        for azimuth in [90, 270] {
+            let (mut pane, mut session) = house_pane();
+            session.execute("sunangle", &json!({"name": "low", "azimuth": azimuth, "elevation": 20})).expect("sun angle");
+            session.execute("look", &json!({"sun": {"angle": "low"}})).expect("look");
+            let st = session.state().expect("state");
+            assert!(st.doc.arch.site.is_none() && st.doc.arch.backdrop.is_none());
+            pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
+            let l = pane.lighting();
+            assert!(l.sun.is_some() && l.environment.is_some(), "it shines, and there is a sky");
+            let want = cadcraft_engine::effective_sun_dir(&st.doc.arch, &st.doc.arch.look, None);
+            assert_eq!(l.sun_dir, want, "as in a render");
+            dirs.push(l.sun_dir);
+        }
+        assert_ne!(dirs[0], dirs[1]);
     }
 
     #[test]

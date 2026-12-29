@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use cadcraft_engine::autosave::isavebak;
 use cadcraft_engine::cmd::file::{Version, backup_path, drawing_version, loss_on_save, save_keeps_current};
+use cadcraft_engine::file_access;
 
 use crate::CadApp;
 use crate::theme::Tokens;
@@ -50,6 +51,8 @@ pub struct Accepted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pending {
     loss: Accepted,
+    /// The folders whoever asked for the save was held to.
+    roots: Option<std::sync::Arc<file_access::AutomationRoots>>,
 }
 
 impl Pending {
@@ -78,7 +81,7 @@ impl CadApp {
         if loss.lost.is_empty() || self.save_loss_accepted.as_ref() == Some(&loss) {
             return false;
         }
-        self.save_loss = Some(Pending { loss });
+        self.save_loss = Some(Pending { loss, roots: file_access::current() });
         true
     }
 
@@ -104,7 +107,13 @@ impl CadApp {
 
     /// Answer the open warning (no-op without one).
     pub fn answer_save_loss(&mut self, choice: Choice) {
-        let Some(Pending { loss }) = self.save_loss.take() else { return };
+        let Some(pending) = self.save_loss.take() else { return };
+        // Whoever picks another file with Save As names it himself.
+        let roots = file_access::current().or(pending.roots.filter(|_| choice == Choice::SaveAnyway));
+        file_access::confine(roots.as_ref(), || self.save_lossy(choice, pending.loss));
+    }
+
+    fn save_lossy(&mut self, choice: Choice, loss: Accepted) {
         // The drawing can go away, or stop being the active one, while the warning is up.
         let i = self.session.docs.iter().position(|d| d.uid == loss.uid);
         match (choice, i) {

@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 use crate::cmd::{CommandSpec, bad, run_within};
+use crate::library::packs;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
@@ -218,7 +219,7 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     let p = super::defaults::merged(s, &format!("furnishing.{id}"), p);
     let m = object(PLACE, &p)?;
     s.library.sync_io();
-    let item = s.library.item(&id).cloned().ok_or_else(|| bad(PLACE, format!("no library item `{id}`")))?;
+    let item = packs::item_of(s, &id).or_else(|| packs::stand_in(s, &id)).ok_or_else(|| bad(PLACE, packs::no_item(s, &id)))?;
     let on_terrain = flag(PLACE, m, "onTerrain")? == Some(true);
     if on_terrain {
         if get(m, "elevation").is_some() {
@@ -518,14 +519,25 @@ fn swap_front_style(s: &mut Session, item: &ItemRecord, req: &Request) -> Result
     Ok(json!({ "swapped": { "cabinet": cabinet_label(cabinet), "part": part } }))
 }
 
+/// The light a placed lamp gives, from its item's settings.
+pub(crate) fn light_of(l: &cadcraft_arch::library::LightSettings) -> FurnishingLight {
+    FurnishingLight { kind: l.kind.clone(), lumens: l.lumens, kelvin: l.kelvin, cone: l.cone, falloff: l.falloff, ..FurnishingLight::default() }
+}
+
 /// A 3D symbol: a new furnishing where the item goes, or a pull swapped onto the cabinet under it.
 fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Value> {
     let placement = match item.placement.as_deref() {
         None => Placement::Floor,
         Some(p) => Placement::parse(p).ok_or_else(|| bad(PLACE, format!("`{}` has an unknown placement `{p}`", item.id)))?,
     };
-    let (mesh, size) = s.library.symbol_and_size(item).map_err(|e| bad(PLACE, e))?;
-    let size = req.size.unwrap_or(size);
+    let (mesh, size) = if packs::is_stand_in(item) {
+        let size =
+            req.size.or(item.size).ok_or_else(|| bad(PLACE, format!("{}; give its `size` to place a stand-in", packs::no_item(s, &item.id))))?;
+        (None, size)
+    } else {
+        let (mesh, size) = s.library.symbol_and_size(item).map_err(|e| bad(PLACE, e))?;
+        (Some(mesh), req.size.unwrap_or(size))
+    };
     let size = cadcraft_arch::library::placed_size(size).map_err(|e| bad(PLACE, format!("`{}`: {e}", item.id)))?;
     let doc = s.doc()?;
     // `kind` stays the default, `ItemKind::Symbol`: this is a symbol.
@@ -555,7 +567,7 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
             if !(at.iter().all(|v| v.is_finite()) && rotation.is_finite() && elevation.is_finite()) {
                 return Err(bad(PLACE, "the item would not sit at a finite place"));
             }
-            let key = mesh.key.clone();
+            let key = mesh.as_ref().map(|m| m.key.clone()).unwrap_or_default();
             let f = Furnishing {
                 item: item.id.clone(),
                 symbol: key.clone(),
@@ -571,19 +583,15 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
                 size,
                 host: host.clone(),
                 cutout: item.cutout,
-                light: item.light.as_ref().map(|l| FurnishingLight {
-                    kind: l.kind.clone(),
-                    lumens: l.lumens,
-                    kelvin: l.kelvin,
-                    cone: l.cone,
-                    falloff: l.falloff,
-                    ..FurnishingLight::default()
-                }),
+                light: item.light.as_ref().map(light_of),
                 ..Default::default()
             };
             let d = s.doc_mut()?;
             d.ensure_layer(layer_for(&item.category, &item.symbol_type));
-            d.arch.symbols.insert_new(key, mesh);
+            let bare = mesh.is_none();
+            if let Some(mesh) = mesh {
+                d.arch.symbols.insert_new(key, mesh);
+            }
             let id = d.arch.push_furnishing(f);
             // A sink dropped into a base cabinet's counter makes it a sink base.
             if let (Some(_), FurnishingHost::Cabinet { cabinet }) = (item.cutout, &host)
@@ -606,17 +614,22 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
             if let Some(note) = note {
                 out["note"] = json!(note);
             }
+            if bare {
+                out["standIn"] = json!(true);
+            }
             Ok(out)
         }
         PlaceOutcome::Swap { cabinet, part: CabinetPart::Pull } if doc.arch.cabinets.iter().any(|c| c.id == cabinet) => {
-            let key = mesh.key.clone();
+            let key = mesh.as_ref().map(|m| m.key.clone());
             let d = s.doc_mut()?;
-            d.arch.symbols.insert_new(key.clone(), mesh);
+            if let Some(mesh) = mesh {
+                d.arch.symbols.insert_new(mesh.key.clone(), mesh);
+            }
             let old = d.arch.cabinets.iter_mut().find(|c| c.id == cabinet).and_then(|c| {
                 c.pull = Some(item.id.clone());
-                c.pull_symbol.replace(key.clone())
+                std::mem::replace(&mut c.pull_symbol, key.clone())
             });
-            if old.is_some_and(|o| o != key) {
+            if old.is_some() && old != key {
                 drop_unused_symbols(&mut d.arch);
             }
             d.touch_arch();
@@ -881,8 +894,8 @@ impl Interactive for PlaceM {
             (None, Input::Text(t) | Input::Keyword(t)) => {
                 let t = t.trim();
                 s.library.sync_io();
-                if s.library.item(t).is_none() {
-                    return Err(bad(PLACE, format!("no library item `{t}`")));
+                if s.library.item(t).is_none() && packs::stand_in(s, t).is_none() {
+                    return Err(bad(PLACE, packs::no_item(s, t)));
                 }
                 self.item = Some(t.to_string());
                 Ok(Step::Continue)

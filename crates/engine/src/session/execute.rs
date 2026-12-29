@@ -332,6 +332,7 @@ impl Session {
             st.redo.push(cur);
             (label, pre)
         };
+        self.refresh_restored();
         self.follow_live_baseline(&pre);
         self.lisp_rebase();
         Ok(Some(label))
@@ -363,9 +364,23 @@ impl Session {
             st.undo.push(cur);
             (label, pre)
         };
+        self.refresh_restored();
         self.follow_live_baseline(&pre);
         self.lisp_rebase();
         Ok(Some(label))
+    }
+
+    /// Make the elevations of a step that got its models while it was not shown ([`crate::library::packs::Filler`]). The
+    /// drawing as it was saved stays that.
+    fn refresh_restored(&mut self) {
+        if self.views_deferred {
+            return;
+        }
+        let saved = self.state().is_ok_and(|st| Arc::ptr_eq(&st.doc, &st.saved));
+        cmd::arch::views::refresh_views(self);
+        if saved && let Ok(st) = self.state_mut() {
+            st.saved = Arc::clone(&st.doc);
+        }
     }
 
     /// A command whose baseline still is the drawing on screen did not make the step just taken

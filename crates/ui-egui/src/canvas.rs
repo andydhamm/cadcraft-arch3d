@@ -210,6 +210,8 @@ pub struct CanvasState {
     pub(crate) esc_used: bool,
     /// Zoom to extents once the canvas size is known (after opening a drawing).
     pub zoom_pending: bool,
+    /// Show this much of the plan at the next frame, which knows how large its panel is.
+    pub frame_pending: Option<Bounds2>,
     pub build_ms: f64,
     pub draw_ms: f64,
     hover_at: Option<Pos2>,
@@ -1609,6 +1611,14 @@ fn hold_plan(app: &mut CadApp, old: Rect, new: Rect) {
     st.set_view_quiet(cadcraft_engine::View { center: xf.to_world(new.center()), height, twist: view.twist });
 }
 
+/// Show `bounds` in the plan, drawn in `rect`, with some room around it.
+fn show_bounds(app: &mut CadApp, rect: Rect, bounds: Bounds2) {
+    let Ok(st) = app.session.state_mut() else { return };
+    let per_width = f64::from(rect.height().max(1.0) / rect.width().max(1.0));
+    let view = cadcraft_engine::View { center: bounds.center(), height: bounds.height().max(bounds.width() * per_width) * 1.25, twist: 0.0 };
+    st.set_view_quiet(view);
+}
+
 /// Draw the drawing area and handle its input (zoom and pan, picking, the crosshair) for this
 /// frame.
 ///
@@ -1644,6 +1654,9 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     if app.canvas.zoom_pending {
         app.canvas.zoom_pending = false;
         let _ = app.session.fit_on_first_frame();
+    }
+    if let Some(bounds) = app.canvas.frame_pending.take() {
+        show_bounds(app, rect, bounds);
     }
     // A running IMAGEADJUST shows on its images before it is kept.
     images::set_preview(ui.ctx(), app.session.image_adjust());

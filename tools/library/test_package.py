@@ -4,6 +4,7 @@ Covers the licence-family split, the refusal list, the path checks (absolute,
 leaves DIR, missing) and byte-identical zips.
 """
 
+import hashlib
 import json
 import shutil
 import sys
@@ -527,6 +528,24 @@ class PackageToolTests(unittest.TestCase):
         self.assertEqual(self.run_tool(), 0)
         cc = self.read_json(self.out / "test-cc" / "catalog.json")
         self.assertEqual(cc["items"][0]["source"], "https://item-source.com")
+
+    def test_entry_of_a_finished_package(self):
+        self.make_file("a.glb")
+        self.write_catalog([{"id": "a", "name": "A", "file": "a.glb", "licence": "CC-BY-4.0"}], source="own", version=1)
+        self.assertEqual(self.run_tool("garden set"), 0)
+        zip_path = self.out / "garden set-cc.zip"
+        address = "https://packs.example.com/garden.zip"
+        entry = package.entry(zip_path, address, "1.2")
+        self.assertEqual(entry["name"], "garden-set-cc")
+        self.assertEqual(entry["bytes"], zip_path.stat().st_size)
+        self.assertEqual(entry["sha256"], hashlib.sha256(zip_path.read_bytes()).hexdigest())
+        self.assertEqual((entry["license"], entry["version"], entry["address"]), ("CC-BY-4.0", "1.2", address))
+        for bad in ("http://packs.example.com/a.zip", "https://packs.example.com/a b.zip", "packs.example.com"):
+            with self.assertRaises(ValueError):
+                package.entry(zip_path, bad)
+        self.assertEqual(package.main(["--entry", str(self.dir / "a.glb"), "--address", address]), 1)
+        with self.assertRaises(SystemExit):
+            package.main(["--entry", str(zip_path)])
 
 
 if __name__ == "__main__":
