@@ -1330,7 +1330,14 @@ in a test, a render, an export and Render This Picture build and draw the comple
   waited, and so is every pixel. Finalize Render and `ui.screenshot` wait for that.
 - **Another drawing** gives everything up (`Loader::anew`, `Offscreen::forget_scene`). Threads look at a flag between two pieces.
   On exit the window waits up to 2 s for those that use the card.
-- **When something fails** on a thread, the scene is drawn as without all this, which reports what is wrong as ever.
+- **When something fails** on a thread, the scene is drawn as without all this (`Offscreen::draw_at_once`), which reports what is
+  wrong as ever.
+- **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
+  thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
+  (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A
+  scene that lacks something nobody makes is drawn at once, and a view to which nothing came for two minutes does the rest in one
+  go and says so (`Pane3d::watch_loading`). New state of this kind belongs there, and into the tests that leave a loading scene
+  in every way (`every_way_out_of_a_loading_scene_ends`, `every_way_out_of_a_loading_view_ends`).
 - **In a browser** there are no threads: the same pieces are made in the frames, 12 ms at a time. One large piece (a model, a
   picture) can take longer.
 - The renderer of the view and its pipelines are made on a thread when the program starts.

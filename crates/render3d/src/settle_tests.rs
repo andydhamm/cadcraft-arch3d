@@ -455,6 +455,20 @@ fn every_way_out_of_a_loading_scene_ends() {
     }
 }
 
+/// Lines are a matter of the styles that draw them: another style does not wait for them, and with the next one that has
+/// lines they are there or still on their way.
+#[test]
+fn a_style_without_lines_waits_for_none() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let l = lighting();
+    let Some(mut off) = beside(false) else { return };
+    let shaded = ends(&mut off, &scene, 1, &l, Style::Shaded).unwrap();
+    assert!(!frame(&mut off, &scene, 1, &l, Style::ShadedEdges).1 && off.jobs() > 1);
+    assert!(frame(&mut off, &scene, 1, &l, Style::Shaded) == (shaded, true) && off.jobs() > 0);
+    let lines = ends(&mut off, &scene, 1, &l, Style::ShadedEdges).unwrap();
+    assert!(lines == drawn(&mut renderer().unwrap(), &scene, 1, &l, Style::ShadedEdges));
+}
+
 /// On threads: another drawing under the same sky while that is made, again and again.
 #[test]
 fn drawings_under_one_sky_in_quick_turns_all_get_it() {
