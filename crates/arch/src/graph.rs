@@ -381,6 +381,11 @@ impl WallGraph {
         &self.clusters[i]
     }
 
+    /// The wall ends in each place where any wall ends.
+    pub fn clusters(&self) -> impl Iterator<Item = &[(ArchId, End)]> {
+        self.clusters.iter().map(Vec::as_slice)
+    }
+
     /// Number of wall nodes (excludes degenerate walls).
     pub fn len(&self) -> usize {
         self.nodes.len()

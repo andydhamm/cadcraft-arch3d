@@ -37,7 +37,47 @@ const BEAM_PARTS: &[Param] = &[
     may("braceMaterial", "key|null", "material of the brace"),
 ];
 
+const LAYER: &[Param] = &[
+    may("name", "text", "what the layer is called"),
+    must("material", "key", "a material of the drawing, or any name"),
+    must("thickness", "m", ""),
+    must("function", "finish|sheathing|structure|insulation|air|board", "what it is for"),
+    may("fill", "none|solid|a hatch pattern", "how a plan and a section fill it"),
+    may("line", "mm", "weight of its line in a plan"),
+    may("rValue", "number", "its R-value, in the unit you use"),
+];
+
+const TYPE_PARTS: &[Param] = &[
+    may("mainLayer", "1..|null", "the main layer, counted from outside; null: its structure"),
+    may("dimensionTo", "surface|mainLayer|center", "where dimensions measure to"),
+    may("reference", "outside|inside|center", "the face that stays when the type gets thicker"),
+    may("studSize", "\"2x6\"|\"38x140\"|null", "a name or mm; null: as in the house"),
+    may("studSpacing", "m|null", "distance between studs; null: as in the house"),
+    may("below", "{type, height}|null", "another type under it: a pony wall")
+        .of(&[&[must("type", "a type of the drawing", ""), must("height", "m", "how high it goes")]]),
+];
+
 pub(super) const TABLES: &[ParamTable] = &[
+    table(
+        "walltype",
+        &[&[must("name", "text", ""), must("layers", "[layer, ...]", "from outside to inside").each(&[LAYER])], TYPE_PARTS],
+        "its walls are as thick as its layers together",
+    ),
+    table(
+        "walltype.edit",
+        &[
+            &[
+                must("name", "a type of the drawing", ""),
+                may("newName", "text", ""),
+                may("layers", "[layer, ...]", "from outside to inside, in place of the ones it has").each(&[LAYER]),
+            ],
+            TYPE_PARTS,
+        ],
+        "all walls of the type follow",
+    ),
+    table("walltype.delete", &[&[must("name", "a type of the drawing", "")]], "refused while a wall has it"),
+    table("walltype.list", &[&[]], ""),
+    table("walltype.use", &[&[must("name", "a type of the drawing|null", "")]], "what the Wall tool draws"),
     table(
         "wall",
         &[&[

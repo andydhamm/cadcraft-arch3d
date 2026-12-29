@@ -43,7 +43,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("wall", "Wall", run_wall)
             .menu(&["Architecture", "Walls", "Wall"])
             .alias(&["wal"])
-            .interactive(|_| Ok(Box::new(WallM::default()))),
+            .interactive(|s| Ok(Box::new(WallM { own_type: s.doc().ok().and_then(|d| super::walltype::drawn_type(&d.arch)), ..WallM::default() }))),
     ]
 }
 
@@ -79,6 +79,8 @@ pub struct WallM {
     thickness: Option<f64>,
     height: Option<f64>,
     exterior: bool,
+    /// A type of the drawing's own, in place of the everyday outside or inside wall.
+    own_type: Option<String>,
     num_target: Option<NumTarget>,
     curving: Option<Curving>,
     committed: usize,
@@ -86,7 +88,7 @@ pub struct WallM {
 
 impl Default for WallM {
     fn default() -> Self {
-        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, num_target: None, curving: None, committed: 0 }
+        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, own_type: None, num_target: None, curving: None, committed: 0 }
     }
 }
 
@@ -212,7 +214,7 @@ impl Interactive for WallM {
                 let lower = txt.to_ascii_lowercase().trim().to_string();
                 match lower.as_str() {
                     "type" => {
-                        self.exterior = !self.exterior;
+                        self.next_type(s);
                         self.thickness = None;
                         Ok(Step::Continue)
                     }
@@ -261,6 +263,22 @@ impl WallM {
             }
             Curving::Through | Curving::Center => None,
         }
+    }
+
+    /// Outside wall, inside wall, then each type of the drawing's own, and round again.
+    fn next_type(&mut self, s: &Session) {
+        let own: Vec<String> = s.doc().map_or_else(
+            |_| Vec::new(),
+            |d| d.arch.types.iter().filter(|t| t.rules && !cadcraft_doc::arch::is_builtin_wall_type(&t.name)).map(|t| t.name.clone()).collect(),
+        );
+        let next = match &self.own_type {
+            Some(t) => own.iter().position(|o| o == t).and_then(|i| own.get(i + 1)),
+            None if !self.exterior => own.first(),
+            None => None,
+        };
+        // Back from the last one to an outside wall.
+        self.exterior = next.is_none() && (self.own_type.is_some() || !self.exterior);
+        self.own_type = next.cloned();
     }
 
     fn closing_distance(&self) -> f64 {
@@ -369,7 +387,10 @@ impl WallM {
     fn segment_params(&self, s: &Session, start: Vec2, end: Vec2) -> Value {
         let mut map = serde_json::Map::new();
         map.insert("points".to_string(), json!([[start.x, start.y], [end.x, end.y]]));
-        map.insert("exterior".to_string(), json!(self.exterior));
+        match &self.own_type {
+            Some(t) => map.insert("type".to_string(), json!(t)),
+            None => map.insert("exterior".to_string(), json!(self.exterior)),
+        };
         map.insert("closed".to_string(), json!(false));
         if let Some(t) = self.thickness {
             map.insert("thickness".to_string(), json!(t));
@@ -534,7 +555,10 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
                 "exterior" => true,
                 "interior" | "knee" | "railing" | "retaining" | "glass" => false,
                 _ => {
-                    if d_read.arch.wall_type(t).is_some() {
+                    if let Some(own) = d_read.arch.ruling_type(t) {
+                        // A type of the drawing's own is outside when the call says so, else when it is as thick as one.
+                        bool_or(p, "exterior", own.total() >= super::DEFAULT_EXT_THICKNESS)
+                    } else if d_read.arch.wall_type(t).is_some() {
                         false
                     } else {
                         return Err(bad("wall", format!("unknown wall type `{t}`")));
@@ -569,7 +593,10 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
             }
             None if has_thickness => return Err(bad("wall", "`thickness` must be a positive finite number")),
             None => {
-                if type_str.as_deref().map(str::to_ascii_lowercase).as_deref() == Some("glass") {
+                let named = type_str.as_deref().unwrap_or(if exterior { "exterior" } else { "interior" });
+                if let Some(t) = d_read.arch.ruling_type(named) {
+                    d_read.arch.type_below(t).map_or_else(|| t.total(), |(b, _)| b.total())
+                } else if type_str.as_deref().map(str::to_ascii_lowercase).as_deref() == Some("glass") {
                     cadcraft_doc::arch::GLASS_THICKNESS
                 } else if exterior {
                     super::DEFAULT_EXT_THICKNESS
@@ -592,6 +619,9 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let wall_type = type_str.clone().unwrap_or_else(|| if exterior { "exterior".to_string() } else { "interior".to_string() });
     let wall_type = if wall_type.eq_ignore_ascii_case("glass") { "Glass".to_string() } else { wall_type };
     let wall_type_lower = wall_type.to_ascii_lowercase();
+    // A wall as thick as its type's layers: any other thickness is another type's.
+    let wall_type = d_read.arch.ruling_type(&wall_type).filter(|_| !divider).map_or(wall_type, |t| t.name.clone());
+    super::wall_edit::ruled_thickness("wall", &d_read.arch, &wall_type, Some(thickness).filter(|_| !divider), "the wall")?;
 
     // Level: from param, or the first level in the model when absent
     let base_level_idx = given_level("wall", "level", &d_read.arch, p)?.unwrap_or(0);
@@ -647,6 +677,10 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     // Check total wall count cap
     if d_read.arch.walls.len() + new_segment_count > MAX_WALLS {
         return Err(bad("wall", format!("too many walls in model ({} + {} > {})", d_read.arch.walls.len(), new_segment_count, MAX_WALLS)));
+    }
+
+    if let Some(below) = d_read.arch.ruling_type(&wall_type).and_then(|t| t.below.as_ref()).filter(|b| height < b.height + 0.1) {
+        return Err(bad("wall", format!("`height` must be at least 0.1 m over what is below its type, {:.3} m", below.height)));
     }
 
     // Check segment lengths
@@ -736,6 +770,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
         })
         .collect();
 
+    new_walls.iter_mut().for_each(|w| d.arch.follow_type(w));
     let new_wall_ids: Vec<_> = new_walls.iter().map(|w| w.id).collect();
     d.arch.walls.extend(new_walls);
     // Rebuild automatic roofs against the new walls before the arch revision is

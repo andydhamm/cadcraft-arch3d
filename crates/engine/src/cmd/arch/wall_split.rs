@@ -69,6 +69,11 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
         return Ok(reply);
     }
     let mut wall = doc.arch.walls[wall_index].clone();
+    let under = |name: &str| doc.arch.ruling_type(name).filter(|t| t.below.is_some());
+    if let Some(t) = under(&wall.wall_type) {
+        let says = format!("{id} is a wall of the type `{}`, which has a type below it: change that with `walltype.edit`", t.name);
+        return Err(bad("wall.split", says));
+    }
 
     if wall.divider || wall.retaining {
         return Err(bad("wall.split", "split walls must not be divider or retaining walls"));
@@ -106,13 +111,24 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
             let upper = wall_type_default(&doc.arch, &upper_name).ok_or_else(|| bad("wall.split", format!("unknown wall type `{upper_name}`")))?;
             let lower_thickness = p.get("lowerThickness").and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0).unwrap_or(lower.2);
             let upper_thickness = p.get("upperThickness").and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0).unwrap_or(upper.2);
+            if let Some(t) = under(&lower.0) {
+                return Err(bad("wall.split", format!("`{}` has a type below it itself and can't be the lower part", t.name)));
+            }
+            let given = |key: &str| p.get(key).and_then(Value::as_f64);
+            super::wall_edit::ruled_thickness("wall.split", &doc.arch, &lower.0, given("lowerThickness"), "the lower part")?;
+            if let Some(t) = doc.arch.ruling_type(&upper.0)
+                && given("upperThickness").is_some_and(|g| (g - t.total()).abs() > 1e-6)
+            {
+                return Err(bad("wall.split", format!("the upper part is as thick as its type `{}`, {:.3} m", t.name, t.total())));
+            }
             if upper_thickness > lower_thickness + 1e-9 {
                 return Err(bad("wall.split", "`upperThickness` must be <= lower thickness"));
             }
             let upper_name = upper.0.clone();
             let thickness = lower_thickness;
+            // A type of the drawing's own says nothing about where the wall stands.
+            wall.exterior = if doc.arch.ruling_type(&lower.0).is_some() { wall.exterior } else { lower.1 };
             wall.wall_type = lower.0;
-            wall.exterior = lower.1;
             wall.thickness = thickness;
             wall.layers = super::wall_layers(wall.exterior);
             if !wall.layers.is_empty() {
@@ -123,6 +139,7 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
                 }
             }
             wall.split = Some(WallSplit { height, upper: upper_name.clone(), upper_thickness, ..Default::default() });
+            doc.arch.follow_type(&mut wall);
             doc.arch.walls[wall_index] = wall;
             doc.touch_arch();
             return Ok(json!({
@@ -182,6 +199,9 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
     let mut second = wall.clone();
     second.start = split_pt;
     second.join_start = cadcraft_doc::arch::JoinKind::Butt;
+    if let (Some(_), Some(t)) = (pony, model.ruling_type(&wall.wall_type).filter(|t| t.below.is_some())) {
+        return Err(bad("wall.split", format!("the type `{}` has a type below it already: cut the wall without `height`", t.name)));
+    }
     if let Some(h) = pony {
         let upper_thickness = cadcraft_doc::arch::GLASS_THICKNESS.min(wall.thickness);
         second.split = Some(WallSplit { height: h, upper: "Glass".to_string(), upper_thickness, ..Default::default() });

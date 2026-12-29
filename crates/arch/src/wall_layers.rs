@@ -302,8 +302,8 @@ fn solve<'a>(
         strips.extend(Strip::new(own, Cow::Owned(w.clone()), part, shape, outer));
     }
     let graph = WallGraph::build(shown);
-    for i in 0..graph.len() {
-        clean_node(shown, &mut strips, graph.cluster(i));
+    for ends in graph.clusters() {
+        clean_node(shown, &mut strips, ends);
     }
     clean_stems(shown, &mut strips);
     clean_crossings(shown, &mut strips);
@@ -846,6 +846,19 @@ mod tests {
             assert!((covered(&all) - whole).abs() < 1e-9, "{} is not {whole}", covered(&all));
             assert!(of(&all, two).pieces.iter().all(|p| p.len() == 1));
         }
+    }
+
+    /// There are more places where walls end than there are walls.
+    #[test]
+    fn a_corner_after_walls_that_stand_alone_is_cleaned_up_too() {
+        let mut m = model();
+        for i in 0..4 {
+            wall(&mut m, "Part", (0.0, 5.0 + f64::from(i)), (3.0, 5.0 + f64::from(i)), false);
+        }
+        let a = wall(&mut m, "Six", (0.0, 0.0), (6.0, 0.0), true);
+        wall(&mut m, "Clad", (6.0, 0.0), (6.0, 4.0), true);
+        let studs = of(&wall_layers(&m, false), a).pieces[3][0];
+        assert!((studs.outer.1 - (6.0 + 0.0615 - 0.02)).abs() < 1e-9, "{studs:?}");
     }
 
     #[test]

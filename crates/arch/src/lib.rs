@@ -7,6 +7,7 @@
 //!
 //! - `wall` — poché/offset geometry, wall bounds, wall construction helpers.
 //! - `wall_layers` — the layers of walls whose type rules them, cleaned up where walls meet.
+//! - `wall_shift` — moving walls sideways while they stay joined.
 //! - `join` — wall join solver (L/T/X/angled/collinear, mitre/butt, neighbour stretch).
 //!
 //! Model types are re-exported here so callers of `cadcraft-arch` get them from one place.
@@ -108,6 +109,7 @@ pub mod terrain;
 pub mod timber;
 pub mod wall;
 pub mod wall_layers;
+pub mod wall_shift;
 pub mod wall_top;
 pub mod wall_trim;
 

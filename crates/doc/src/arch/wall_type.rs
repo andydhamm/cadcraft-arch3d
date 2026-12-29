@@ -344,22 +344,24 @@ impl ArchModel {
         self.ruling_type(&below.wall_type).map(|b| (b, below.height))
     }
 
-    /// The parts of `w` that have layers, from the floor up: none for a wall no type rules.
+    /// The parts of `w` that have layers, from the floor up: none for a wall no type rules, nor for a part that is not as
+    /// thick as its type (another command made it with a thickness of its own).
     pub fn layered_parts<'a>(&'a self, w: &Wall) -> Vec<LayeredPart<'a>> {
-        if w.divider {
+        if w.divider || !self.has_ruling_types() {
             return Vec::new();
         }
+        let fits = |t: &WallType, thickness: f64| (t.total() - thickness).abs() < 1e-6;
         let own = self.ruling_type(&w.wall_type);
         let Some(split) = &w.split else {
-            return own.map(|ty| LayeredPart { part: WallPart::Whole, ty, from: 0.0, to: None }).into_iter().collect();
+            return own.filter(|t| fits(t, w.thickness)).map(|ty| LayeredPart { part: WallPart::Whole, ty, from: 0.0, to: None }).into_iter().collect();
         };
         // The type of a pony wall is that of its upper part; one split by hand has the lower one's.
         let (low, high) = match own.and_then(|t| self.type_below(t).map(|(b, _)| (b, t))) {
             Some((b, t)) => (Some(b), Some(t)),
             None => (own, self.ruling_type(&split.upper)),
         };
-        let low = low.map(|ty| LayeredPart { part: WallPart::Below, ty, from: 0.0, to: Some(split.height) });
-        let high = high.map(|ty| LayeredPart { part: WallPart::Above, ty, from: split.height, to: None });
+        let low = low.filter(|t| fits(t, w.thickness)).map(|ty| LayeredPart { part: WallPart::Below, ty, from: 0.0, to: Some(split.height) });
+        let high = high.filter(|t| fits(t, split.upper_thickness)).map(|ty| LayeredPart { part: WallPart::Above, ty, from: split.height, to: None });
         low.into_iter().chain(high).collect()
     }
 
@@ -437,6 +439,9 @@ impl ArchModel {
         let Some(b) = self.wall_type(below.wall_type.trim()).filter(|b| !is_glass_type(&b.name)) else {
             return Err(format!("unknown wall type `{}` below `{}`", below.wall_type, t.name));
         };
+        if !b.rules {
+            return Err(format!("the walls of `{}` have thicknesses of their own: change it once, or make a type of your own, to put it below `{}`", b.name, t.name));
+        }
         if b.below.is_some() {
             return Err(format!("`{}` has a type below it itself, so it can't be below `{}`", b.name, t.name));
         }

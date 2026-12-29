@@ -120,6 +120,7 @@ pub mod views;
 pub mod wall;
 pub mod wall_edit;
 pub mod wall_split;
+pub mod walltype;
 
 /// Default layered wall band thicknesses for the given wall side.
 ///
@@ -158,6 +159,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(wall::specs());
     v.extend(wall_edit::specs());
     v.extend(wall_split::specs());
+    v.extend(walltype::specs());
     v.extend(delete::specs());
     v.extend(opening::specs());
     v.extend(niche::specs());
