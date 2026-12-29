@@ -1318,7 +1318,11 @@ in a test, a render, an export and Render This Picture build and draw the comple
   of pictures, the sky's pictures, the light meter's trees and the edges of the line styles are made on threads when they are
   more than a `FrameShare`; the house itself always goes at once. Geometry lies in slabs of 8 MiB keyed by what it is made of
   (`slabs::Stock`), so the next scene finds what the last one had, and an edit sends only what it changed.
-- **Shadows of lamps** follow a few layers a frame (`ShadowAtlas::set_pace`) while things are only added. When something went or
+- **Pace.** The view is drawn again when something new can be seen, with a pause of three times what such a frame took
+  (`PAUSES`, measured by `Pane3d::begin_frame`), 0.4 s at least. On a slow card nearly all the time goes into loading.
+  Finished pictures are bound only when the scene is put together again: its materials name pictures by their places.
+- **Shadows of lamps** follow a few layers a frame (`ShadowAtlas::set_pace`) while things are only added,
+  on a slow card all at once. When something went or
   moved, all are drawn again in that frame: no shadow is left of what is gone.
 - **Lists are shared** (`Held`). A mesh, the scene, the cache and the renderer hold the same corners, and the number and the box
   of a list are worked out once.
