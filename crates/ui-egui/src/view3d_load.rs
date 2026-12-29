@@ -95,11 +95,28 @@ impl Loader {
         self.at_work.store(true, Ordering::SeqCst);
     }
 
+    /// The things in the orders nobody began.
+    #[cfg(test)]
+    pub fn waiting(&self) -> usize {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner).iter().map(Order::len).sum()
+    }
+
     /// Make in the frames what was held.
     #[cfg(test)]
     pub fn go_on(&mut self) {
         self.at_work.store(false, Ordering::SeqCst);
         self.beside.threads = false;
+    }
+
+    /// The orders nobody began, which are given up with this.
+    pub fn take_back(&mut self) -> Vec<Order> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner).drain(..).collect()
+    }
+
+    /// Take over the time a frame took that drew the view anew. Once in a while the window was hidden meanwhile or the program
+    /// waited for something else: such a time counts for little until the next one says the same.
+    pub fn redraw_took(&mut self, seconds: f64) {
+        self.redraw = seconds.min(4.0 * self.redraw.max(0.25)).min(30.0);
     }
 
     /// Have `orders` made.
@@ -157,8 +174,22 @@ impl Loader {
     }
 }
 
+/// Says that nobody is at work any more when the thread ends, however it ends.
+struct AtWork<'a>(&'a AtomicBool, &'a Wake);
+
+impl Drop for AtWork<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(false, Ordering::SeqCst);
+        }
+        // The last arrivals wait for nothing more.
+        (self.1)();
+    }
+}
+
 /// Make the orders of `queue` until it is empty or nobody waits for them any more.
 fn make_all(queue: &Queue, at_work: &AtomicBool, given_up: &AtomicBool, sender: &Sender<Arrival>, wake: &Wake) {
+    let _at_work = AtWork(at_work, wake);
     while !given_up.load(Ordering::Relaxed) {
         let next = {
             let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
@@ -168,16 +199,18 @@ fn make_all(queue: &Queue, at_work: &AtomicBool, given_up: &AtomicBool, sender: 
             next
         };
         let Some(order) = next else { break };
-        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| order.make()));
-        let arrival = made.unwrap_or_else(|_| {
-            log::warn!("3D view: a model could not be made; its box is shown");
-            order.boxes()
-        });
-        if sender.send(arrival).is_err() {
+        if sender.send(made(&order)).is_err() {
             return;
         }
         wake();
     }
-    // The last arrivals wait for nothing more.
-    wake();
+}
+
+/// The models of `order`. One that cannot be made is its box: nobody waits for it for ever.
+fn made(order: &Order) -> Arrival {
+    let safely = |make: &dyn Fn() -> Arrival| std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).ok();
+    safely(&|| order.make()).unwrap_or_else(|| {
+        log::warn!("3D view: a model could not be made; its box is shown");
+        safely(&|| order.boxes()).unwrap_or_else(|| order.nothing())
+    })
 }

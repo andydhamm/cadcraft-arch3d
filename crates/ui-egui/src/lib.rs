@@ -1933,7 +1933,7 @@ impl CadApp {
     pub(crate) fn sync_view3d(&mut self) {
         self.pane3d.begin_frame();
         if !self.view3d_open() {
-            return;
+            return self.pane3d.rest();
         }
         let selection = self.session.selection();
         match self.session.state() {
@@ -1942,6 +1942,11 @@ impl CadApp {
                 self.pane3d.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
             }
             Err(_) => self.pane3d.clear_doc(),
+        }
+        self.pane3d.watch_loading();
+        if let Some(note) = self.pane3d.take_note() {
+            self.session.echo(note.to_string());
+            self.set_status(note.to_string());
         }
         self.pane3d.set_highlight(&selection);
     }

@@ -175,6 +175,8 @@ struct FinalUi {
     redraws: Option<Redraws>,
     /// Something of the drawing was missing in the last frame: how many furnishings.
     lacks: Option<usize>,
+    /// Counts what came to the renderer.
+    arrived: u64,
     /// The scene key the pane last asked another frame for, to show what `view_error` became.
     view_key: u64,
     /// The view the running render was started for.
@@ -204,6 +206,7 @@ impl Default for FinalUi {
             view_retry: None,
             redraws: None,
             lacks: None,
+            arrived: 0,
             view_key: 0,
             started: None,
             done: None,
@@ -371,6 +374,11 @@ pub struct Pane3d {
     arrivals: u64,
     /// The drawing now shown is another one than the renderer knows.
     drawing: u64,
+    /// The last thing that came while the view was loading; counts the times that took too long; and how long that is.
+    still: Option<Still>,
+    given_up: u64,
+    patience: std::time::Duration,
+    note: Option<&'static str>,
     /// The view was drawn in this frame, and in the one before.
     drawn: bool,
     was_drawn: bool,
@@ -462,6 +470,18 @@ pub struct Pane3d {
     /// The scene with its meshes left out, for the blank frame, and the scene it was made from
     /// (held weakly: a later scene may take the address of one that is gone).
     blank_scene: Option<(std::sync::Weak<cadcraft_render3d::Scene3d>, Arc<cadcraft_render3d::Scene3d>)>,
+}
+
+/// How long the view waits for something to come before it does what is missing at once. A slow renderer without a graphics
+/// card takes half a minute for a picture, and the largest models take their threads as long.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How far the view was, since when, and the frames since.
+#[derive(Debug)]
+struct Still {
+    at: (usize, u64),
+    since: web_time::Instant,
+    frames: u32,
 }
 
 /// Pictures of the view and the frames since the first of them.
@@ -643,6 +663,10 @@ impl Pane3d {
             loader: None,
             arrivals: 0,
             drawing: 0,
+            still: None,
+            given_up: 0,
+            patience: PATIENCE,
+            note: None,
             drawn: false,
             was_drawn: false,
             highlight_for: None,
@@ -1352,6 +1376,10 @@ impl Pane3d {
         // Models that are ready count for the scene there is.
         self.take_in_models();
         let at_once = self.loader.as_ref().map_or(usize::MAX, |l| l.beside.at_once);
+        // What waits in the queue is ordered again as far as this edit left it as it was.
+        if let Some((loader, cache)) = self.loader.as_mut().zip(self.cache.as_mut()) {
+            cache.take_back(&loader.take_back());
+        }
         let stats = match self.cache.as_mut() {
             Some(cache) => cache.update_in_steps(model, at_once),
             None => {
@@ -1443,12 +1471,52 @@ impl Pane3d {
         if let Some(redraws) = &mut state.redraws {
             redraws.frames += 1;
             if redraws.frames > 1 {
-                loader.redraw = (redraws.since.elapsed().as_secs_f64() / f64::from(redraws.count)).min(30.0);
+                loader.redraw_took(redraws.since.elapsed().as_secs_f64() / f64::from(redraws.count));
                 state.redraws = None;
             } else {
                 (loader.beside.wake)();
             }
         }
+    }
+
+    /// When the view lacks something and nothing has come for a long time, wait no longer: do what is missing now, as a
+    /// program without threads would, and say so.
+    pub(crate) fn watch_loading(&mut self) {
+        let now = self.loading().map(|l| (l.here, lock_final(&self.finalize).arrived));
+        let last = self.still.take().filter(|s| Some(s.at) == now);
+        let Some(at) = now else { return };
+        let mut still = last.unwrap_or_else(|| Still { at, since: web_time::Instant::now(), frames: 0 });
+        still.frames += 1;
+        // A window that was hidden shows in its first frames what came meanwhile.
+        if still.frames > 4 && still.since.elapsed() > self.patience {
+            return self.finish_loading();
+        }
+        self.still = Some(still);
+    }
+
+    /// The view is closed: nobody waits for it.
+    pub(crate) fn rest(&mut self) {
+        self.still = None;
+    }
+
+    fn finish_loading(&mut self) {
+        log::warn!("3D view: nothing came for {:?}; what is missing is made at once", self.patience);
+        self.given_up += 1;
+        self.loader = self.loader.take().map(|l| l.anew());
+        if let Some((cache, m)) = self.cache.as_mut().zip(self.built_from.clone()) {
+            if cache.missing().0 > 0 {
+                cache.update(&m);
+                self.arrivals += 1;
+                self.show(&m, (self.view.look.light_set.clone(), self.view.look.backdrop.clone()));
+                self.apply_filter(&m);
+            }
+        }
+        self.note = Some(crate::tl!("The 3D view did not get any further. What was missing was drawn at once."));
+    }
+
+    /// Something to tell the user that the view did by itself.
+    pub(crate) fn take_note(&mut self) -> Option<&'static str> {
+        self.note.take()
     }
 
     /// What draws `scene` under `key` at `size` device pixels into the window.
@@ -1457,6 +1525,7 @@ impl Pane3d {
             scene,
             beside: self.loader.as_ref().filter(|_| !self.blank).map(|l| l.beside.clone()),
             drawing: self.drawing,
+            given_up: self.given_up,
             drawing_key: self.scene_key_after(0),
             redraw: self.loader.as_ref().map_or(0.0, |l| l.redraw),
             missing: self.cache.as_ref().map_or(0, |c| c.missing().0),
@@ -1618,7 +1687,10 @@ impl Pane3d {
         self.loader = self.loader.take().map(|l| l.anew());
         self.drawing += 1;
         self.highlight_for = None;
-        lock_final(&self.finalize).lacks = None;
+        self.still = None;
+        let mut state = lock_final(&self.finalize);
+        // A finished picture that was asked for is one of the drawing that is gone.
+        (state.lacks, state.request) = (None, false);
     }
 
     /// Forget the document: no drawing is open, so the scene is empty and the next one rebuilds.
@@ -2282,7 +2354,13 @@ fn render_row(ui: &mut egui::Ui, pane: &mut Pane3d, finalize: &Arc<std::sync::Mu
                         ui.add(egui::DragValue::new(&mut f.samples).range(1..=cadcraft_render3d::pathtrace::MAX_SPP)).labelled_by(label.id);
                     }
                 }
-                if ui.button(crate::i18n::t("Finalize Render")).clicked() {
+                let waits = pane.loading().is_some() && lock_final(&finalize).request;
+                if waits {
+                    ui.label(crate::tl!("Waiting for the 3D view"));
+                    if ui.button(crate::i18n::t("Cancel")).clicked() {
+                        lock_final(&finalize).request = false;
+                    }
+                } else if ui.button(crate::i18n::t("Finalize Render")).clicked() {
                     let mut f = lock_final(&finalize);
                     f.request = true;
                     f.error = None;
@@ -2402,6 +2480,8 @@ fn draw_picture(
 fn loading_line(ui: &mut egui::Ui, view: egui::Rect, loading: Loading) {
     let t = Tokens::get();
     let Loading { here, all } = loading;
+    // Whoever waits looks at the time now and then, even when nothing comes ([`Pane3d::watch_loading`]).
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(5));
     let text = if here < all {
         crate::tf!("Loading the 3D view: {done} of {count} things", done = here, count = all)
     } else {
@@ -2521,6 +2601,7 @@ struct Resources {
     compute: Option<Option<cadcraft_render3d::pathtrace::ComputeGpu>>,
     /// The drawing whose scene the card has ([`Pane3dCallback::drawing`]).
     drawing: u64,
+    given_up: u64,
     /// A renderer that is being made since the program began.
     #[cfg(not(target_arch = "wasm32"))]
     coming: Option<std::sync::Mutex<std::sync::mpsc::Receiver<cadcraft_render3d::Offscreen>>>,
@@ -2602,6 +2683,7 @@ impl Resources {
             final_image: None,
             compute: None,
             drawing: 0,
+            given_up: 0,
             #[cfg(not(target_arch = "wasm32"))]
             coming: None,
         })
@@ -2618,6 +2700,8 @@ struct Pane3dCallback {
     beside: Option<Beside>,
     /// Counts the drawings shown: what the card has of another one is given up.
     drawing: u64,
+    /// Counts the times the pane waited in vain ([`Pane3d::finish_loading`]).
+    given_up: u64,
     /// The key of the scene but for the models that arrived.
     drawing_key: u64,
     /// Seconds a frame takes that draws the view anew.
@@ -2702,6 +2786,9 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         if let Some(Beside { wake, threads, share, .. }) = self.beside.clone().filter(|_| !off.works_beside()) {
             off.work_beside(wake, threads, share);
         }
+        if std::mem::replace(&mut res.given_up, self.given_up) != self.given_up {
+            off.draw_at_once();
+        }
         off.redraw_takes(self.redraw);
         let (w, h) = off.size();
         let vp = cadcraft_render3d::camera::view_proj(&self.camera, f64::from(w) / f64::from(h));
@@ -2772,6 +2859,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                 (beside.wake)();
             }
         }
+        ui_state.arrived = off.arrived() ^ (off.shadows_behind() as u64) << 48;
         ui_state.view_error = view_error;
         ui_state.view_retry = view_retry;
         if res.final_image.as_ref().is_some_and(|(s, _)| *s != state) {
@@ -4665,6 +4753,7 @@ pub(crate) mod tests {
     fn step(pane: &mut Pane3d, rig: &mut Rig, (doc, revision): (u64, u64), m: &cadcraft_doc::ArchModel) {
         pane.begin_frame();
         pane.sync_doc(doc, revision, Some(m));
+        pane.watch_loading();
         pane.drawn = true;
         let cb = callback_for(pane, rig.size);
         rig.frame(&cb);
@@ -4792,6 +4881,148 @@ pub(crate) mod tests {
             other.frame(&callback_for(&fresh, SMALL));
             assert!(rig.pixels() == other.pixels(), "round {round}");
         }
+    }
+
+    /// Whatever is missing in whatever frame, however the drawing is left: the view ends, as that of a pane that waits.
+    #[test]
+    fn every_way_out_of_a_loading_view_ends() {
+        let (one, mut two) = (garden(9), garden(4));
+        two.walls.truncate(3);
+        let mut edited = one.clone();
+        edited.furnishings[2].at[0] += 0.6;
+        edited.furnishings.remove(5);
+        let (Some(of_one), Some(of_two)) = (drawn_at_once(&one, Style3d::Shaded), drawn_at_once(&two, Style3d::Shaded)) else { return };
+        let (of_edited, of_lines) = (drawn_at_once(&edited, Style3d::Shaded).unwrap(), drawn_at_once(&one, Style3d::Technical).unwrap());
+        let exits = ["stay", "style", "lines", "other", "there and back", "closed", "edit", "undo", "hidden", "models lost", "thread lost"];
+        for (frames, exit) in [0, 1, 2, 4, 8, 16, 32].into_iter().flat_map(|k| exits.map(|e| (k, e))) {
+            let Some((device, queue)) = test_device() else { return };
+            let mut rig = Rig::new(device, queue, SMALL);
+            let mut pane = slow_pane(false);
+            pane.style = Style3d::ShadedEdges;
+            for _ in 0..frames {
+                step(&mut pane, &mut rig, (1, 1), &one);
+            }
+            pane.style = if matches!(exit, "lines") { Style3d::Technical } else { Style3d::Shaded };
+            let (mut at, mut m, mut want) = ((1, 1), &one, &of_one);
+            match exit {
+                "lines" => want = &of_lines,
+                "other" => (at, m, want) = ((2, 1), &two, &of_two),
+                "there and back" => {
+                    step(&mut pane, &mut rig, (2, 1), &two);
+                }
+                "closed" => {
+                    pane.clear_doc();
+                    assert!(pane.loading().is_none());
+                }
+                "edit" => (at, m, want) = ((1, 2), &edited, &of_edited),
+                "undo" => {
+                    step(&mut pane, &mut rig, (1, 2), &edited);
+                    at = (1, 3);
+                }
+                // Behind another tab: the models go on, the renderer does not.
+                "hidden" => (0..5).for_each(|_| {
+                    pane.begin_frame();
+                    pane.sync_doc(1, 1, Some(&one));
+                }),
+                // Threads that end without a word: the view waits for a while and then does it itself.
+                "models lost" => {
+                    drop(pane.loader.as_mut().unwrap().take_back());
+                    pane.patience = std::time::Duration::from_millis(20);
+                }
+                "thread lost" => {
+                    pane.loader.as_ref().unwrap().hold();
+                    pane.loader.as_mut().unwrap().beside.threads = true;
+                    pane.patience = std::time::Duration::from_millis(20);
+                }
+                _ => {}
+            }
+            finish(&mut pane, &mut rig, at, m);
+            assert!(rig.pixels() == *want, "{exit} after {frames} frames");
+        }
+    }
+
+    /// An edit takes back what nobody has begun: what waits in the queue is what the house needs now, once.
+    #[test]
+    fn orders_of_earlier_edits_do_not_pile_up() {
+        let mut m = garden(14);
+        let mut pane = slow_pane(true);
+        pane.loader.as_ref().unwrap().hold();
+        pane.sync_doc(1, 1, Some(&m));
+        let first = pane.loader.as_mut().unwrap().waiting();
+        let before = m.clone();
+        for i in 0..10u64 {
+            m.furnishings.iter_mut().for_each(|f| f.elevation += 0.1);
+            pane.sync_doc(1, i + 2, Some(&m));
+            assert_eq!(pane.loader.as_mut().unwrap().waiting(), first, "edit {i}");
+        }
+        pane.sync_doc(1, 20, Some(&before));
+        assert_eq!(pane.loader.as_mut().unwrap().waiting(), first);
+        pane.loader.as_mut().unwrap().go_on();
+        while pane.cache.as_ref().unwrap().missing().0 > 0 {
+            pane.sync_doc(1, 20, Some(&before));
+        }
+        assert!(pane.scene().unwrap().meshes == cadcraft_arch3d::Scene3d::build(&before).meshes);
+    }
+
+    /// Nothing comes any more: the view waits its time, then does the rest at once and says so. While things come it waits.
+    #[test]
+    fn a_view_that_gets_no_further_says_so_and_ends() {
+        let m = garden(9);
+        let Some(want) = drawn_at_once(&m, Style3d::Shaded) else { return };
+        let Some((device, queue)) = test_device() else { return };
+        let mut rig = Rig::new(device, queue, SMALL);
+        let mut pane = slow_pane(true);
+        pane.loader.as_ref().unwrap().hold();
+        for _ in 0..20 {
+            step(&mut pane, &mut rig, (1, 1), &m);
+        }
+        assert!(pane.loading().is_some() && pane.take_note().is_none());
+        pane.patience = std::time::Duration::from_millis(1);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        finish(&mut pane, &mut rig, (1, 1), &m);
+        assert!(pane.take_note().is_some() && pane.take_note().is_none());
+        assert!(rig.pixels() == want);
+        // It goes on as before: the next edit leaves things for later again.
+        let mut more = m.clone();
+        more.furnishings[0].at[1] += 0.5;
+        step(&mut pane, &mut rig, (1, 2), &more);
+        assert!(pane.loading().is_some());
+    }
+
+    /// A finished picture that was asked for while one drawing loads is not made of another.
+    #[test]
+    fn a_picture_that_waits_goes_with_its_drawing() {
+        let Some((device, queue)) = test_device() else { return };
+        let mut rig = Rig::new(device, queue, SMALL);
+        let mut pane = slow_pane(false);
+        step(&mut pane, &mut rig, (1, 1), &garden(9));
+        lock_final(&pane.finalize).request = true;
+        step(&mut pane, &mut rig, (1, 1), &garden(9));
+        assert!(lock_final(&pane.finalize).request);
+        finish(&mut pane, &mut rig, (2, 1), &garden(3));
+        step(&mut pane, &mut rig, (2, 1), &garden(3));
+        assert!(rig.res().final_render.is_none() && lock_final(&pane.finalize).done.is_none());
+    }
+
+    /// Lines that were ordered for an earlier edit and arrive while a finished picture is made do not cancel it.
+    #[test]
+    fn a_running_picture_is_not_cancelled_by_what_arrives_late() {
+        let m = garden(9);
+        let Some((device, queue)) = test_device() else { return };
+        let mut rig = Rig::new(device, queue, SMALL);
+        let mut pane = slow_pane(false);
+        finish(&mut pane, &mut rig, (1, 1), &m);
+        pane.style = Style3d::ShadedEdges;
+        step(&mut pane, &mut rig, (1, 1), &m);
+        assert!(pane.loading().is_some(), "the lines are on their way");
+        pane.style = Style3d::Shaded;
+        lock_final(&pane.finalize).mode = cadcraft_engine::FinalMode::Raster;
+        lock_final(&pane.finalize).request = true;
+        for _ in 0..60 {
+            step(&mut pane, &mut rig, (1, 1), &m);
+            assert!(!lock_final(&pane.finalize).cancel);
+        }
+        assert!(lock_final(&pane.finalize).done.is_some());
     }
 
     /// A finished picture that is asked for while the view loads is made of the whole house.

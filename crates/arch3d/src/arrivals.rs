@@ -103,6 +103,17 @@ impl Order {
         Arrival { model: self.model.clone(), items, notes }
     }
 
+    /// How many furnishings it is for.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Nothing in place of the meshes, for an order that cannot even be made as boxes.
+    pub fn nothing(&self) -> Arrival {
+        self.with(self.items.iter().map(|_| Vec::new()).collect())
+    }
+
     /// Boxes of their sizes in place of the meshes, for an order that could not be made.
     pub fn boxes(&self) -> Arrival {
         let one = |(_, i): &(ArchId, FurnishingIn)| {
@@ -155,6 +166,20 @@ impl SceneCache {
         let mut out: Vec<Order> = by_symbol.into_values().collect();
         out.sort_by_key(|o| o.corners);
         out
+    }
+
+    /// `orders` that nobody began are taken back: what is still wanted of them is in the next [`SceneCache::orders`], and what
+    /// an edit changed is not made for nothing.
+    pub fn take_back(&mut self, orders: &[Order]) {
+        let items: BTreeMap<ArchId, Vec<&FurnishingIn>> = orders.iter().flat_map(|o| &o.items).fold(BTreeMap::new(), |mut all, (id, input)| {
+            all.entry(*id).or_insert_with(Vec::new).push(input);
+            all
+        });
+        for p in self.furnishings_mut().iter_mut().filter(|p| p.more == State::Ordered) {
+            if items.get(&p.id).is_some_and(|all| all.contains(&&p.input)) {
+                p.more = State::Missing;
+            }
+        }
     }
 
     /// Put what arrived into the scene, but for what is no longer wanted as it was ordered. Whether the scene changed.

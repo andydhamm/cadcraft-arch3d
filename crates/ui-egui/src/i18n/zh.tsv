@@ -2056,6 +2056,8 @@ menu	View	视图
 	Building the house	正在建造房屋
 	Loading the 3D view: {done} of {count} things	正在加载三维视图：{done}/{count} 件物品
 	Loading the 3D view: pictures and light	正在加载三维视图：图片和光线
+	The 3D view did not get any further. What was missing was drawn at once.	三维视图没有继续加载。缺少的部分已一次性绘制。
+	Waiting for the 3D view	正在等待三维视图
 	A sample opens as a new drawing of your own.	示例会作为您自己的新图形打开。
 	Craftsman house	工匠风格住宅
 	Modern house	现代住宅

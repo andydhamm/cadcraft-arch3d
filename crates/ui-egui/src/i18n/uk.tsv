@@ -2412,6 +2412,8 @@
 	Building the house	Будується дім
 	Loading the 3D view: {done} of {count} things	Завантаження 3D-вигляду: {done} з {count} речей
 	Loading the 3D view: pictures and light	Завантаження 3D-вигляду: зображення та світло
+	The 3D view did not get any further. What was missing was drawn at once.	3D-вигляд більше не завантажувався. Те, чого бракувало, намальовано за один раз.
+	Waiting for the 3D view	Очікування 3D-вигляду
 	A sample opens as a new drawing of your own.	Зразок відкривається як ваше нове креслення.
 	Craftsman house	Дім у стилі крафтсман
 	Modern house	Сучасний дім

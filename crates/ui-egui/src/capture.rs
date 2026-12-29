@@ -496,7 +496,12 @@ pub(crate) fn drain(app: &mut CadApp, ctx: &egui::Context) {
             if let Some(slot) = shot.slot {
                 slot.cancel();
             }
-            reject(shot.reply, shot.token, "no frame was presented before the screenshot timeout");
+            let why = if app.view3d_loading() && !shot.issued {
+                "the 3D view is still loading; try again when it has all of the house"
+            } else {
+                "no frame was presented before the screenshot timeout"
+            };
+            reject(shot.reply, shot.token, why);
             continue;
         }
         if let Some(reason) = identity_change(app, ctx, &app.shots.requests[i]) {
