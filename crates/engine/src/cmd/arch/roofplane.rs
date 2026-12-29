@@ -74,7 +74,7 @@ fn depth_param(v: &Value) -> Option<f64> {
 }
 
 /// The roof and the plane a name like "r0p1" stands for.
-fn parse_roof_plane_id(id: &str) -> Option<(ArchId, usize)> {
+pub(super) fn parse_roof_plane_id(id: &str) -> Option<(ArchId, usize)> {
     let (r, p) = id.strip_prefix('r')?.split_once('p')?;
     Some((ArchId(r.parse().ok()?), p.parse().ok()?))
 }

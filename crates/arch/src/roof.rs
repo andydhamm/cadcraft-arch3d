@@ -1127,6 +1127,7 @@ fn joined(roof: &Roof, level: u32, parts: Vec<Shaped>) -> Result<Roof, RoofError
         edges,
         shape: roof.shape.clone(),
         trim: roof.trim,
+        framing: roof.framing.clone(),
         ..Roof::default()
     })
 }

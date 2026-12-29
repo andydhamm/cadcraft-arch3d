@@ -43,6 +43,7 @@ pub mod electrical_view;
 pub mod foundation;
 pub mod frame;
 mod frame_parts;
+mod frame_roofs;
 mod frame_rooms;
 pub mod framing;
 mod framing_views;

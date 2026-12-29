@@ -3,6 +3,7 @@
 use super::Ctx;
 use super::guid::global_id;
 use crate::step::{P, Ref};
+use cadcraft_arch::plan::framing::NOTICE;
 use cadcraft_doc::arch::ArchId;
 
 /// One `IfcRoof` (key `roof/<n>`, no body of its own) per roof, aggregating (`IfcRelAggregates`,
@@ -118,7 +119,8 @@ fn dormers(ctx: &mut Ctx) {
 fn part(ctx: &mut Ctx, entity: &str, key: &str, name: &str, slot: usize, z0: f64, meshes: &[&cadcraft_arch3d::Mesh], kind: &'static str) -> Ref {
     let placement = ctx.placement_in_storey(slot);
     let body = ctx.body(meshes, z0).map_or(P::Null, P::Ref);
-    let params = vec![P::str(global_id(key)), P::Null, P::str(name), P::Null, P::Null, P::Ref(placement), body, P::Null, P::Enum(kind)];
+    let about = if key.starts_with("roofframe/") { P::str(NOTICE) } else { P::Null };
+    let params = vec![P::str(global_id(key)), P::Null, P::str(name), about, P::Null, P::Ref(placement), body, P::Null, P::Enum(kind)];
     ctx.w.add(entity, params)
 }
 

@@ -7,13 +7,13 @@
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize, PlanView, Roof, RoofPlane,
-    Side, Wall, arch_handle, beam_handle, roof_handle, room_handle,
+    ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_CEILING, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize,
+    PlanView, Roof, RoofPlane, Side, Wall, arch_handle, beam_handle, roof_handle, room_handle,
 };
 use cadcraft_doc::{Handle, Layer};
 use cadcraft_geom::Vec2;
 
-use super::place::{Drawn, Spot, text_height, text_width, upright};
+use super::place::{Drawn, Spot, TAKEN, text_height, text_width, upright};
 use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
 use crate::frame::{Framed, HouseFrame, Member, MemberRole, floor_level};
 
@@ -59,24 +59,37 @@ const MOST_BAYS: usize = 80;
 pub struct FrameParts {
     pub walls: bool,
     pub floors: bool,
+    /// The joists over the ceilings under a roof.
+    pub ceilings: bool,
     pub roofs: bool,
     pub labels: bool,
     /// The level whose roofs are shown; those of every level without one.
     pub roof_level: Option<u32>,
+    /// Whether distances are in inches, not in millimetres.
+    pub inches: bool,
 }
 
 impl FrameParts {
-    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, roofs: true, labels: true, roof_level: None };
+    /// All that one plan can show together: the joists over the ceilings lie over those of the floor.
+    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, ceilings: false, roofs: true, labels: true, roof_level: None, inches: false };
 
     /// The parts whose layers are `on`.
     pub fn of(on: impl Fn(&str) -> bool) -> FrameParts {
         FrameParts {
             walls: on(LAYER_FRAME_WALL),
             floors: on(LAYER_FRAME_FLOOR),
+            // One over the other neither could be read: with both on it is the floor.
+            ceilings: on(LAYER_FRAME_CEILING) && !on(LAYER_FRAME_FLOOR),
             roofs: on(LAYER_FRAME_ROOF),
             labels: on(LAYER_FRAME_LABEL),
-            roof_level: None,
+            ..Default::default()
         }
+    }
+
+    /// The same in the units lengths are shown in in the drawing `d`: in inches where it shows feet and inches, or is set to
+    /// one of these.
+    pub fn in_units_of(self, d: &cadcraft_doc::Drawing) -> FrameParts {
+        FrameParts { inches: matches!(d.header.i64("LUNITS", 2), 3 | 4) || matches!(d.header.i64("INSUNITS", 0), 1 | 2), ..self }
     }
 
     /// The parts whose layers are `on` in the open plan of `model`: the roofs of its level alone when it has one.
@@ -94,12 +107,13 @@ impl FrameParts {
 
     /// Whether any piece of the frame is drawn.
     pub fn any(self) -> bool {
-        self.walls || self.floors || self.roofs
+        self.walls || self.floors || self.ceilings || self.roofs
     }
 
     fn shows(self, framed: Framed) -> bool {
         match framed {
             Framed::Wall => self.walls,
+            Framed::Ceiling => self.ceilings,
             Framed::Roof => self.roofs,
             _ => self.floors,
         }
@@ -110,6 +124,7 @@ impl FrameParts {
 pub fn layer_of(framed: Framed) -> &'static str {
     match framed {
         Framed::Wall => LAYER_FRAME_WALL,
+        Framed::Ceiling => LAYER_FRAME_CEILING,
         Framed::Roof => LAYER_FRAME_ROOF,
         _ => LAYER_FRAME_FLOOR,
     }
@@ -120,7 +135,7 @@ fn handle_of(m: &Member) -> Handle {
     match host.framed {
         Framed::Wall => arch_handle(host.id),
         Framed::Roof => roof_handle(host.id),
-        Framed::Floor => room_handle(host.id),
+        Framed::Floor | Framed::Ceiling => room_handle(host.id),
         // A level is no object to pick.
         Framed::Level => Handle(0),
     }
@@ -156,6 +171,8 @@ fn look(m: &Member) -> Look {
         (Framed::Wall, MemberRole::Header) => Look::Dashed,
         (Framed::Wall, _) if upright => Look::Cut,
         (Framed::Wall, _) => Look::Hidden,
+        // The plates of the upright end of a roof lie under its rafters.
+        (Framed::Roof, MemberRole::Plate) => Look::Hidden,
         _ if upright || lies_flat(m) => Look::Hidden,
         _ => Look::Lines,
     }
@@ -163,8 +180,8 @@ fn look(m: &Member) -> Look {
 
 /// Whether pieces of this role lie side by side at one distance: they share a label. The others have one each.
 fn in_fields(role: MemberRole) -> bool {
-    use MemberRole::{Header, Hip, Purlin, Ridge, Rim, Trimmer, Valley};
-    !matches!(role, Header | Trimmer | Rim | Ridge | Hip | Valley | Purlin)
+    use MemberRole::{FlyRafter, Header, Hip, Ledger, Purlin, Ridge, Rim, SubFascia, Trimmer, Valley};
+    !matches!(role, Header | Trimmer | Rim | Ridge | Hip | Valley | Purlin | Ledger | SubFascia | FlyRafter)
 }
 
 /// A piece as the labels see it: along its own line, and how far that lies from the drawing's zero.
@@ -382,10 +399,26 @@ fn fields(list: &[Stick], others: &[&Stick], laid: &[f64]) -> Vec<Field> {
     out.into_values().collect()
 }
 
-/// The word for `role` with a capital: `Joist`, `Ridge`.
+/// The word for `role` with a capital: `Joist`, `Sub-fascia`.
 fn word(role: MemberRole) -> String {
-    let mut letters = role.word().chars();
+    let word = match role {
+        MemberRole::FlyRafter => "fly rafter",
+        MemberRole::SubFascia => "sub-fascia",
+        _ => role.word(),
+    };
+    let mut letters = word.chars();
     letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
+}
+
+/// The distance `gap` between two pieces: in millimetres, or in inches to a sixteenth.
+fn distance(gap: f64, inches: bool) -> String {
+    if !inches {
+        return format!("{:.0}", gap * 1000.0);
+    }
+    let parts = (gap / 0.0254 * 16.0).round() as i64;
+    let (whole, rest) = (parts / 16, parts % 16);
+    let shared = (0..4).map(|k| 1 << k).filter(|by| rest % by == 0).max().unwrap_or(1);
+    if rest == 0 { format!("{whole}\"") } else { format!("{whole}-{}/{}\"", rest / shared, 16 / shared) }
 }
 
 /// A place for a label beside a piece: how many lines are in its way, and the line that ties it to the piece.
@@ -409,6 +442,8 @@ struct Labels<'a> {
     /// The same without the outlines of the walls, which an arrow may cross.
     pieces: Drawn,
     out: &'a mut PlanAnnotation,
+    /// Whether distances are written in inches.
+    inches: bool,
 }
 
 impl Labels<'_> {
@@ -445,8 +480,10 @@ impl Labels<'_> {
         // Of boards that lap some lie side by side: a double one is where they all do.
         let Some(first) = field.sticks.iter().filter_map(|k| list.get(*k)).min_by_key(|s| s.boards) else { return };
         // No distance where they stand at none.
-        let short = field.bays.first().map_or_else(|| first.text(), |bay| format!("{} @ {:.0}", first.text(), bay.gap * 1000.0));
+        let short = field.bays.first().map_or_else(|| first.text(), |bay| format!("{} @ {}", first.text(), distance(bay.gap, self.inches)));
         let long = format!("{}s {short}", word(first.role));
+        // What is neither a joist nor a rafter is not to be taken for one.
+        let short = if matches!(first.role, MemberRole::Joist | MemberRole::Rafter) { short } else { long.clone() };
         let mid = (gaps_middle(&field.bays, |b| b.across), gaps_middle(&field.bays, |b| (b.along.0 + b.along.1) / 2.0));
         let mut bays: Vec<Bay> = field.bays.iter().filter(|b| b.clear > TEXT + 0.02).copied().collect();
         bays.sort_by(|a, b| {
@@ -481,6 +518,9 @@ impl Labels<'_> {
                 all.iter().filter(|(wide, _)| gap.is_some_and(|gap| (gap - wide).abs() > EVEN)).for_each(|(_, bay)| self.drawn.take(bay));
                 let tied = self.tied(s, &short, None);
                 self.drawn = drawn;
+                // Over no other text; rather in such a bay.
+                let clear = |t: &Tied| self.drawn.hits(&t.spot) < TAKEN;
+                let tied = tied.filter(clear).or_else(|| self.tied(s, &short, None).filter(clear));
                 if let Some(tied) = tied {
                     self.tie(s, &short, &tied);
                 }
@@ -536,7 +576,7 @@ impl Labels<'_> {
 
     /// `text` beside `s`, along it or across it, on the side `outside` first; a line ties it to `s` from further off.
     fn beside(&mut self, s: &Stick, text: &str, outside: Option<Vec2>) {
-        if let Some(tied) = self.tied(s, text, outside) {
+        if let Some(tied) = self.tied(s, text, outside).filter(|t| t.hits < TAKEN) {
             self.tie(s, text, &tied);
         }
     }
@@ -555,7 +595,7 @@ impl Labels<'_> {
                 }
             }
         }
-        if let Some((s, tied)) = best {
+        if let Some((s, tied)) = best.filter(|(_, t)| t.hits < TAKEN) {
             self.tie(s, text, &tied);
         }
     }
@@ -574,6 +614,11 @@ impl Labels<'_> {
         let sides = if outside.is_some_and(|o| o.dot(n) < 0.0) { [-n, n] } else { [n, -n] };
         let count = (reach / SLIDE).floor().clamp(0.0, MOST_SLIDES) as i32;
         let slides: Vec<f64> = (0..=count).flat_map(|k| [k, -k]).skip(1).map(|k| SLIDE * f64::from(k)).collect();
+        // The place on the piece nearest to `p`.
+        let from = |p: Vec2| {
+            let to = p - c;
+            c + s.dir * to.dot(s.dir).clamp(-reach, reach) + n * to.dot(n).clamp(-half, half)
+        };
         // With space round it, else close between the lines.
         let near = |round: f64| {
             let (width, height) = (text_width(text, TEXT) + 2.0 * round, text_height(text, TEXT) + 2.0 * round);
@@ -588,12 +633,12 @@ impl Labels<'_> {
                 let end = reach + away + width / 2.0;
                 spots.extend([1.0, -1.0].map(|e| Spot::new(c + s.dir * (e * end), s.dir, (width, height))));
             }
-            self.drawn.best(spots, c)
+            // The line that ties it runs over no other label, where that can be.
+            let open = |s: &Spot| !self.drawn.is_taken(from(s.at), s.at);
+            self.drawn.best(spots.iter().copied().filter(open), c).or_else(|| self.drawn.best(spots, c))
         };
         let tie = |(spot, hits): (Spot, usize)| {
-            let to = spot.at - c;
-            let (u, v) = (to.dot(s.dir), to.dot(n));
-            let on = c + s.dir * u.clamp(-reach, reach) + n * v.clamp(-half, half);
+            let on = from(spot.at);
             let toward = (spot.at - on).normalized();
             let own = |half_width: f64, half_height: f64| {
                 let (x, y) = (toward.dot(spot.along).abs(), toward.dot(spot.along.perp()).abs());
@@ -773,6 +818,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         let here = match host.framed {
             Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
             Framed::Roof => roofs.iter().any(|r| r.id == host.id),
+            Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
             _ => level.is_none() || floor_level(model, m) == level,
         };
         let look = look(m);
@@ -816,7 +862,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     let pieces = drawn.clone();
     garage_floors(model, level).into_iter().for_each(|ring| drawn.keep_off(ring));
     crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
-    let mut labels = Labels { drawn, pieces, out: &mut out };
+    let mut labels = Labels { drawn, pieces, out: &mut out, inches: parts.inches };
     let sizes = named_sizes(sticks.iter().map(|s| &s.size));
     size_labels((model, house), level, sticks, &mut labels);
     if parts.floors {
@@ -866,11 +912,12 @@ pub fn is_shaded(house: &HouseFrame, w: &Wall) -> bool {
     bears(house, w) && house.wall(w.id).is_some()
 }
 
-/// The distances the joists of the floors of `level` are set to.
+/// The distances the joists of the floors and over the ceilings of `level` are set to.
 fn set_distances(model: &ArchModel, house: &HouseFrame, level: Option<u32>) -> Vec<f64> {
+    let over = model.rooms.iter().filter(|r| level.is_none_or(|k| r.level == k)).filter_map(|r| house.joists_over(r.id));
     let levels = model.levels.iter().filter(|l| level.is_none_or(|k| l.index == k)).filter_map(|l| house.joists(l.index));
     let rooms = model.rooms.iter().filter(|r| level.is_none_or(|k| r.level == k)).filter_map(|r| house.joists_under(r.id));
-    let mut out: Vec<f64> = levels.chain(rooms).map(|j| j.spacing).collect();
+    let mut out: Vec<f64> = levels.chain(rooms).chain(over).map(|j| j.spacing).collect();
     out.sort_by(f64::total_cmp);
     out.dedup_by(|b, a| *b - *a < 1e-6);
     out
@@ -894,9 +941,9 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     let mut doubles: BTreeMap<String, Vec<&Stick>> = BTreeMap::new();
     for ((framed, role, ..), list) in all.iter().filter(|((_, role, ..), _)| !in_fields(*role)) {
         for s in list {
-            use MemberRole::{Header, Hip, Purlin, Ridge, Valley};
+            use MemberRole::{FlyRafter, Header, Hip, Ledger, Purlin, Ridge, SubFascia, Valley};
             let text = s.text();
-            let named = matches!(role, Ridge | Hip | Valley | Purlin);
+            let named = matches!(role, Ridge | Hip | Valley | Purlin) || (*framed == Framed::Roof && matches!(role, Ledger | SubFascia | FlyRafter));
             let odd = s.boards > 1 || (*role == Header && !usual.contains(&(*framed, s.size.to_string())));
             let once = (*framed, *role, text.clone());
             if *framed == Framed::Wall {
@@ -927,7 +974,9 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     let found: Vec<Vec<Field>> = lists
         .iter()
         .map(|(kind, list)| {
-            let others = all.iter().filter(|(k, _)| k != kind && (k.0, k.3) == (kind.0, kind.3) && k.1 != MemberRole::Blocking);
+            // A tie lies on the side of a rafter.
+            let between = |role: MemberRole| !matches!(role, MemberRole::Blocking | MemberRole::Tie);
+            let others = all.iter().filter(|(k, _)| k != kind && (k.0, k.3) == (kind.0, kind.3) && between(k.1));
             let own = under_walls.iter().filter(|(k, _)| (k.0, k.3) == (kind.0, kind.3)).map(|(_, s)| s);
             fields(list, &others.flat_map(|(_, o)| o).chain(own).collect::<Vec<_>>(), &distances(list, &set))
         })
@@ -944,12 +993,14 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     for (k, f) in &large {
         labels.field(lists[*k].1, f, &bays);
     }
-    for (k, ((framed, ..), list)) in lists.iter().enumerate().filter(|(k, _)| !large.iter().any(|l| l.0 == *k)) {
+    for (k, ((framed, role, ..), list)) in lists.iter().enumerate().filter(|(k, _)| !large.iter().any(|l| l.0 == *k)) {
         let Some(s) = list.first() else { continue };
         // A few pieces in the corners round a stair are like the joists beside them.
         let same = |j: usize| j != k && lists[j].0.0 == *framed && *framed != Framed::Roof && lists[j].0.2 == s.size.to_string();
         if !(0..lists.len()).any(|j| same(j) && large.iter().any(|l| l.0 == j)) {
-            labels.beside(s, &s.text(), None);
+            // On a roof several kinds of pieces have one size.
+            let text = if *framed == Framed::Roof && *role != MemberRole::Rafter { format!("{} {}", word(*role), s.text()) } else { s.text() };
+            labels.beside(s, &text, None);
         }
     }
 }
@@ -1005,8 +1056,33 @@ mod tests {
         let list = all.values().next().unwrap();
         let field = fields(list, &[], &[0.4]).into_iter().max_by_key(|f| f.sticks.len()).unwrap();
         let mut out = PlanAnnotation::default();
-        Labels { drawn: Drawn::default(), pieces: Drawn::default(), out: &mut out }.field(list, &field, &[]);
+        Labels { drawn: Drawn::default(), pieces: Drawn::default(), out: &mut out, inches: false }.field(list, &field, &[]);
         let texts: Vec<&str> = out.labels.iter().map(|l| l.text.as_str()).collect();
         assert!(matches!(texts.as_slice(), [one] if one.starts_with("Joists 2x") && one.ends_with(" @ 400")), "{texts:?}");
+    }
+
+    #[test]
+    fn distances_are_in_millimetres_or_in_inches() {
+        for (gap, mm, inches) in [(0.4064, "406", "16\""), (0.6096, "610", "24\""), (0.48768, "488", "19-3/16\""), (0.0127, "13", "0-1/2\"")] {
+            assert_eq!((distance(gap, false).as_str(), distance(gap, true).as_str()), (mm, inches));
+        }
+    }
+
+    #[test]
+    fn a_drawing_in_inches_shows_its_distances_in_inches() {
+        let of = |lunits: i64, insunits: i64| {
+            let mut d = cadcraft_doc::Drawing::default();
+            d.header.set_i64("LUNITS", lunits);
+            d.header.set_i64("INSUNITS", insunits);
+            FrameParts::default().in_units_of(&d).inches
+        };
+        assert_eq!([of(2, 6), of(2, 4), of(2, 1), of(2, 2), of(4, 6), of(3, 1)], [false, false, true, true, true, true]);
+    }
+
+    #[test]
+    fn a_plan_with_every_layer_of_the_frame_shows_the_floor_and_not_the_ceiling_over_it() {
+        let all = FrameParts::of(|_| true);
+        assert!(all.floors && !all.ceilings && all.roofs);
+        assert!(FrameParts::of(|l| l == LAYER_FRAME_CEILING).ceilings);
     }
 }

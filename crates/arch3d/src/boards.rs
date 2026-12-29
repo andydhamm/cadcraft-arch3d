@@ -63,7 +63,7 @@ pub(crate) fn inputs(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, Boar
             out.push((room.id, BoardsIn { base: "wainscot", object: room.id, level: level(), boards, ..Default::default() }));
         }
         // The ceiling goes with the floor's finish, the panels with their walls'.
-        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::room_open(model, room)) {
+        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::room_open(model, room) || house.keeps_ceiling(model, room)) {
             let (boards, paths) = cadcraft_arch::panelling::ceiling_boards(model, room);
             let molding = (c.molding, c.material.clone());
             out.push((room.id, BoardsIn { base: "ceiling-beam", object: room.id, level: level(), boards, molding, paths }));
@@ -83,6 +83,17 @@ pub(crate) fn loose_floors(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId
         out.push((object, BoardsIn { base: "frame", object, level: l.elevation, boards, ..Default::default() }));
     }
     out
+}
+
+/// The joists over the ceilings under roofs of the rooms that show the frame over them.
+pub(crate) fn ceilings(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, BoardsIn)> {
+    let open = model.rooms.iter().filter(|r| cadcraft_arch::frame::room_open(model, r));
+    let one = |room: &cadcraft_doc::arch::Room| {
+        let boards = house.ceiling(room.id)?.iter().map(|m| m.board.clone()).collect();
+        let level = crate::level_for(model, room.level).elevation;
+        Some((room.id, BoardsIn { base: "frame", object: room.id, level, boards, ..Default::default() }))
+    };
+    open.filter_map(one).collect()
 }
 
 /// The concrete round the garages of framed levels, all of it or only where the frame is `shown`.
@@ -153,16 +164,136 @@ fn board(b: &Board, object: ArchId) -> Mesh {
     let mut rise = 0.0;
     if let Some([foot, top]) = b.tilt {
         let plane = |[a, b, c]: [f64; 3]| PlaneZ::new(a, b, c);
-        push_between(&mut mesh, &b.ring, &[], plane(foot), plane(top));
+        if is_cut(b) {
+            push_cut(&mut mesh, b, plane(foot), plane(top));
+        } else {
+            push_between(&mut mesh, &b.ring, &[], plane(foot), plane(top));
+        }
         rise = top[0] * b.along.x + top[1] * b.along.y;
     } else if b.bevel > 0.0 {
         push_field(&mut mesh, b);
+    } else if is_cut(b) {
+        push_cut(&mut mesh, b, PlaneZ::flat(b.z.0), PlaneZ::flat(b.z.1));
     } else {
         push_stack(&mut mesh, &[(b.ring.clone(), b.z.0), (b.ring.clone(), b.z.1)], false, false);
     }
     let long = rise.hypot(1.0);
     along_axis(&mut mesh, if b.along == Vec2::ZERO { [0.0, 0.0, 1.0] } else { [b.along.x / long, b.along.y / long, rise / long] });
     mesh
+}
+
+/// Whether something is cut out of the foot or off the top of `b`.
+fn is_cut(b: &Board) -> bool {
+    !(b.seats.is_empty() && b.trims.is_empty())
+}
+
+/// The board `b` with a convex outline, without what is cut out of its foot and off its top.
+fn push_cut(mesh: &mut Mesh, b: &Board, foot: PlaneZ, top: PlaneZ) {
+    let d = b.along;
+    let (lo, hi) = b.ring.iter().map(|p| p.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), u| (a.min(u), b.max(u)));
+    let ends = b.seats.iter().flat_map(|s| [s.from, s.to]).chain(b.trims.iter().flat_map(|t| [t.from, t.to]));
+    let mut cuts: Vec<f64> = ends.filter(|u| *u > lo + 1e-5 && *u < hi - 1e-5).collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup_by(|b, a| *b - *a < 1e-5);
+    // The outline with a corner wherever a cut crosses it.
+    let mut ring: Vec<Vec2> = Vec::with_capacity(b.ring.len() + 2 * cuts.len());
+    for (p, q) in b.ring.iter().zip(b.ring.iter().cycle().skip(1)) {
+        ring.push(*p);
+        let (u, v) = (p.dot(d), q.dot(d));
+        let mut on: Vec<f64> = cuts.iter().map(|c| (c - u) / (v - u)).filter(|t| *t > 1e-9 && *t < 1.0 - 1e-9).collect();
+        on.sort_by(f64::total_cmp);
+        ring.extend(on.into_iter().map(|t| p.lerp(*q, t)));
+    }
+    let ends: Vec<f64> = [lo].into_iter().chain(cuts).chain([hi]).collect();
+    // The foot and the top between two cuts.
+    let slabs: Vec<(PlaneZ, PlaneZ)> = ends
+        .windows(2)
+        .map(|w| {
+            let mid = (w[0] + w[1]) / 2.0;
+            let seat = b.seats.iter().filter(|s| s.from <= mid && s.to >= mid).map(|s| s.z).fold(f64::NEG_INFINITY, f64::max);
+            let trim = b.trims.iter().find(|t| t.from <= mid && t.to >= mid).map(|t| PlaneZ::new(t.plane[0], t.plane[1], t.plane[2]));
+            (if seat.is_finite() { PlaneZ::flat(seat) } else { foot }, trim.unwrap_or(top))
+        })
+        .collect();
+    let at = |p: Vec2, z: f64| [p.x, p.y, z];
+    for (k, (foot, top)) in slabs.iter().enumerate() {
+        let part: Vec<Vec2> = ring.iter().filter(|p| (ends[k] - 1e-6..=ends[k + 1] + 1e-6).contains(&p.dot(d))).copied().collect();
+        for w in part.get(1..).unwrap_or_default().windows(2) {
+            let c = [part[0], w[0], w[1]];
+            push_triangle(mesh, c.map(|p| at(p, top.z_at(p))));
+            push_triangle(mesh, [c[0], c[2], c[1]].map(|p| at(p, foot.z_at(p))));
+        }
+    }
+    // Every height a corner has on the line through it, from `from` to `to`.
+    let heights = |p: Vec2, (from, to): (f64, f64)| {
+        let u = p.dot(d);
+        let beside = ends.iter().position(|c| (c - u).abs() < 1e-6);
+        let slabs = beside.into_iter().flat_map(|k| [k.checked_sub(1), Some(k)]).flatten().filter_map(|k| slabs.get(k));
+        let own = slabs.flat_map(|(f, t)| [f.z_at(p), t.z_at(p)]).filter(|z| *z > from + 1e-6 && *z < to - 1e-6);
+        let mut z: Vec<f64> = own.chain([from, to]).collect();
+        z.sort_by(f64::total_cmp);
+        z.dedup_by(|b, a| *b - *a < 1e-6);
+        z
+    };
+    for (p, q) in ring.iter().copied().zip(ring.iter().copied().cycle().skip(1)) {
+        let u = p.mid(q).dot(d).clamp(lo + 1e-7, hi - 1e-7);
+        let Some((foot, top)) = ends.windows(2).position(|w| u > w[0] && u < w[1]).and_then(|k| slabs.get(k)) else { continue };
+        let on = |p: Vec2| heights(p, (foot.z_at(p), top.z_at(p)));
+        zip(mesh, (p, &on(p)), (q, &on(q)));
+    }
+    for (k, w) in slabs.windows(2).enumerate() {
+        let on: Vec<Vec2> = ring.iter().filter(|p| (p.dot(d) - ends[k + 1]).abs() < 1e-6).copied().collect();
+        let [p, q] = on.as_slice() else { continue };
+        let (p, q) = if (*q - *p).dot(d.perp()) > 0.0 { (*p, *q) } else { (*q, *p) };
+        // From the right side to the left one: such a face looks back along the board, as where its foot goes up or its
+        // top does.
+        for (a, b, foot) in [(w[0].0, w[1].0, true), (w[0].1, w[1].1, false)] {
+            let step = |p: Vec2| (a.z_at(p), b.z_at(p));
+            let line = |p: Vec2| {
+                let (a, b) = step(p);
+                if (a - b).abs() < 1e-6 { vec![a] } else { vec![a.min(b), a.max(b)] }
+            };
+            let (left, right) = (line(p), line(q));
+            let mid = step(p.mid(q));
+            if (mid.1 > mid.0) == foot { zip(mesh, (p, &left), (q, &right)) } else { zip(mesh, (q, &right), (p, &left)) }
+        }
+    }
+}
+
+/// The upright face between the heights over `p` and those over `q`, seen from outside with `p` on its left.
+fn zip(mesh: &mut Mesh, (p, left): (Vec2, &[f64]), (q, right): (Vec2, &[f64])) {
+    let at = |p: Vec2, z: f64| [p.x, p.y, z];
+    let (mut i, mut k) = (0, 0);
+    while i + 1 < left.len() || k + 1 < right.len() {
+        let (a, b) = (at(p, left[i]), at(q, right[k]));
+        // The shorter step first, so that no piece is thin.
+        let go_left = i + 1 < left.len() && (k + 1 >= right.len() || left[i + 1] - left[0] <= right[k + 1] - right[0]);
+        if go_left {
+            i += 1;
+            push_triangle(mesh, [a, b, at(p, left[i])]);
+        } else {
+            k += 1;
+            push_triangle(mesh, [a, b, at(q, right[k])]);
+        }
+    }
+}
+
+/// Append the triangle `c`, counter-clockwise seen from outside.
+fn push_triangle(mesh: &mut Mesh, c: [[f64; 3]; 3]) {
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let (e, f) = (sub(c[1], c[0]), sub(c[2], c[0]));
+    let n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if !(len > 1e-14) {
+        return;
+    }
+    let base = mesh.positions.len() as u32;
+    for p in c {
+        mesh.positions.push(p.map(|v| v as f32));
+        mesh.normals.push(n.map(|v| (v / len) as f32));
+        mesh.uvs.push([0.0, 0.0]);
+    }
+    mesh.indices.extend([base, base + 1, base + 2]);
 }
 
 /// A board whose face is drawn in by its bevel on all four sides from its back (the first two
@@ -289,6 +420,29 @@ mod tests {
         let base: f64 = ours.iter().filter(|m| m.material.starts_with("wall-trim-base")).map(|m| volume(m)).sum();
         let ring = (5.4 + 0.16) * (4.4 + 0.16) - 5.4 * 4.4;
         assert!((base - ring * 0.84).abs() < 1e-4, "{base}");
+    }
+
+    #[test]
+    fn a_board_with_a_seat_is_one_closed_solid_without_what_is_cut_out() {
+        let at = |x: f64, y: f64| Vec2::new(x, y);
+        let square = vec![at(0.0, 0.0), at(3.0, 0.0), at(3.0, 0.04), at(0.0, 0.04)];
+        let slanted = vec![at(0.0, 0.0), at(3.0, 0.0), at(3.1, 0.02), at(3.0, 0.04), at(0.05, 0.04)];
+        // Rises 0.5 for each metre; the plate's top is 0.25 up, from 0.4 on.
+        for (ring, area) in [(square, 0.12), (slanted, 0.12 - 0.001 + 0.002)] {
+            for seats in [vec![(0.4, 0.5)], vec![(0.4, 0.5), (2.0, 2.05)], vec![(0.0, 0.1)], vec![(2.9, 3.2)]] {
+                let foot = [0.5, 0.0, 0.0];
+                let seat = |(from, to): &(f64, f64)| cadcraft_arch::boards::Seat::new((*from, *to), 0.5 * to);
+                let seats: Vec<_> = seats.iter().map(seat).collect();
+                let b = Board { ring: ring.clone(), z: (0.0, 0.2), along: Vec2::X, tilt: Some([foot, [0.5, 0.0, 0.2]]), seats, ..Default::default() };
+                let mesh = board(&b, ArchId(0));
+                assert!(mesh.is_manifold() && normals_agree(&mesh), "{:?} {:?}", b.ring, b.seats);
+                let gone = area * 0.2 - volume(&mesh);
+                let within = |s: &cadcraft_arch::boards::Seat| 0.5 * 0.5 * (s.to - s.from).powi(2) * 0.04;
+                let want: f64 = b.seats.iter().map(within).sum();
+                let most = if b.seats.iter().any(|s| s.from < 0.1 || s.to > 2.9) { want } else { 0.0 };
+                assert!((gone - want).abs() < 1e-6 + most, "{gone} {want}");
+            }
+        }
     }
 
     /// The house with a gable roof on it, its framing shown.

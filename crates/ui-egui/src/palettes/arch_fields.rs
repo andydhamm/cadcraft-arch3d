@@ -468,6 +468,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         for row in rows.iter_mut().filter(|row| matches!(row.key, "fascia" | "soffit")) {
             row.command = Some("roof.edit");
         }
+        rows.extend(super::framing_fields::roof_rows(model, r));
         return make("Roof", roof_label(r.id), rows);
     }
     if let Some(s) = model.stairs.iter().find(|s| stair_handle(s.id) == h) {
@@ -622,6 +623,10 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     }
     // A key may name its part before a colon.
     let param = key.rsplit(':').next().unwrap_or(key);
+    // The settings of the whole house are no object's.
+    if cmd == "framing" {
+        return Some((cmd, json!({ param: value })));
+    }
     Some((cmd, json!({ "id": obj.id, param: value })))
 }
 
@@ -640,6 +645,10 @@ pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64
                     return;
                 }
                 let value = match &f.input {
+                    Length if super::framing_fields::can_be_empty(f.key) => {
+                        let text = edit_field(ui, id, shown.clone());
+                        if text.as_ref().is_some_and(|t| t.trim().is_empty()) { Some(Value::Null) } else { number(text, bad).map(|v| json!(v)) }
+                    }
                     Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
                     Text => edit_field(ui, id, shown.clone()).map(Value::String),
                     Bool => {
@@ -672,13 +681,47 @@ fn group(ui: &mut egui::Ui, title: &str) {
     ui.painter().text(egui::pos2(r.left() + 12.0, r.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(title), crate::theme::small(), t.text_dim);
 }
 
+/// Draws what the whole house is framed with, when it has a frame.
+pub(super) fn house_framing(ui: &mut egui::Ui, app: &mut CadApp, lunits: i64, luprec: i64) {
+    let fields = app.session.doc().map(|d| super::framing_fields::house_rows(&d.arch)).unwrap_or_default();
+    if fields.is_empty() {
+        return;
+    }
+    let house = ArchObject { title: "Framing of the house", id: "house".into(), fields };
+    group(ui, house.title);
+    let mut bad = None;
+    if let Some((cmd, params)) = rows(ui, &house, lunits, luprec, &mut bad)
+        && let Err(e) = app.run(cmd, params)
+    {
+        app.session.echo(e);
+    }
+    report_bad(app, bad);
+}
+
 /// Draws the arch object `h` when it is one; `true` when the palette drew it. An edit runs the
 /// kind's edit command.
 pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, h: Handle, lunits: i64, luprec: i64) -> bool {
     let Some(obj) = app.session.doc().ok().and_then(|d| describe(&d.arch, h)) else { return false };
     group(ui, obj.title);
     let mut bad = None;
-    let call = rows(ui, &obj, lunits, luprec, &mut bad);
+    let mut call = rows(ui, &obj, lunits, luprec, &mut bad);
+    let model = app.session.doc().ok().map(|d| &d.arch);
+    let slopes = model.map(|m| super::framing_fields::slopes_of(m, h)).unwrap_or_default();
+    if slopes.len() > 1 {
+        egui::CollapsingHeader::new(crate::tl!("Rafters of single slopes")).id_salt(("slopes", &obj.id)).show(ui, |ui| {
+            for (slope, wall) in &slopes {
+                let over = wall.map(cadcraft_doc::arch::wall_label);
+                group(ui, &over.map_or_else(|| slope.id.clone(), |w| crate::tf!("{slope} over {wall}", slope = slope.id, wall = w).to_string()));
+                call = rows(ui, slope, lunits, luprec, &mut bad).or(call.take());
+            }
+        });
+    }
+    for note in model.map(|m| super::framing_fields::notes_of(m, h)).unwrap_or_default() {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.add(egui::Label::new(egui::RichText::new(note).font(crate::theme::small())).wrap());
+        });
+    }
     if obj.fields.iter().any(|f| f.command.is_none()) {
         ui.label(crate::tl!("Fields without an edit command are shown read-only."));
     }

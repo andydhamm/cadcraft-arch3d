@@ -20,8 +20,8 @@ use garage::Garage;
 use slant::{Boxed, squared};
 use under_walls::Standing;
 
-mod area;
-mod field;
+pub(super) mod area;
+pub(super) mod field;
 mod garage;
 mod input;
 mod outline;
@@ -263,6 +263,14 @@ pub struct Joists {
     pub direction: f64,
     /// Their underside and their top (absolute).
     pub z: (f64, f64),
+}
+
+impl Joists {
+    /// Joists whose underside lies at `foot`.
+    pub(super) fn new(size: LumberSize, spacing: f64, direction: f64, foot: f64) -> Joists {
+        let z = (foot, foot + size.depth);
+        Joists { size, spacing, direction, z }
+    }
 }
 
 /// Something about the frame of a floor one should know, with the wall or the room it is about.
