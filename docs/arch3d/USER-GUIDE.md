@@ -620,8 +620,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
   - **Framing plan** (`framing.plan`): opens the framing plan of the shown level, `{"level":"Upper"}` that of another one
     and `{"roof":true}` that of the roofs, seen from above: what lies under another roof does not show. With a `level`
     beside it, it is the plan of the roofs of that level alone, all of them to be seen. `{"ceiling":true}` is that of the
-    joists over the ceilings of a level under a roof. **Framing Plan**, **Ceiling Framing Plan** and **Roof Framing
-    Plan** in the Views and Sheets group open them (`framing.ceilings`, `framing.roofs`). Walls are thin lines, bearing walls are shaded, studs are filled, headers are
+    joists over the ceilings of a level under a roof. **Framing Plan** in the Views and Sheets group and **Roof Framing
+    Plan** in the Roof and Ceilings group open them, and the menu of that name has **Ceiling Framing Plan** too
+    (`framing.roofs`, `framing.ceilings`). Walls are thin lines, bearing walls are shaded, studs are filled, headers are
     dashed, joists and rafters are double lines, and bearing walls and beams below that carry the floor are dashed
     outlines. Each field of joists has its size and distance with an arrow along them (`Joists 2x10 @ 406`), each header
     its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"name":"My framing","kind":"framing"}` makes one of your own), so it

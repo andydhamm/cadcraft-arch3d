@@ -340,6 +340,25 @@ mod tests {
     }
 
     #[test]
+    fn the_joists_over_the_ceilings_of_a_level_have_a_plan_of_their_own() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true, "height": 2.7 }));
+        run(&mut s, "roomdetect", json!({}));
+        run(&mut s, "framing", json!({ "enabled": true }));
+        assert!(s.execute("framing.ceilings", &json!({})).unwrap_err().to_string().contains("no roof belongs to"));
+        run(&mut s, "roofauto", json!({}));
+        let r = run(&mut s, "framing.ceilings", json!({}));
+        assert_eq!((&r["planView"], &r["kind"]), (&json!("Level 1 Ceiling Framing Plan"), &json!("framing")));
+        assert_eq!(on(&s), [cadcraft_doc::arch::LAYER_FRAME_CEILING, cadcraft_doc::arch::LAYER_FRAME_LABEL]);
+        // The one that is there is opened again, also by the other command.
+        let views = s.doc().unwrap().arch.plan_views.len();
+        run(&mut s, "framing.plan", json!({ "ceiling": true }));
+        assert_eq!(s.doc().unwrap().arch.plan_views.len(), views);
+        assert_eq!(run(&mut s, "framing.roofs", json!({}))["planView"], ROOF_FRAMING_PLAN);
+        assert_eq!(on(&s), [LAYER_FRAME_ROOF, cadcraft_doc::arch::LAYER_FRAME_LABEL]);
+    }
+
+    #[test]
     fn a_framing_plan_opens_for_a_level_and_for_the_roofs_and_other_plans_stay_without() {
         let mut s = house();
         let plain = run(&mut s, "arch.inspect", json!({ "plan": "Floor Plan" }))["plan"].clone();
@@ -362,14 +381,6 @@ mod tests {
         assert!(on(&s).is_empty());
         assert!(s.execute("framing.plan", &json!({ "roof": true, "level": 0 })).is_err());
         assert!(s.execute("framing.plan", &json!({ "roof": true, "ceiling": true })).is_err());
-        // The joists over the ceilings of the level under the roof have a plan of their own.
-        let r = run(&mut s, "framing.ceilings", json!({ "level": 1 }));
-        assert_eq!((&r["planView"], &r["level"]), (&json!("Upper Ceiling Framing Plan"), &json!(1)));
-        assert_eq!(on(&s), [cadcraft_doc::arch::LAYER_FRAME_CEILING, cadcraft_doc::arch::LAYER_FRAME_LABEL]);
-        let views = s.doc().unwrap().arch.plan_views.len();
-        run(&mut s, "framing.plan", json!({ "ceiling": true, "level": 1 }));
-        assert_eq!(s.doc().unwrap().arch.plan_views.len(), views);
-        assert!(s.execute("framing.ceilings", &json!({ "level": 0 })).is_err(), "a floor lies over it");
         assert!(s.execute("framing.plan", &json!({ "level": 9 })).is_err());
     }
 
