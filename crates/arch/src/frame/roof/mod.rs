@@ -310,7 +310,7 @@ impl Lay<'_> {
         }
     }
 
-    /// Where the board `ring` of a ridge goes out past the gable walls it is no deeper than the rafters beside it: under the
+    /// Where the board `ring` of a ridge goes over the gable walls and out past them it is no deeper than the rafters beside it: under the
     /// overhang nothing hides it.
     fn tails(&self, b: &Beam, ring: &[Vec2], slopes: &[Slope]) -> Vec<Seat> {
         let d = b.dir();
@@ -323,7 +323,8 @@ impl Lay<'_> {
         let on = self.rests.iter().filter(|r| r.foot < b.foot && boxes_meet(ring, &r.ring)).map(|r| cut::common(ring, &r.ring));
         let walls: Vec<(f64, f64)> = on.filter(|r| crate::poly::ring_area(r) > 1e-5).map(|r| crate::panelling::extent(&r, d)).collect();
         let (from, to) = crate::panelling::extent(ring, d);
-        let (first, last) = (walls.iter().map(|w| w.0).fold(f64::INFINITY, f64::min), walls.iter().map(|w| w.1).fold(f64::NEG_INFINITY, f64::max));
+        let end = |least: bool| walls.iter().copied().min_by(|a, b| if least { a.0.total_cmp(&b.0) } else { b.1.total_cmp(&a.1) });
+        let (first, last) = (end(true).map_or(from, |w| w.1), end(false).map_or(to, |w| w.0));
         if walls.is_empty() || z <= b.foot + CLEAR_TAIL || z > b.top - LEVEL {
             return Vec::new();
         }

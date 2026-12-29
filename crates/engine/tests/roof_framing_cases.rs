@@ -105,6 +105,10 @@ fn a_wing_beside_a_higher_storey_has_its_joists_whatever_the_wall_between_is_thi
         assert!(own > 10, "{between}: {own} joists over the wing; {:?}", notes(&h));
         assert!(!says(&h, "left out"), "{between}: {:?}", notes(&h));
         assert!(loose(&h).is_empty(), "{between}: {:?}", loose(&h));
+        // The storey's wall goes on up beside the roof of the wing: no tie stands in it.
+        let ties = of(&h, Framed::Roof, MemberRole::Tie);
+        let wing: Vec<&Member> = ties.iter().filter(|m| m.board.ring.iter().all(|p| p.x > 7.9)).collect();
+        assert!(!wing.is_empty() && wing.iter().all(|m| m.board.ring.iter().all(|p| p.x > 8.098)), "{between}");
     }
 }
 

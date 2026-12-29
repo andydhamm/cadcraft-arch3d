@@ -144,6 +144,14 @@ fn is_free(ring: &[Vec2], z: (f64, f64), i: &RoofIn, lay: &mut Lay, on_plates: [
     if i.vaults.iter().any(|r| over(r)) || i.ceilings.iter().any(joists) {
         return false;
     }
+    // Under the roof with both its sides: past it stands the wall of a higher storey.
+    let planes = || i.roof.planes.iter().chain(i.beside.iter().flat_map(|r| &r.planes)).map(|p| &p.ring);
+    let holds = |p: Vec2| {
+        planes().any(|r| cadcraft_geom::point_in_polygon(r, p) || super::cut::sides(r).any(|(a, b)| crate::poly::point_segment_dist(p, a, b) < 2e-3))
+    };
+    if !(holds(ring[0].mid(ring[1])) && holds(ring[2].mid(ring[3]))) {
+        return false;
+    }
     // On a plate at its ends.
     let d = (ring[1] - ring[0]).normalized();
     let (from, to) = extent(ring, d);

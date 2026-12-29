@@ -1128,7 +1128,9 @@ impl Made<'_> {
             rooms.entry(m.key.host.id).or_default().push(m);
         }
         let rooms: BTreeMap<ArchId, Members> = rooms.into_iter().map(|(id, m)| (id, m.into_iter().collect())).collect();
-        let spacing = self.spacing;
+        // Nailed to the rafters they stand as far apart as these.
+        let beside = self.c.slopes.iter().map(|s| s.spacing).fold(0.0, f64::max);
+        let spacing = if self.c.held == Held::Rafters { beside } else { self.spacing };
         let of = |members: &Members| {
             let long = members.iter().filter(|m| m.key.role == MemberRole::Joist).max_by(|a, b| a.length.total_cmp(&b.length))?;
             let direction = long.board.along.angle().to_degrees().rem_euclid(180.0);
