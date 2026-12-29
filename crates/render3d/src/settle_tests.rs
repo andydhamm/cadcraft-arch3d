@@ -97,7 +97,7 @@ fn fresh(scene: &Scene3d) -> Vec<u8> {
 }
 
 fn settle(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64) -> Settled {
-    off.settle(scene, key, true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()))
+    off.settle(scene, (key, key), true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()))
 }
 
 /// Frames until the scene is whole.

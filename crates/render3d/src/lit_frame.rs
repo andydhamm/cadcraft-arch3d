@@ -219,11 +219,12 @@ impl Offscreen {
             let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
             if d.is_finite() { (d + 1.0).max(1.0) as f32 } else { 1.0 }
         };
+        let paced = self.beside.is_some() && self.lit_state.only_more && !self.redraws_slowly();
         let atlas =
             self.lit_state.atlas.get_or_insert_with(|| crate::shadow_atlas::ShadowAtlas::new(&self.device, crate::lights::INTERACTIVE_SHADOW_SIZE));
         atlas.set_clip(clip);
         // Beside the window lamps get the shadows of what arrived a few in a frame; what went leaves no shadow behind.
-        atlas.set_pace((self.beside.is_some() && self.lit_state.only_more).then_some(self.lit_state.layers_a_frame.max(1)));
+        atlas.set_pace(paced.then_some(self.lit_state.layers_a_frame.max(1)));
         let (_, meshes) = self.meshes.as_ref()?;
         let before = atlas.maps_built();
         let slots = atlas.update(&self.device, &self.queue, meshes, occluders, &scene.lights, &self.lit_state.shadowed, far);

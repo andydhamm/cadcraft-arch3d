@@ -171,6 +171,8 @@ struct FinalUi {
     view_error: Option<String>,
     /// How long until the view tries the scene again: the card was full, which can pass.
     view_retry: Option<std::time::Duration>,
+    /// The pictures drawn since the time they take was measured last.
+    redraws: Option<Redraws>,
     /// Something of the drawing was missing in the last frame: how many furnishings.
     lacks: Option<usize>,
     /// The scene key the pane last asked another frame for, to show what `view_error` became.
@@ -200,6 +202,7 @@ impl Default for FinalUi {
             error: None,
             view_error: None,
             view_retry: None,
+            redraws: None,
             lacks: None,
             view_key: 0,
             started: None,
@@ -459,6 +462,14 @@ pub struct Pane3d {
     /// The scene with its meshes left out, for the blank frame, and the scene it was made from
     /// (held weakly: a later scene may take the address of one that is gone).
     blank_scene: Option<(std::sync::Weak<cadcraft_render3d::Scene3d>, Arc<cadcraft_render3d::Scene3d>)>,
+}
+
+/// Pictures of the view and the frames since the first of them.
+#[derive(Debug)]
+struct Redraws {
+    since: web_time::Instant,
+    count: u32,
+    frames: u32,
 }
 
 /// A scene, the objects tinted in it, and what came of it.
@@ -1426,6 +1437,18 @@ impl Pane3d {
     /// A frame begins: whether the view was drawn in the last one says whether anything goes onto the card.
     pub(crate) fn begin_frame(&mut self) {
         self.was_drawn = std::mem::take(&mut self.drawn);
+        let Some(loader) = &mut self.loader else { return };
+        let mut state = lock_final(&self.finalize);
+        // The card works on a picture while the program goes on: how long it took shows two frames later.
+        if let Some(redraws) = &mut state.redraws {
+            redraws.frames += 1;
+            if redraws.frames > 1 {
+                loader.redraw = (redraws.since.elapsed().as_secs_f64() / f64::from(redraws.count)).min(30.0);
+                state.redraws = None;
+            } else {
+                (loader.beside.wake)();
+            }
+        }
     }
 
     /// What draws `scene` under `key` at `size` device pixels into the window.
@@ -1434,6 +1457,8 @@ impl Pane3d {
             scene,
             beside: self.loader.as_ref().filter(|_| !self.blank).map(|l| l.beside.clone()),
             drawing: self.drawing,
+            drawing_key: self.scene_key_after(0),
+            redraw: self.loader.as_ref().map_or(0.0, |l| l.redraw),
             missing: self.cache.as_ref().map_or(0, |c| c.missing().0),
             blank: self.blank,
             key,
@@ -1668,7 +1693,12 @@ impl Pane3d {
 
     /// Identifies the held scene's content for the renderer's mesh cache.
     fn scene_key(&self) -> u64 {
-        let arrived = self.arrivals.wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        self.scene_key_after(self.arrivals)
+    }
+
+    /// The key of the scene had models arrived `arrivals` times.
+    fn scene_key_after(&self, arrivals: u64) -> u64 {
+        let arrived = arrivals.wrapping_mul(0xD6E8_FEB8_6659_FD93);
         let today = self.doc.unwrap_or(0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.scene_revision ^ arrived;
         // Include a hash of the lighting state (night, sun presence) so toggling night changes the key.
         let mut lighting_hash = 0u64;
@@ -2588,6 +2618,10 @@ struct Pane3dCallback {
     beside: Option<Beside>,
     /// Counts the drawings shown: what the card has of another one is given up.
     drawing: u64,
+    /// The key of the scene but for the models that arrived.
+    drawing_key: u64,
+    /// Seconds a frame takes that draws the view anew.
+    redraw: f64,
     /// Models the scene has not yet.
     missing: usize,
     /// A blank frame (`view3d.blank`): `scene` holds no meshes and the exposure stays as it was.
@@ -2668,6 +2702,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         if let Some(Beside { wake, threads, share, .. }) = self.beside.clone().filter(|_| !off.works_beside()) {
             off.work_beside(wake, threads, share);
         }
+        off.redraw_takes(self.redraw);
         let (w, h) = off.size();
         let vp = cadcraft_render3d::camera::view_proj(&self.camera, f64::from(w) / f64::from(h));
         // The shadow maps and the light selection live in `off` and are remade only when the
@@ -2684,7 +2719,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         // What of the scene is on the card; the rest is on its way. The blank frame has nothing to wait for.
         let metered = cadcraft_render3d::frame_look::MeterView::of(&self.camera, (w, h), &lighting);
         let settled = match self.beside {
-            Some(_) => off.settle(&self.scene, self.key, false, &lighting, metered),
+            Some(_) => off.settle(&self.scene, (self.key, self.drawing_key), false, &lighting, metered),
             None => cadcraft_render3d::settle::Settled::whole(&self.scene, self.key),
         };
         let (scene, key) = (&settled.scene, settled.key);
@@ -2714,6 +2749,12 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             }
             res.drawn = Some(state.clone());
             res.draws += 1;
+            if let Some(beside) = &self.beside {
+                let mut ui_state = lock_final(&self.finalize);
+                let redraws = ui_state.redraws.get_or_insert_with(|| Redraws { since: web_time::Instant::now(), count: 0, frames: 0 });
+                redraws.count += 1;
+                (beside.wake)();
+            }
         }
         drop(frame);
         let (view_error, view_retry) = (off.problem(), off.try_again_in());

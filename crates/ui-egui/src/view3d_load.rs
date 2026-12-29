@@ -10,9 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use cadcraft_arch3d::arrivals::{Arrival, Order, Work};
 use web_time::Instant;
 
-use cadcraft_render3d::settle::{FrameShare, Wake};
+use cadcraft_render3d::settle::{FrameShare, PAUSES, Wake};
 
-/// Seconds between two frames that show more models than the one before.
+/// Seconds between two frames that show more models than the one before, at least.
 const PAUSE: f64 = 0.4;
 /// Seconds of a frame that go into making models where there are no threads.
 const SHARE: f64 = 0.012;
@@ -41,6 +41,8 @@ pub(crate) struct Loader {
     /// What arrived and is not shown yet, and when something was shown last.
     here: Vec<Arrival>,
     last: Option<Instant>,
+    /// Seconds a frame takes that draws the view anew.
+    pub redraw: f64,
     /// The order the frames work on.
     work: Option<Work>,
 }
@@ -75,13 +77,16 @@ impl Loader {
             receiver,
             here: Vec::new(),
             last: None,
+            redraw: 0.0,
             work: None,
         }
     }
 
     /// A loader like this one that knows nothing of its orders; dropped, this one gives them up.
     pub fn anew(&self) -> Self {
-        Loader::of(self.beside.clone())
+        let mut anew = Loader::of(self.beside.clone());
+        anew.redraw = self.redraw;
+        anew
     }
 
     /// Leave the orders alone, as a thread does that takes long, until [`Loader::go_on`].
@@ -129,7 +134,7 @@ impl Loader {
         }
         let more =
             self.at_work.load(Ordering::SeqCst) || self.work.is_some() || !self.queue.lock().unwrap_or_else(PoisonError::into_inner).is_empty();
-        if more && self.last.is_some_and(|t| t.elapsed().as_secs_f64() < PAUSE) {
+        if more && self.last.is_some_and(|t| t.elapsed().as_secs_f64() < PAUSE.max(PAUSES * self.redraw)) {
             return Vec::new();
         }
         self.last = Some(Instant::now());

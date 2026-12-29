@@ -79,6 +79,12 @@ pub fn end_threads(most: std::time::Duration) {
 /// Bytes of a sky's picture that is made within a frame.
 const SMALL_SKY: u64 = 256 << 10;
 
+/// Seconds between two frames that show more, as a multiple of what such a frame takes.
+pub const PAUSES: f64 = 3.0;
+
+/// Seconds of a frame on a card that is slow.
+const SLOW: f64 = 0.6;
+
 /// Told from any thread that there is something new to draw.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -172,6 +178,12 @@ pub(crate) struct Beside {
     /// Something arrived that no frame shows yet, and when the last one took in anything.
     news: bool,
     last: Option<Clock>,
+    /// Seconds a frame takes that draws the scene anew ([`Offscreen::redraw_takes`]).
+    redraw: f64,
+    /// Something arrived that changes how what is shown looks.
+    visible: bool,
+    /// The drawing (`drawing` of [`Offscreen::settle`]), the ground, the meshes and the key of the last scene that lacked something.
+    partial: Option<(u64, bool, usize, u64)>,
     /// Something went wrong for this scene: it is drawn as it would be without this, which says what.
     failed: Option<(u64, bool)>,
     settled: Option<((u64, bool), Settled)>,
@@ -222,6 +234,9 @@ impl Beside {
             arrived: 0,
             news: false,
             last: None,
+            redraw: 0.0,
+            visible: false,
+            partial: None,
             failed: None,
             settled: None,
         }
@@ -358,10 +373,25 @@ impl Offscreen {
         self.shadows_behind() as u64 ^ self.edges_arrived << 16
     }
 
+    /// Tell how many seconds a frame takes that draws the scene anew. On a slow card new things show less often, so that
+    /// most of the time goes into bringing them.
+    pub fn redraw_takes(&mut self, seconds: f64) {
+        if let Some(b) = &mut self.beside {
+            b.redraw = seconds;
+        }
+    }
+
+    /// Whether drawing the scene again for every few lamps would take longer than their shadows do.
+    pub(crate) fn redraws_slowly(&self) -> bool {
+        self.beside.as_ref().is_some_and(|b| b.redraw > SLOW)
+    }
+
     /// Give up what is being made and what is on the card: another drawing is shown.
     pub fn forget_scene(&mut self) {
         if let Some(b) = &self.beside {
-            self.beside = Some(Beside::new(b.wake.clone(), b.threads, b.share));
+            let (redraw, mut anew) = (b.redraw, Beside::new(b.wake.clone(), b.threads, b.share));
+            anew.redraw = redraw;
+            self.beside = Some(anew);
         }
         self.meshes = None;
         self.edges = None;
@@ -372,8 +402,15 @@ impl Offscreen {
 
     /// `scene` as far as it can be drawn now, for a frame with the ground quad when `ground`. What is missing is on its
     /// way. `metered` when the frame sets its exposure by what it sees ([`MeterView::of`]): the scene is not whole before the
-    /// meter has looked at it.
-    pub fn settle(&mut self, scene: &Arc<Scene3d>, key: u64, ground: bool, lighting: &Lighting, metered: Option<MeterView>) -> Settled {
+    /// meter has looked at it. `drawing` is `key` without what tells apart scenes to which only things were added.
+    pub fn settle(
+        &mut self,
+        scene: &Arc<Scene3d>,
+        (key, drawing): (u64, u64),
+        ground: bool,
+        lighting: &Lighting,
+        metered: Option<MeterView>,
+    ) -> Settled {
         let sky = lighting.environment.as_ref();
         let whole = Settled::whole(scene, key);
         let Some(mut beside) = self.beside.take() else { return whole };
@@ -383,7 +420,7 @@ impl Offscreen {
         let settled = if beside.failed == Some((key, ground)) || crate::faults::lost(&self.device).is_some() {
             whole
         } else {
-            self.settle_with(&mut beside, scene, key, ground, metered)
+            self.settle_with(&mut beside, scene, (key, drawing), ground, metered)
         };
         self.beside = Some(beside);
         settled
@@ -396,6 +433,7 @@ impl Offscreen {
             // Edges are no part of what is settled here.
             let news = beside.news;
             beside.news = true;
+            beside.visible |= !matches!(parcel, Parcel::Slab(..) | Parcel::Edges(_));
             match parcel {
                 Parcel::Slab(keys, made) => {
                     keys.iter().for_each(|k| drop(beside.on_the_way.remove(k)));
@@ -446,12 +484,19 @@ impl Offscreen {
         }
     }
 
-    fn settle_with(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, key: u64, ground: bool, metered: Option<MeterView>) -> Settled {
+    fn settle_with(
+        &mut self,
+        beside: &mut Beside,
+        scene: &Arc<Scene3d>,
+        (key, drawing): (u64, u64),
+        ground: bool,
+        metered: Option<MeterView>,
+    ) -> Settled {
         let asked = (key, ground);
         let since = beside.last.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64());
         if let Some((_, settled)) = beside.settled.as_ref().filter(|(a, _)| *a == asked) {
             let all_here = beside.on_the_way.is_empty() && !beside.pictures && !beside.field && self.sky_to_come.is_none();
-            if settled.whole || !beside.news || (since < beside.share.pause && !all_here) {
+            if settled.whole || !beside.news || (since < beside.share.pause.max(PAUSES * beside.redraw) && !all_here) {
                 return settled.clone();
             }
         }
@@ -498,7 +543,15 @@ impl Offscreen {
             let plan = Plan::of(&shown, &extra, &copies);
             (Arc::new(shown), copies, plan)
         };
-        let shown_key = if whole { key } else { part_key(key, beside.arrived) };
+        // A model whose geometry is on its way changes nothing yet: that is no other picture.
+        let same = |(d, g, n, _): &(u64, bool, usize, u64)| !beside.visible && (*d, *g, *n) == (drawing, ground, shown.meshes.len());
+        let shown_key = match beside.partial.filter(same) {
+            _ if whole => key,
+            Some((.., last)) => last,
+            None => part_key(key, beside.arrived),
+        };
+        beside.visible = false;
+        beside.partial = (!whole).then_some((drawing, ground, shown.meshes.len(), shown_key));
         match self.assemble(&shown, &extra, &plan) {
             Ok(meshes) => self.now_resident((shown_key, ground), meshes, copies),
             Err(_) => {
