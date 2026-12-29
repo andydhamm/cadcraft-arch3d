@@ -2086,4 +2086,72 @@ mod tests {
         assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
         assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
     }
+
+    #[test]
+    fn a_sink_on_a_rotated_base_marks_it() {
+        let mut s = Session::new();
+        let cab = Cabinet {
+            kind: CabinetKind::Base,
+            position: Vec2::new(1.0, 1.0),
+            rotation: 90.0,
+            width: 0.6,
+            depth: 0.6,
+            counter: true,
+            ..Cabinet::default()
+        };
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        // The fixture's own centre is depth/2 in front of its position. That point lies on the
+        // rotated cabinet's footprint, not on the cabinet origin.
+        let r = run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.7, 1.0], "rotation": 0.0, "width": 0.6, "depth": 0.6 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn a_sink_over_a_wall_cabinet_marks_nothing() {
+        let mut s = Session::new();
+        let cab = Cabinet { kind: CabinetKind::Wall, position: Vec2::new(1.0, 1.0), width: 0.6, depth: 0.6, ..Cabinet::default() };
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        let r = run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.0, 1.0], "rotation": 0.0, "width": 0.5, "depth": 0.6 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn a_sink_on_one_level_does_not_mark_a_base_on_another() {
+        let mut s = Session::new();
+        let mut cab =
+            Cabinet { kind: CabinetKind::Base, level: 1, position: Vec2::new(1.0, 1.0), width: 0.6, depth: 0.6, counter: true, ..Cabinet::default() };
+        cab.elevation = 0.0;
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        let r = run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "rotation": 0.0, "width": 0.6, "depth": 0.6, "level": 0 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn sink_base_edit_refuses_a_wall_cabinet_by_name() {
+        let mut s = Session::new();
+        let cab = Cabinet { kind: CabinetKind::Wall, position: Vec2::new(1.0, 1.0), width: 0.6, depth: 0.6, ..Cabinet::default() };
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb0", "sinkBase": true })).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(msg.contains("sinkBase"), "{msg}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
 }

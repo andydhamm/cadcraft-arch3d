@@ -712,4 +712,36 @@ mod tests {
         let (at, _, _, host) = placed(place(&m, &r));
         assert_eq!((at, host), ([0.6, 0.3], FurnishingHost::None));
     }
+
+    #[test]
+    fn base_cabinet_under_marks_neither_side_of_a_shared_edge() {
+        let m = model_with(vec![cab(0, 0.0), cab(1, 0.6)]);
+        assert_eq!(base_cabinet_under(&m, 0, [0.6, 0.3]), None);
+        assert_eq!(base_cabinet_under(&m, 0, [0.29, 0.3]), Some(ArchId(0)));
+        assert_eq!(base_cabinet_under(&m, 0, [0.31, 0.3]), Some(ArchId(1)));
+    }
+
+    #[test]
+    fn base_cabinet_under_follows_a_rotated_cabinet() {
+        let mut m = model_with(vec![cab(4, 1.0)]);
+        m.cabinets[0].rotation = 90.0;
+        assert_eq!(base_cabinet_under(&m, 0, [0.7, 0.0]), Some(ArchId(4)));
+        assert_eq!(base_cabinet_under(&m, 0, [1.3, 0.0]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_refuses_non_finite_sizes_and_points() {
+        let mut m = model_with(vec![cab(0, 0.0)]);
+        assert_eq!(base_cabinet_under(&m, 0, [f64::NAN, 0.3]), None);
+        assert_eq!(base_cabinet_under(&m, 0, [1e9, 0.3]), None);
+        m.cabinets[0].depth = f64::INFINITY;
+        assert_eq!(base_cabinet_under(&m, 0, [0.3, 0.3]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_handles_huge_coordinates_without_overflow() {
+        let m = model_with(vec![cab(0, 1e9)]);
+        assert_eq!(base_cabinet_under(&m, 0, [1e9 + 0.3, 0.3]), Some(ArchId(0)));
+        assert_eq!(base_cabinet_under(&m, 0, [1e9 + 0.7, 0.3]), None);
+    }
 }
