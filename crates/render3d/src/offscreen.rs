@@ -364,13 +364,15 @@ pub struct Offscreen {
     /// The copies in the scene that is resident, and what finds them.
     pub(crate) copies: Copies,
     pub(crate) finder: Finder,
+    /// Counts the edges that arrived ([`Offscreen::details`]).
+    pub(crate) edges_arrived: u64,
     /// The environment whose pictures are being made: a frame does without them.
     pub(crate) sky_to_come: Option<u64>,
     /// The work beside the window ([`Offscreen::work_beside`]).
     pub(crate) beside: Option<crate::settle::Beside>,
     /// The triangles sharing a geometry must save ([`Copies::of`]).
     pub(crate) worth_sharing: usize,
-    edges: Option<EdgePass>,
+    pub(crate) edges: Option<EdgePass>,
     pub(crate) backdrop: Option<BackdropPass>,
     shadowed: Option<ShadowPipelines>,
     pub(crate) shadows_built: u64,
@@ -475,6 +477,7 @@ impl Offscreen {
             stock: Stock::default(),
             copies: Copies::default(),
             finder: Finder::default(),
+            edges_arrived: 0,
             sky_to_come: None,
             beside: None,
             worth_sharing: WORTH_SHARING,
@@ -961,7 +964,11 @@ impl Offscreen {
                 if l.is_finite() && l > 1e-12 { [(d[0] / l) as f32, (d[1] / l) as f32, (d[2] / l) as f32] } else { [0.0; 3] }
             };
             let silhouettes = matches!(opts.style, Style::Technical);
-            edges.prepare(&self.device, &self.queue, (scene, &self.copies), scene_key, vp, edge_color, view_dir, silhouettes);
+            let at_once = self.beside.as_ref().map_or(usize::MAX, crate::settle::Beside::edges_at_once);
+            let later = edges.prepare(&self.device, &self.queue, (scene, &self.copies), scene_key, vp, edge_color, view_dir, silhouettes, at_once);
+            if let Some(beside) = &mut self.beside {
+                beside.find_edges(later, &self.device, &self.queue);
+            }
         }
         with_edges
     }

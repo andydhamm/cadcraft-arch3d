@@ -1,10 +1,13 @@
 //! Feature-edge lines drawn over the mesh for shaded-edges and hidden-line. The edges come from
 //! `arch3d::edges` (crease over 20° and boundary edges); nothing is detected in a shader.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use crate::faults::Filled;
-use cadcraft_arch3d::Scene3d;
 use cadcraft_arch3d::copies::{Copies, Place};
-use cadcraft_arch3d::edges::{CREASE_DEG, EdgeKind, EdgeSet, FeatureEdge, scene_edge_set, scene_feature_edges, shared_edge_sets};
+use cadcraft_arch3d::edges::{CREASE_DEG, EdgeKind, EdgeSet, FeatureEdge, edge_parts, edge_set, scene_edge_set, scene_feature_edges};
+use cadcraft_arch3d::{Mesh, Scene3d};
 
 use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT, place_layout, valid_sample_count};
 
@@ -39,6 +42,9 @@ pub fn edge_lines(scene: &Scene3d) -> Vec<[f32; 3]> {
     out
 }
 
+/// Corners whose edges are found on several threads.
+const MANY_CORNERS: usize = 60_000;
+
 /// The two points of each edge.
 fn line_points<'a>(edges: impl IntoIterator<Item = &'a FeatureEdge>) -> Vec<[f32; 3]> {
     edges.into_iter().flat_map(|e| [e.a, e.b]).map(|p| p.map(|v| v as f32)).collect()
@@ -65,33 +71,59 @@ pub fn edge_lines_with_view(scene: &Scene3d, view_dir: [f32; 3]) -> Vec<[f32; 3]
     set_lines(&scene_edge_set(scene, CREASE_DEG), view_dir)
 }
 
-/// Lines on the card, drawn at each of `count` places.
-struct Lines {
+/// The edges of some meshes: the smooth ones, and the lines of the others on the card.
+pub(crate) struct EdgeLines {
+    set: EdgeSet,
     /// The points (two a line), in as many buffers as the device's largest one makes them.
-    buffers: Vec<(wgpu::Buffer, u32)>,
+    lines: Vec<(wgpu::Buffer, u32)>,
+}
+
+impl EdgeLines {
+    pub fn of(device: &wgpu::Device, meshes: &[Mesh]) -> EdgeLines {
+        EdgeLines::sent(device, edge_set(meshes, CREASE_DEG))
+    }
+
+    fn sent(device: &wgpu::Device, mut set: EdgeSet) -> EdgeLines {
+        let lines = line_buffers(device, &line_points(&std::mem::take(&mut set.fixed)), device.limits().max_buffer_size);
+        EdgeLines { set, lines }
+    }
+}
+
+/// Meshes whose edges are to be found, by [`cadcraft_arch3d::edges::EdgePart::key`].
+pub(crate) type ToFind = Vec<(u64, Vec<Mesh>)>;
+
+/// Edges and where they are drawn.
+struct EdgesAt {
+    found: Arc<EdgeLines>,
+    at: Vec<Place>,
     places: wgpu::Buffer,
-    count: u32,
 }
 
-impl Lines {
-    fn new(device: &wgpu::Device, lines: &[[f32; 3]], places: &[Place]) -> Self {
-        let rows: Vec<_> = places.iter().map(Place::rows).collect();
-        let places = device.filled(&wgpu::util::BufferInitDescriptor {
-            label: Some("render3d edge places"),
-            contents: bytemuck::cast_slice(&rows),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        Lines { buffers: line_buffers(device, lines, device.limits().max_buffer_size), places, count: rows.len() as u32 }
-    }
-
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_vertex_buffer(1, self.places.slice(..));
-        for (buffer, points) in &self.buffers {
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..*points, 0..self.count);
-        }
+impl EdgesAt {
+    fn new(device: &wgpu::Device, found: Arc<EdgeLines>, at: Vec<Place>) -> Self {
+        EdgesAt { found, places: places_buffer(device, &at), at }
     }
 }
+
+fn places_buffer(device: &wgpu::Device, places: &[Place]) -> wgpu::Buffer {
+    let rows: Vec<_> = places.iter().map(Place::rows).collect();
+    device.filled(&wgpu::util::BufferInitDescriptor {
+        label: Some("render3d edge places"),
+        contents: bytemuck::cast_slice(&rows),
+        usage: wgpu::BufferUsages::VERTEX,
+    })
+}
+
+fn draw_lines(pass: &mut wgpu::RenderPass<'_>, lines: &[(wgpu::Buffer, u32)], places: &wgpu::Buffer, count: u32) {
+    pass.set_vertex_buffer(1, places.slice(..));
+    for (buffer, points) in lines {
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        pass.draw(0..*points, 0..count);
+    }
+}
+
+/// Silhouettes: the view direction they were found for, their lines, and the one place they are drawn at.
+type Silhouettes = ([f32; 3], Vec<(wgpu::Buffer, u32)>, wgpu::Buffer);
 
 /// `lines` (two points a line) in vertex buffers of at most `most` bytes, each with its point count.
 fn line_buffers(device: &wgpu::Device, lines: &[[f32; 3]], most: u64) -> Vec<(wgpu::Buffer, u32)> {
@@ -113,10 +145,14 @@ pub struct EdgePass {
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    /// The scene key, the welded edges of its scene and their fixed lines.
-    resident: Option<(u64, Vec<(EdgeSet, Vec<Place>)>, Vec<Lines>)>,
-    /// The silhouettes and the view direction they were found for (`None` when none are drawn).
-    silhouettes: Option<([f32; 3], Lines)>,
+    /// The edges found so far, for the scenes to come: most of a scene is in the next one too.
+    known: HashMap<u64, Arc<EdgeLines>>,
+    /// The scene key, and the edges of its scene, or those that are found.
+    resident: Option<(u64, Vec<EdgesAt>)>,
+    /// Edges the resident scene lacks.
+    lacks: bool,
+    /// `None` when none are drawn.
+    silhouettes: Option<Silhouettes>,
 }
 
 impl EdgePass {
@@ -184,14 +220,15 @@ impl EdgePass {
             layout: &bgl,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
-        Some(EdgePass { pipeline, uniform, bind_group, resident: None, silhouettes: None })
+        Some(EdgePass { pipeline, uniform, bind_group, known: HashMap::new(), resident: None, lacks: false, silhouettes: None })
     }
 
     /// Upload the edge lines of `scene` (its `copies` once) unless `scene_key` is already resident, with
     /// `silhouettes` those seen along `view_dir` unless they are, and write the uniform for this frame.
-    /// The scene is welded once per key; a moving view only re-classifies the smooth edges.
+    /// A moving view only re-classifies the smooth edges. When meshes of more than `at_once` corners are new, their edges
+    /// are left out: they are what comes back, to be found elsewhere and given to [`EdgePass::add`].
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare(
+    pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -201,31 +238,75 @@ impl EdgePass {
         color: [f32; 4],
         view_dir: [f32; 3],
         silhouettes: bool,
-    ) {
+        at_once: usize,
+    ) -> ToFind {
+        let mut later = Vec::new();
         if self.resident.as_ref().is_none_or(|(k, ..)| *k != scene_key) {
-            let mut sets = shared_edge_sets(scene, CREASE_DEG, copies);
-            let mut fixed = |(set, places): &mut (EdgeSet, Vec<Place>)| Lines::new(device, &line_points(&std::mem::take(&mut set.fixed)), places);
-            let fixed = sets.iter_mut().map(&mut fixed).collect();
-            self.resident = Some((scene_key, sets, fixed));
-            self.silhouettes = None;
+            later = self.make_resident(device, (scene, copies), scene_key, at_once);
         }
         let near = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-4);
         if !silhouettes {
             self.silhouettes = None;
-        } else if self.silhouettes.as_ref().is_none_or(|(d, _)| !near(d, &view_dir)) {
-            let sets = self.resident.iter().flat_map(|(_, sets, _)| sets);
-            let seen: Vec<_> = sets.flat_map(|(set, places)| places.iter().flat_map(|p| silhouettes_at(set, p, view_dir))).collect();
-            self.silhouettes = Some((view_dir, Lines::new(device, &seen, &[Place::IDENTITY])));
+        } else if self.silhouettes.as_ref().is_none_or(|(d, ..)| !near(d, &view_dir)) {
+            let parts = self.resident.iter().flat_map(|(_, parts)| parts);
+            let seen: Vec<_> = parts.flat_map(|p| p.at.iter().flat_map(|at| silhouettes_at(&p.found.set, at, view_dir))).collect();
+            let lines = line_buffers(device, &seen, device.limits().max_buffer_size);
+            self.silhouettes = Some((view_dir, lines, places_buffer(device, &[Place::IDENTITY])));
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&LineUniform { view_proj, color }));
+        later
+    }
+
+    fn make_resident(&mut self, device: &wgpu::Device, (scene, copies): (&Scene3d, &Copies), scene_key: u64, at_once: usize) -> ToFind {
+        let parts = edge_parts(scene, copies);
+        let mut new: Vec<(u64, usize, &[Mesh])> =
+            parts.iter().map(|p| (p.key(), p.corners(), p.meshes)).filter(|(key, ..)| !self.known.contains_key(key)).collect();
+        new.sort_by_key(|(key, ..)| *key);
+        new.dedup_by_key(|(key, ..)| *key);
+        let corners = new.iter().map(|(_, n, _)| n).sum::<usize>();
+        let mut later = Vec::new();
+        if corners > at_once {
+            later = new.iter().map(|(key, _, meshes)| (*key, meshes.to_vec())).collect();
+        } else {
+            let sets = cadcraft_arch3d::at_once::map(&new, corners > MANY_CORNERS, |(_, _, meshes)| edge_set(*meshes, CREASE_DEG));
+            // Sent from this thread, which is the one that hears when the card refuses.
+            self.known.extend(new.iter().zip(sets).map(|((key, ..), set)| (*key, Arc::new(EdgeLines::sent(device, set)))));
+        }
+        let mut before = std::mem::take(&mut self.known);
+        let mut shown = Vec::new();
+        for part in parts {
+            let key = part.key();
+            if let Some(found) = self.known.get(&key).cloned().or_else(|| before.remove(&key)) {
+                self.known.insert(key, found.clone());
+                shown.push(EdgesAt::new(device, found, part.places));
+            }
+        }
+        self.lacks = !later.is_empty();
+        self.resident = Some((scene_key, shown));
+        self.silhouettes = None;
+        later
+    }
+
+    /// Take in edges that were found elsewhere.
+    pub(crate) fn add(&mut self, found: Vec<(u64, EdgeLines)>) {
+        self.known.extend(found.into_iter().map(|(key, found)| (key, Arc::new(found))));
+        self.resident = None;
+    }
+
+    /// Whether the scene of the last [`EdgePass::prepare`] is drawn without some of its edges.
+    pub(crate) fn lacks(&self) -> bool {
+        self.lacks
     }
 
     /// Draw the resident lines into `pass` (which must match the sample count and depth format).
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some((_, _, fixed)) = &self.resident else { return };
+        let Some((_, parts)) = &self.resident else { return };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        fixed.iter().chain(self.silhouettes.as_ref().map(|(_, lines)| lines)).for_each(|lines| lines.draw(pass));
+        parts.iter().for_each(|p| draw_lines(pass, &p.found.lines, &p.places, p.at.len() as u32));
+        if let Some((_, lines, place)) = &self.silhouettes {
+            draw_lines(pass, lines, place, 1);
+        }
     }
 }
 

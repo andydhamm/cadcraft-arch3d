@@ -16,6 +16,7 @@ use cadcraft_arch3d::pick::field::Field;
 use web_time::Instant as Clock;
 
 use crate::backdrop::BackdropPass;
+use crate::edges::{EdgeLines, ToFind};
 use crate::environment::Environment;
 use crate::faults::{Fault, Watch};
 use crate::frame_look::MeterView;
@@ -26,7 +27,7 @@ use crate::pipeline::Plan;
 use crate::sky_map::{self, SkyTexture};
 use crate::slabs::{self, Key, Lists, Spot};
 use crate::textures::{Making, MaterialLayers, MaterialTextures};
-use crate::types::Scene3d;
+use crate::types::{Mesh, Scene3d};
 
 /// What a frame does itself before it leaves the rest for later.
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +89,7 @@ enum Job {
     /// The trees under the light meter's rays, then the others.
     Field(Arc<Field>, Option<MeterView>),
     Sky(Arc<Environment>),
+    Edges(Vec<ToFind>),
 }
 
 /// What came of it.
@@ -97,6 +99,7 @@ enum Parcel {
     Field(Arc<Field>),
     /// The pictures of the environment of this key: what metal mirrors, and what is seen behind the model.
     Sky(u64, Option<SkyMirror>, Option<SkyTexture>),
+    Edges(Vec<(u64, EdgeLines)>),
     /// The thread that made it failed.
     Lost,
 }
@@ -123,6 +126,11 @@ impl Job {
                 let mirror = SkyMirror::of(device, queue, env);
                 let (behind, _) = SkyTexture::renewed(None, device, queue, env);
                 (Some(Parcel::Sky(env.key, mirror, behind)), false)
+            }
+            Job::Edges(left) => {
+                let some = left.pop().unwrap_or_default();
+                let found = some.into_iter().map(|(key, meshes)| (key, EdgeLines::of(device, &meshes))).collect();
+                (Some(Parcel::Edges(found)), !left.is_empty())
             }
             Job::Field(field, view) => match view.take() {
                 Some(view) => {
@@ -152,6 +160,8 @@ pub(crate) struct Beside {
     given_up: Arc<AtomicBool>,
     /// The geometry that is being made, held so that its addresses stay its own.
     on_the_way: HashMap<Key, Lists>,
+    /// The meshes whose edges are being found.
+    edges: HashSet<u64>,
     /// Pictures are being made, or trees.
     pictures: bool,
     field: bool,
@@ -203,6 +213,7 @@ impl Beside {
             parcels: Mutex::new(parcels),
             given_up: Arc::new(AtomicBool::new(false)),
             on_the_way: HashMap::new(),
+            edges: HashSet::new(),
             pictures: false,
             field: false,
             arrived: 0,
@@ -218,7 +229,34 @@ impl Beside {
     fn fail(&mut self) {
         self.failed = self.settled.take().map(|(asked, _)| asked);
         (self.pictures, self.field) = (false, false);
+        self.edges.clear();
         self.on_the_way.clear();
+    }
+
+    /// Corners of new meshes whose edges a frame finds itself.
+    pub(crate) fn edges_at_once(&self) -> usize {
+        if self.failed.is_some() { usize::MAX } else { self.share.corners }
+    }
+
+    /// Find the edges of `meshes`, on several threads, but for those that are on their way.
+    pub(crate) fn find_edges(&mut self, mut meshes: ToFind, device: &wgpu::Device, queue: &wgpu::Queue) {
+        meshes.retain(|(key, _)| self.edges.insert(*key));
+        // The large ones first, each to the thread with the least to do, in portions that show some progress.
+        let corners = |m: &(u64, Vec<Mesh>)| m.1.iter().map(|m| m.indices.len()).sum::<usize>();
+        meshes.sort_by_key(|m| std::cmp::Reverse(corners(m)));
+        let mut shares: Vec<(usize, Vec<ToFind>)> = (0..cadcraft_arch3d::at_once::threads()).map(|_| (0, Vec::new())).collect();
+        for mesh in meshes {
+            let n = corners(&mesh);
+            let Some((sum, share)) = shares.iter_mut().min_by_key(|(sum, _)| *sum) else { return };
+            match share.last_mut().filter(|p| p.iter().map(corners).sum::<usize>() + n <= self.share.corners) {
+                Some(portion) => portion.push(mesh),
+                None => share.push(vec![mesh]),
+            }
+            *sum += n;
+        }
+        for (_, share) in shares.into_iter().filter(|(_, s)| !s.is_empty()) {
+            self.begin(Job::Edges(share), device, queue);
+        }
     }
 
     /// Begin `job`. Without a thread for it, it is done in the frames.
@@ -305,12 +343,24 @@ impl Offscreen {
         self.beside.is_some()
     }
 
+    /// Whether the last frame drew a scene without some of its edges, or lamps without some shadows: the next frames bring
+    /// them.
+    pub fn lacks_details(&self) -> bool {
+        self.shadows_behind() > 0 || self.edges.as_ref().is_some_and(crate::edges::EdgePass::lacks)
+    }
+
+    /// Changes when a frame of the same scene would show more details than the last one.
+    pub fn details(&self) -> u64 {
+        self.shadows_behind() as u64 ^ self.edges_arrived << 16
+    }
+
     /// Give up what is being made and what is on the card: another drawing is shown.
     pub fn forget_scene(&mut self) {
         if let Some(b) = &self.beside {
             self.beside = Some(Beside::new(b.wake.clone(), b.threads, b.share));
         }
         self.meshes = None;
+        self.edges = None;
         self.stock.clear();
         self.finder = Default::default();
         self.meter = Default::default();
@@ -339,6 +389,8 @@ impl Offscreen {
     fn take_in(&mut self, beside: &mut Beside) {
         let arrived: Vec<Parcel> = beside.parcels.get_mut().unwrap_or_else(PoisonError::into_inner).try_iter().collect();
         for parcel in arrived {
+            // Edges are no part of what is settled here.
+            let news = beside.news;
             beside.news = true;
             match parcel {
                 Parcel::Slab(keys, made) => {
@@ -346,6 +398,14 @@ impl Offscreen {
                     match made {
                         Ok(spots) => self.stock.add(spots),
                         Err(_) => beside.fail(),
+                    }
+                }
+                Parcel::Edges(found) => {
+                    found.iter().for_each(|(key, _)| drop(beside.edges.remove(key)));
+                    beside.news = news;
+                    self.edges_arrived += 1;
+                    if let Some(edges) = &mut self.edges {
+                        edges.add(found);
                     }
                 }
                 Parcel::Sky(key, mirror, behind) => {
@@ -362,6 +422,7 @@ impl Offscreen {
                 }
                 Parcel::Lost => {
                     self.sky_to_come = None;
+                    self.edges = None;
                     beside.fail();
                 }
                 Parcel::Pictures(layers, made) => {

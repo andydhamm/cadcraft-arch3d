@@ -192,12 +192,28 @@ pub fn scene_edge_set(scene: &Scene3d, crease_deg: f64) -> EdgeSet {
     edge_set(&scene.meshes, crease_deg)
 }
 
-/// The edges of a scene, those of its `copies` once: each set with the places its lines are drawn at. The
-/// first set is the scene's own; the others are the edges of one copy of a geometry, in scene space,
-/// with the moves from there to every copy of the same size (another size has other creases).
-pub fn shared_edge_sets(scene: &Scene3d, crease_deg: f64, copies: &Copies) -> Vec<(EdgeSet, Vec<Place>)> {
-    let own = scene.meshes.iter().enumerate().filter(|(i, _)| copies.of_mesh(*i).is_none()).map(|(_, m)| m);
-    let mut out = vec![(edge_set(own, crease_deg), vec![Place::IDENTITY])];
+/// Meshes whose edges are found together, in scene space, with the moves from there to every place the edges are drawn at.
+pub struct EdgePart<'a> {
+    pub meshes: &'a [Mesh],
+    pub places: Vec<Place>,
+}
+
+impl EdgePart<'_> {
+    /// A number made of the shapes: parts with the same have the same edges.
+    pub fn key(&self) -> u64 {
+        self.meshes.iter().fold(self.meshes.len() as u64, |h, m| (h.rotate_left(23) ^ m.print()).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    }
+
+    pub fn corners(&self) -> usize {
+        self.meshes.iter().map(|m| m.indices.len()).sum()
+    }
+}
+
+/// What the edges of a scene are found for: each mesh of its own, and one copy of a geometry for all copies of that size
+/// (another size has other creases).
+pub fn edge_parts<'a>(scene: &'a Scene3d, copies: &Copies) -> Vec<EdgePart<'a>> {
+    let own = scene.meshes.iter().enumerate().filter(|(i, _)| copies.of_mesh(*i).is_none());
+    let mut out: Vec<EdgePart> = own.map(|(_, m)| EdgePart { meshes: std::slice::from_ref(m), places: vec![Place::IDENTITY] }).collect();
     let mut sizes: Vec<(&Copy, Vec<Place>)> = Vec::new();
     for copy in &copies.copies {
         let alike = |first: &Copy| first.source == copy.source && first.place.same_size(&copy.place);
@@ -208,11 +224,12 @@ pub fn shared_edge_sets(scene: &Scene3d, crease_deg: f64, copies: &Copies) -> Ve
         }
     }
     let meshes = |c: &Copy| scene.meshes.get(c.meshes.clone()).unwrap_or(&[]);
-    out.extend(sizes.into_iter().map(|(first, places)| (edge_set(meshes(first), crease_deg), places)));
+    out.extend(sizes.into_iter().map(|(first, places)| EdgePart { meshes: meshes(first), places }));
     out
 }
 
-fn edge_set<'a>(meshes: impl IntoIterator<Item = &'a Mesh>, crease_deg: f64) -> EdgeSet {
+/// Weld every one of `meshes` and split its edges into the fixed feature edges and the smooth candidates for silhouettes.
+pub fn edge_set<'a>(meshes: impl IntoIterator<Item = &'a Mesh>, crease_deg: f64) -> EdgeSet {
     let cos = crease_deg.to_radians().cos();
     let mut set = EdgeSet::default();
     for mesh in meshes {

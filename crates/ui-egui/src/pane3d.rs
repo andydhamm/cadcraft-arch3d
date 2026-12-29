@@ -2693,10 +2693,8 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         if refused && off.problem().is_none() {
             res.drawn = None;
         }
-        // Lamps that still lack the shadow of something keep the view going, and make a picture of its own.
-        let behind = off.shadows_behind();
-        let whole = settled.whole && behind == 0;
-        let shown = key ^ (behind as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        // A frame with more shadows or edges is another picture.
+        let shown = key ^ off.details().wrapping_mul(0x9E37_79B9_7F4A_7C15);
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
         let state: ViewState = (shown, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
@@ -2719,13 +2717,14 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         }
         drop(frame);
         let (view_error, view_retry) = (off.problem(), off.try_again_in());
+        let (details, whole) = (off.lacks_details(), settled.whole && !off.lacks_details());
 
         // Finalize Render: a view change drops the still and cancels a running render.
         let mut ui_state = lock_final(&self.finalize);
         ui_state.observe(&state);
         // Until the renderer says otherwise in this frame nothing is missing; the line that says so is laid out before it.
         let lacks = (!whole || self.missing > 0).then_some(self.missing + settled.lacks);
-        if ui_state.lacks != lacks || behind > 0 {
+        if ui_state.lacks != lacks || details {
             ui_state.lacks = lacks;
             if let Some(beside) = &self.beside {
                 (beside.wake)();
@@ -4645,11 +4644,12 @@ mod tests {
     const SMALL: (u32, u32) = (80, 60);
 
     /// What a pane that never left anything out draws of `m`.
-    fn drawn_at_once(m: &cadcraft_doc::ArchModel) -> Option<Vec<u8>> {
+    fn drawn_at_once(m: &cadcraft_doc::ArchModel, style: Style3d) -> Option<Vec<u8>> {
         let (device, queue) = test_device()?;
         let mut rig = Rig::new(device, queue, SMALL);
         let mut pane = Pane3d::new();
         pane.available = true;
+        pane.style = style;
         pane.sync_doc(1, 1, Some(m));
         rig.frame(&callback_for(&pane, SMALL));
         Some(rig.pixels())
@@ -4658,11 +4658,13 @@ mod tests {
     #[test]
     fn a_garden_comes_after_its_house_and_ends_as_ever() {
         let m = garden(14);
-        let Some(want) = drawn_at_once(&m) else { return };
-        for threads in [true, false] {
+        let styles = [Style3d::Shaded, Style3d::ShadedEdges, Style3d::Technical];
+        for (threads, style) in styles.into_iter().flat_map(|s| [(true, s), (false, s)]) {
+            let Some(want) = drawn_at_once(&m, style) else { return };
             let Some((device, queue)) = test_device() else { return };
             let mut rig = Rig::new(device, queue, SMALL);
             let mut pane = slow_pane(threads);
+            pane.style = style;
             step(&mut pane, &mut rig, (1, 1), &m);
             assert_eq!(pane.loading().map(|l| l.all), Some(14));
             let first = pane.scene().expect("the house is there").meshes.len();
@@ -4670,7 +4672,7 @@ mod tests {
             finish(&mut pane, &mut rig, (1, 1), &m);
             assert!(pane.scene().expect("a scene").meshes.len() > first);
             assert!(rig.res().offscreen.as_ref().is_some_and(|o| o.shadowed_lights() > 1), "lamps cast shadows here");
-            assert!(rig.pixels() == want, "threads {threads}: another picture than that of a pane that waits");
+            assert!(rig.pixels() == want, "{style:?}, threads {threads}: another picture than that of a pane that waits");
             // It is at rest: nothing is drawn again.
             let draws = rig.res().draws;
             step(&mut pane, &mut rig, (1, 1), &m);
@@ -4683,7 +4685,7 @@ mod tests {
     fn another_drawing_gives_up_what_was_on_its_way() {
         let (one, mut two) = (garden(14), garden(3));
         two.walls.truncate(2);
-        let Some(want) = drawn_at_once(&two) else { return };
+        let Some(want) = drawn_at_once(&two, Style3d::Shaded) else { return };
         for frames in [0, 1, 4] {
             let Some((device, queue)) = test_device() else { return };
             let mut rig = Rig::new(device, queue, SMALL);
@@ -4787,7 +4789,7 @@ mod tests {
         let mut m = garden(5);
         m.symbols.insert("chair".into(), cadcraft_doc::arch::SymbolMesh::default());
         m.symbols.remove("tree");
-        let Some(want) = drawn_at_once(&m) else { return };
+        let Some(want) = drawn_at_once(&m, Style3d::Shaded) else { return };
         let Some((device, queue)) = test_device() else { return };
         let mut rig = Rig::new(device, queue, SMALL);
         let mut pane = slow_pane(true);
