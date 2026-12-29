@@ -1768,6 +1768,12 @@ pub struct ViewRing {
     pub points: Vec<[f64; 2]>,
     /// Drawn as its outline alone.
     pub hollow: bool,
+    /// The layer of a wall's type it is, counted from 1 from outside.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<u32>,
+    /// How that layer is filled ([`WallLayer::filling`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fill: String,
 }
 
 impl ViewRing {

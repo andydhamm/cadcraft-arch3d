@@ -81,7 +81,7 @@ impl LayerFunction {
     pub fn fill(self) -> &'static str {
         match self {
             LayerFunction::Structure => "ANSI31",
-            LayerFunction::Insulation => "INSUL",
+            LayerFunction::Insulation => "ZIGZAG",
             _ => NO_FILL,
         }
     }
@@ -205,7 +205,7 @@ impl WallLayer {
             && fill != SOLID_FILL
             && crate::library::pattern(fill).is_none()
         {
-            return Err(format!("layer {n}: unknown fill `{fill}`: none, solid or a hatch pattern such as ANSI31 or INSUL"));
+            return Err(format!("layer {n}: unknown fill `{fill}`: none, solid or a hatch pattern such as ANSI31 or ZIGZAG"));
         }
         if self.line.is_some_and(|v| !(v.is_finite() && (0.0..=MAX_LAYER_LINE).contains(&v))) {
             return Err(format!("layer {n}: `line` must be from 0 to {MAX_LAYER_LINE} mm"));

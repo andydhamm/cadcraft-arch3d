@@ -25,6 +25,14 @@ def look(**kw):
     return cmd('arch.inspect', dict({"walls": True, "levels": True, "rooms": True, "poche": True, "autoDims": True, "dimensions": True, "wallTypes": True, "wallLayers": True}, **kw))
 
 
+def rounded(v):
+    if isinstance(v, float):
+        return round(v, 9) + 0.0
+    if isinstance(v, list):
+        return [rounded(x) for x in v]
+    return {k: rounded(x) for k, x in v.items()} if isinstance(v, dict) else v
+
+
 def same(got, want, what):
     for g, w in zip(got, want):
         near(g, w, WT_TOL, what)
@@ -46,12 +54,12 @@ for ref, out, into in (('outside', 0.0, 0.05), ('inside', 0.05, 0.0), ('center',
     near(rooms[0], (3 - half - H - into) * (4 - 2 * H - 2 * into), 1e-6, "the rooms follow")
     south = [r for r in reply_with(rr, 'autoDims', 1)['autoDims'] if r['side'] == 'south' and r['row'] == 'overall'][0]
     d = {x['handle']: x for x in reply_with(rr, 'dimensions', 1)['dimensions']}
-    near(d[south['handles'][0]]['value'], 6 + 2 * H + 2 * out, 1e-6, "the dimension along the south side follows")
+    near(d[south['handles'][0]]['measurement'], 6 + 2 * H + 2 * out, 1e-6, "the dimension along the south side follows")
     stem = wt_layers(rr, 'w4', nth=1)
     wt_same_lines(wt_boundary(stem, 0)['lines'], [[[3.0575, H + into], [3.0575, 4 - H - into]]], "the partition still ends on the wall")
     if box(rr, 2) != box(rr, 0) or box(rr, 3) != box(rr, 1):
         fail(f"{ref}: one undo takes the whole change back, and redo does it again")
-    looks = [{k: r[k] for k in ('walls', 'rooms', 'wallTypes', 'wallLayers', 'dimensions')} for r in rr if isinstance(r, dict) and 'wallLayers' in r]
+    looks = [{k: rounded(r[k]) for k in ('walls', 'rooms', 'wallTypes', 'wallLayers', 'dimensions')} for r in rr if isinstance(r, dict) and 'wallLayers' in r]
     if looks[2] != looks[0] or looks[3] != looks[1]:
         fail(f"{ref}: undo and redo bring back the same walls, rooms, types and dimensions")
 print("ok: outside, inside or the middle stays, and all that goes by the walls follows in one step")

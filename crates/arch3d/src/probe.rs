@@ -63,7 +63,7 @@ fn framing_part(material: &str) -> Option<&'static str> {
 pub fn part_of(mesh: &Mesh) -> &'static str {
     let mut m = mesh.material.to_lowercase();
     // The material after a part's name could hold any word.
-    if ["window-", "door-", "garage-", "wall-cast", "wall-trim-", "wainscot-"].iter().any(|p| m.starts_with(p))
+    if ["window-", "door-", "garage-", "wall-cast", "wall-face", "wall-trim-", "wainscot-"].iter().any(|p| m.starts_with(p))
         && let Some(end) = m.find(':')
     {
         m.truncate(end);

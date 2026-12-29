@@ -180,8 +180,23 @@ pub fn section_view(scene: &Scene3d, plane: &Plane, up: [f64; 3]) -> Option<Sect
 
 /// The same with `before`, more that hides what lies behind it.
 pub(crate) fn section_view_behind(scene: &Scene3d, plane: &Plane, up: [f64; 3], before: Before) -> Option<SectionView> {
+    section_view_whole(scene, plane, up, before, &BTreeSet::new())
+}
+
+/// The same, where the cuts through the parts of each wall in `whole` are put together to rings: such a wall is a mesh for
+/// each material it shows, and none of them is closed by itself.
+pub(crate) fn section_view_whole(
+    scene: &Scene3d,
+    plane: &Plane,
+    up: [f64; 3],
+    before: Before,
+    whole: &BTreeSet<ArchId>,
+) -> Option<SectionView> {
     let view = OrthoView::new(plane.normal(), up)?;
-    let cut = section_cut(scene, plane, &view);
+    let mut cut = section_cut(scene, plane, &view);
+    if !whole.is_empty() {
+        close_walls(&mut cut, whole);
+    }
     let mut by_object: BTreeMap<(ArchKind, ArchId), Vec<Vec<[f64; 2]>>> = BTreeMap::new();
     for r in &cut.rings {
         by_object.entry((r.kind, r.object)).or_default().push(r.points.clone());
@@ -190,6 +205,42 @@ pub(crate) fn section_view_behind(scene: &Scene3d, plane: &Plane, up: [f64; 3], 
     let caps: Vec<Cap> = by_object.into_values().map(|rings| Cap::new(rings, depth)).chain(before.caps).collect();
     let beyond = visible_lines_beyond(scene, &view, Some(plane), &Before::new(caps, before.solids));
     Some(SectionView { view, cut, beyond })
+}
+
+/// Two ends of cut lines this near are the same (m).
+const SAME_END: f64 = 1e-6;
+
+/// Put the open lines of the walls `whole` together to rings wherever they close.
+fn close_walls(cut: &mut SectionCut, whole: &BTreeSet<ArchId>) {
+    let ours = |l: &Line2| l.kind == ArchKind::Wall && whole.contains(&l.object);
+    let (mut open, mut rest): (Vec<Line2>, Vec<Line2>) = std::mem::take(&mut cut.lines).into_iter().partition(ours);
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < SAME_END && (a[1] - b[1]).abs() < SAME_END;
+    while let Some(first) = open.pop() {
+        let mut used = vec![first];
+        let mut points = vec![first.a, first.b];
+        let mut closed = false;
+        while let Some(end) = points.last().copied() {
+            if used.len() > 2 && near(end, first.a) {
+                closed = true;
+                break;
+            }
+            let next = open.iter().position(|l| l.object == first.object && (near(l.a, end) || near(l.b, end)));
+            let Some(l) = next.map(|i| open.swap_remove(i)) else { break };
+            points.push(if near(l.a, end) { l.b } else { l.a });
+            used.push(l);
+        }
+        points.pop();
+        let area = ring_area(&points);
+        if closed && area.is_finite() && area.abs() > 1e-12 {
+            if area < 0.0 {
+                points.reverse();
+            }
+            cut.rings.push(CutRing::new(ArchKind::Wall, first.object, "wall", points));
+        } else {
+            rest.append(&mut used);
+        }
+    }
+    cut.lines = rest;
 }
 
 #[cfg(test)]

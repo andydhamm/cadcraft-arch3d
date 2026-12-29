@@ -5,7 +5,7 @@ use crate::mesh::Mesh;
 use cadcraft_arch::join::WallShape;
 use cadcraft_arch::opening::ROUGH_ALLOWANCE;
 use cadcraft_doc::arch::is_glass_type;
-use cadcraft_doc::arch::{GLASS_THICKNESS, GLASS_WALL_HEIGHT, GLASS_WALL_TYPE, Opening, Wall};
+use cadcraft_doc::arch::{GLASS_THICKNESS, GLASS_WALL_HEIGHT, GLASS_WALL_TYPE, Opening, Wall, WallPart};
 use cadcraft_geom::Vec2;
 
 fn straight_wall_shape(wall: &Wall, thickness: f64) -> Option<WallShape> {
@@ -103,13 +103,14 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
             out.push(rest);
         }
         out.extend(outer);
+        out = crate::wall_faces::split(&i.faces, wall, (WallPart::Below, wall.thickness), i.outer, out);
         out.extend(crate::niche::back_skins(wall, &lower_in.openings, (base, lower_top)));
     }
 
     let upper = if is_glass_type(&split.upper) { "glass-wall" } else { "wall" };
     if let Some(mut mesh) = upper_mesh(i, base, lower_top, top, upper) {
         crate::wall_wedge::push(&mut mesh, &i.wedges);
-        out.push(mesh);
+        out.extend(crate::wall_faces::split(&i.faces, wall, (WallPart::Above, split.upper_thickness), i.outer, vec![mesh]));
     }
     if out.is_empty() { None } else { Some(out) }
 }

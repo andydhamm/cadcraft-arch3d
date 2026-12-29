@@ -17,7 +17,7 @@ use crate::texture_pattern::{pattern_image, pattern_key};
 use crate::uv::{Lay, lay_uvs};
 use crate::{MaterialDef, Mesh, Scene3d, finish};
 
-const TILE_DEFAULT: [f32; 2] = [1.0, 1.0];
+pub(crate) const TILE_DEFAULT: [f32; 2] = [1.0, 1.0];
 
 /// sRGB bytes to linear light.
 fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
@@ -360,7 +360,7 @@ fn lay_own_material(model: &ArchModel, mesh: &mut Mesh) {
     }
     let (material, board) = match part {
         "column" | "girder" => (MaterialRef::parse(name), true),
-        "soffit-box" => (MaterialRef::parse(name), false),
+        "soffit-box" | crate::wall_faces::FACE => (MaterialRef::parse(name), false),
         "niche-back" => {
             let of = name.strip_prefix('o').and_then(|n| n.parse::<u32>().ok());
             let opening = model.openings.iter().find(|o| Some(o.id.0) == of);

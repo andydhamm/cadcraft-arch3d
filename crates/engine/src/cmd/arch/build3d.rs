@@ -73,11 +73,16 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
             scene
                 .probe(*p)
                 .map(|h| {
-                    json!({
+                    let mut hit = json!({
                         "id": h.id,
                         "part": h.part,
                         "level": h.level,
-                    })
+                    });
+                    if let Some((name, layer)) = layer_hit(&arch_model, &h.id, &h.part, *p) {
+                        hit["type"] = json!(name);
+                        hit["layer"] = json!(layer);
+                    }
+                    hit
                 })
                 .unwrap_or(Value::Null)
         })
@@ -151,6 +156,17 @@ fn parse_bool_param(params: &Value, key: &str) -> crate::Result<bool> {
 /// Absent or `null` yields an empty list (no probing). A non-array value, an
 /// array longer than 1024 entries, an element that is not a 3-number array,
 /// or any non-finite coordinate is rejected with `bad`.
+/// The type and the layer of the wall `id` that the point `p` in its body is in.
+fn layer_hit(model: &cadcraft_doc::ArchModel, id: &str, part: &str, p: Vec3) -> Option<(String, usize)> {
+    if part != "wall" || !model.has_ruling_types() {
+        return None;
+    }
+    let id = id.parse().ok()?;
+    let w = model.wall(id)?;
+    let (_, n) = w.path()?.project(cadcraft_geom::Vec2::new(p.x, p.y));
+    cadcraft_arch3d::wall_faces::layer_at(model, id, n, p.z - w.bottom_z(&model.levels))
+}
+
 fn parse_probe_points(params: &Value) -> crate::Result<Vec<Vec3>> {
     match params.get("probe") {
         None | Some(Value::Null) => Ok(Vec::new()),

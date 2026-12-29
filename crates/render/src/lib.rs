@@ -14,6 +14,7 @@ mod arch_electrical;
 mod arch_foundation;
 mod arch_framing;
 mod arch_furnishing;
+mod arch_layers;
 mod arch_light;
 mod arch_molding;
 mod arch_plan;

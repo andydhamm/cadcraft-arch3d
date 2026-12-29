@@ -8,6 +8,7 @@
 //! identical geometry.
 
 pub mod framing;
+mod layers;
 pub(crate) mod indicators;
 pub(crate) mod interior;
 pub(crate) mod interior_dims;
@@ -16,7 +17,7 @@ pub(crate) mod patterns;
 pub(crate) mod tags;
 
 use crate::hlr::{Line2, OrthoView, merge_collinear, visible_lines};
-use crate::section::{Plane, section_view};
+use crate::section::{Plane, section_view_whole};
 use crate::{Mesh, Scene3d};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{ArchView, DimKind, MAX_VIEW_LINES, ViewDim, ViewGeometry, ViewKind, ViewLabel, ViewLine, ViewPatternLine, ViewRing};
@@ -173,12 +174,12 @@ fn line_order(x: &ViewLine, y: &ViewLine) -> Ordering {
 }
 
 /// The lines and the filled rings of a section of the finished `scene` at `plane`.
-fn finished_section(scene: &Scene3d, plane: &Plane) -> Option<(Vec<Line2>, Vec<ViewRing>)> {
-    let sv = section_view(scene, plane, [0.0, 0.0, 1.0])?;
+fn finished_section(model: &ArchModel, scene: &Scene3d, plane: &Plane) -> Option<(Vec<Line2>, Vec<ViewRing>)> {
+    let sv = section_view_whole(scene, plane, [0.0, 0.0, 1.0], Default::default(), &layers::layered_walls(model))?;
     let mut lines = sv.cut.lines;
     lines.extend(sv.beyond);
     let ring = |r: crate::section::CutRing| ViewRing { kind: r.kind, object: r.object, material: r.material, points: r.points, ..Default::default() };
-    Some((lines, sv.cut.rings.into_iter().map(ring).collect()))
+    Some((lines, layers::split_rings(model, &sv.view, plane, sv.cut.rings.into_iter().map(ring).collect())))
 }
 
 /// The geometry of `view` over `scene` (built from `model`), stamped with `revision`. Never panics; a view that
@@ -238,7 +239,7 @@ fn generate_with(model: &ArchModel, scene: &Scene3d, frames: &Frames, view: &Arc
             };
             let sc = restrict(scene, view, Some(&plane));
             let framed = view.framing && cadcraft_arch::frame::settings(model).is_some();
-            let cut = if framed { framing::section(model, &frames.house, &sc, &plane, view) } else { finished_section(&sc, &plane) };
+            let cut = if framed { framing::section(model, &frames.house, &sc, &plane, view) } else { finished_section(model, &sc, &plane) };
             let Some((lines, rings)) = cut else { return failed(revision, "the section view is not usable") };
             let Some(ov) = OrthoView::elevation(view.look) else { return failed(revision, "the look direction is not usable") };
             (sc, ov, lines, rings)

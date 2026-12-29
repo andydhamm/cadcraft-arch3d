@@ -48,6 +48,10 @@ pub(crate) fn push_cut_fill(
     transparency: u8,
     (paper, seen): (f64, f64),
 ) {
+    if ring.layer.is_some() && !ring.hollow {
+        crate::arch_layers::push_layer_fill(list, handle, ink, pts, &ring.fill, transparency, (paper, seen));
+        return;
+    }
     match if ring.hollow { CutFill::Nothing } else { cut_fill(&ring.material) } {
         CutFill::Solid => push_tris(list, handle, ink, &crate::triangulate_evenodd(&[pts.to_vec()]), transparency),
         CutFill::Ground => {
@@ -62,11 +66,19 @@ pub(crate) fn push_cut_fill(
 /// The strokes of the pattern EARTH in squares of `square` metres inside `ring`; none where they would lie closer than
 /// `least`.
 fn ground_lines(ring: &[Vec2], square: f64, least: f64) -> Vec<Vec<Vec2>> {
-    let Some(pattern) = cadcraft_doc::library::pattern("EARTH") else { return Vec::new() };
+    // Three strokes lie side by side in each square.
+    if square / 3.0 < least {
+        return Vec::new();
+    }
+    pattern_strokes("EARTH", ring, square)
+}
+
+/// The strokes of the hatch pattern `name` inside `ring`, the largest distance between its lines being `square` metres.
+pub(crate) fn pattern_strokes(name: &str, ring: &[Vec2], square: f64) -> Vec<Vec<Vec2>> {
+    let Some(pattern) = cadcraft_doc::library::pattern(name) else { return Vec::new() };
     let size = |v: f64| v.is_finite() && v > 0.0;
     let own = pattern.lines.iter().map(|l| l.delta.1.abs()).fold(0.0, f64::max);
-    // Three strokes lie side by side in each square.
-    if !size(square) || !size(own) || square / 3.0 < least {
+    if !size(square) || !size(own) {
         return Vec::new();
     }
     let hatch = cadcraft_doc::Hatch {
