@@ -166,7 +166,7 @@ impl Offscreen {
         // Shadow maps take a good part of a card's memory: without them there is no frame, and it says so.
         match self.fault(watch, "light") {
             Some(fault) => {
-                self.refuse((scene_key, ground), &fault, scene);
+                self.refuse((scene_key, ground), &fault, scene, Some(std::time::Duration::ZERO));
                 None
             }
             None => frame,
