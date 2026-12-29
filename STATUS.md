@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-29 23:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-29 23:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 43: Framing: the count, and changes by hand**
 
@@ -42,7 +42,7 @@ Updated 2026-12-29 23:15 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | 4 / 4 | 251.7 h so far · expected done Dec 29 23:15–Jan 07 21:52 UTC |
+| 32 | Phase 32 | pending | 4 / 4 | 251.9 h so far · expected done Dec 29 23:30–Jan 07 22:07 UTC |
 | 33 | Framing: the count, and changes by hand | done | — | — |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
@@ -57,11 +57,11 @@ Updated 2026-12-29 23:15 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-1 gate
+1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-8de467a90` | merge upstream upstream/main up to 8de467a90 (39 commits) | gate | qwen4-ws1 |
+| `upstream-sync-8de467a90` | merge upstream upstream/main up to 8de467a90 (39 commits) | merging | qwen4-ws1 |
 
 ## Recent merges
 
@@ -95,7 +95,7 @@ Updated 2026-12-29 23:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2201 |
 | qwen4-mac2 | qwen4 | idle | 9 |
-| qwen4-ws1 | qwen4 | gate | 631 |
+| qwen4-ws1 | qwen4 | idle | 632 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | gate | 257 |
+| qwen4-ws5 | qwen4 | gate | 258 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1794 |
