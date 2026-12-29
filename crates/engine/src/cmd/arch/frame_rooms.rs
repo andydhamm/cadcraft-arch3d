@@ -466,4 +466,39 @@ mod tests {
         let turned = own(&s);
         assert!(turned.len() == 1 && turned[0].joist_direction.is_some_and(|d| (d - 90.0).abs() < 1e-6), "{turned:?}");
     }
+
+    #[test]
+    fn the_joists_of_a_ceiling_turn_and_are_mirrored_with_the_house_and_with_a_copy_of_it() {
+        let house = || {
+            let mut s = house();
+            s.execute("roofauto", &json!({ "style": "gable", "pitch": 6, "level": "Upper" })).unwrap();
+            s
+        };
+        for copy in [false, true] {
+            let mut s = house();
+            let id = upper(&s)[0].clone();
+            let ask = json!({ "ids": [id], "joistDirection": 30, "ceilingJoistDirection": 20, "ceilingJoistSize": "2x8" });
+            s.execute(CMD, &ask).unwrap();
+            let ways = |s: &Session| {
+                let last = s.doc().unwrap().arch.rooms.iter().rev().find_map(|r| r.framing.as_deref().cloned()).unwrap();
+                [last.joist_direction, last.ceiling_joist_direction].map(|d| d.map(|d| (d * 1e6).round() / 1e6))
+            };
+            let all = |s: &Session| {
+                let m = &s.doc().unwrap().arch;
+                let walls = m.walls.iter().map(|w| cadcraft_doc::arch::arch_handle(w.id).hex());
+                walls.chain(m.rooms.iter().map(|r| cadcraft_doc::arch::room_handle(r.id).hex())).collect::<Vec<String>>()
+            };
+            let walls = all(&s);
+            s.execute("rotate", &json!({ "handles": walls, "base": [40, 0], "angle": 90, "copy": copy })).unwrap();
+            assert_eq!(ways(&s), [Some(120.0), Some(110.0)], "turned, copy {copy}");
+        }
+        let mut s = house();
+        let id = upper(&s)[0].clone();
+        s.execute(CMD, &json!({ "ids": [id], "joistDirection": 30, "ceilingJoistDirection": 20, "ceilingJoistSize": "2x8" })).unwrap();
+        let walls: Vec<String> = s.doc().unwrap().arch.walls.iter().map(|w| cadcraft_doc::arch::arch_handle(w.id).hex()).collect();
+        s.execute("mirror", &json!({ "handles": walls, "p1": [40, 0], "p2": [40, 10], "erase": true })).unwrap();
+        let own: Vec<_> =
+            s.doc().unwrap().arch.rooms.iter().filter_map(|r| r.framing.as_deref()).map(|f| (f.joist_direction, f.ceiling_joist_direction)).collect();
+        assert!(matches!(own[..], [(Some(a), Some(b))] if (a - 150.0).abs() < 1e-6 && (b - 160.0).abs() < 1e-6), "{own:?}");
+    }
 }

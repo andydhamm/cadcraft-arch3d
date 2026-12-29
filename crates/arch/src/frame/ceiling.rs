@@ -45,6 +45,8 @@ const LEAST_END: f64 = 0.05;
 const PAST_THE_FACE: f64 = 0.15;
 /// The least length of a short joist beside a wall (m).
 const LEAST_SHORT: f64 = 0.2;
+/// The longest header between two joists for others that end short of a wall (m).
+const LONGEST_HEADER: f64 = 2.0;
 /// How far a joist keeps from where the rafters over it are as low as its top (m).
 const CORNER: f64 = 0.04;
 /// The heights of two boards beside each other this near do not touch (m).
@@ -531,6 +533,9 @@ fn blocks(walls: &[WallAt], c: &CeilingIn, (inner, heads, caps): Under) -> Vec<V
         let ends = stretches(caps.get(&w.wall.id).map_or(&[][..], Vec::as_slice), top, len);
         for (u, v) in ends.into_iter().filter(|(_, z)| *z > c.foot + CLEAR && base < c.foot).map(|(u, _)| u) {
             let n = d.perp() * half;
+            // At a corner its last studs stand in the wall it meets.
+            let past = w.wall.thickness / 2.0;
+            let (u, v) = (if u < 0.01 { u - past } else { u }, if v > len - 0.01 { v + past } else { v });
             let ring = vec![a + d * u - n, a + d * v - n, a + d * v + n, a + d * u + n];
             if c.outline.iter().any(|o| near(o, &ring)) {
                 out.push(ring);
@@ -596,7 +601,8 @@ pub(super) fn lay(c: &CeilingIn, timber: &Timber) -> CeilingMade {
     let layout = &timber.layout;
     let size = c.size(timber);
     let spacing = c.own.ceiling_joist_spacing.unwrap_or(layout.ceiling_joist_spacing);
-    let mut made = Made { c, timber, size, spacing, boards: Vec::new(), boxes: Vec::new(), notes: Vec::new(), far: false, taken: Vec::new() };
+    let mut made =
+        Made { c, timber, size, spacing, boards: Vec::new(), boxes: Vec::new(), notes: Vec::new(), far: false, ends_open: false, taken: Vec::new() };
     made.all();
     made.done()
 }
@@ -615,6 +621,8 @@ struct Made<'a> {
     notes: Vec<String>,
     /// Whether joists run further than a board is long, with nothing under them where two meet.
     far: bool,
+    /// Whether one ends at nothing.
+    ends_open: bool,
     /// What stands at the height of the joists: boards of the roof, and the way they run.
     taken: Vec<(Vec<Vec2>, Vec2)>,
 }
@@ -751,9 +759,12 @@ impl Made<'_> {
                 under = if under.is_empty() { vec![part] } else { combined(&under, &[part], BoolOp::Union)?.concat() };
             }
             // It goes on to the storey its rafters end at.
-            for storey in c.over.iter().filter(|s| c.outline.iter().any(|o| near(o, s))) {
+            for storey in &c.over {
                 // The roof ends at the face of its wall, the floor behind that.
                 let wide = spread(&crate::poly::ensure_ccw(storey), &vec![PAST_THE_FACE; storey.len()])?;
+                if !c.outline.iter().any(|o| near(o, &wide)) {
+                    continue;
+                }
                 under = combined(&under, &[wide], BoolOp::Union)?.concat();
             }
             region = combined(&region.concat(), &under, BoolOp::Intersect)?;
@@ -854,8 +865,9 @@ impl Made<'_> {
         tried.min_by_key(|s| clash(*s)).unwrap_or(edge)
     }
 
-    /// The middles of the joists along those edges of a piece that lie beside nothing it can end on.
-    fn closing(&self, p: &Patch) -> Vec<f64> {
+    /// The middles of the joists along those edges of a piece that lie beside nothing it can end on, and whether the piece
+    /// is on their left.
+    fn closing(&self, p: &Patch) -> Vec<(f64, bool)> {
         let n = p.way.perp();
         let open = |a: Vec2, b: Vec2| p.short.is_none() && self.on(a, b).is_none() && !self.at_a_storey(a, b);
         let along =
@@ -863,10 +875,14 @@ impl Made<'_> {
         // Beside all of an edge that the last digits of its corners turn a little.
         let mid = |(a, b): (Vec2, Vec2)| {
             let (p, q) = (a.dot(n), b.dot(n));
-            if (b - a).perp().dot(n) > 0.0 { p.max(q) + self.size.width / 2.0 + 1e-5 } else { p.min(q) - self.size.width / 2.0 - 1e-5 }
+            if (b - a).perp().dot(n) > 0.0 {
+                (p.max(q) + self.size.width / 2.0 + 1e-5, true)
+            } else {
+                (p.min(q) - self.size.width / 2.0 - 1e-5, false)
+            }
         };
-        let mut out: Vec<f64> = along.filter(|(a, b)| open(*a, *b)).map(mid).collect();
-        out.sort_by(f64::total_cmp);
+        let mut out: Vec<(f64, bool)> = along.filter(|(a, b)| open(*a, *b)).map(mid).collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out
     }
 
@@ -888,12 +904,13 @@ impl Made<'_> {
         let nailed = self.c.held == Held::Rafters;
         // First those along the edges beside a strip of short ones.
         let mut places = self.closing(p);
-        places.extend(if nailed { beside_the_rafters(&beside, w) } else { bay.lines.iter().map(|l| l.0).collect() });
+        let layout = if nailed { beside_the_rafters(&beside, w) } else { bay.lines.iter().map(|l| l.0).collect() };
+        places.extend(layout.into_iter().map(|mid| (mid, false)));
         let mut lines: Vec<(f64, Vec<_>)> = Vec::with_capacity(places.len());
         let mut open = false;
         // Room for one that laps beside its neighbour over a wall.
         let apart = if self.c.walls.is_empty() { w } else { 2.1 * w };
-        for mid in places {
+        for (mid, left) in places {
             let gaps_at = |mid: f64| bay.plan.gaps(p.way, (mid - w / 2.0, mid + w / 2.0));
             let free = |mid: f64| {
                 let gaps = gaps_at(mid);
@@ -901,10 +918,11 @@ impl Made<'_> {
                     .then_some(gaps)
             };
             // Beside a rafter that comes down to the plate in its place: always on the side of the joist before it, so that
-            // two that move do not move apart.
+            // two that move do not move apart, and one along an edge into the piece.
             let moved = beside.iter().flat_map(|(_, v, _)| [v.0 - w / 2.0, v.1 + w / 2.0]).filter(|m| (m - mid).abs() < 2.0 * w);
             let mut tried: Vec<f64> = [mid].into_iter().chain(moved).collect();
-            tried.sort_by(|a, b| (*a > mid + 1e-6).cmp(&(*b > mid + 1e-6)).then((a - mid).abs().total_cmp(&(b - mid).abs())));
+            let away = |m: f64| if left { m < mid - 1e-6 } else { m > mid + 1e-6 };
+            tried.sort_by(|a, b| away(*a).cmp(&away(*b)).then((a - mid).abs().total_cmp(&(b - mid).abs())));
             let Some((mid, mut gaps)) = tried.into_iter().find_map(|m| Some((m, free(m)?))) else { continue };
             if nailed {
                 // Both ends beside a rafter, or on something else that is there.
@@ -927,7 +945,12 @@ impl Made<'_> {
         }
         lines.sort_by(|a, b| a.0.total_cmp(&b.0));
         if let Some(least) = p.short {
-            lines.iter_mut().for_each(|(_, gaps): &mut (f64, Vec<_>)| gaps.retain(|g| g.to - g.from > least));
+            // From the wall to the first long one, not past it.
+            lines.iter_mut().for_each(|(_, gaps): &mut (f64, Vec<_>)| {
+                gaps.sort_by(|a, b| a.from.total_cmp(&b.from));
+                gaps.truncate(1);
+                gaps.retain(|g| g.to - g.from > least);
+            });
         }
         // Nothing is nailed to a stub of one.
         lines.iter_mut().for_each(|(_, gaps): &mut (f64, Vec<_>)| gaps.retain(|g| g.to - g.from > LEAST_SHORT));
@@ -945,13 +968,66 @@ impl Made<'_> {
             self.far = true;
             self.say(format!("the joists over its ceiling run {far:.2} m with nothing under them, further than a board is long"));
         }
-        for piece in std::mem::take(&mut bay.out) {
+        let pieces = self.with_headers(p, std::mem::take(&mut bay.out));
+        for piece in pieces {
             let long = (p.short.is_none() && piece.role == MemberRole::Joist).then(|| piece.ring.clone());
             let before = self.boards.len();
             self.board(piece);
             // The short ones beside it end at the long ones.
             self.taken.extend(long.filter(|_| self.boards.len() > before).map(|ring| (ring, p.way)));
         }
+    }
+
+    /// The boards `out` of the piece `p`: where joists end short of the wall under a valley, they end at a header between the
+    /// next two that go on past them.
+    fn with_headers(&mut self, p: &Patch, mut out: Vec<Piece>) -> Vec<Piece> {
+        let (d, n, w) = (p.way, p.way.perp(), self.size.width);
+        let at_nothing =
+            |(a, b): &(Vec2, Vec2)| (*b - *a).normalized().cross(d).abs() > SAME_WAY && self.on(*a, *b).is_none() && !self.at_a_storey(*a, *b);
+        let bare: Vec<(Vec2, Vec2)> = p.rings.iter().flat_map(|r| sides(r)).filter(at_nothing).collect();
+        if p.short.is_some() || bare.is_empty() {
+            return out;
+        }
+        // Seen from the end in question: how far each joist goes, and where it lies across.
+        for back in [1.0, -1.0] {
+            let along = d * -back;
+            let joists: Vec<Reaching> = (0..out.len())
+                .filter(|k| out[*k].role == MemberRole::Joist)
+                .map(|k| {
+                    let (u, v) = (crate::panelling::extent(&out[k].ring, along), crate::panelling::extent(&out[k].ring, n));
+                    let tip = along * u.1 + n * ((v.0 + v.1) / 2.0);
+                    Reaching { k, u, v, loose: bare.iter().any(|(a, b)| crate::poly::point_segment_dist(tip, *a, *b) < w) }
+                })
+                .collect();
+            for (cut, faces) in short_of_the_wall(&joists, w) {
+                let Some((left, right)) = faces else {
+                    self.ends_open = true;
+                    continue;
+                };
+                let ring = |at: f64| [(at - w, left), (at - w, right), (at, right), (at, left)].map(|(u, v)| along * u + n * v).to_vec();
+                let clear = |at: &f64| ring(*at).iter().chain(&[along * *at + n * ((left + right) / 2.0)]).all(|q| self.is_clear(*q));
+                let nearest = cut.iter().map(|j| j.u.1).fold(f64::INFINITY, f64::min);
+                let Some(at) = (0..80).map(|k| nearest - 0.02 * f64::from(k)).find(clear) else {
+                    self.ends_open = true;
+                    continue;
+                };
+                for j in cut {
+                    let (from, to) = (j.u.0, at - w);
+                    if to - from > LEAST_SHORT {
+                        let ring = [(from, j.v.0), (from, j.v.1), (to, j.v.1), (to, j.v.0)].map(|(u, v)| along * u + n * v).to_vec();
+                        out[j.k].ring = crate::poly::ensure_ccw(&ring);
+                    }
+                }
+                out.push(Piece { ring: crate::poly::ensure_ccw(&ring(at)), role: MemberRole::Header, along: n });
+            }
+        }
+        out
+    }
+
+    /// Whether a joist fits under all rafters at `p`.
+    fn is_clear(&self, p: Vec2) -> bool {
+        let on = self.c.slopes.iter().filter(|s| s.rings.iter().any(|r| holds(r, p)));
+        on.map(|s| s.under(p)).fold(f64::INFINITY, f64::min) >= self.top()
     }
 
     /// One board of a piece at its height: a ledger no higher than the roof over it leaves room for, and beside the rafters
@@ -1035,6 +1111,9 @@ impl Made<'_> {
             out.entry(room).or_insert_with(|| Laid::new(Framed::Ceiling, room)).add(piece.role, Place::At(mid), size, board);
         }
         let mut all: Vec<Member> = out.into_values().flat_map(Laid::done).collect();
+        if self.ends_open && self.far {
+            self.say("some joists over its ceiling end at nothing beside a low part of the roof".to_string());
+        }
         if let Some(text) = self.left_out(&mut all) {
             self.say(text);
         }
@@ -1083,6 +1162,32 @@ impl Made<'_> {
         let out = held::prune(all, (&beside, held::Kind::Joist), counts, |_| false);
         held::said(&out, "rest")
     }
+}
+
+/// A joist seen from one of its ends: how far it goes, where it lies across, and whether that end lies at nothing.
+#[derive(Clone, Copy)]
+struct Reaching {
+    k: usize,
+    u: (f64, f64),
+    v: (f64, f64),
+    loose: bool,
+}
+
+/// Those of `joists` that end at nothing, with the faces of the next two on both sides that go on past them, where there are
+/// two.
+fn short_of_the_wall(joists: &[Reaching], w: f64) -> Vec<(Vec<Reaching>, Option<(f64, f64)>)> {
+    let mut out: Vec<(Vec<Reaching>, Option<(f64, f64)>)> = Vec::new();
+    for j in joists.iter().filter(|j| j.loose) {
+        let past = || joists.iter().filter(|o| !o.loose && o.u.0 < j.u.1 - 2.0 * w && o.u.1 > j.u.1 - 2.0 * w);
+        let left = past().map(|o| o.v.1).filter(|v| *v < j.v.0 + 1e-6).fold(f64::NEG_INFINITY, f64::max);
+        let right = past().map(|o| o.v.0).filter(|v| *v > j.v.1 - 1e-6).fold(f64::INFINITY, f64::min);
+        let faces = (right - left < LONGEST_HEADER).then_some((left, right));
+        match out.iter_mut().find(|(_, there)| *there == faces) {
+            Some((own, _)) => own.push(*j),
+            None => out.push((vec![*j], faces)),
+        }
+    }
+    out
 }
 
 /// How far the joists of a piece run free at most.

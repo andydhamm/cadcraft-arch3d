@@ -63,7 +63,7 @@ pub(crate) fn inputs(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, Boar
             out.push((room.id, BoardsIn { base: "wainscot", object: room.id, level: level(), boards, ..Default::default() }));
         }
         // The ceiling goes with the floor's finish, the panels with their walls'.
-        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::room_open(model, room)) {
+        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::room_open(model, room) || house.keeps_ceiling(model, room)) {
             let (boards, paths) = cadcraft_arch::panelling::ceiling_boards(model, room);
             let molding = (c.molding, c.material.clone());
             out.push((room.id, BoardsIn { base: "ceiling-beam", object: room.id, level: level(), boards, molding, paths }));

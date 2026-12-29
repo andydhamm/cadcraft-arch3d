@@ -23,7 +23,7 @@ pub(super) mod slope;
 mod ties;
 
 /// What is left over the rafters in the thickness of a roof for the boards on them (m).
-const SHEATHING: f64 = 0.016;
+const SHEATHING: f64 = 0.011;
 /// The deepest notch over a plate, by the depth of the rafter.
 const DEEPEST_NOTCH: f64 = 0.7;
 /// Heights this near are one (m).
@@ -103,6 +103,8 @@ pub(super) struct RoofIn {
     pub ceilings: Vec<Ceiling>,
     /// The roofs of other levels that lie over its upright ends.
     pub over: Vec<Roof>,
+    /// Whether so many slopes lie beside each other there that it gets no frame.
+    pub crowded: bool,
 }
 
 impl RoofIn {
@@ -116,6 +118,26 @@ impl RoofIn {
             if rings.iter().any(into) {
                 self.rests.push(Rest::new(b.ring.clone(), [0.0, 0.0, b.z.1], b.z.0));
             }
+        }
+    }
+}
+
+/// The most work the roofs of a house may make: for each the slopes it is laid out with, squared. A house with three roofs of
+/// twelve slopes each makes some four thousand.
+const MOST_WORK: usize = 1_000_000;
+
+/// Marks those of `roofs` that would take longer than a house may, and lets go of what lies beside them.
+pub(super) fn not_too_many<'a>(roofs: impl Iterator<Item = &'a mut RoofIn>) {
+    let of = |r: &Roof| -> usize {
+        let strips = |p: &RoofPlane| p.profile.as_ref().filter(|q| !q.smooth).map_or(1, |q| q.points.len().max(2) - 1);
+        r.planes.iter().filter(|p| is_framed(p)).map(strips).sum()
+    };
+    let mut left = MOST_WORK;
+    for i in roofs {
+        let slopes = i.beside.iter().chain(&i.under).chain(&i.over).map(of).fold(of(&i.roof), usize::saturating_add);
+        match left.checked_sub(slopes.saturating_mul(slopes)) {
+            Some(rest) => left = rest,
+            None => *i = RoofIn { roof: i.roof.clone(), crowded: true, ..Default::default() },
         }
     }
 }
@@ -180,6 +202,18 @@ pub(super) fn slopes(roof: &Roof, timber: &Timber) -> (Vec<Slope>, Vec<String>) 
     let mut out = slope::joined(out);
     out.retain(|s| !s.is_sliver());
     (out, notes)
+}
+
+/// `slopes` of `roof` with those of its planes that get no rafters: ceilings hang under them all the same.
+pub(super) fn covers(roof: &Roof, slopes: &[Slope], timber: &Timber) -> Vec<Slope> {
+    let bare = |k: usize| !slopes.iter().any(|s| s.planes.contains(&k));
+    let rest = roof.planes.iter().enumerate().filter(|(k, p)| is_framed(p) && bare(*k));
+    let of = |(k, p): (usize, &RoofPlane)| {
+        let size = LumberSize::new(timber.layout.rafter.width, p.thickness.max(LEVEL));
+        let one = move |s: &RoofPlane| Some(Slope { roof: roof.id, ..Slope::new(k, s, size.clone(), timber.layout.rafter_spacing)? });
+        crate::roof_parts::strips(p).iter().filter_map(one).collect::<Vec<_>>()
+    };
+    slopes.iter().cloned().chain(rest.flat_map(of)).collect()
 }
 
 /// Whether the boxes round two rings meet.
@@ -434,7 +468,7 @@ fn along_the_edges(slopes: &mut [Slope], lines: &mut Vec<Meeting>, rests: &[Rest
 
 /// Where the rafters of each slope start to be laid out: slopes whose rafters run one way have the same, so that they
 /// meet over the ridge.
-fn starts(slopes: &[Slope], beams: &[Beam], rests: &[Rest], lookouts: (bool, &[Ceiling])) -> Vec<Vec2> {
+fn starts(slopes: &[Slope], beams: &[Beam], rests: &[Rest], lookouts: (bool, &[Ceiling], LumberStandard)) -> Vec<Vec2> {
     let turned = |d: Vec2| if d.x < -1e-6 || (d.x.abs() <= 1e-6 && d.y < 0.0) { -d } else { d };
     let same = |a: &Slope, b: &Slope| a.along.cross(b.along).abs() < slope::SAME_WAY;
     let lowest = |points: Vec<Vec2>, n: Vec2| points.into_iter().min_by(|p, q| p.dot(n).total_cmp(&q.dot(n)));
@@ -454,6 +488,10 @@ fn starts(slopes: &[Slope], beams: &[Beam], rests: &[Rest], lookouts: (bool, &[C
 
 /// The frame of the roof `i`.
 pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
+    if i.crowded {
+        let text = "it is not framed: too many slopes lie beside each other there".to_string();
+        return RoofMade { notes: vec![RoofNote::new(Host::new(Framed::Roof, id), text)], ..Default::default() };
+    }
     let (mut slopes, mut notes) = slopes(&i.roof, timber);
     // With what goes on from it, always in the same order.
     slopes.extend(i.beside.iter().flat_map(|r| self::slopes(r, timber).0));
@@ -494,7 +532,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     beams.iter().filter(|b| first(b) != Some(id)).for_each(|b| others.beam(b));
     let others = others.out.done();
     let on_lines: Vec<MemberKey> = if stepped { lay.out.all().iter().map(|m| m.key).collect() } else { Vec::new() };
-    let starts = starts(&slopes, &beams, &i.rests, (lookouts, &i.ceilings));
+    let starts = starts(&slopes, &beams, &i.rests, (lookouts, &i.ceilings, timber.standard));
     let hips: Vec<&Beam> = beams.iter().filter(|b| b.fold == Fold::Hip).collect();
     for (s, start) in slopes.iter().zip(starts).filter(|(s, _)| s.roof == id) {
         let holes: Vec<&[Vec2]> = i.holes.iter().filter(|(k, _)| s.planes.contains(k)).map(|(_, h)| h.as_slice()).collect();
@@ -571,7 +609,13 @@ fn left_out(
         1 => Some("one of the boards where its slopes meet or end has an end that nothing holds".to_string()),
         n => Some(format!("{n} of the boards where its slopes meet or end have an end that nothing holds")),
     };
-    held::said(&out, "rest").into_iter().chain(said).collect()
+    let none = held::without_a_wall(members, &beside).into_iter().zip(["lower", "upper"]);
+    let ends = none.filter_map(|(n, end)| match n {
+        0 => None,
+        1 => Some(format!("one of its rafters rests on nothing at its {end} end: a wall or a beam is missing under it")),
+        n => Some(format!("{n} of its rafters rest on nothing at their {end} ends: a wall or a beam is missing under them")),
+    });
+    held::said(&out, "rest").into_iter().chain(said).chain(ends).collect()
 }
 
 /// The planes of `roof` the member `m` is in, or runs along.

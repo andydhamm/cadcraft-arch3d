@@ -400,7 +400,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     // Roofs add their save-time proxy layer on first use; a fresh drawing carries no
     // arch layers.
     doc.ensure_layer("A-ROOF");
-    let mut rebuilt = false;
+    let (mut rebuilt, mut unset) = (false, 0);
     let seated = cadcraft_arch::ceiling::seated_ceiling_items(&doc.arch, target_level);
 
     super::roofstyle::restate_in_12(&mut doc.arch, target_level);
@@ -420,6 +420,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         new_roof.id = doc.arch.roofs[idx].id;
         new_roof.covering = doc.arch.roofs[idx].covering;
         new_roof.framing.clone_from(&doc.arch.roofs[idx].framing);
+        unset = cadcraft_arch::frame::follow(&doc.arch.roofs[idx], &mut new_roof);
         doc.arch.roofs[idx] = new_roof;
         rebuilt = true;
     } else {
@@ -449,7 +450,26 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         "projectedArea": projected_area,
         "rebuilt": rebuilt
     });
-    with_not_built("roofauto", s, p, id, reply).map(|reply| with_fit(reply, fit))
+    with_not_built("roofauto", s, p, id, reply).map(|reply| with_unset(with_fit(reply, fit), unset))
+}
+
+/// `reply` with a warning that the rafters asked for on `unset` slopes have gone with those slopes.
+pub(super) fn with_unset(mut reply: Value, unset: usize) -> Value {
+    if unset > 0 {
+        let text = json!(unset_text(unset));
+        match reply.get_mut("warnings").and_then(Value::as_array_mut) {
+            Some(all) => all.push(text),
+            None => reply["warnings"] = json!([text]),
+        }
+    }
+    reply
+}
+
+fn unset_text(unset: usize) -> String {
+    match unset {
+        1 => "a slope with rafters of its own is gone, and what was set for it with it".to_string(),
+        n => format!("{n} slopes with rafters of their own are gone, and what was set for them with them"),
+    }
 }
 
 /// `reply` with what the roof had to give up beside a higher storey among its warnings.
@@ -513,6 +533,8 @@ pub(crate) struct Refreshed {
     fitted: Vec<Told>,
     /// Those that are back, the storey that stood on all of their level having gone.
     restored: Vec<Told>,
+    /// Those that lost what was set for the rafters of a slope, the slope being gone.
+    unset: Vec<Told>,
 }
 
 #[derive(Debug)]
@@ -532,7 +554,13 @@ impl Told {
 impl Refreshed {
     /// Say on the command line, and in the reply of the command that runs, which roofs were not rebuilt or not as asked.
     pub fn tell(self, s: &mut Session) {
-        let all = [(&self.kept, "stays as it was"), (&self.removed, "is gone"), (&self.fitted, "is made to fit"), (&self.restored, "is back")];
+        let all = [
+            (&self.kept, "stays as it was"),
+            (&self.removed, "is gone"),
+            (&self.fitted, "is made to fit"),
+            (&self.restored, "is back"),
+            (&self.unset, "has other slopes"),
+        ];
         for (roofs, what) in all {
             for r in roofs {
                 s.echo(format!("Roof r{} of \"{}\" {what}: {}.", r.roof.0, r.level, r.why));
@@ -550,9 +578,16 @@ impl Refreshed {
         self
     }
 
+    /// Put to it that `roof` lost what was set for `unset` of its slopes.
+    fn lost(&mut self, d: &Drawing, roof: &Roof, unset: usize) {
+        if unset > 0 {
+            self.unset.push(Told::new(d, roof, &unset_text(unset)));
+        }
+    }
+
     /// Put `later` to it, made after it: of a roof in both, what came of it last.
     pub fn add(&mut self, later: Refreshed) {
-        for list in [&mut self.kept, &mut self.removed, &mut self.fitted, &mut self.restored] {
+        for list in [&mut self.kept, &mut self.removed, &mut self.fitted, &mut self.restored, &mut self.unset] {
             list.retain(|r| !later.of.contains(&r.roof));
         }
         self.of.extend(later.of);
@@ -563,11 +598,18 @@ impl Refreshed {
         self.removed.extend(later.removed);
         self.fitted.extend(later.fitted);
         self.restored.extend(later.restored);
+        self.unset.extend(later.unset);
     }
 
     /// `reply` with the roofs that were not rebuilt or not as asked, when there are any.
     pub fn in_reply(&self, mut reply: Value) -> Value {
-        let all = [("roofsKept", &self.kept), ("roofsRemoved", &self.removed), ("roofsFitted", &self.fitted), ("roofsRestored", &self.restored)];
+        let all = [
+            ("roofsKept", &self.kept),
+            ("roofsRemoved", &self.removed),
+            ("roofsFitted", &self.fitted),
+            ("roofsRestored", &self.restored),
+            ("slopesUnset", &self.unset),
+        ];
         for (key, roofs) in all {
             if roofs.is_empty() {
                 continue;
@@ -625,6 +667,7 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
                 if let Some(fit) = fit.filter(|_| new_roof.planes != roof.planes) {
                     done.fitted.push(Told::new(d, roof, &fit));
                 }
+                done.lost(d, roof, cadcraft_arch::frame::follow(roof, &mut new_roof));
                 kept.push(new_roof);
                 done.rebuilt = done.rebuilt.saturating_add(1);
             }
@@ -651,7 +694,9 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
                 done.restored.push(Told::new(d, &roof, &"the storey that stood on all of this level has gone"));
                 done.fitted.extend(fit.map(|fit| Told::new(d, &roof, &fit)));
                 done.rebuilt = done.rebuilt.saturating_add(1);
-                kept.push(Roof { covering: roof.covering, ..new });
+                let mut new = Roof { covering: roof.covering, ..new };
+                done.lost(d, &roof, cadcraft_arch::frame::follow(&roof, &mut new));
+                kept.push(new);
             }
             Err(RoofError::Covered | RoofError::OpenStorey) => covered.push(roof),
             Err(_) if has_loose_walls(&d.arch, roof.level) => covered.push(roof),

@@ -261,6 +261,43 @@ fn a_curved_roof_is_not_framed_and_says_so() {
     assert!(h.roof_notes().any(|n| n.text.contains("curved")));
 }
 
+/// Many roofs in one place would each be laid out with all the others.
+#[test]
+fn a_heap_of_roofs_is_not_framed_and_a_row_of_them_is() {
+    let one = over(&SQUARE, PLAIN).roofs[0].clone();
+    let many = |by: f64| {
+        let mut m = over(&SQUARE, PLAIN);
+        m.roofs.clear();
+        for k in 0..64 {
+            let mut r = one.clone();
+            r.manual = true;
+            let planes = r.planes.clone();
+            r.planes = planes.iter().cycle().take(32).cloned().collect();
+            for p in &mut r.planes {
+                p.ring.iter_mut().for_each(|q| q.x += by * f64::from(k));
+                p.base_edge[0] += by * f64::from(k);
+                p.base_edge[2] += by * f64::from(k);
+            }
+            if by > 0.0 {
+                r.planes.truncate(2);
+            }
+            m.push_roof(r);
+        }
+        m
+    };
+    let framed = |m: &ArchModel| {
+        let h = frame(m);
+        let notes = h.roof_notes().filter(|n| n.text.contains("too many slopes")).count();
+        (m.roofs.iter().filter(|r| h.roof(r.id).is_some_and(|b| b.len() > 10)).count(), notes)
+    };
+    let heap = many(0.0);
+    let start = std::time::Instant::now();
+    assert_eq!(framed(&heap), (0, 64));
+    assert!(start.elapsed().as_secs_f64() < 20.0, "{:?}", start.elapsed());
+    assert!(frame(&heap).planes_shown(&heap, &heap.roofs[0]).is_empty(), "the finished roofs stay");
+    assert_eq!(framed(&many(12.0)), (64, 0));
+}
+
 #[test]
 fn a_dormer_leaves_its_hole_free_and_says_that_its_walls_have_no_frame() {
     let mut m = over(&SQUARE, House { pitch: 12.0, ..PLAIN });

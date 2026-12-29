@@ -1,7 +1,7 @@
 //! The rafters of one slope: on their layout between the boards of its lines, with double ones and headers round what
 //! stands in it, and lookouts over a gable wall that carry the fly rafter outside it.
 
-use cadcraft_doc::arch::LumberSize;
+use cadcraft_doc::arch::{LumberSize, LumberStandard};
 use cadcraft_geom::Vec2;
 
 use super::cut::{Run, runs};
@@ -105,25 +105,30 @@ fn wells(s: &Slope, holes: &[&[Vec2]], w: f64) -> Vec<Patch> {
 }
 
 /// Where the first of the rafters inside a gable wall stands, for the layout of the slopes beside it to start at.
-pub(super) fn origin(s: &Slope, rests: &[Rest], (lookouts, ceilings): (bool, &[Ceiling])) -> Option<Vec2> {
+pub(super) fn origin(s: &Slope, rests: &[Rest], (lookouts, ceilings, standard): (bool, &[Ceiling], LumberStandard)) -> Option<Vec2> {
     let rake = s.sides.iter().flatten().find(|side| side.what == What::Rake && wall_beside(s, side, rests).is_some())?;
-    let (_, from, over) = inside_the_wall(s, rake, rests, (lookouts, ceilings))?;
+    let (_, from, over) = inside_the_wall(s, rake, rests, (lookouts, ceilings, &super::lines::shallower(standard, &s.size)))?;
     let by = if over { from + s.size.width / 2.0 } else { from };
     Some(rake.a + rake.dir().perp() * by)
 }
 
+/// Whether there are lookouts, the ceilings under them, and the sizes one can have.
+type Carried<'a> = (bool, &'a [Ceiling], &'a [LumberSize]);
+
 /// How far in from the edge `side` the wall's studs begin, where the first rafter inside begins, and whether lookouts
 /// carry the roof out there.
-fn inside_the_wall(s: &Slope, side: &Side, rests: &[Rest], (lookouts, ceilings): (bool, &[Ceiling])) -> Option<(f64, f64, bool)> {
+fn inside_the_wall(s: &Slope, side: &Side, rests: &[Rest], (lookouts, ceilings, sizes): Carried) -> Option<(f64, f64, bool)> {
     let (from, to) = wall_beside(s, side, rests)?;
     let w = s.size.width;
     let n = side.dir().perp();
     let wide = s.rings.first().map_or(0.0, |r| crate::panelling::extent(r, n).1 - side.a.dot(n));
-    // As far behind the wall as they reach out past it, unless ceiling joists stand there.
+    // As far behind the wall as they reach out past it, unless ceiling joists leave no room for the lowest of them.
     let low = if s.under(side.a) < s.under(side.b) { side.a } else { side.b };
+    let lift = (s.size.depth - sizes.last().map_or(s.size.depth, |size| size.depth)) * s.grad.len().hypot(1.0);
     let in_the_way = |(rings, top): &Ceiling| {
-        let foot = low + n * (to + 0.1) + s.along * 1.0;
-        *top > s.under(foot) - s.grad.len() * 0.4 && rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, foot))
+        let from = rings.iter().map(|r| crate::panelling::extent(r, s.along).0).fold(f64::INFINITY, f64::min);
+        let foot = low + n * (to + 0.1) + s.along * (from - low.dot(s.along) + s.spacing);
+        *top > s.under(foot) + lift && rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, foot))
     };
     let first = if ceilings.iter().any(in_the_way) { to } else { to.max((2.0 * from).min(to + s.spacing - w)) };
     let over = lookouts && from >= LEAST_OVERHANG && wide > first + 2.0 * w;
@@ -187,7 +192,11 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
             let all = strip(v.0).into_iter().chain(whole).filter(|r| overlaps(r.along(), u));
             all.max_by(|a, b| (a.along().1 - a.along().0).total_cmp(&(b.along().1 - b.along().0)))
         };
-        let wall = if side.what == What::Rake { inside_the_wall(s, side, &lay.rests, (lookouts, lay.ceilings)) } else { None };
+        let wall = if side.what == What::Rake {
+            inside_the_wall(s, side, &lay.rests, (lookouts, lay.ceilings, &super::lines::shallower(lay.timber.standard, &s.size)))
+        } else {
+            None
+        };
         let by = wall.map_or(0.0, |(_, by, _)| by);
         // One of the layout that stands nearly there takes its place.
         let snapped = |by: f64| {

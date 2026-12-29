@@ -27,6 +27,7 @@ mod opening;
 mod roof;
 #[cfg(test)]
 mod roof_tests;
+mod slope_settings;
 mod storeys;
 mod wall;
 #[cfg(test)]
@@ -34,6 +35,7 @@ mod wall_tests;
 
 pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
 pub use member::{Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, of_mesh};
+pub use slope_settings::{follow, point_in};
 
 /// Most members of one kind in one object.
 const MOST: usize = 2000;
@@ -132,12 +134,8 @@ pub fn level_shows(model: &ArchModel, level: u32, at: Vec2) -> bool {
     settings(model).is_some_and(|f| f.floors && f.shows(level, at))
 }
 
-/// Which planes of `roof` show their framing in place of their finish, by index.
-pub fn planes_shown(model: &ArchModel, roof: &Roof) -> Vec<usize> {
-    let Some(f) = settings(model).filter(|f| f.roofs) else { return Vec::new() };
-    let shown = |p: &cadcraft_doc::arch::RoofPlane| roof::is_framed(p) && f.shows(roof.level, crate::poly::centre(&p.ring));
-    roof.planes.iter().enumerate().filter(|(_, p)| shown(p)).map(|(i, _)| i).collect()
-}
+/// A ceiling no lower than this under the rafters is fixed to them (m).
+const ON_THE_RAFTERS: f64 = 0.15;
 
 /// The sizes, the distances and the material the whole frame is laid out with.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -252,7 +250,8 @@ impl HouseFrame {
         let walls = WallAt::of(model, (f, &timber.layout), &mut prints);
         let floors = floors_of(model, &timber, (&walls, &mut prints), prev.floors);
         let slopes: Vec<roof::seat::Slopes> = model.roofs.iter().map(|r| (r.level, roof::slopes(r, &timber).0)).collect();
-        let (heads, ceilings, open_notes) = under_the_roofs(model, &walls, &slopes, &floors);
+        let covers: Vec<roof::seat::Slopes> = model.roofs.iter().zip(&slopes).map(|(r, (_, s))| (r.level, roof::covers(r, s, &timber))).collect();
+        let (heads, ceilings, open_notes) = under_the_roofs(model, &walls, (&slopes, &covers), &floors);
         let (walls, mut cuts, caps) = wall_inputs(model, &timber, (walls, &floors, &heads), &mut prints);
         let walls = parts(prev.walls, walls.into_iter(), |_, i| {
             let made = wall::lay(i, &timber);
@@ -277,7 +276,9 @@ impl HouseFrame {
             i.ceilings = under.iter().filter(|(level, _)| *level == i.roof.level).map(|(_, c)| c.clone()).collect();
             (id, i)
         });
-        let roofs = parts(prev.roofs, roofs, |id, i| {
+        let mut roofs: Vec<(ArchId, roof::RoofIn)> = roofs.collect();
+        roof::not_too_many(roofs.iter_mut().map(|(_, i)| i));
+        let roofs = parts(prev.roofs, roofs.into_iter(), |id, i| {
             let made = roof::lay(id, i, &timber);
             Made { members: made.members.into_iter().collect(), planes: made.planes, said: made.notes, ..Default::default() }
         });
@@ -408,6 +409,35 @@ impl HouseFrame {
     /// The members of the roof `id`.
     pub fn roof(&self, id: ArchId) -> Option<&Members> {
         self.roofs.get(&id).map(|p| &p.made.members)
+    }
+
+    /// Which planes of `roof` show their framing in place of their finish, by index: those with rafters. One that is too
+    /// thin for them, or bent, keeps its finish.
+    pub fn planes_shown(&self, model: &ArchModel, roof: &Roof) -> Vec<usize> {
+        let Some(f) = settings(model).filter(|f| f.roofs) else { return Vec::new() };
+        let Some(part) = self.roofs.get(&roof.id) else { return Vec::new() };
+        let rafters = part.made.members.iter().zip(&part.made.planes).filter(|(m, _)| m.key.role == MemberRole::Rafter);
+        let framed: BTreeSet<usize> = rafters.flat_map(|(_, on)| on.iter().copied()).collect();
+        let shown = |(k, p): &(usize, &cadcraft_doc::arch::RoofPlane)| framed.contains(k) && f.shows(roof.level, crate::poly::centre(&p.ring));
+        roof.planes.iter().enumerate().filter(shown).map(|(k, _)| k).collect()
+    }
+
+    /// Whether `room`, whose floors show their frame, keeps the board of its ceiling: it is under a roof, and no joists and
+    /// no rafters stand in for it.
+    pub fn keeps_ceiling(&self, model: &ArchModel, room: &Room) -> bool {
+        if !room_open(model, room) || !room.room_type.has_ceiling() || self.ceiling(room.id).is_some_and(|c| !c.is_empty()) {
+            return false;
+        }
+        let mid = crate::poly::centre(&room.polygon);
+        let over = |r: &&Roof| r.level == room.level;
+        let plane = model.roofs.iter().filter(over).find_map(|r| {
+            let k = r.planes.iter().position(|p| roof::is_framed(p) && cadcraft_geom::point_in_polygon(&p.ring, mid))?;
+            Some((r, k))
+        });
+        let Some((r, k)) = plane else { return false };
+        let clear = |z: f64| crate::ceiling::underside_z_of(&r.planes[k], mid).is_some_and(|under| under - z > ON_THE_RAFTERS);
+        let hangs = room.flat_ceiling && crate::ceiling::flat_ceiling_z(model, room).is_some_and(clear);
+        hangs || !self.planes_shown(model, r).contains(&k)
     }
 
     /// The members of the roof `id` in or along its `planes`.
@@ -663,7 +693,9 @@ fn wall_inputs(
         let roof_top = if model.roofs.is_empty() || glass.is_some() {
             None
         } else {
-            crate::wall_top::roof_top_polyline_in(&straight, prints.of(w.base_level).joined.as_deref(), w, base, top)
+            let print = prints.of(w.base_level).joined.as_deref();
+            let own = crate::wall_top::roof_top_polyline_in(&straight, print, w, base, top);
+            own.or_else(|| crate::wall_top::roof_top_polyline_in(&straight, Some(&in_line_with(print?, w)?), w, base, top))
         };
         let on = openings.get(&w.id).into_iter().flatten().map(|o| {
             let sill = o.sill + crate::floor::opening_offset(model, w, o);
@@ -692,15 +724,34 @@ fn wall_inputs(
     (out, cuts, caps)
 }
 
+/// The part of the outline `print` that the outside wall `w` lies on where walls in one line are one side of it, and that
+/// side has the name of another one.
+fn in_line_with(print: &Footprint, w: &Wall) -> Option<Footprint> {
+    if !w.exterior || w.is_curved() || print.edges.iter().any(|e| e.wall == w.id) {
+        return None;
+    }
+    let (d, mid) = ((w.end - w.start).normalized(), w.start.mid(w.end));
+    let on = |e: &&crate::roof::FootprintEdge| {
+        let off = crate::poly::point_segment_dist(mid, e.a, e.b);
+        (e.b - e.a).normalized().cross(d).abs() < 1e-3 && off < w.thickness / 2.0 + 0.01
+    };
+    let e = print.edges.iter().find(on)?;
+    let along = (e.b - e.a).normalized();
+    let at = |p: Vec2| e.a + along * (p - e.a).dot(along).clamp(0.0, e.a.dist(e.b));
+    let (a, b) = if along.dot(d) > 0.0 { (at(w.start), at(w.end)) } else { (at(w.end), at(w.start)) };
+    let edge = crate::roof::FootprintEdge { against: e.against, ..crate::roof::FootprintEdge::new(w.id, a, b) };
+    (a.dist(b) > 0.1).then(|| Footprint { edges: vec![edge], ..Default::default() })
+}
+
 /// The heights the walls under roofs end at there, outside ones under the rafters and inside ones under the joists of the
-/// ceilings, and those ceilings.
+/// ceilings, and those ceilings. `slopes` are those with rafters, `covers` all.
 fn under_the_roofs(
     model: &ArchModel,
     walls: &[WallAt],
-    slopes: &[roof::seat::Slopes],
+    (slopes, covers): (&[roof::seat::Slopes], &[roof::seat::Slopes]),
     floors: &Floors,
 ) -> (BTreeMap<ArchId, Vec<storeys::Cap>>, Vec<ceiling::CeilingIn>, Vec<RoofNote>) {
-    if slopes.iter().all(|(_, s)| s.is_empty()) {
+    if covers.iter().all(|(_, s)| s.is_empty()) {
         return Default::default();
     }
     let mut heads = roof::seat::caps(model, walls, slopes, |w, p| ceiling_beside(model, w, p));
@@ -710,7 +761,7 @@ fn under_the_roofs(
         let higher = model.levels.iter().filter(|l| l.elevation > from).filter_map(|l| floors.get(&ArchId(l.index)));
         higher.flat_map(|f| f.made.under.iter().map(|u| u.ring.clone())).collect()
     };
-    let plan = ceiling::plan(model, (walls, slopes, &heads), &storeys);
+    let plan = ceiling::plan(model, (walls, covers, &heads), &storeys);
     heads.extend(plan.caps);
     let text = "its ceiling is not framed: only a part of it lies under the roof";
     let bare = plan.bare.into_iter().map(|id| RoofNote::new(Host::new(Framed::Ceiling, id), text.to_string())).collect();
@@ -1145,7 +1196,7 @@ mod tests {
         let mut m = full_house();
         let all = HouseFrame::make(&m, None).members().count();
         m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
-        assert!(!is_shown(&m) && !wall_shows(&m, &m.walls[0]) && planes_shown(&m, &m.roofs[0]).is_empty());
+        assert!(!is_shown(&m) && !wall_shows(&m, &m.walls[0]) && HouseFrame::make(&m, None).planes_shown(&m, &m.roofs[0]).is_empty());
         assert_eq!(HouseFrame::make(&m, None).members().count(), all);
         m.frame = Some(FrameSettings { whole: true, ..Default::default() });
         assert!(!is_shown(&m), "switched off");

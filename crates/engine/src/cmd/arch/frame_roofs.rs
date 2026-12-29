@@ -18,16 +18,6 @@ const CMD: &str = "roof.framing";
 const KEYS: [&str; 5] = ["rafterSize", "rafterSpacing", "ridgeSize", "lookouts", "ties"];
 const OF_A_PLANE: [&str; 2] = ["rafterSize", "rafterSpacing"];
 
-/// A point in the plane `p`, by which it is found again.
-fn point_in(p: &RoofPlane) -> Option<Vec2> {
-    let ring = &p.ring;
-    let n = ring.len();
-    let edge = |q: Vec2| (0..n).map(|i| cadcraft_arch::poly::point_segment_dist(q, ring[i], ring[(i + 1) % n])).fold(f64::INFINITY, f64::min);
-    let middle = ring.iter().fold(Vec2::ZERO, |a, q| a + *q) / n.max(1) as f64;
-    let corners = (0..n).map(|i| (ring[i] + ring[(i + 1) % n] + ring[(i + 2) % n]) / 3.0);
-    [middle].into_iter().chain(corners).filter(|q| point_in_polygon(ring, *q)).max_by(|a, b| edge(*a).total_cmp(&edge(*b)))
-}
-
 /// Whether `p` is a slope and not a parapet.
 fn is_slope(p: &RoofPlane) -> bool {
     p.is_covering() && p.ring.len() >= 3
@@ -70,7 +60,7 @@ fn of_a_plane(p: &Value, f: &mut RoofFraming, plane: &RoofPlane) -> Result<()> {
     let mut it = own.map(|k| f.planes.remove(k)).unwrap_or_default();
     size(CMD, p, "rafterSize", &mut it.rafter)?;
     spacing(CMD, p, "rafterSpacing", &mut it.rafter_spacing)?;
-    it.at = point_in(plane).ok_or_else(|| bad(CMD, "the plane is too narrow"))?;
+    it.at = cadcraft_arch::frame::point_in(plane).ok_or_else(|| bad(CMD, "the plane is too narrow"))?;
     if it != (PlaneFraming { at: it.at, ..Default::default() }) {
         f.planes.push(it);
     }
@@ -293,6 +283,58 @@ mod tests {
         assert_eq!(sizes(&s, "rafter"), set(&["2x6", "2x8"]));
         s.execute(CMD, &json!({ "id": "r0p1", "rafterSize": null })).unwrap();
         assert!(s.doc().unwrap().arch.roofs[0].framing.is_none());
+    }
+
+    /// The slope of the first roof over the wall `w`.
+    fn over(s: &Session, w: u32) -> Option<String> {
+        let r = &s.doc().unwrap().arch.roofs[0];
+        r.planes.iter().position(|p| p.eave_wall == Some(ArchId(w))).map(|k| format!("r0p{k}"))
+    }
+
+    #[test]
+    fn what_is_set_for_a_slope_stays_over_its_wall_when_the_roof_is_made_again() {
+        for (wall, makes) in [
+            (2, json!({ "style": "hip" })),
+            (0, json!({ "style": "hip" })),
+            (2, json!({ "style": "gambrel" })),
+            (0, json!({ "style": "shed", "lowWall": "w0" })),
+        ] {
+            let mut s = house();
+            let id = over(&s, wall).unwrap();
+            s.execute(CMD, &json!({ "id": id, "rafterSize": "2x6" })).unwrap();
+            let mut edit = makes.clone();
+            edit["id"] = json!("r0");
+            let r = s.execute("roof.edit", &edit).unwrap();
+            let now = over(&s, wall).unwrap();
+            let row = s.execute(CMD, &json!({ "ids": ["r0"] })).unwrap()["roofs"][0].clone();
+            assert_eq!((&row["planes"][0]["id"], &row["planes"][0]["rafterSize"]), (&json!(now), &json!("2x6")), "{makes}: {row}");
+            assert_eq!(row["planes"].as_array().unwrap().len(), 1, "{makes}");
+            assert!(!r.to_string().contains("rafters of its own"), "{r}");
+        }
+        // The walls move so far that the place the slope was picked at is under another slope.
+        let mut s = house();
+        let id = over(&s, 2).unwrap();
+        s.execute(CMD, &json!({ "id": id, "rafterSize": "2x6" })).unwrap();
+        s.execute("arch.wall.move", &json!({ "id": "w2", "distance": 5 })).unwrap();
+        let row = s.execute(CMD, &json!({ "ids": ["r0"] })).unwrap()["roofs"][0].clone();
+        assert_eq!(row["planes"][0]["id"], json!(over(&s, 2).unwrap()), "{row}");
+    }
+
+    #[test]
+    fn what_was_set_for_a_slope_that_is_gone_is_dropped_and_the_reply_says_so() {
+        let mut s = house();
+        let id = over(&s, 2).unwrap();
+        s.execute(CMD, &json!({ "id": id, "rafterSize": "2x6" })).unwrap();
+        let r = s.execute("roof.edit", &json!({ "id": "r0", "style": "shed", "lowWall": "w0" })).unwrap();
+        assert!(r["warnings"].to_string().contains("a slope with rafters of its own is gone"), "{r}");
+        assert!(s.doc().unwrap().arch.roofs[0].framing.is_none());
+
+        let mut s = house();
+        s.execute("roof.edit", &json!({ "id": "r0", "style": "hip" })).unwrap();
+        let id = over(&s, 1).unwrap();
+        s.execute(CMD, &json!({ "id": id, "rafterSize": "2x6" })).unwrap();
+        let r = s.execute("roofauto", &json!({ "style": "gable", "pitch": 6, "overhang": 0.4, "thickness": 0.25 })).unwrap();
+        assert!(r["warnings"].to_string().contains("a slope with rafters of its own is gone"), "{r}");
     }
 
     #[test]

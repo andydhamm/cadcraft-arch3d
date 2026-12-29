@@ -170,7 +170,9 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
                 c.direction = c.direction.map(turned);
             }
             if let Some(f) = r.framing.as_mut() {
-                f.joist_direction = f.joist_direction.map(turned);
+                for way in [&mut f.joist_direction, &mut f.ceiling_joist_direction] {
+                    *way = way.map(turned);
+                }
             }
         }
         // Moved with all its walls, an automatic roof is still the automatic one.

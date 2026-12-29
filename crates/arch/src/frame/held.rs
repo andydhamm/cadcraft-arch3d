@@ -221,6 +221,24 @@ pub(super) fn hanging(members: &[Member], (beside, stops): (&[Body], &[Stop]), c
     (0..members.len()).filter(|k| counts(&members[*k]) && hangs(*k)).count()
 }
 
+/// How many rafters of `members` have nothing under their lower part, and how many under their upper part, by more than a
+/// rafter hangs out past a wall. The board across their ends hangs on them and carries none.
+pub(super) fn without_a_wall(members: &[Member], beside: &[Body]) -> [usize; 2] {
+    let bodies: Vec<(MemberRole, Body)> = members.iter().map(|m| (m.key.role, Body::of(m))).collect();
+    let mut out = [0, 0];
+    for (k, (_, me)) in bodies.iter().enumerate().filter(|(_, b)| b.0 == MemberRole::Rafter) {
+        let others = bodies.iter().enumerate().filter(|(i, (role, _))| *i != k && *role != MemberRole::SubFascia).map(|(_, (_, b))| b);
+        let hold = Hold::of(me, others.chain(beside), Kind::Rafter);
+        let rises = Vec2::new(me.foot[0], me.foot[1]).dot(me.along) >= 0.0;
+        for (e, far) in [(0, hold.on.first().map(|u| u - hold.u.0)), (1, hold.on.last().map(|u| hold.u.1 - u))] {
+            if !hold.ends[e] && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_TAIL {
+                out[usize::from((e == 1) == rises)] += 1;
+            }
+        }
+    }
+    out
+}
+
 /// Takes those of `members` that `counts` names and that nothing holds at an end off them, and then what those held.
 /// `beside` is what else is there and `kind` how they are held. `is_open` tells for the upper end of one whether nothing of the roof goes on past it.
 /// How many of each role are left out.
