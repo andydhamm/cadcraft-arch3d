@@ -167,6 +167,11 @@ pub enum Style {
 }
 
 impl Style {
+    /// Whether the edges of the scene are drawn as lines over it.
+    pub(crate) fn has_lines(self) -> bool {
+        matches!(self, Style::ShadedEdges | Style::HiddenLine | Style::Technical)
+    }
+
     fn code(self) -> u32 {
         match self {
             Style::Shaded => STYLE_SHADED,
@@ -364,10 +369,9 @@ pub struct Offscreen {
     /// The copies in the scene that is resident, and what finds them.
     pub(crate) copies: Copies,
     pub(crate) finder: Finder,
-    /// Counts the edges that arrived ([`Offscreen::details`]).
-    pub(crate) edges_arrived: u64,
-    /// The environment whose pictures are being made: a frame does without them.
-    pub(crate) sky_to_come: Option<u64>,
+    /// Counts what arrived ([`Offscreen::arrived`]), and how often that failed ([`Offscreen::draw_at_once`]).
+    pub(crate) parcels: u64,
+    pub(crate) failures: u64,
     /// The work beside the window ([`Offscreen::work_beside`]).
     pub(crate) beside: Option<crate::settle::Beside>,
     /// The triangles sharing a geometry must save ([`Copies::of`]).
@@ -477,8 +481,8 @@ impl Offscreen {
             stock: Stock::default(),
             copies: Copies::default(),
             finder: Finder::default(),
-            edges_arrived: 0,
-            sky_to_come: None,
+            parcels: 0,
+            failures: 0,
             beside: None,
             worth_sharing: WORTH_SHARING,
             edges: None,
@@ -951,7 +955,7 @@ impl Offscreen {
 
     /// Prepare the edge pass of a style that draws edges; returns whether it does.
     fn prepare_edges(&mut self, scene: &Scene3d, scene_key: u64, camera: &Camera, opts: &RenderOptions, vp: [[f32; 4]; 4]) -> bool {
-        let with_edges = matches!(opts.style, Style::ShadedEdges | Style::HiddenLine | Style::Technical);
+        let with_edges = opts.style.has_lines();
         if with_edges && self.edges.is_none() {
             self.edges = EdgePass::new(&self.device, 1);
         }
@@ -967,7 +971,7 @@ impl Offscreen {
             let silhouettes = matches!(opts.style, Style::Technical);
             let at_once = self.beside.as_ref().map_or(usize::MAX, crate::settle::Beside::edges_at_once);
             let later = edges.prepare(&self.device, &self.queue, (scene, &self.copies), scene_key, vp, edge_color, view_dir, silhouettes, at_once);
-            if let Some(beside) = &mut self.beside {
+            if let Some((beside, later)) = self.beside.as_mut().zip(later) {
                 beside.find_edges(later, &self.device, &self.queue);
             }
         }
@@ -982,7 +986,7 @@ impl Offscreen {
         let visible_env = opts
             .lit
             .and_then(|frame| frame.lighting.environment.clone())
-            .filter(|e| self.sky_to_come != Some(e.key))
+            .filter(|e| !self.lacks_sky(e.key))
             .filter(|e| e.visible && e.is_valid() && self.last_look.tone_map != 0 && opts.style != Style::HiddenLine);
         match (&scene.backdrop, opts.style) {
             (_, style) if opts.sky_and_ground && style != Style::HiddenLine => {

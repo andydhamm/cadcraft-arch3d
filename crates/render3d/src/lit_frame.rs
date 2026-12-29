@@ -161,6 +161,8 @@ impl Offscreen {
     /// `ground`) seen from `eye`, lit by `lighting` and the scene's fixture lights. `None` when the
     /// lit pipelines are unavailable; the caller then draws without fixture lights.
     pub fn lit_frame(&mut self, scene: &Scene3d, scene_key: u64, eye: [f64; 3], lighting: &Lighting, ground: bool) -> Option<LitFrame> {
+        // Without a frame nothing is behind.
+        self.lit_state.atlas.iter_mut().for_each(crate::shadow_atlas::ShadowAtlas::not_behind);
         if self.lit_pipelines.is_none() {
             self.lit_pipelines = crate::lit::LitPipelines::new(&self.device, &self.gpu);
         }
@@ -219,7 +221,8 @@ impl Offscreen {
             let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
             if d.is_finite() { (d + 1.0).max(1.0) as f32 } else { 1.0 }
         };
-        let paced = self.beside.is_some() && self.lit_state.only_more && !self.redraws_slowly();
+        let lacks_sky = lighting.environment.as_ref().is_some_and(|e| self.lacks_sky(e.key));
+        let paced = self.beside.is_some() && self.lit_state.only_more && !self.redraws_slowly() && !self.draws_at_once();
         let atlas =
             self.lit_state.atlas.get_or_insert_with(|| crate::shadow_atlas::ShadowAtlas::new(&self.device, crate::lights::INTERACTIVE_SHADOW_SIZE));
         atlas.set_clip(clip);
@@ -248,7 +251,7 @@ impl Offscreen {
             }
         };
         // A sky that is being made is not mirrored yet.
-        let environment = lighting.environment.as_deref().filter(|e| self.sky_to_come != Some(e.key));
+        let environment = lighting.environment.as_deref().filter(|_| !lacks_sky);
         if self.lit_state.sky.as_ref().map(|s| s.key) != environment.map(|e| e.key) {
             self.lit_state.sky = environment.and_then(|e| crate::lit::SkyMirror::of(&self.device, &self.queue, e));
         }

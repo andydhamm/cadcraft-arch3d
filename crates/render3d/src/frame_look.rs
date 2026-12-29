@@ -174,6 +174,11 @@ impl Meter {
         None
     }
 
+    /// Nobody looks at anything any more.
+    pub(crate) fn give_up(&mut self) {
+        self.coming = None;
+    }
+
     /// `field` was looked at.
     pub(crate) fn take_field(&mut self, field: &Arc<Field>) {
         if let Some(seen) = self.coming.take_if(|s| Arc::ptr_eq(&s.field, field)) {

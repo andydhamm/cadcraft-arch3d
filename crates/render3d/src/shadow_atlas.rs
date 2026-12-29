@@ -80,6 +80,11 @@ impl ShadowAtlas {
         self.pace = pace;
     }
 
+    /// Nothing is drawn: no light waits for its turn.
+    pub fn not_behind(&mut self) {
+        self.behind = 0;
+    }
+
     /// Lights whose maps lack the newest occluders.
     pub fn behind(&self) -> usize {
         self.behind

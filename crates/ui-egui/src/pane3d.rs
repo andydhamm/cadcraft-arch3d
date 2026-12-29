@@ -2729,7 +2729,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             res.drawn = None;
         }
         // A frame with more shadows or edges is another picture.
-        let shown = key ^ off.details().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let shown = key ^ off.details(self.style.render_style()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
         let state: ViewState = (shown, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
@@ -2758,7 +2758,8 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         }
         drop(frame);
         let (view_error, view_retry) = (off.problem(), off.try_again_in());
-        let (details, whole) = (off.lacks_details(), settled.whole && !off.lacks_details());
+        let details = off.lacks_details(self.style.render_style());
+        let whole = settled.whole && !details;
 
         // Finalize Render: a view change drops the still and cancels a running render.
         let mut ui_state = lock_final(&self.finalize);

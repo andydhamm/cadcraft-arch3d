@@ -16,13 +16,13 @@ use cadcraft_arch3d::pick::field::Field;
 use web_time::Instant as Clock;
 
 use crate::backdrop::BackdropPass;
-use crate::edges::{EdgeLines, ToFind};
+use crate::edges::{EdgeLines, EdgePass, ToFind};
 use crate::environment::Environment;
 use crate::faults::{Fault, Watch};
 use crate::frame_look::MeterView;
 use crate::lit::SkyMirror;
 use crate::lit_frame::Lighting;
-use crate::offscreen::{NoRoom, Offscreen, extra_meshes};
+use crate::offscreen::{NoRoom, Offscreen, Style, extra_meshes};
 use crate::pipeline::Plan;
 use crate::sky_map::{self, SkyTexture};
 use crate::slabs::{self, Key, Lists, Spot};
@@ -76,8 +76,8 @@ pub fn end_threads(most: std::time::Duration) {
     }
 }
 
-/// Bytes of a sky's picture that is made within a frame.
-const SMALL_SKY: u64 = 256 << 10;
+/// Bytes of a sky's picture that is made within a frame: a generated sky, which is another one for every step of the sun.
+const SMALL_SKY: u64 = 1 << 20;
 
 /// Seconds between two frames that show more, as a multiple of what such a frame takes.
 pub const PAUSES: f64 = 3.0;
@@ -95,8 +95,11 @@ enum Job {
     /// The trees under the light meter's rays, then the others.
     Field(Arc<Field>, Option<MeterView>),
     Sky(Arc<Environment>),
-    Edges(Vec<ToFind>),
+    /// Portions of meshes, and those among them whose edges are still wanted.
+    Edges(Vec<ToFind>, Wanted),
 }
+
+type Wanted = Arc<Mutex<HashSet<u64>>>;
 
 /// What came of it.
 enum Parcel {
@@ -136,9 +139,11 @@ impl Job {
                 let (behind, _) = SkyTexture::renewed(None, device, queue, env);
                 (Some(Parcel::Sky(env.key, mirror, behind)), false)
             }
-            Job::Edges(left) => {
+            Job::Edges(left, wanted) => {
                 let some = left.pop().unwrap_or_default();
-                let found = some.into_iter().map(|(key, meshes)| (key, EdgeLines::of(device, &meshes))).collect();
+                let wanted = |key: &u64| wanted.lock().unwrap_or_else(PoisonError::into_inner).contains(key);
+                let some = some.into_iter().filter(|(key, _)| wanted(key));
+                let found = some.map(|(key, meshes)| (key, EdgeLines::of(device, &meshes))).collect();
                 (Some(Parcel::Edges(found)), !left.is_empty())
             }
             Job::Field(field, view) => match view.take() {
@@ -155,7 +160,16 @@ impl Job {
     }
 }
 
-/// The work beside the window.
+/// [`Job::step`], whatever goes wrong in it.
+fn step(job: &mut Job, device: &wgpu::Device, queue: &wgpu::Queue) -> (Option<Parcel>, bool) {
+    let watch = Watch::on(device);
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.step(device, queue)));
+    let refused = watch.end().is_some();
+    done.ok().filter(|_| !refused).unwrap_or((Some(Parcel::Lost), false))
+}
+
+/// The work beside the window, and all that is still to come of it. Nothing else says that something is on its way: with
+/// a new one in its place ([`Beside::anew`]) nobody waits for anything any more.
 pub(crate) struct Beside {
     wake: Wake,
     share: FrameShare,
@@ -169,10 +183,11 @@ pub(crate) struct Beside {
     given_up: Arc<AtomicBool>,
     /// The geometry that is being made, held so that its addresses stay its own.
     on_the_way: HashMap<Key, Lists>,
-    /// The meshes whose edges are being found.
-    edges: HashSet<u64>,
-    /// The edges found so far, until all are.
-    found: Vec<(u64, EdgeLines)>,
+    /// The meshes whose edges are being found: those the last scene with lines lacks.
+    edges: Wanted,
+    /// The sky whose pictures are being made, and the one the frame does without until they are there.
+    sky: Option<u64>,
+    without_sky: Option<u64>,
     /// Pictures are being made, or trees.
     pictures: bool,
     field: bool,
@@ -190,6 +205,8 @@ pub(crate) struct Beside {
     visible: bool,
     /// The drawing (`drawing` of [`Offscreen::settle`]), the ground, the meshes and the key of the last scene that lacked something.
     partial: Option<(u64, bool, usize, u64)>,
+    /// The scene of the last frame, with ground or without.
+    asked: Option<(u64, bool)>,
     /// Something went wrong for this scene: it is drawn as it would be without this, which says what.
     failed: Option<(u64, bool)>,
     settled: Option<((u64, bool), Settled)>,
@@ -233,8 +250,9 @@ impl Beside {
             parcels: Mutex::new(parcels),
             given_up: Arc::new(AtomicBool::new(false)),
             on_the_way: HashMap::new(),
-            edges: HashSet::new(),
-            found: Vec::new(),
+            edges: Wanted::default(),
+            sky: None,
+            without_sky: None,
             pictures: false,
             field: false,
             pictures_here: None,
@@ -244,20 +262,22 @@ impl Beside {
             redraw: 0.0,
             visible: false,
             partial: None,
+            asked: None,
             failed: None,
             settled: None,
         }
     }
 
-    /// Draw the last scene as it would be without this: that does all of it at once, or says what is wrong and when it is
-    /// tried again.
-    fn fail(&mut self) {
-        self.failed = self.settled.take().map(|(asked, _)| asked);
-        (self.pictures, self.field) = (false, false);
-        self.pictures_here = None;
-        self.edges.clear();
-        self.found.clear();
-        self.on_the_way.clear();
+    /// One like this that waits for nothing. Dropped, this one gives up what is being made.
+    fn anew(&self) -> Self {
+        let mut anew = Beside::new(self.wake.clone(), self.threads, self.share);
+        anew.redraw = self.redraw;
+        anew
+    }
+
+    /// Whether anything of the scene is on its way. The edges are not counted: they are a detail of some styles.
+    fn waits(&self) -> bool {
+        !self.on_the_way.is_empty() || self.pictures || self.pictures_here.is_some() || self.field || self.without_sky.is_some()
     }
 
     /// Corners of new meshes whose edges a frame finds itself.
@@ -265,9 +285,11 @@ impl Beside {
         if self.failed.is_some() { usize::MAX } else { self.share.corners }
     }
 
-    /// Find the edges of `meshes`, on several threads, but for those that are on their way.
+    /// Find the edges of `meshes`, on several threads, but for those that are on their way. Others are no longer looked for.
     pub(crate) fn find_edges(&mut self, mut meshes: ToFind, device: &wgpu::Device, queue: &wgpu::Queue) {
-        meshes.retain(|(key, _)| self.edges.insert(*key));
+        let now: HashSet<u64> = meshes.iter().map(|(key, _)| *key).collect();
+        let before = std::mem::replace(&mut *self.edges.lock().unwrap_or_else(PoisonError::into_inner), now);
+        meshes.retain(|(key, _)| !before.contains(key));
         // The large ones first, each to the thread with the least to do, in portions that show some progress.
         let corners = |m: &(u64, Vec<Mesh>)| m.1.iter().map(|m| m.indices.len()).sum::<usize>();
         meshes.sort_by_key(|m| std::cmp::Reverse(corners(m)));
@@ -282,7 +304,7 @@ impl Beside {
             *sum += n;
         }
         for (_, share) in shares.into_iter().filter(|(_, s)| !s.is_empty()) {
-            self.begin(Job::Edges(share), device, queue);
+            self.begin(Job::Edges(share, self.edges.clone()), device, queue);
         }
     }
 
@@ -316,11 +338,8 @@ impl Beside {
                     USING.fetch_sub(usize::from(on_the_card), Ordering::SeqCst);
                     return;
                 }
-                let watch = Watch::on(&device);
-                let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.step(&device, &queue)));
-                let step = if watch.end().is_some() { Ok((Some(Parcel::Lost), false)) } else { step };
+                let (parcel, left) = step(&mut job, &device, &queue);
                 USING.fetch_sub(usize::from(on_the_card), Ordering::SeqCst);
-                let (parcel, left) = step.unwrap_or((Some(Parcel::Lost), false));
                 more = left;
                 if let Some(parcel) = parcel {
                     if sender.send(parcel).is_err() {
@@ -341,7 +360,7 @@ impl Beside {
     fn work(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let start = Clock::now();
         while let Some(job) = self.jobs.front_mut() {
-            let (parcel, more) = job.step(device, queue);
+            let (parcel, more) = step(job, device, queue);
             if !more {
                 self.jobs.pop_front();
             }
@@ -370,15 +389,40 @@ impl Offscreen {
         self.beside.is_some()
     }
 
-    /// Whether the last frame drew a scene without some of its edges, or lamps without some shadows: the next frames bring
-    /// them.
-    pub fn lacks_details(&self) -> bool {
-        self.shadows_behind() > 0 || self.edges.as_ref().is_some_and(crate::edges::EdgePass::lacks)
+    /// Whether the last frame in `style` drew a scene without some of its edges, or lamps without some shadows: the next
+    /// frames bring them. A card that draws no scene lacks nothing.
+    pub fn lacks_details(&self, style: Style) -> bool {
+        let edges = || style.has_lines() && self.edges.as_ref().is_some_and(EdgePass::lacks);
+        (self.shadows_behind() > 0 || edges()) && self.problem().is_none()
     }
 
-    /// Changes when a frame of the same scene would show more details than the last one.
-    pub fn details(&self) -> u64 {
-        self.shadows_behind() as u64 ^ self.edges_arrived << 16
+    /// Changes when a frame of the same scene in the same `style` would show more details than the last one.
+    pub fn details(&self, style: Style) -> u64 {
+        let edges = self.edges.as_ref().filter(|_| style.has_lines()).map_or(0, EdgePass::version);
+        self.shadows_behind() as u64 ^ edges << 16 ^ self.failures << 40
+    }
+
+    /// Counts what arrived: while it changes, the view gets further.
+    pub fn arrived(&self) -> u64 {
+        self.parcels
+    }
+
+    /// Wait for nothing any more: the scene of the last frame is drawn at once, as without [`Offscreen::work_beside`]. That
+    /// does all that is missing, or says what is wrong and when it is tried again.
+    pub fn draw_at_once(&mut self) {
+        if let Some(mut beside) = self.beside.take() {
+            self.give_up(&mut beside);
+            self.beside = Some(beside);
+        }
+    }
+
+    fn give_up(&mut self, beside: &mut Beside) {
+        let asked = beside.asked;
+        *beside = beside.anew();
+        (beside.asked, beside.failed) = (asked, asked);
+        self.edges = None;
+        self.meter.give_up();
+        self.failures += 1;
     }
 
     /// Tell how many seconds a frame takes that draws the scene anew. On a slow card new things show less often, so that
@@ -397,9 +441,7 @@ impl Offscreen {
     /// Give up what is being made and what is on the card: another drawing is shown.
     pub fn forget_scene(&mut self) {
         if let Some(b) = &self.beside {
-            let (redraw, mut anew) = (b.redraw, Beside::new(b.wake.clone(), b.threads, b.share));
-            anew.redraw = redraw;
-            self.beside = Some(anew);
+            self.beside = Some(b.anew());
         }
         self.meshes = None;
         self.edges = None;
@@ -419,77 +461,81 @@ impl Offscreen {
         lighting: &Lighting,
         metered: Option<MeterView>,
     ) -> Settled {
-        let sky = lighting.environment.as_ref();
-        let whole = Settled::whole(scene, key);
+        let (asked, whole) = ((key, ground), Settled::whole(scene, key));
+        self.take_in();
         let Some(mut beside) = self.beside.take() else { return whole };
-        beside.work(&self.device, &self.queue);
-        self.take_in(&mut beside);
-        self.settle_sky(&mut beside, sky);
-        let settled = if beside.failed == Some((key, ground)) || crate::faults::lost(&self.device).is_some() {
+        beside.asked = Some(asked);
+        let settled = if beside.failed == Some(asked) {
+            whole
+        } else if crate::faults::lost(&self.device).is_some() {
+            beside = beside.anew();
             whole
         } else {
+            self.settle_sky(&mut beside, lighting.environment.as_ref());
             self.settle_with(&mut beside, scene, (key, drawing), ground, metered)
         };
+        // Until the whole scene is there, the exposure is that of what the meter knows.
+        self.meter.hold = !settled.whole;
         self.beside = Some(beside);
         settled
     }
 
-    /// Put away what arrived.
-    fn take_in(&mut self, beside: &mut Beside) {
+    /// Without threads do some of the work, and put away what is finished.
+    fn take_in(&mut self) {
+        let Some(beside) = &mut self.beside else { return };
+        beside.work(&self.device, &self.queue);
         let arrived: Vec<Parcel> = beside.parcels.get_mut().unwrap_or_else(PoisonError::into_inner).try_iter().collect();
         for parcel in arrived {
-            // Edges are no part of what is settled here.
-            let news = beside.news;
-            beside.news = true;
-            beside.visible |= !matches!(parcel, Parcel::Slab(..) | Parcel::Edges(_));
-            match parcel {
-                Parcel::Slab(keys, made) => {
-                    keys.iter().for_each(|k| drop(beside.on_the_way.remove(k)));
-                    match made {
-                        Ok(spots) => self.stock.add(spots),
-                        Err(_) => beside.fail(),
-                    }
-                }
-                Parcel::Edges(found) => {
-                    found.iter().for_each(|(key, _)| drop(beside.edges.remove(key)));
-                    beside.news = news;
-                    beside.found.extend(found);
-                    // All in one: a card takes long to draw the lines of many models, and would do so for every portion.
-                    if beside.edges.is_empty() {
-                        self.edges_arrived += 1;
-                        let found = std::mem::take(&mut beside.found);
-                        if let Some(edges) = &mut self.edges {
-                            edges.add(found);
-                        }
-                    }
-                }
-                Parcel::Sky(key, mirror, behind) => {
-                    if self.sky_to_come == Some(key) {
-                        self.sky_to_come = None;
-                        self.lit_state.sky = mirror;
-                        if self.backdrop.is_none() {
-                            self.backdrop = BackdropPass::new(&self.device, &self.queue);
-                        }
-                        if let Some(b) = &mut self.backdrop {
-                            b.take_sky(key, behind);
-                        }
-                    }
-                }
-                Parcel::Lost => {
-                    self.sky_to_come = None;
-                    self.edges = None;
-                    beside.fail();
-                }
-                Parcel::Pictures(layers, made) => {
-                    beside.pictures = false;
-                    beside.pictures_here = Some((layers, made));
-                }
-                Parcel::Field(field) => {
-                    beside.field = false;
-                    self.meter.take_field(&field);
-                }
+            self.parcels += 1;
+            if !self.put_away(parcel) {
+                // What else arrived was for a scene that is now drawn at once.
+                return self.draw_at_once();
             }
         }
+    }
+
+    /// Put away what arrived; `false` when it failed.
+    fn put_away(&mut self, parcel: Parcel) -> bool {
+        let Some(beside) = &mut self.beside else { return true };
+        // Edges are no part of what is settled here.
+        beside.news |= !matches!(parcel, Parcel::Edges(_));
+        beside.visible |= !matches!(parcel, Parcel::Slab(..) | Parcel::Edges(_));
+        match parcel {
+            Parcel::Slab(keys, made) => {
+                keys.iter().for_each(|k| drop(beside.on_the_way.remove(k)));
+                let Ok(spots) = made else { return false };
+                self.stock.add(spots);
+            }
+            Parcel::Edges(found) => {
+                let mut wanted = beside.edges.lock().unwrap_or_else(PoisonError::into_inner);
+                found.iter().for_each(|(key, _)| drop(wanted.remove(key)));
+                if let Some(edges) = &mut self.edges {
+                    edges.add(found);
+                }
+            }
+            Parcel::Sky(key, mirror, behind) => {
+                beside.sky = None;
+                if beside.without_sky.take_if(|k| *k == key).is_some() {
+                    self.lit_state.sky = mirror;
+                    if self.backdrop.is_none() {
+                        self.backdrop = BackdropPass::new(&self.device, &self.queue);
+                    }
+                    if let Some(b) = &mut self.backdrop {
+                        b.take_sky(key, behind);
+                    }
+                }
+            }
+            Parcel::Lost => return false,
+            Parcel::Pictures(layers, made) => {
+                beside.pictures = false;
+                beside.pictures_here = Some((layers, made));
+            }
+            Parcel::Field(field) => {
+                beside.field = false;
+                self.meter.take_field(&field);
+            }
+        }
+        true
     }
 
     fn settle_with(
@@ -503,28 +549,32 @@ impl Offscreen {
         let asked = (key, ground);
         let since = beside.last.map_or(f64::INFINITY, |t| t.elapsed().as_secs_f64());
         if let Some((_, settled)) = beside.settled.as_ref().filter(|(a, _)| *a == asked) {
-            let all_here = beside.on_the_way.is_empty() && !beside.pictures && !beside.field && self.sky_to_come.is_none();
-            if settled.whole || !beside.news || (since < beside.share.pause.max(PAUSES * beside.redraw) && !all_here) {
+            let done = settled.whole && beside.without_sky.is_none();
+            let pause = beside.share.pause.max(PAUSES * beside.redraw);
+            // Pictures that are made wait for this: they are no longer on their way.
+            let comes = !beside.on_the_way.is_empty() || beside.pictures || beside.field || beside.without_sky.is_some();
+            if done {
+                // Pictures for an earlier scene hold memory for nobody.
+                beside.pictures_here = None;
+            }
+            if done || (!settled.whole && comes && (!beside.news || since < pause)) {
                 return settled.clone();
             }
         }
         beside.failed = None;
         beside.news = false;
-        if let Some((layers, made)) = beside.pictures_here.take() {
-            self.gpu.take_textures(layers, made);
-        }
         beside.arrived += 1;
         let extra = extra_meshes(scene, ground);
         let copies = self.finder.find(scene, self.worth_sharing);
         if crate::pipeline::fits(scene, &extra, &copies, self.device.limits().max_buffer_size).is_err() {
-            beside.settled = None;
+            self.give_up(beside);
             return Settled::whole(scene, key);
         }
         let plan = Plan::of(scene, &extra, &copies);
         self.stock.keep(plan.wanted());
         let pictures = self.settle_pictures(beside, scene);
         if self.settle_geometry(beside, &plan, scene).is_err() {
-            beside.failed = Some((key, ground));
+            self.give_up(beside);
             return Settled::whole(scene, key);
         }
 
@@ -544,7 +594,12 @@ impl Offscreen {
             }
         }
         let ready = metered.is_none_or(|view| all_drawn && self.settle_meter(beside, scene, asked, &view));
-        let whole = all_drawn && pictures.is_none() && ready && self.sky_to_come.is_none();
+        let whole = all_drawn && pictures.is_none() && ready && beside.without_sky.is_none();
+        if !whole && !beside.waits() {
+            // Nothing would ever end this.
+            self.give_up(beside);
+            return Settled::whole(scene, key);
+        }
         let (shown, copies, plan) = if lacking.is_empty() {
             (scene.clone(), copies, plan)
         } else {
@@ -566,12 +621,10 @@ impl Offscreen {
         match self.assemble(&shown, &extra, &plan) {
             Ok(meshes) => self.now_resident((shown_key, ground), meshes, copies),
             Err(_) => {
-                beside.failed = Some((key, ground));
+                self.give_up(beside);
                 return Settled::whole(scene, key);
             }
         }
-        // Until the whole scene is there, the exposure is that of what the meter knows.
-        self.meter.hold = !whole;
         beside.last = Some(Clock::now());
         let settled = Settled { scene: shown, key: shown_key, lacks: lacking.len(), whole };
         beside.settled = Some((asked, settled.clone()));
@@ -606,6 +659,11 @@ impl Offscreen {
     /// Have the pictures of `scene` made. What they will be, while some are missing.
     fn settle_pictures(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>) -> Option<MaterialLayers> {
         let all = MaterialLayers::of(scene);
+        // Pictures made for an earlier scene take no place of better ones, and none that became another one is shown.
+        let here = beside.pictures_here.take().filter(|(layers, _)| all != *self.gpu.layers() && !all.differ_in(layers));
+        if let Some((layers, made)) = here {
+            self.gpu.take_textures(layers, made);
+        }
         if all == *self.gpu.layers() {
             return None;
         }
@@ -623,20 +681,30 @@ impl Offscreen {
         Some(all)
     }
 
-    /// Have the pictures of the environment `sky` made when they are not there.
+    /// Have the pictures of the environment `sky` made when they are not there. One at a time: a sky that changes with every
+    /// frame would begin one in each.
     fn settle_sky(&mut self, beside: &mut Beside, sky: Option<&Arc<Environment>>) {
-        let Some(sky) = sky.filter(|e| e.is_valid()) else {
-            self.sky_to_come = None;
-            return;
-        };
+        beside.without_sky = None;
+        let Some(sky) = sky.filter(|e| e.is_valid()) else { return };
         let here = self.lit_state.sky.as_ref().is_some_and(|s| s.key == sky.key) && self.backdrop.as_ref().is_some_and(|b| b.has_sky(sky));
-        let little = sky_map::bytes(sky) <= SMALL_SKY.min(beside.share.pictures);
-        if here || little || self.sky_to_come == Some(sky.key) {
+        if here || sky_map::bytes(sky) <= SMALL_SKY.min(beside.share.pictures) {
             return;
         }
-        self.sky_to_come = Some(sky.key);
-        beside.settled = None;
-        beside.begin(Job::Sky(sky.clone()), &self.device, &self.queue);
+        beside.without_sky = Some(sky.key);
+        if beside.sky.is_none() {
+            beside.sky = Some(sky.key);
+            beside.begin(Job::Sky(sky.clone()), &self.device, &self.queue);
+        }
+    }
+
+    /// Whether the pictures of the environment of `key` are still to come: a frame does without them.
+    pub(crate) fn lacks_sky(&self, key: u64) -> bool {
+        self.beside.as_ref().is_some_and(|b| b.without_sky == Some(key))
+    }
+
+    /// Whether the scene of the last frame is drawn at once, because something went wrong beside the window.
+    pub(crate) fn draws_at_once(&self) -> bool {
+        self.beside.as_ref().is_some_and(|b| b.failed.is_some())
     }
 
     /// Whether the light meter knows the whole `scene`; else it is on its way.
@@ -657,4 +725,27 @@ fn part_key(key: u64, arrived: u64) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     ("a part", key, arrived).hash(&mut h);
     h.finish()
+}
+
+/// What a test does to the work beside the window.
+#[cfg(test)]
+impl Offscreen {
+    /// A thread fails.
+    pub(crate) fn lose_a_thread(&mut self) {
+        let _ = self.beside.as_ref().map(|b| b.sender.send(Parcel::Lost));
+    }
+
+    /// A thread ends without a word.
+    pub(crate) fn lose_all_jobs(&mut self) {
+        self.beside.iter_mut().for_each(|b| b.jobs.clear());
+    }
+
+    /// The jobs that are begun and not done.
+    pub(crate) fn jobs(&self) -> usize {
+        self.beside.as_ref().map_or(0, |b| b.jobs.len())
+    }
+
+    pub(crate) fn waits(&self) -> bool {
+        self.beside.as_ref().is_some_and(Beside::waits)
+    }
 }

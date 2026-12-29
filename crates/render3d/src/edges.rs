@@ -149,8 +149,10 @@ pub struct EdgePass {
     known: HashMap<u64, Arc<EdgeLines>>,
     /// The scene key, and the edges of its scene, or those that are found.
     resident: Option<(u64, Vec<EdgesAt>)>,
-    /// Edges the resident scene lacks.
-    lacks: bool,
+    /// The meshes of the resident scene whose edges are not found.
+    missing: Vec<u64>,
+    /// Counts the times all that was missing had arrived.
+    version: u64,
     /// `None` when none are drawn.
     silhouettes: Option<Silhouettes>,
 }
@@ -220,13 +222,14 @@ impl EdgePass {
             layout: &bgl,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
-        Some(EdgePass { pipeline, uniform, bind_group, known: HashMap::new(), resident: None, lacks: false, silhouettes: None })
+        Some(EdgePass { pipeline, uniform, bind_group, known: HashMap::new(), resident: None, missing: Vec::new(), version: 0, silhouettes: None })
     }
 
     /// Upload the edge lines of `scene` (its `copies` once) unless `scene_key` is already resident, with
     /// `silhouettes` those seen along `view_dir` unless they are, and write the uniform for this frame.
     /// A moving view only re-classifies the smooth edges. When meshes of more than `at_once` corners are new, their edges
-    /// are left out: they are what comes back, to be found elsewhere and given to [`EdgePass::add`].
+    /// are left out: they are what comes back, to be found elsewhere and given to [`EdgePass::add`]. `None` for a scene that
+    /// was resident.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
@@ -239,10 +242,10 @@ impl EdgePass {
         view_dir: [f32; 3],
         silhouettes: bool,
         at_once: usize,
-    ) -> ToFind {
-        let mut later = Vec::new();
+    ) -> Option<ToFind> {
+        let mut later = None;
         if self.resident.as_ref().is_none_or(|(k, ..)| *k != scene_key) {
-            later = self.make_resident(device, (scene, copies), scene_key, at_once);
+            later = Some(self.make_resident(device, (scene, copies), scene_key, at_once));
         }
         let near = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-4);
         if !silhouettes {
@@ -281,21 +284,32 @@ impl EdgePass {
                 shown.push(EdgesAt::new(device, found, part.places));
             }
         }
-        self.lacks = !later.is_empty();
+        self.missing = later.iter().map(|(key, _)| *key).collect();
         self.resident = Some((scene_key, shown));
         self.silhouettes = None;
         later
     }
 
-    /// Take in edges that were found elsewhere.
+    /// Take in edges that were found elsewhere. They show once all are there: a card takes long to draw the lines of many
+    /// models, and would do so for every portion.
     pub(crate) fn add(&mut self, found: Vec<(u64, EdgeLines)>) {
         self.known.extend(found.into_iter().map(|(key, found)| (key, Arc::new(found))));
-        self.resident = None;
+        if self.lacks() {
+            self.missing.retain(|key| !self.known.contains_key(key));
+            if !self.lacks() {
+                self.resident = None;
+                self.version += 1;
+            }
+        }
     }
 
     /// Whether the scene of the last [`EdgePass::prepare`] is drawn without some of its edges.
     pub(crate) fn lacks(&self) -> bool {
-        self.lacks
+        !self.missing.is_empty()
+    }
+
+    pub(crate) fn version(&self) -> u64 {
+        self.version
     }
 
     /// Draw the resident lines into `pass` (which must match the sample count and depth format).
