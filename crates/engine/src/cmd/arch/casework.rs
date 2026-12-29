@@ -2233,11 +2233,59 @@ mod tests {
     fn a_sink_at_the_edge_of_a_base_marks_it_and_just_past_does_not() {
         let mut s = Session::new();
         run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        // A second base at x = 3.0 leaves the first one's edge at x = 1.3 shared by nobody.
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [3.0, 1.0] })).unwrap();
         // The base cabinet spans x 0.7..1.3 with its back edge at y = 1.0.
         run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.7, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
         assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the sink is on the cabinet's own edge");
         run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.66, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
         assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    /// The far edge of a base cabinet marks it too, and a centre a little past that edge marks
+    /// nothing: the footprint is closed on both sides and the mark names the cabinet under it.
+    #[test]
+    fn a_sink_at_the_far_edge_of_a_base_marks_it_and_just_past_does_not() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        // The base spans x 0.7..1.3; its centre line is at y = 1.3.
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.3, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the sink is on the cabinet's far edge");
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.34, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true], "just past the edge marks nothing");
+    }
+
+    /// The sink base belongs to a base cabinet alone, so editing the cabinet into another kind
+    /// clears the mark and the row reports what is stored.
+    #[test]
+    fn a_kind_change_clears_the_sink_base_and_the_row_reports_it() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0] })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        run(&mut s, "cabinet.edit", json!({ "id": "cb0", "kind": "wall" })).unwrap();
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base), "a wall cabinet is no sink base");
+        let rows = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(rows["cabinets"][0]["sinkBase"], json!(false), "{rows}");
+    }
+
+    /// A sink base stays a sink base when the cabinet is resized: the mark is stored, never derived
+    /// from what stands over it, and the row's trade code follows the new width.
+    #[test]
+    fn a_sink_base_survives_a_resize_and_the_row_reports_the_new_code() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0] })).unwrap();
+        let before = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        let mark = before["cabinets"][0]["mark"].as_str().unwrap_or_default().to_string();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        run(&mut s, "cabinet.edit", json!({ "id": "cb0", "width": 0.9 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the mark is stored, not derived");
+        let after = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(after["cabinets"][0]["sinkBase"], json!(true), "{after}");
+        let resized = after["cabinets"][0]["mark"].as_str().unwrap_or_default();
+        assert!(resized.starts_with("SB"), "a sink base keeps its code: {resized}");
+        assert_ne!(resized, mark, "the trade code follows the width: {mark} -> {resized}");
     }
 
     /// Two sinks on two bases each mark their own cabinet, and the marks stay when one of them is
