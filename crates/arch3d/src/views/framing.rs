@@ -23,6 +23,8 @@ const BEYOND: f64 = 0.65;
 const TAG: u32 = u32::MAX / 2;
 /// The height of the sizes in the drawing of a wall, on paper (m): 3.6 mm at the view's scale, half that at twice it.
 const TEXT: f64 = 0.0036;
+/// The height of the notice under a view, on paper (m).
+const NOTICE_TEXT: f64 = 0.0025;
 /// The heights the numbers under the studs are tried at, and those of the mark in a small opening, as parts of that.
 const NUMBERS: [f64; 3] = [1.0, 0.85, 0.7];
 const MARKS: [f64; 3] = [1.0, 0.7, 0.5];
@@ -473,6 +475,19 @@ fn said(mut g: ViewGeometry, h: f64, wall: ArchId) -> ViewGeometry {
     g.extent = [0.0, 0.0, width, h];
     g.labels = vec![ViewLabel { text, at: [width / 2.0, h / 2.0], height: h, layer, kind: ArchKind::Wall, object: wall, ..Default::default() }];
     g
+}
+
+/// Puts under an elevation or a section that shows the frame what every drawing of it says.
+pub(super) fn notice(g: &mut ViewGeometry, view: &ArchView) {
+    let h = NOTICE_TEXT * if view.scale.is_finite() && view.scale > 0.0 { view.scale } else { 50.0 };
+    let [from, low, to, _] = g.extent;
+    if g.lines.is_empty() || !(from.is_finite() && low.is_finite()) {
+        return;
+    }
+    let width = text_width(NOTICE, h);
+    let at = [from + width / 2.0, low - 1.5 * h];
+    g.labels.push(ViewLabel { text: NOTICE.to_string(), at, height: h, layer: LAYER_ELEV_TAG.to_string(), ..Default::default() });
+    (g.extent[1], g.extent[2]) = (low - 2.0 * h, to.max(from + width));
 }
 
 /// The drawing with the box round all of it, so that a sheet leaves room for its words.

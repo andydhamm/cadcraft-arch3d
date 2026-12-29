@@ -200,7 +200,7 @@ fn a_porch_with_nothing_under_its_rafters_says_so() {
     let h = frame(&porch(false, Some(0.2)));
     assert!(says(&h, "rest on nothing at their lower ends"), "{:?}", notes(&h));
     let h = frame(&porch(true, Some(0.2)));
-    assert!(!says(&h, "nothing at"), "{:?}", notes(&h));
+    assert!(!says(&h, "nothing at their lower"), "{:?}", notes(&h));
 }
 
 #[test]

@@ -439,6 +439,8 @@ pub struct CadApp {
     pub canvas: canvas::CanvasState,
     /// The architectural 3D viewport pane (orbit camera + offscreen render state).
     pub pane3d: pane3d::Pane3d,
+    /// Which notes on the frame of the house were told.
+    framing_told: palettes::framing_fields::Told,
     /// Desktop HID status and navigation preferences; the web host supplies no HID backend.
     pub spacemouse: spacemouse::State,
     /// Calculator data shared by its floating and docked views; durable fields live in prefs.
@@ -654,6 +656,7 @@ impl CadApp {
             file_providers: file_providers::Host::default(),
             canvas: canvas::CanvasState::default(),
             pane3d: pane3d::Pane3d::new(),
+            framing_told: Default::default(),
             spacemouse: spacemouse::State::default(),
             quickcalc: palettes::quickcalc::State::default(),
             cmd: cmdline::CmdLine::default(),
@@ -1876,6 +1879,7 @@ impl CadApp {
         // interface zoom was applied (egui applies a new zoom at the start of a pass).
         capture::note_pass_geometry(self, &ctx);
         self.sync_view3d();
+        palettes::framing_fields::tell_notes(self);
         i18n::with_language(self.language(), || self.draw(ui));
         if first_pass {
             // The batch reached an actual Ui callback; a discarded pass still consumed it.

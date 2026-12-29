@@ -1910,7 +1910,7 @@ menu	View	视图
 	Framing	构架
 	Wall Framing	墙体构架
 	Opening Framing	洞口构架
-	Room Framing	房间楼面构架
+	Room Framing	房间构架
 	Roof Framing	屋顶构架
 	Stud size	立柱尺寸
 	Stud spacing	立柱间距
@@ -1937,6 +1937,22 @@ menu	View	视图
 	Ridge size	屋脊板尺寸
 	Lookouts	挑檐短梁
 	Rafter ties	椽子系梁
+	Show Framing	显示构架
+	Framing of the house	整栋房屋的构架
+	Lumber	木材标准
+	Outside wall studs	外墙立柱
+	Inside wall studs	内墙立柱
+	Rafters of single slopes	各坡面的椽子
+	{slope} over {wall}	{slope}（{wall} 上方）
+	{n} more notes about the framing are in the Properties of the roofs and rooms.	另有 {n} 条构架说明，见屋顶和房间的特性。
+	Draw a line the way the joists over the ceiling run: pick its start in the room	沿天花板上方搁栅的走向画线：在房间内选择起点
+	Draw a line the way the joists run: pick its start in the room	沿搁栅的走向画线：在房间内选择起点
+	Pick the other end of the line: the joists run along it	选择线的另一端：搁栅沿此线布置
+	Pick the start of a line in the next room, or press Enter to end	在下一个房间内选择线的起点，或按 Enter 结束
+	Pick a room	选择房间
+	Pick the next room, or press Enter to end	选择下一个房间，或按 Enter 结束
+	Pick a roof	选择屋顶
+	Pick the next roof, or press Enter to end	选择下一个屋顶，或按 Enter 结束
 	Cast Concrete Wall	现浇混凝土墙
 	Window Frame	窗框
 	Canopy	雨篷

@@ -182,7 +182,10 @@ pub(super) fn lay(lay: &mut Lay, s: &Slope, (holes, hips): (&[&[Vec2]], &[&Beam]
     };
     let corners: Vec<Corner> = around.iter().flat_map(|h| h.corners(s, slanted, top(h))).collect();
     for c in &corners {
-        lay.board(MemberRole::Valley, (c.board.clone(), c.along), ([s.grad.x, s.grad.y, s.z0], s.deep()), &s.size);
+        // Its top goes with theirs, and it is as deep as its size on its own, gentler slope.
+        let deep = s.size.depth * s.grad.dot(c.along).hypot(1.0);
+        let foot = [s.grad.x, s.grad.y, s.z0 + s.deep() - deep];
+        lay.board(MemberRole::Valley, (c.board.clone(), c.along), (foot, deep), &s.size);
     }
     for side in s.sides.iter().flatten() {
         let along = side.dir().cross(d).abs() < super::slope::SAME_WAY;

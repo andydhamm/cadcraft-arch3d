@@ -3,6 +3,7 @@
 
 use super::Ctx;
 use crate::step::P;
+use cadcraft_arch::plan::framing::NOTICE;
 
 /// Per mesh of a wall's trim or a room's wainscot one `IfcCovering` (`.CLADDING.`), per mesh of a
 /// room's ceiling beams one `IfcBeam`, per kind of framing member of a wall, a floor, a ceiling or a level one
@@ -20,7 +21,9 @@ pub(super) fn emit(ctx: &mut Ctx) {
                 "wallframe" | "floorframe" | "ceilingframe" | "levelframe" => ("IfcMember", member_type(&mesh.material)),
                 _ => ("IfcCovering", "CLADDING"),
             };
-            ctx.element(class, &format!("{kind}/{}/{i}", id.0), &name, slot, &[mesh], vec![P::Null, P::Enum(ty)]);
+            let about = if class == "IfcMember" { P::str(NOTICE) } else { P::Null };
+            let text = [P::str(&name), about, P::Null];
+            ctx.element_described(class, &format!("{kind}/{}/{i}", id.0), text, slot, &[mesh], vec![P::Null, P::Enum(ty)]);
         }
     }
 }
@@ -90,7 +93,16 @@ mod tests {
             "ceiling-r0-frame-ledger",
         ] {
             assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
-            assert!(text.lines().any(|l| l.contains(&format!("'{name}'")) && l.contains("IFCMEMBER(")), "{name}");
+            let line = text.lines().find(|l| l.contains(&format!("'{name}'"))).unwrap_or_default();
+            assert!(line.contains("IFCMEMBER(") && line.contains("'Drawing aid. Sizes are not calculated.'"), "{line}");
         }
+        // The other formats say it once, and none does of the finished house.
+        let glb = |s: &Scene3d| String::from_utf8_lossy(&crate::glb::write(s)).matches("Sizes are not calculated").count();
+        let obj = |s: &Scene3d| crate::obj::write_obj(s, "x.mtl").matches("# Drawing aid. Sizes are not calculated.").count();
+        assert_eq!((glb(&scene), obj(&scene)), (1, 1));
+        m.frame = None;
+        let bare = Scene3d::build(&m);
+        assert_eq!((glb(&bare), obj(&bare)), (0, 0));
+        assert!(!write_model(&m, &bare, &IfcOptions::default()).contains("Drawing aid"));
     }
 }

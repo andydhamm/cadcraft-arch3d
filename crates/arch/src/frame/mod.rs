@@ -440,6 +440,20 @@ impl HouseFrame {
         hangs || !self.planes_shown(model, r).contains(&k)
     }
 
+    /// The size of the rafters in the plane `k` of the roof `id`, where it has some.
+    pub fn rafter_in(&self, id: ArchId, k: usize) -> Option<&LumberSize> {
+        let made = &self.roofs.get(&id)?.made;
+        let own = made.members.iter().zip(&made.planes).find(|(m, on)| m.key.role == MemberRole::Rafter && on.contains(&k));
+        own.map(|(m, _)| &m.size)
+    }
+
+    /// The size of the rafters of `roof` in the slopes that have none of their own.
+    pub fn usual_rafter(&self, roof: &Roof) -> Option<&LumberSize> {
+        let own = roof.framing.as_deref().map_or(&[][..], |f| f.planes.as_slice());
+        let is_own = |ring: &[Vec2]| own.iter().any(|q| q.rafter.is_some() && cadcraft_geom::point_in_polygon(ring, q.at));
+        roof.planes.iter().enumerate().filter(|(_, p)| !is_own(&p.ring)).find_map(|(k, _)| self.rafter_in(roof.id, k))
+    }
+
     /// The members of the roof `id` in or along its `planes`.
     pub fn roof_in(&self, id: ArchId, planes: &[usize]) -> Members {
         let Some(part) = self.roofs.get(&id) else { return Members::default() };

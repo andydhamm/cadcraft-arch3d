@@ -263,7 +263,10 @@ impl Interactive for JoistsM {
                 self.chosen = chosen.ok_or_else(|| EngineError::Other("Choose one of the listed settings.".into()))?;
                 self.from = None;
             }
-            Input::Point(p) if p.is_finite() => self.click(s, p)?,
+            Input::Point(p) if p.is_finite() => {
+                self.click(s, p)?;
+                super::frame_roofs::say_without_a_frame(s);
+            }
             _ => {}
         }
         Ok(Step::Continue)

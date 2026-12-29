@@ -32,6 +32,9 @@ fn written(scene: &Scene3d) -> Vec<(String, &Mesh)> {
 /// group at its first mesh's place, with a `usemtl` per part.
 pub fn write_obj(scene: &Scene3d, mtl_name: &str) -> String {
     let mut out = String::from("# CADCraft arch3d\n");
+    if crate::shows_a_frame(scene) {
+        let _ = writeln!(out, "# {}", cadcraft_arch::plan::framing::NOTICE);
+    }
     let _ = writeln!(out, "mtllib {mtl_name}");
     let mut base: usize = 0;
     for (name, meshes) in groups(written(scene)) {

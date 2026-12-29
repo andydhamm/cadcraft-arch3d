@@ -85,6 +85,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             size(CMD, p, "ridgeSize", &mut f.ridge)?;
             choice(CMD, p, "lookouts", "true, false", &mut f.lookouts)?;
             choice(CMD, p, "ties", "true, false", &mut f.ties)?;
+            // As the house in everything, its slopes too.
+            if KEYS.iter().all(|k| p.get(*k).is_some_and(Value::is_null)) {
+                f.planes.clear();
+            }
         }
         for (_, k) in single.iter().filter(|(id, _)| *id == r.id) {
             of_a_plane(p, &mut f, &r.planes[*k])?;
@@ -127,7 +131,7 @@ fn roof_row(model: &ArchModel, frame: &HouseFrame, r: &Roof) -> Value {
     let planes: Vec<Value> = r.planes.iter().enumerate().filter_map(of_plane).collect();
     json!({
         "id": roof_label(r.id),
-        "rafterSize": own.rafter.as_ref().unwrap_or(&layout.rafter).to_string(),
+        "rafterSize": frame.usual_rafter(r).unwrap_or(own.rafter.as_ref().unwrap_or(&layout.rafter)).to_string(),
         "rafterSpacing": own.rafter_spacing.unwrap_or(layout.rafter_spacing),
         "ridgeSize": there(&every, MemberRole::Ridge).or(own.ridge.map(|s| s.to_string())),
         "lookouts": own.lookouts.unwrap_or(true),
@@ -158,6 +162,15 @@ const WORDS: [(&str, &str, Option<bool>); 5] = [
     ("NOTies", "ties", Some(false)),
     ("House", "", None),
 ];
+
+/// Says that what a tool has set shows once the house has a frame.
+pub(super) fn say_without_a_frame(s: &mut Session) {
+    let bare = s.doc().is_ok_and(|d| cadcraft_arch::frame::settings(&d.arch).is_none());
+    let text = "The house has no frame yet: Framing turns it on.";
+    if bare && s.log.last().is_none_or(|l| l != text) {
+        s.echo(text);
+    }
+}
 
 /// The tool: choose a setting, then pick roofs.
 struct RoofsM {
@@ -207,6 +220,7 @@ impl Interactive for RoofsM {
                     EngineError::BadParams { msg, .. } => EngineError::Other(msg),
                     other => other,
                 })?;
+                say_without_a_frame(s);
                 self.picked += 1;
             }
             _ => {}
@@ -369,6 +383,26 @@ mod tests {
         s.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
         s.input(Input::Enter).unwrap();
         assert!(own(&s).is_none());
+    }
+
+    #[test]
+    fn the_reply_names_the_rafters_that_are_there_and_the_tool_takes_everything_back() {
+        let mut s = house();
+        let r = s.execute(CMD, &json!({ "ids": ["r0"], "rafterSize": "2x12" })).unwrap();
+        assert_eq!(r["roofs"][0]["rafterSize"], "2x10", "{r}");
+        assert!(r["notes"].to_string().contains("2x12 does not fit"), "{r}");
+        s.execute(CMD, &json!({ "id": "r0p1", "rafterSize": "2x4" })).unwrap();
+        s.start(CMD).unwrap();
+        s.input(Input::Text("House".into())).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.doc().unwrap().arch.roofs[0].framing.is_none(), "its slopes too");
+        assert!(!s.log.iter().any(|l| l.contains("no frame yet")));
+        s.execute("framing", &json!({ "enabled": false })).unwrap();
+        s.start(CMD).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 2.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(s.log.iter().filter(|l| l.contains("no frame yet")).count(), 1);
     }
 
     #[test]

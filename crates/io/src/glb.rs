@@ -832,6 +832,9 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
         "bufferViews": buffer_views,
         "accessors": accessors,
     });
+    if crate::shows_a_frame(scene) {
+        value["asset"]["extras"] = json!({ "note": cadcraft_arch::plan::framing::NOTICE });
+    }
     if !pngs.files.is_empty() {
         value["samplers"] = json!([{ "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 }]);
         value["images"] = json!(images);

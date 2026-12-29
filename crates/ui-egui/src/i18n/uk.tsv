@@ -2267,7 +2267,7 @@
 	Framing	Каркас
 	Wall Framing	Каркас стіни
 	Opening Framing	Каркас прорізу
-	Room Framing	Каркас підлоги кімнати
+	Room Framing	Каркас кімнати
 	Roof Framing	Каркас даху
 	Stud size	Розмір стійок
 	Stud spacing	Крок стійок
@@ -2294,6 +2294,22 @@
 	Ridge size	Розмір гребеневої дошки
 	Lookouts	Виносні бруски
 	Rafter ties	Затяжки крокв
+	Show Framing	Показати каркас
+	Framing of the house	Каркас будинку
+	Lumber	Пиломатеріал
+	Outside wall studs	Стійки зовнішніх стін
+	Inside wall studs	Стійки внутрішніх стін
+	Rafters of single slopes	Крокви окремих схилів
+	{slope} over {wall}	{slope} над {wall}
+	{n} more notes about the framing are in the Properties of the roofs and rooms.	Ще приміток про каркас: {n}. Вони у властивостях дахів і кімнат.
+	Draw a line the way the joists over the ceiling run: pick its start in the room	Проведіть лінію в напрямі балок над стелею: вкажіть її початок у кімнаті
+	Draw a line the way the joists run: pick its start in the room	Проведіть лінію в напрямі балок: вкажіть її початок у кімнаті
+	Pick the other end of the line: the joists run along it	Вкажіть другий кінець лінії: балки йдуть уздовж неї
+	Pick the start of a line in the next room, or press Enter to end	Вкажіть початок лінії в наступній кімнаті або натисніть Enter, щоб завершити
+	Pick a room	Вкажіть кімнату
+	Pick the next room, or press Enter to end	Вкажіть наступну кімнату або натисніть Enter, щоб завершити
+	Pick a roof	Вкажіть дах
+	Pick the next roof, or press Enter to end	Вкажіть наступний дах або натисніть Enter, щоб завершити
 	Cast Concrete Wall	Монолітна бетонна стіна
 	Window Frame	Рама вікна
 	Canopy	Козирок
