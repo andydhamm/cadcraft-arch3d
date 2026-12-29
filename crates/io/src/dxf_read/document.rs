@@ -203,6 +203,12 @@ pub(super) fn parse_entities(
                 }
                 None => fresh_entity_handle(d, hp.seen, hp.reserved),
             };
+            if matches!(kind.as_str(), "HATCH" | "MTEXT" | "MULTILEADER")
+                && let Some(records) = rx.records_of.as_mut()
+            {
+                records.try_reserve(1).map_err(|_| out_of_memory(records.len().saturating_add(1), "entity records"))?;
+                records.insert(h, tags.as_ptr().addr());
+            }
             entity_extras(kind, tags, h, &mut k, rx);
             // A proxy we keep (record absent or unreadable) is remembered so the arch model
             // can drop it later if a valid record turns out to be present.
