@@ -651,7 +651,7 @@ impl Offscreen {
     pub(crate) fn fault(&mut self, watch: crate::faults::Watch, what: &'static str) -> Option<crate::faults::Fault> {
         let fault = watch.end();
         #[cfg(test)]
-        if self.full_at.take_if(|at| *at == what).is_some() {
+        if self.meshes.is_some() && self.full_at.take_if(|at| *at == what).is_some() {
             return Some(crate::faults::Fault::Memory);
         }
         let _ = what;
