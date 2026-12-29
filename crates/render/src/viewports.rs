@@ -81,6 +81,7 @@ pub fn viewport_content(d: &Drawing, space: &Space, handle: Handle, area: Bounds
     let styler = style_table(d, space, opts, false).map(|t| plotstyle::Styler::new(d, t));
     let (points, prims, dashes) =
         (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+    let thinned = std::sync::atomic::AtomicUsize::new(0);
     let loops = std::sync::OnceLock::new();
     let fade = Fade::of(d);
     let mut b = Builder {
@@ -94,6 +95,7 @@ pub fn viewport_content(d: &Drawing, space: &Space, handle: Handle, area: Bounds
         transparency: 0,
         own_transparency: 0,
         points: &points,
+        thinned: &thinned,
         max_points: MAX_DISPLAY_POINTS,
         prims: &prims,
         max_prims: MAX_DISPLAY_PRIMS,
@@ -164,6 +166,7 @@ fn contents(b: &mut Builder, d: &Drawing, (handle, vp): (Handle, &cadcraft_doc::
         transparency: 0,
         own_transparency: 0,
         points: b.points,
+        thinned: b.thinned,
         max_points: b.max_points,
         prims: b.prims,
         max_prims: b.max_prims,
@@ -183,8 +186,8 @@ fn contents(b: &mut Builder, d: &Drawing, (handle, vp): (Handle, &cadcraft_doc::
             // As `build_parallel`: chunks built side by side, joined in drawing order.
             use rayon::prelude::*;
             let ents: Vec<&std::sync::Arc<Entity>> = d.model.iter().collect();
-            let (opts, straight, points, max_points, prims, max_prims, dashes, max_dashes, loops, fade) =
-                (b.opts, b.straight, b.points, b.max_points, b.prims, b.max_prims, b.dashes, b.max_dashes, b.loops, b.fade);
+            let (opts, straight, points, thinned, max_points, prims, max_prims, dashes, max_dashes, loops, fade) =
+                (b.opts, b.straight, b.points, b.thinned, b.max_points, b.prims, b.max_prims, b.dashes, b.max_dashes, b.loops, b.fade);
             let parts: Vec<DisplayList> = ents
                 .par_chunks(PARALLEL_CHUNK)
                 .map(|chunk| {
@@ -199,6 +202,7 @@ fn contents(b: &mut Builder, d: &Drawing, (handle, vp): (Handle, &cadcraft_doc::
                         transparency: 0,
                         own_transparency: 0,
                         points,
+                        thinned,
                         max_points,
                         prims,
                         max_prims,
