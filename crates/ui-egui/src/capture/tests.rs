@@ -145,21 +145,25 @@ fn a_capture_waits_for_the_models_of_the_3d_view() {
     doc.touch_arch();
     st.revision += 1;
     let ctx = egui::Context::default();
-    ui_frame(&mut app, &ctx).drop_without_applying_deltas();
+    // A frame without its panels: the screenshots it takes.
+    let frame = |app: &mut CadApp| {
+        for shot in &mut app.shots.requests {
+            shot.ready_at = Instant::now() - REBUILD_WAIT - Duration::from_millis(1);
+        }
+        let mut out = ctx.run_ui(raw(800.0, 600.0), |ui| {
+            app.sync_view3d();
+            issue(app, ui.ctx());
+        });
+        out.textures_delta.clear();
+        screenshot_callbacks(&out).len()
+    };
+    frame(&mut app);
     assert_eq!(app.pane3d.loading().map(|l| (l.here, l.all)), Some((0, 6)));
     let _reply = admit_one(&mut app, &ctx);
-    for _ in 0..3 {
-        assert!(issue_after_settling(&mut app, &ctx).1.is_empty(), "a picture of half a house");
-    }
+    assert_eq!((0..9).map(|_| frame(&mut app)).sum::<usize>(), 0, "a picture of half a house");
     app.pane3d.loader.as_mut().unwrap().go_on();
-    let mut taken = 0;
-    for _ in 0..200 {
-        taken += issue_after_settling(&mut app, &ctx).1.len();
-        if taken > 0 {
-            break;
-        }
-    }
-    assert!(taken == 1 && app.pane3d.loading().is_none());
+    let frames = (0..200).find(|_| frame(&mut app) == 1);
+    assert!(frames.is_some() && app.pane3d.loading().is_none());
 }
 
 #[test]
