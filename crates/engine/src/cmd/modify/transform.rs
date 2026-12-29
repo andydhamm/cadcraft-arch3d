@@ -34,9 +34,9 @@ pub(crate) fn all_or_nothing<T>(s: &mut Session, f: impl FnOnce(&mut Session) ->
 /// [`transform_entities`] without the command line note about the objects left out, for a caller
 /// that makes several copies of the same objects and says it once ([`say_skipped`]).
 pub(crate) fn transform_entities_quiet(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
-    let spans = mirror_spans(s.doc()?, hs, m);
+    let spans = mirror_sizes(s.doc()?, hs, &clip_pairs(s, hs), m);
     // Of the callers, only grip MIRROR reflects.
-    apply_transform(s, hs, m, copy, |e| transform_reading_forward(&mut e.kind, m, spans.get(&e.handle).copied()))
+    apply_transform(s, hs, m, copy, |e| transform_reading_forward(&mut e.kind, m, spans.get(&e.handle)))
 }
 
 /// The shared transform for an entity list: split off furnishings (arch data, edited in the
@@ -52,13 +52,128 @@ fn transform_each(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: im
     // and is allowed. Preflight, so a mixed selection changes nothing.
     crate::image_lock::refuse_moved(s, hs, copy)?;
     refuse_ole_frames(s, hs, m, copy)?;
-    let pairs = clip_pairs(s, hs);
-    let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
-    edit_entities(s, hs, copy, &pairs, |e| {
-        // Of the callers, only grip MIRROR reflects.
-        transform_reading_forward(&mut e.kind, m, sizes.get(&e.handle));
-        e.common.transform_moves(m);
-    })
+    let building = building::Plan::of(s, hs, copy)?;
+    let mut furnishings = furnishings_of(s, hs)?;
+    for id in building.furnishings(s)? {
+        if !furnishings.iter().any(|(_, have)| *have == id) {
+            furnishings.push((furnishing_handle(id), id));
+        }
+    }
+    if copy {
+        room_for_furnishings(s, furnishings.len())?;
+    }
+    let framing = framing::of(s, hs, copy)?;
+    let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| arch_object(*h).is_none()).collect();
+    let placed = if building.is_empty() { Placed::default() } else { building::apply(s, &building, m, copy)? };
+    let mut out = if ordinary.is_empty() {
+        Vec::new()
+    } else {
+        let pairs = clip_pairs(s, &ordinary);
+        let sizes = mirror_sizes(s.doc()?, &ordinary, &pairs, m);
+        edit_entities(s, &ordinary, copy, &pairs, |e| {
+            // Of the callers, only grip MIRROR reflects.
+            transform_reading_forward(&mut e.kind, m, sizes.get(&e.handle));
+            e.common.transform_moves(m);
+        })?
+    };
+    if !framing.is_empty() {
+        out.extend(framing::apply(s, &framing, m, copy)?);
+    }
+    out.extend(placed.made.iter().filter(|(was, _)| building.names(*was)).filter_map(|(_, (kind, id))| object_handle(kind, *id)));
+    if !furnishings.is_empty() {
+        out.extend(moved_furnishings(s, &furnishings, m, copy, &hosts_of(&furnishings, s))?);
+    }
+    if !out.is_empty() {
+        building::keep_hosts(&mut s.doc_mut()?, &building, &placed);
+        s.doc_mut()?.touch_arch();
+    }
+    let _ = edit;
+    Ok(out)
+}
+
+/// The handles in `hs` naming a furnishing of the active drawing, each once, with its id.
+fn furnishings_of(s: &Session, hs: &[Handle]) -> Result<Vec<(Handle, ArchId)>> {
+    let d = s.doc()?;
+    let mut out: Vec<(Handle, ArchId)> = Vec::new();
+    for h in hs {
+        if let Some(id) = furnishing_id_of_handle(*h).filter(|id| d.arch.furnishing(*id).is_some())
+            && !out.iter().any(|(fh, _)| fh == h)
+        {
+            out.push((*h, id));
+        }
+    }
+    Ok(out)
+}
+
+/// Refuse a command that would take the drawing past `MAX_FURNISHINGS`, before it changes anything.
+fn room_for_furnishings(s: &Session, more: usize) -> Result<()> {
+    if more > 0 && s.doc()?.arch.furnishings.len().saturating_add(more) > MAX_FURNISHINGS {
+        return Err(bad("copy", format!("at most {MAX_FURNISHINGS} furnishings are allowed")));
+    }
+    Ok(())
+}
+
+/// Move or copy the furnishings `furnishings` holds by `m`: their place, rotation and mirrored
+/// flag, with their host cleared (a moved copy has no host of its own), and their paints carried
+/// over to the copy. `hosts` is each furnishing's host as it was, for [`building::keep_hosts`].
+fn moved_furnishings(
+    s: &mut Session,
+    furnishings: &[(Handle, ArchId)],
+    m: &Mat3,
+    copy: bool,
+    hosts: &[(ArchId, ArchId, FurnishingHost)],
+) -> Result<Vec<Handle>> {
+    // The angle of m's x axis, and whether m mirrors (then the image of the x axis is at twice
+    // the mirror line's angle).
+    let turn = m.rotation().to_degrees();
+    let mirror = m.is_mirroring();
+    let mut out = Vec::new();
+    let d = s.doc_mut()?;
+    for (_, id) in furnishings {
+        let Some(f) = d.arch.furnishing(*id).cloned() else { continue };
+        let p = m.apply(Vec2::new(f.at[0], f.at[1]));
+        let at = [p.x, p.y];
+        let rotation = norm_degrees(if mirror { turn - f.rotation } else { f.rotation + turn });
+        let mirrored = f.mirrored != mirror;
+        if copy {
+            let fresh = Furnishing { at, rotation, mirrored, host: FurnishingHost::None, ..f.clone() };
+            let paints: Vec<_> = d
+                .arch
+                .paints
+                .iter()
+                .filter_map(|(key, paint)| match Surface::parse(key)? {
+                    Surface::Furnishing { furnishing, part } if furnishing == *id => Some((part, paint.clone())),
+                    _ => None,
+                })
+                .collect();
+            let nid = d.arch.push_furnishing(fresh);
+            hosts.iter().filter(|(was, _, _)| was == id).for_each(|(_, nid, _)| {
+                out.push(furnishing_handle(*nid));
+            });
+            for (part, paint) in paints {
+                d.arch.paints.insert(Surface::Furnishing { furnishing: nid, part }.key(), paint);
+            }
+        } else if let Some(f) = d.arch.furnishing_mut(*id) {
+            f.at = at;
+            f.rotation = rotation;
+            f.mirrored = mirrored;
+            f.host = FurnishingHost::None;
+            out.push(furnishing_handle(*id));
+        }
+    }
+    Ok(out)
+}
+
+/// Each furnishing's host as it is before the edit, so [`building::keep_hosts`] can put it back.
+fn hosts_of(furnishings: &[(Handle, ArchId)], s: &Session) -> Result<Vec<(ArchId, ArchId, FurnishingHost)>> {
+    let d = s.doc()?;
+    Ok(furnishings.iter().filter_map(|(_, id)| d.arch.furnishing(*id).map(|f| (*id, *id, f.host.clone()))).collect())
+}
+
+/// `deg` in [0, 360); 0 when not finite.
+fn norm_degrees(deg: f64) -> f64 {
+    let r = if deg.is_finite() { deg.rem_euclid(360.0) } else { 0.0 };
+    if r >= 360.0 { 0.0 } else { r + 0.0 }
 }
 
 /// [`transform_entities_quiet`] reusing pairs a caller computed once for a whole
@@ -325,7 +440,7 @@ pub(super) fn mirror_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bo
     // copy is made.
     crate::image_lock::refuse_moved(s, hs, copy)?;
     refuse_ole_frames(s, hs, m, copy)?;
-    say_skipped(s, hs);
+    say_skipped(s, hs, copy);
     let pairs = clip_pairs(s, hs);
     let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
     edit_entities(s, hs, copy, &pairs, |e| mirror_kind(&mut e.kind, m, sizes.get(&e.handle)))

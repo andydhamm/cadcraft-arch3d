@@ -97,6 +97,7 @@ impl Session {
             drawing: st.shown_drawing_id,
             points_in: None,
             mods_in: None,
+            roots: crate::file_access::current(),
         });
         self.pending_window = None;
         self.point_mods.clear();
@@ -430,6 +431,7 @@ impl Session {
                     drawing,
                     points_in: None,
                     mods_in: None,
+                    roots: crate::file_access::current(),
                 });
                 self.pending_window = None;
                 // Some commands complete immediately (e.g. ERASE with a pickfirst selection).
@@ -817,6 +819,13 @@ impl Session {
     }
 
     pub(crate) fn feed(&mut self, input: Option<Input>) -> Result<()> {
+        // Whoever started the command stays held to the folders they were given, whoever answers
+        // its prompts.
+        if crate::file_access::current().is_none()
+            && let Some(roots) = self.running.as_ref().and_then(|r| r.roots.clone())
+        {
+            return crate::file_access::confine(Some(&roots), || self.feed(input));
+        }
         // A text being typed in place is kept: ending the command would lose it.
         if input.as_ref().is_some_and(|i| *i != Input::Cancel)
             && self.points_left_behind()
