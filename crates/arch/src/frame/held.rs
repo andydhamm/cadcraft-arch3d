@@ -24,6 +24,8 @@ const ON_A_ROOF: f64 = 0.06;
 const LEAST_NAILED: f64 = 0.04;
 /// How far the cut ends of boards that meet in a point are apart (m).
 const MEETING: f64 = 0.03;
+/// The longest free end of a hip or a valley (m).
+const LONGEST_FREE: f64 = 1.2;
 /// The longest free end of a rafter past the wall under it (m).
 const LONGEST_TAIL: f64 = 1.8;
 
@@ -206,7 +208,7 @@ pub(super) fn hanging(members: &[Member], beside: &[Body], counts: impl Fn(&Memb
         let hold = Hold::of(me, others().chain(beside), Kind::Rafter);
         let loose = |e: usize| {
             let far = if e == 0 { hold.on.first().map(|u| u - hold.u.0) } else { hold.on.last().map(|u| hold.u.1 - u) };
-            !hold.ends[e] && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_TAIL && !me.meets_in_a_point(e, others())
+            !hold.ends[e] && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_FREE && !me.meets_in_a_point(e, others())
         };
         loose(0) || loose(1)
     };

@@ -743,11 +743,9 @@ fn roof_inputs(model: &ArchModel, plate: f64, (rests, stops): (&[roof::Rest], &[
         // Those that reach its underside, and of the others those higher than the lowest of these: ties go round them. The
         // roof stays as it is when one of the rest moves.
         let reaches = |q: &roof::Rest| {
-            let points = q.ring.iter().zip(q.ring.iter().cycle().skip(1)).flat_map(|(a, b)| [*a, a.lerp(*b, 0.5)]);
-            points.into_iter().any(|p| {
-                let over = r.planes.iter().filter(|f| cadcraft_geom::point_in_polygon(&f.ring, p));
-                let under = over.filter_map(|f| crate::ceiling::underside_z_of(f, p)).fold(f64::INFINITY, f64::min);
-                q.top(p) > under - 0.06
+            r.planes.iter().filter(|f| roof::boxes_meet(&f.ring, &q.ring)).any(|f| {
+                let on = roof::cut::common(&f.ring, &q.ring);
+                on.iter().any(|p| crate::ceiling::underside_z_of(f, *p).is_some_and(|z| q.top(*p) > z - 0.06))
             })
         };
         let reach: Vec<bool> = by.iter().map(|q| reaches(q)).collect();

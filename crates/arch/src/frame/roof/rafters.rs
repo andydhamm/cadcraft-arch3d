@@ -305,6 +305,14 @@ fn rake(lay: &mut Lay, s: &Slope, r: &Rake, (edges, wells, stand): (&[(Vec2, Vec
     // From the ridge down.
     let mut rows: Vec<(f64, (Run, LumberSize))> =
         (1..=count).map(|k| r.u.1 - step * k as f64 - w).filter(|u| *u > r.u.0 + w).filter_map(|u| Some((u, clear(u)?))).collect();
+    // At a jog, where the roof goes on, one at the end holds the rafters that stop there.
+    let goes_on = |u: f64| s.holds(s.along * u + n * ((r.v.0 + r.v.1) / 2.0));
+    for (u, on) in [(r.u.0, goes_on(r.u.0 - 0.05)), (r.u.1 - w, goes_on(r.u.1 + 0.05))] {
+        if on && let Some(row) = clear(u) {
+            rows.retain(|o| (o.0 - u).abs() > w);
+            rows.push((u, row));
+        }
+    }
     // Where the plates or the ceiling are in the way of one, the nearest place that is free.
     for _ in 0..3 {
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));

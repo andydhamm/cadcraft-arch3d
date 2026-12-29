@@ -929,6 +929,8 @@ impl Made<'_> {
         if let Some(least) = p.short {
             lines.iter_mut().for_each(|(_, gaps): &mut (f64, Vec<_>)| gaps.retain(|g| g.to - g.from > least));
         }
+        // Nothing is nailed to a stub of one.
+        lines.iter_mut().for_each(|(_, gaps): &mut (f64, Vec<_>)| gaps.retain(|g| g.to - g.from > LEAST_SHORT));
         bay.lines = lines;
         bay.plan.avoid = beside.iter().map(|(r, ..)| (*r).clone()).collect();
         bay.joists(None::<fn(Vec2) -> bool>);

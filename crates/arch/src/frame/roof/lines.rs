@@ -41,6 +41,15 @@ impl Beam {
         (self.b - self.a).normalized()
     }
 
+    /// How far a hip or a valley hangs under the flatter one of its slopes: those of unlike pitch are not as deep.
+    pub fn hangs(&self, slopes: &[Slope]) -> f64 {
+        if !matches!(self.fold, Fold::Hip | Fold::Valley) {
+            return 0.0;
+        }
+        let out = |s: &Slope| [self.a, self.b].map(|p| s.under(p) - self.foot - self.grad.dot(p)).into_iter().fold(0.0, f64::max);
+        self.slopes.iter().filter_map(|k| slopes.get(*k)).map(out).fold(0.0, f64::max)
+    }
+
     pub fn role(&self) -> MemberRole {
         match self.fold {
             Fold::Ridge => MemberRole::Ridge,

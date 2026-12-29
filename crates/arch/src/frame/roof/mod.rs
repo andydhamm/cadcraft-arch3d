@@ -36,6 +36,8 @@ const POSTS: f64 = 0.4064;
 const LEAST_POST: f64 = 0.02;
 /// A small gable narrower than this between two hips gets no board at its foot (m).
 const LEAST_GABLE: f64 = 0.3;
+/// How far a hip hangs under a slope without a word about it (m).
+const HANGS: f64 = 6e-3;
 /// The deepest of these studs (m).
 const DEEPEST_POST: f64 = 0.14;
 
@@ -181,7 +183,7 @@ pub(super) fn slopes(roof: &Roof, timber: &Timber) -> (Vec<Slope>, Vec<String>) 
 }
 
 /// Whether the boxes round two rings meet.
-fn boxes_meet(a: &[Vec2], b: &[Vec2]) -> bool {
+pub(super) fn boxes_meet(a: &[Vec2], b: &[Vec2]) -> bool {
     [Vec2::X, Vec2::Y].into_iter().all(|d| {
         let ((s, t), (u, v)) = (crate::panelling::extent(a, d), crate::panelling::extent(b, d));
         s < v && t > u
@@ -399,7 +401,11 @@ fn along_the_edges(slopes: &mut [Slope], lines: &mut Vec<Meeting>, rests: &[Rest
                 let (fold, by) = match side.what {
                     What::Eave | What::Top | What::Rake | What::Slant if s.walled => (Fold::Rim, beside().map_or(0.0, |(from, _)| from)),
                     What::Wall(_) if across => (Fold::Ledger, 0.0),
-                    What::Top if side.len() > LEAST_GABLE && held(&side) => (Fold::Ledger, 0.0),
+                    What::Top if held(&side) && side.len() < LEAST_GABLE => {
+                        s.sides[n][m].inset = w;
+                        continue;
+                    }
+                    What::Top if held(&side) => (Fold::Ledger, 0.0),
                     What::Slant => (Fold::Edge, beside().map_or(0.0, |(from, _)| from)),
                     // Out past the wall a board goes across their ends.
                     What::Eave | What::Top if across && beside().is_none_or(|(from, _)| from >= OVERHANG) => (Fold::Fascia, 0.0),
@@ -508,6 +514,11 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     if i.dormers {
         notes.push("the walls and the roofs of its dormers are not framed".to_string());
     }
+    let hangs = beams.iter().filter(|b| first(b) == Some(id)).map(|b| b.hangs(&slopes)).fold(0.0, f64::max);
+    if hangs > HANGS {
+        let mm = (hangs * 1000.0).round();
+        notes.push(format!("a hip or a valley between slopes of unlike pitch hangs {mm:.0} mm under the flatter one"));
+    }
     if stepped {
         notes.push("two of its slopes lie beside each other at different heights: each has a rafter of its own along that line".to_string());
     }
@@ -554,11 +565,11 @@ fn left_out(
     let is_open = |p: Vec2| !slopes.iter().any(|s| s.holds(p)) || rakes.iter().any(|r| cadcraft_geom::point_in_polygon(r, p));
     let out = held::prune(members, (&beside, held::Kind::Rafter), counts, is_open);
     // The rafters end at a hip or a valley: it stays.
-    let carries = |m: &Member| matches!(m.key.role, MemberRole::Hip | MemberRole::Valley);
+    let carries = |m: &Member| matches!(m.key.role, MemberRole::Hip | MemberRole::Valley) || on_lines.contains(&m.key);
     let said = match held::hanging(members, &beside, carries) {
         0 => None,
-        1 => Some("one of its hips and valleys has an end that nothing holds".to_string()),
-        n => Some(format!("{n} of its hips and valleys have an end that nothing holds")),
+        1 => Some("one of the boards where its slopes meet or end has an end that nothing holds".to_string()),
+        n => Some(format!("{n} of the boards where its slopes meet or end have an end that nothing holds")),
     };
     held::said(&out, "rest").into_iter().chain(said).collect()
 }
