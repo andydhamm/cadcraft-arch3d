@@ -22,6 +22,8 @@ const AT_THE_END: f64 = 0.15;
 const ON_A_ROOF: f64 = 0.06;
 /// The least height two boards nailed side by side share (m).
 const LEAST_NAILED: f64 = 0.04;
+/// How far the cut ends of boards that meet in a point are apart (m).
+const MEETING: f64 = 0.03;
 /// The longest free end of a rafter past the wall under it (m).
 const LONGEST_TAIL: f64 = 1.8;
 
@@ -174,6 +176,29 @@ impl Hold {
         let apart = self.on.last().zip(self.on.first()).map_or(0.0, |(b, a)| b - a);
         far.is_some_and(|far| far < LONGEST_TAIL && self.u.1 - self.u.0 - far > 0.25 && (self.has(1 - e) || apart > 0.3))
     }
+}
+
+/// How many of the sloping `members` that `counts` names hang in the air at their lower end, with more of them free than a
+/// rafter hangs out past a wall.
+pub(super) fn hanging(members: &[Member], beside: &[Body], counts: impl Fn(&Member) -> bool) -> usize {
+    let bodies: Vec<Body> = members.iter().map(|m| Body::of(&m.board)).collect();
+    let hangs = |k: usize| {
+        let me = &bodies[k];
+        let others = bodies.iter().enumerate().filter(|(i, _)| *i != k).map(|(_, b)| b);
+        let hold = Hold::of(me, others.chain(beside), Kind::Rafter);
+        let low = usize::from(Vec2::new(me.foot[0], me.foot[1]).dot(me.along) < 0.0);
+        let far = if low == 0 { hold.on.first().map(|u| u - hold.u.0) } else { hold.on.last().map(|u| hold.u.1 - u) };
+        // Where a hip, a valley and a ridge meet in a point their cut ends stand beside each other.
+        let meets = |p: Vec2| {
+            let (lo, hi) = (me.lo(p), me.hi(p));
+            bodies.iter().enumerate().filter(|(i, _)| *i != k).any(|(_, o)| {
+                hi.min(o.hi(p)) - lo.max(o.lo(p)) > LEAST_FACE * (hi - lo)
+                    && sides(o.ring).any(|(a, b)| crate::poly::point_segment_dist(p, a, b) < MEETING)
+            })
+        };
+        !hold.ends[low] && !me.ends()[low].iter().copied().any(meets) && far.unwrap_or(hold.u.1 - hold.u.0) > LONGEST_TAIL
+    };
+    (0..members.len()).filter(|k| counts(&members[*k]) && hangs(*k)).count()
 }
 
 /// Takes those of `members` that `counts` names and that nothing holds at an end off them, and then what those held.

@@ -483,22 +483,30 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     RoofMade { members, planes, notes: notes.into_iter().map(|text| RoofNote::new(of, text)).collect() }
 }
 
-/// Leaves the rafters out that nothing holds, not those `on_lines`; what there is to say about them. `others` are boards
+/// Leaves the rafters out that nothing holds, not those `on_lines`; what there is to say about them and about hips and valleys. `others` are boards
 /// of other roofs beside it.
 fn left_out(
     members: &mut Vec<Member>,
     (on_lines, others): (&[MemberKey], &[Member]),
     rests: &[Rest],
     (slopes, under): (&[Slope], &[Slope]),
-) -> Option<String> {
+) -> Vec<String> {
     let top = |s: &Slope| [s.grad.x, s.grad.y, s.z0 + s.whole_depth()];
     let covers = under.iter().chain(slopes).filter_map(|s| Some(held::Body::cover(s.rings.first()?, top(s))));
     let beside: Vec<held::Body> = rests.iter().map(held::Body::rest).chain(covers).chain(others.iter().map(|m| held::Body::of(&m.board))).collect();
     let counts = |m: &Member| {
         matches!(m.key.role, MemberRole::Rafter | MemberRole::Lookout | MemberRole::Trimmer | MemberRole::Header) && !on_lines.contains(&m.key)
     };
-    let out = held::prune(members, (&beside, held::Kind::Rafter), counts, |p| !slopes.iter().any(|s| s.holds(p)));
-    held::said(&out, "rest")
+    let is_open = |p: Vec2| !slopes.iter().any(|s| s.holds(p));
+    let out = held::prune(members, (&beside, held::Kind::Rafter), counts, is_open);
+    // The rafters end at a hip or a valley: it stays.
+    let carries = |m: &Member| matches!(m.key.role, MemberRole::Hip | MemberRole::Valley);
+    let said = match held::hanging(members, &beside, carries) {
+        0 => None,
+        1 => Some("one of its hips and valleys has nothing under its lower end".to_string()),
+        n => Some(format!("{n} of its hips and valleys have nothing under their lower ends")),
+    };
+    held::said(&out, "rest").into_iter().chain(said).collect()
 }
 
 /// The planes of `roof` the member `m` is in, or runs along.
