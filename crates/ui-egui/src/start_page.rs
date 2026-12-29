@@ -299,6 +299,77 @@ mod tests {
         assert_eq!(view(&app)["startPage"], false);
     }
 
+    /// The Start tab beside an open plan offers the sample plans as the first page does, with all it had, in a small window
+    /// too; a click opens one.
+    #[test]
+    fn the_start_tab_offers_the_sample_plans_while_a_plan_is_open() {
+        install_library_readers();
+        for (size, recent) in [([1600.0, 900.0], 0), ([1600.0, 900.0], 10), ([1000.0, 640.0], 10), ([2400.0, 1300.0], 3)] {
+            let mut app = app();
+            app.run("home.new", json!({})).expect("home.new");
+            app.session.cancel();
+            app.ui.recent_files = (0..recent).map(|i| format!("/plans/house-{i}.dxf")).collect();
+            app.ui.start_tab = true;
+            let ctx = egui::Context::default();
+            crate::framework::install_headless(&ctx);
+            crate::a11y_tree::want(&ctx, true);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size.into());
+            let mut time = 0.0;
+            let mut frame = |app: &mut CadApp, events: Vec<egui::Event>| {
+                time += 0.1;
+                let raw = egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| app.ui(ui));
+                out.textures_delta.clear();
+                let mut texts = Vec::new();
+                out.shapes.iter().for_each(|s| painted(&s.shape, s.clip_rect, &mut texts));
+                texts
+            };
+            for _ in 0..4 {
+                frame(&mut app, Vec::new());
+            }
+            let texts = frame(&mut app, Vec::new());
+            for wanted in ["Open...", "New", "New (metric)", "Open sample drawing", "Sample Plans"] {
+                assert!(texts.iter().any(|t| t == wanted), "{size:?}: {wanted} in {texts:?}");
+            }
+            let cards = crate::a11y_tree::elements(&ctx, None, usize::MAX);
+            let card = |name: &str| cards.iter().find(|e| e.label.starts_with(&format!("{name}. "))).map(|e| e.rect);
+            for plan in &crate::sample_plans::PLANS {
+                let rect = card(plan.name).unwrap_or_else(|| panic!("{size:?}: no {}", plan.name));
+                assert!(rect.left() >= 0.0 && rect.right() <= screen.right() && rect.width() >= 100.0, "{size:?}: {} at {rect:?}", plan.name);
+            }
+            let first = card("Craftsman House by Day").unwrap();
+            assert!(screen.contains_rect(first), "{size:?}: in sight without scrolling, not at {first:?}");
+            let button = |pressed| egui::Event::PointerButton {
+                pos: first.center(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            frame(&mut app, vec![egui::Event::PointerMoved(first.center())]);
+            frame(&mut app, vec![button(true)]);
+            frame(&mut app, vec![button(false)]);
+            for _ in 0..2000 {
+                app.logic(&ctx);
+                frame(&mut app, Vec::new());
+                if app.session.docs.len() == 2 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(app.session.state().unwrap().title, "Craftsman House by Day");
+            assert!(!app.ui.start_tab, "{size:?}: the plan is shown");
+        }
+    }
+
+    /// The texts of `shape` that are seen through `clip`.
+    fn painted(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) if clip.intersects(t.visual_bounding_rect()) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| painted(s, clip, out)),
+            _ => {}
+        }
+    }
+
     #[test]
     fn new_home_plan_makes_one_level_one_plan_view_and_arms_the_wall_tool() {
         let mut app = app();

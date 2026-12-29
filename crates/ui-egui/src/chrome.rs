@@ -931,14 +931,65 @@ pub fn status_items() -> Vec<(String, [f32; 4])> {
     STATUS_ITEMS.with(|cell| cell.borrow().iter().map(|(id, r)| (id.clone(), [r.min.x, r.min.y, r.width(), r.height()])).collect())
 }
 
-/// The Start page (no drawing open, or the Start tab).
+/// Width of the Start page's column with the buttons.
+const START_COLUMN: f32 = 300.0;
+/// Space the Start page leaves at its sides.
+const START_MARGIN: f32 = 36.0;
+/// What the Start page needs beside that column to show its lists there; with less they go under the buttons.
+const START_LISTS: f32 = 320.0;
+
+/// What is chosen on the Start page.
+enum Start {
+    Command(&'static str),
+    File(String),
+    Sample(&'static crate::sample_plans::SamplePlan),
+}
+
+/// The Start page (no drawing open, or the Start tab): the buttons, the drawings opened last and the sample plans.
 pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     let r = ui.max_rect();
+    let mut chosen = None;
+    ui.painter().rect_filled(r, 0.0, t.chrome);
+    if r.width() >= START_COLUMN + 2.0 * START_MARGIN + START_LISTS {
+        let left = Rect::from_min_size(r.min, vec2(START_COLUMN, r.height()));
+        ui.painter().rect_filled(left, 0.0, t.chrome_dark);
+        start_buttons(ui, left, &mut chosen);
+        let main = Rect::from_min_max(pos2(left.right(), r.top()), r.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(main), |ui| {
+            egui::ScrollArea::vertical().id_salt("start-lists").auto_shrink([false, false]).show(ui, |ui| start_lists(app, ui, 40.0, &mut chosen));
+        });
+    } else {
+        egui::ScrollArea::vertical().id_salt("start-lists").auto_shrink([false, false]).show(ui, |ui| {
+            let (top, _) = ui.allocate_exact_size(vec2(ui.available_width(), START_BUTTONS), Sense::hover());
+            start_buttons(ui, top, &mut chosen);
+            start_lists(app, ui, 8.0, &mut chosen);
+        });
+    }
+    match chosen {
+        None => {}
+        Some(Start::File(path)) => app.open_path(std::path::Path::new(&path)),
+        Some(Start::Sample(plan)) => crate::sample_plans::open_picked(app, plan),
+        Some(Start::Command("new.metric")) => {
+            let _ = app.run("new", json!({ "metric": true }));
+            app.ui.start_tab = false;
+        }
+        Some(Start::Command(cmd)) => {
+            app.start(cmd);
+            if cmd == "new" {
+                app.ui.start_tab = false;
+            }
+        }
+    }
+}
+
+/// How high the name, the version and the buttons are together.
+const START_BUTTONS: f32 = 140.0 + 4.0 * 44.0;
+
+/// The name, the version and the buttons, from the top of `left`.
+fn start_buttons(ui: &mut egui::Ui, left: Rect, chosen: &mut Option<Start>) {
+    let t = Tokens::get();
     let p = ui.painter().clone();
-    let left = Rect::from_min_size(r.min, vec2(300.0, r.height()));
-    p.rect_filled(left, 0.0, t.chrome_dark);
-    p.rect_filled(Rect::from_min_max(pos2(left.right(), r.top()), r.max), 0.0, t.chrome);
     p.text(
         pos2(left.left() + 34.0, left.top() + 70.0),
         egui::Align2::LEFT_CENTER,
@@ -958,82 +1009,79 @@ pub fn start_page(app: &mut CadApp, ui: &mut egui::Ui) {
     p.galley(version_rect.min, galley, t.text_faint);
     ui.interact(version_rect, ui.scope_id().with("start_version"), Sense::hover()).on_hover_text(version);
     let mut y = left.top() + 140.0;
-    let mut action = None;
-    for (label, cmd) in [("Open...", "open"), ("New", "new"), ("New (metric)", "new.metric"), ("Open sample drawing", "sample")] {
+    for (label, cmd) in [("Open...", "ui.open"), ("New", "new"), ("New (metric)", "new.metric"), ("Open sample drawing", "ui.sample")] {
         let br = Rect::from_min_size(pos2(left.left() + 34.0, y), vec2(220.0, 34.0));
         let resp = ui.interact(br, ui.scope_id().with(("start", cmd)), Sense::click());
         p.rect_stroke(br, 2.0, Stroke::new(1.0, if resp.hovered() { t.text } else { t.text_dim }), egui::StrokeKind::Inside);
         p.text(pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), crate::theme::body(), t.text);
         if resp.clicked() {
-            action = Some(cmd);
+            *chosen = Some(Start::Command(cmd));
         }
         y += 44.0;
     }
-    let main = Rect::from_min_max(pos2(left.right() + 36.0, r.top() + 40.0), r.max);
-    let mut local_top = main.top();
-    if app.file_providers.enabled() {
-        let mut provider_ui = ui.new_child(egui::UiBuilder::new().max_rect(main).layout(egui::Layout::top_down(egui::Align::Min)));
-        let resource = egui::ScrollArea::vertical()
-            .id_salt("provider-recents")
-            .max_height((r.height() * 0.4).clamp(80.0, 240.0))
-            .show(&mut provider_ui, |ui| app.file_providers.provider_recent_ui(ui))
-            .inner;
-        app.file_providers.device_recent_ui(&mut provider_ui);
-        local_top += provider_ui.min_rect().height() + 20.0;
-        if let Some(resource) = resource {
-            let _ = app.run(crate::menus::PROVIDER_RECENT_OPEN, serde_json::json!({"resource":resource}));
+}
+
+/// The drawings opened last and the sample plans. Who designs houses finds the samples first, who drafts the drawings.
+fn start_lists(app: &mut CadApp, ui: &mut egui::Ui, top: f32, chosen: &mut Option<Start>) {
+    let margin = egui::Margin { left: START_MARGIN as i8, right: START_MARGIN as i8, top: top as i8, bottom: 24 };
+    egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        if app.file_providers.enabled() {
+            let most = (ui.ctx().content_rect().height() * 0.4).clamp(80.0, 240.0);
+            let list = egui::ScrollArea::vertical().id_salt("provider-recents").max_height(most);
+            let resource = list.show(ui, |ui| app.file_providers.provider_recent_ui(ui)).inner;
+            app.file_providers.device_recent_ui(ui);
+            ui.add_space(20.0);
+            if let Some(resource) = resource {
+                let _ = app.run(crate::menus::PROVIDER_RECENT_OPEN, serde_json::json!({"resource":resource}));
+            }
         }
+        let houses = app.ui.workspace == crate::workspaces::WorkspaceKind::HomeDesign;
+        if houses {
+            start_samples(ui, chosen);
+            ui.add_space(24.0);
+        }
+        start_recent(app, ui, chosen);
+        if !houses {
+            ui.add_space(24.0);
+            start_samples(ui, chosen);
+        }
+    });
+}
+
+fn start_heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(22.0).color(Tokens::get().text));
+    ui.add_space(8.0);
+}
+
+fn start_samples(ui: &mut egui::Ui, chosen: &mut Option<Start>) {
+    start_heading(ui, crate::tl!("Sample Plans"));
+    if let Some(plan) = crate::sample_plans::small_cards(ui) {
+        *chosen = Some(Start::Sample(plan));
     }
-    p.text(pos2(main.left(), local_top), egui::Align2::LEFT_TOP, crate::tl!("Recent"), egui::FontId::proportional(22.0), t.text);
-    let mut recent = None;
-    let mut y = local_top + 44.0;
+}
+
+fn start_recent(app: &CadApp, ui: &mut egui::Ui, chosen: &mut Option<Start>) {
+    let t = Tokens::get();
+    start_heading(ui, crate::tl!("Recent"));
     for (i, path) in app.ui.recent_files.iter().enumerate() {
-        let row = Rect::from_min_size(pos2(main.left(), y), vec2((r.right() - main.left() - 36.0).clamp(0.0, 640.0), 42.0));
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width().clamp(0.0, 640.0), 42.0), Sense::hover());
         let resp = ui.interact(row, ui.scope_id().with(("recent", i)), Sense::click());
         if resp.hovered() {
-            p.rect_filled(row, 2.0, t.control_hover.gamma_multiply(0.5));
+            ui.painter().rect_filled(row, 2.0, t.control_hover.gamma_multiply(0.5));
         }
         let dir = std::path::Path::new(path).parent().map(|d| d.display().to_string()).unwrap_or_default();
-        let clip = p.with_clip_rect(row.shrink(2.0));
+        let clip = ui.painter().with_clip_rect(row.shrink(2.0).intersect(ui.clip_rect()));
         clip.text(pos2(row.left() + 10.0, row.top() + 13.0), egui::Align2::LEFT_CENTER, crate::menus::file_name(path), crate::theme::body(), t.text);
         clip.text(pos2(row.left() + 10.0, row.top() + 30.0), egui::Align2::LEFT_CENTER, dir, crate::theme::small(), t.text_faint);
         if resp.on_hover_text(path).clicked() {
-            recent = Some(path.clone());
+            *chosen = Some(Start::File(path.clone()));
         }
-        y += 46.0;
     }
-    if let Some(path) = recent {
-        app.open_path(std::path::Path::new(&path));
-    } else if app.ui.recent_files.is_empty() {
-        p.text(
-            pos2(main.center().x, main.center().y),
-            egui::Align2::CENTER_CENTER,
-            crate::tl!("There is nothing here yet."),
-            egui::FontId::proportional(18.0),
-            t.text,
-        );
-        p.text(
-            pos2(main.center().x, main.center().y + 26.0),
-            egui::Align2::CENTER_CENTER,
-            crate::tl!("To get started, create or open a drawing."),
-            crate::theme::body(),
-            t.text_dim,
-        );
-    }
-    match action {
-        Some("open") => app.start("ui.open"),
-        Some("new") => {
-            app.start("new");
-            app.ui.start_tab = false;
-        }
-        Some("new.metric") => {
-            let _ = app.run("new", json!({ "metric": true }));
-            app.ui.start_tab = false;
-        }
-        Some("sample") => {
-            app.start("ui.sample");
-        }
-        _ => {}
+    if app.ui.recent_files.is_empty() {
+        ui.label(egui::RichText::new(crate::tl!("There is nothing here yet.")).color(t.text));
+        ui.label(egui::RichText::new(crate::tl!("To get started, create or open a drawing.")).color(t.text_dim));
     }
 }
 
