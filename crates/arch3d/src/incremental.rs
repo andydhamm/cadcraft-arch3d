@@ -262,7 +262,7 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
         return None;
     }
     // A key is the hash of its symbol's file, so new content under an old key is a corrupt model.
-    if next.symbols.iter().any(|(key, symbol)| prev.symbols.get(key).is_some_and(|old| old != symbol)) {
+    if next.symbols.iter().any(|(key, symbol)| prev.symbols.get(key).is_some_and(|old| !std::ptr::eq(old, symbol) && old != symbol)) {
         return None;
     }
     let mut changes = BTreeSet::new();

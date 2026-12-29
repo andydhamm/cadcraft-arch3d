@@ -117,7 +117,11 @@ impl Opening {
         let reader = control.clone();
         let spawned = std::thread::Builder::new().name("cadcraft-open".into()).spawn(move || {
             // Nobody listens any more once the open was cancelled: the result is dropped here.
-            let _ = tx.send(read(&p, &reader));
+            let outcome = read(&p, &reader);
+            if let Ok(file) = &outcome {
+                cadcraft_arch::furnishing::look_over(&file.drawing().arch);
+            }
+            let _ = tx.send(outcome);
         });
         if spawned.is_err() {
             // No thread to read on: report it like any other failed open.

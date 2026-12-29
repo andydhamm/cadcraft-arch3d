@@ -17,6 +17,10 @@ const FAVORITES: &str = "Favorites";
 const CHIP_KINDS: [&str; 7] = ["category", "folder", "symbolType", "placement", "source", "style", "tag"];
 /// Icons requested per frame at most, so a long result list fills in over a few frames.
 const ICONS_PER_FRAME: usize = 8;
+/// Milliseconds after which a frame asks for no other icon: a detailed model takes long to draw.
+const ICONS_MS: f64 = 12.0;
+/// Height a result takes at least, to tell whether it can be seen.
+const TILE_ROOM: f32 = 60.0;
 /// Icon textures kept; the cache is emptied when it grows past this.
 const MAX_TEXTURES: usize = 512;
 /// Pixel size of the tile and result icons.
@@ -362,7 +366,11 @@ fn icon(app: &mut CadApp, st: &mut State, ctx: &egui::Context, key: &str, budget
         Some(("item", id)) => json!({"item": id, "size": ICON_PX}),
         _ => return None,
     };
-    let Some((hash, img)) = fetch_icon(app, params) else {
+    let start = crate::now_ms();
+    let fetched = fetch_icon(app, params);
+    let spent = (crate::now_ms() - start) / ICONS_MS * ICONS_PER_FRAME as f64;
+    *budget = budget.saturating_sub(spent as usize);
+    let Some((hash, img)) = fetched else {
         st.no_icon.insert(key.to_owned());
         return None;
     };
@@ -520,7 +528,9 @@ fn results(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
     egui::Grid::new("library-results").num_columns(3).spacing([4.0, 4.0]).show(ui, |ui| {
         for (i, item) in items.iter().enumerate() {
             let id = str_of(item, "id");
-            let tex = icon(app, st, ui.ctx(), &format!("item:{id}"), budget);
+            // Only what can be seen: a library holds more items than textures are kept.
+            let place = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, TILE_ROOM));
+            let tex = if ui.is_rect_visible(place) { icon(app, st, ui.ctx(), &format!("item:{id}"), budget) } else { None };
             ui.vertical(|ui| {
                 let on = st.selected.as_deref() == Some(id);
                 if tile(ui, tex.as_ref(), str_of(item, "name"), on, width).clicked() {

@@ -75,6 +75,9 @@ pub fn end_threads(most: std::time::Duration) {
     }
 }
 
+/// Bytes of a sky's picture that is made within a frame.
+const SMALL_SKY: u64 = 256 << 10;
+
 /// Told from any thread that there is something new to draw.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -493,7 +496,7 @@ impl Offscreen {
             return;
         };
         let here = self.lit_state.sky.as_ref().is_some_and(|s| s.key == sky.key) && self.backdrop.as_ref().is_some_and(|b| b.has_sky(sky));
-        let little = sky_map::bytes(sky) <= beside.share.pictures;
+        let little = sky_map::bytes(sky) <= SMALL_SKY.min(beside.share.pictures);
         if here || little || self.sky_to_come == Some(sky.key) {
             return;
         }
