@@ -519,6 +519,17 @@ impl BackdropPass {
         true
     }
 
+    /// Whether the picture of `env` is on the card.
+    pub(crate) fn has_sky(&self, env: &Environment) -> bool {
+        self.sky.as_ref().is_some_and(|(key, _)| *key == env.key)
+    }
+
+    /// Take a picture that was made for the environment of `key`.
+    pub(crate) fn take_sky(&mut self, key: u64, sky: Option<SkyTexture>) {
+        self.sky = sky.map(|sky| (key, sky));
+        self.uploads += 1;
+    }
+
     /// Like [`BackdropPass::prepare`] for the default sky and ground (kind 5) on a `size` target,
     /// with the horizon `horizon` of the height from the top (see [`sky_horizon`]).
     pub fn prepare_sky_and_ground(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: (u32, u32), horizon: f64) {

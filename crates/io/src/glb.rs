@@ -349,13 +349,13 @@ fn texture_image_name(key: &str) -> String {
 }
 
 fn uv_for_mesh(m: &Mesh, scene: &Scene3d) -> Vec<[f32; 2]> {
-    let Some(def) = scene.materials.get(&m.material) else { return m.uvs.clone() };
+    let Some(def) = scene.materials.get(&m.material) else { return m.uvs.clone().into() };
     let [u, v] = def.tile;
     if !u.is_finite() || !v.is_finite() || u <= 0.0 || v <= 0.0 {
-        return m.uvs.clone();
+        return m.uvs.clone().into();
     }
     if u == 1.0 && v == 1.0 {
-        return m.uvs.clone();
+        return m.uvs.clone().into();
     }
     let factor_u = 1.0 / u;
     let factor_v = 1.0 / v;
@@ -979,10 +979,10 @@ mod tests {
     /// One triangle, one triangle's indices, and a known material/id.
     fn wall_mesh() -> Mesh {
         Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]],
-            normals: vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-            uvs: vec![[0.0, 0.0], [0.5, 0.0], [0.5, 0.5]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]].into(),
+            normals: vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]].into(),
+            uvs: vec![[0.0, 0.0], [0.5, 0.0], [0.5, 0.5]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new("wall", ArchId(1))
         }
     }
@@ -3261,7 +3261,7 @@ mod tests {
     #[test]
     fn glb_texture_accessor_min_max_with_zero_uvs() {
         let mut m = wall_mesh();
-        m.uvs = vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
+        m.uvs = vec![[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]].into();
         let mut scene = scene_with(0);
         scene.meshes.push(m);
         let bytes = write(&scene);
@@ -3274,7 +3274,7 @@ mod tests {
     #[test]
     fn glb_texture_accessor_min_max_with_negative_uvs() {
         let mut m = wall_mesh();
-        m.uvs = vec![[-1.0, 2.0], [3.0, -4.0], [0.0, 0.0]];
+        m.uvs = vec![[-1.0, 2.0], [3.0, -4.0], [0.0, 0.0]].into();
         let mut scene = scene_with(0);
         scene.meshes.push(m);
         let bytes = write(&scene);
@@ -3955,7 +3955,7 @@ mod tests {
     #[test]
     fn glb_coincident_points() {
         let mut m = wall_mesh();
-        m.positions = vec![[2.0, 3.0, 4.0], [2.0, 3.0, 4.0], [2.0, 3.0, 4.0]];
+        m.positions = vec![[2.0, 3.0, 4.0], [2.0, 3.0, 4.0], [2.0, 3.0, 4.0]].into();
         let mut scene = scene_with(0);
         scene.meshes.push(m);
         let bytes = write(&scene);
@@ -3974,7 +3974,7 @@ mod tests {
     #[test]
     fn glb_zero_indices_mesh() {
         let mut m = wall_mesh();
-        m.indices = vec![];
+        m.indices = vec![].into();
         let mut scene = scene_with(0);
         scene.meshes.push(m);
         let bytes = write(&scene);

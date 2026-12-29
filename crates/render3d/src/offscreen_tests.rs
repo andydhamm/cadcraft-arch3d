@@ -190,7 +190,7 @@ fn a_face_seen_from_behind_is_lit_from_the_camera_side() {
         m.normals.push([0.0, 0.0, 1.0]);
         m.uvs.push([0.0, 0.0]);
     }
-    m.indices = vec![0, 1, 2, 0, 2, 3];
+    m.indices = vec![0, 1, 2, 0, 2, 3].into();
     let s = scene(vec![m]);
     let cam = Camera::Orbit(Orbit::at_origin(10.0, -60.0, 6.0, 45.0));
     r.render(&s, 1, &cam, &Light::new([0.0, 0.0, -1.0], 0.1));
@@ -321,7 +321,7 @@ fn shared_corner_box(material: &str, min: [f32; 3], max: [f32; 3]) -> Mesh {
         m.uvs.push([p[0], p[2]]);
     }
     // -y, +y, -x, +x, -z, +z faces as two triangles each.
-    m.indices = vec![0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6];
+    m.indices = vec![0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6].into();
     m
 }
 

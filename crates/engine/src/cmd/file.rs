@@ -613,6 +613,13 @@ pub struct ReadFile {
     disk: Option<crate::disk_stamp::DiskStamp>,
 }
 
+impl ReadFile {
+    /// The drawing that was read.
+    pub fn drawing(&self) -> &Drawing {
+        &self.drawing
+    }
+}
+
 /// Read and decode `path` (the slow half of `OPEN {path}`). Needs no session; runs anywhere.
 pub fn read_file(path: &std::path::Path) -> std::result::Result<ReadFile, String> {
     read_file_in(path, None)

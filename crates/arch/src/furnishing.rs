@@ -1,6 +1,7 @@
 //! Furnishings in the plan (phase 14): the top-down outline of a placed symbol.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Furnishing, SymbolMesh};
@@ -26,7 +27,7 @@ pub fn plan_outline(model: &ArchModel, f: &Furnishing) -> Vec<Vec2> {
 /// which keeps its hull: the points of a detailed symbol are read once, not once for each copy.
 #[derive(Default)]
 pub struct PlanOutlines<'a> {
-    hulls: HashMap<&'a str, ([f64; 3], Vec<Vec2>)>,
+    hulls: HashMap<&'a str, Arc<Hull>>,
 }
 
 impl<'a> PlanOutlines<'a> {
@@ -36,15 +37,45 @@ impl<'a> PlanOutlines<'a> {
     }
 }
 
+/// The size of a symbol and its hull seen from above, before it is placed.
+type Hull = ([f64; 3], Vec<Vec2>);
+
+/// The hulls of the symbols that are held somewhere, by where they are in memory: every plan that is drawn asks for all of
+/// them again, and a detailed symbol has a hundred thousand points.
+static HULLS: Mutex<BTreeMap<usize, (Weak<SymbolMesh>, Arc<Hull>)>> = Mutex::new(BTreeMap::new());
+
+fn hull_of(symbol: &Arc<SymbolMesh>) -> Arc<Hull> {
+    let at = Arc::as_ptr(symbol) as usize;
+    let known = |hulls: &BTreeMap<usize, (Weak<SymbolMesh>, Arc<Hull>)>| {
+        // One that is held cannot have given its place to another.
+        let (of, hull) = hulls.get(&at)?;
+        of.upgrade().is_some_and(|of| Arc::ptr_eq(&of, symbol)).then(|| hull.clone())
+    };
+    if let Some(hull) = known(&HULLS.lock().unwrap_or_else(PoisonError::into_inner)) {
+        return hull;
+    }
+    // Not under the lock: several threads look at several symbols.
+    let hull = Arc::new((symbol.extents(), symbol_hull(symbol)));
+    let mut hulls = HULLS.lock().unwrap_or_else(PoisonError::into_inner);
+    hulls.retain(|_, (of, _)| of.strong_count() > 0);
+    hulls.insert(at, (Arc::downgrade(symbol), hull.clone()));
+    hull
+}
+
+/// Find the outline of a symbol now, where nobody waits for it.
+pub fn look_over_symbol(symbol: &Arc<SymbolMesh>) {
+    hull_of(symbol);
+}
+
 /// [`PlanOutlines::of`], with the size and the hull of the symbols met so far.
-fn outline<'a>(model: &'a ArchModel, f: &'a Furnishing, hulls: &mut HashMap<&'a str, ([f64; 3], Vec<Vec2>)>) -> Vec<Vec2> {
+fn outline<'a>(model: &'a ArchModel, f: &'a Furnishing, hulls: &mut HashMap<&'a str, Arc<Hull>>) -> Vec<Vec2> {
     if !f.elevation.is_finite() {
         return Vec::new();
     }
     let mut pts: Vec<Vec2> = Vec::new();
-    match model.symbols.get(&f.symbol) {
+    match model.symbols.shared(&f.symbol) {
         Some(sym) if sym.parts.iter().any(|p| !p.positions.is_empty()) => {
-            let (ext, hull) = hulls.entry(f.symbol.as_str()).or_insert_with(|| (sym.extents(), symbol_hull(sym)));
+            let (ext, hull) = &**hulls.entry(f.symbol.as_str()).or_insert_with(|| hull_of(sym));
             for p in hull {
                 let q = f.local_to_plan([p.x, p.y, 0.0], *ext);
                 if q[0].is_finite() && q[1].is_finite() {
@@ -137,6 +168,23 @@ mod tests {
         let mut m = ArchModel::default();
         m.symbols.insert("cube".into(), mesh);
         m
+    }
+
+    /// A symbol that becomes another one, under the same name or in the same place in memory, has another outline.
+    #[test]
+    fn an_outline_is_that_of_the_symbol_as_it_is() {
+        let f = cube(|f| f.size = [2.0, 2.0, 1.0]);
+        for wide in [1.0f32, 3.0, 5.0, 1.0] {
+            let mut m = cube_model();
+            let mut symbol = m.symbols.get("cube").unwrap().clone();
+            symbol.parts[0].positions.push([wide, 0.0, 0.0]);
+            m.symbols.insert("cube".into(), symbol);
+            look_over_symbol(m.symbols.shared("cube").unwrap());
+            let widest = |m: &ArchModel| plan_outline(m, &f).iter().map(|p| p.x).fold(f64::MIN, f64::max);
+            let ext = f64::from(wide) + 0.5;
+            assert!((widest(&m) - f64::from(wide) * 2.0 / ext).abs() < 1e-6, "{wide}");
+            assert_eq!(widest(&m), widest(&m.clone()));
+        }
     }
 
     fn cube(f: impl FnOnce(&mut Furnishing)) -> Furnishing {

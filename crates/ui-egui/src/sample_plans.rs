@@ -157,6 +157,7 @@ pub fn build(plan: &SamplePlan, tell: &mut dyn FnMut(usize, usize) -> bool) -> R
     }
     s.set_views_deferred(false);
     let state = s.docs.drain(..).next().ok_or("the plan made no drawing")?;
+    cadcraft_arch3d::furnishing::find_outlines(&state.doc.arch);
     let missing = state.doc.arch.stand_ins().len();
     Ok(Some(Built { drawing: (*state.doc).clone(), missing }))
 }
@@ -246,17 +247,20 @@ pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
     let Some(job) = &app.opening.sample else { return };
     let plan = job.plan;
     let result = match job.rx.try_recv() {
-        Ok(r) => r,
-        Err(TryRecvError::Disconnected) => Err("it stopped before it was done".to_owned()),
-        Err(TryRecvError::Empty) => {
-            let label = crate::tf!("Opening {name}...", name = crate::i18n::t(plan.name));
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
-            if crate::opening::card(ctx, &label, crate::tl!("Building the house"), Some(job.fraction())).is_some() {
-                cancel(app);
-            }
+        Ok(r) => Some(r),
+        Err(TryRecvError::Disconnected) => Some(Err("it stopped before it was done".to_owned())),
+        Err(TryRecvError::Empty) => None,
+    };
+    if !matches!(result, Some(Ok(None) | Err(_))) {
+        // In the frame a plan comes in too: this frame still shows the page before it, and the plan shows in the next.
+        let label = crate::tf!("Opening {name}...", name = crate::i18n::t(plan.name));
+        ctx.request_repaint_after(std::time::Duration::from_millis(if result.is_some() { 0 } else { 50 }));
+        if crate::opening::card(ctx, &label, crate::tl!("Building the house"), Some(job.fraction())).is_some() {
+            cancel(app);
             return;
         }
-    };
+    }
+    let Some(result) = result else { return };
     app.opening.sample = None;
     match result {
         Ok(Some(built)) => {
@@ -410,6 +414,32 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words that a house is being built are there in every frame that still shows the page before it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_card_stays_until_the_plan_is_shown() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = CadApp::new(Session::empty(), crate::Services::default());
+        app.opening.sample = Some(Job { plan: &PLANS[0], rx, done: Default::default(), stop: Default::default() });
+        let ctx = egui::Context::default();
+        let shown = |app: &mut CadApp| {
+            let before = app.session.docs.len();
+            let mut card = false;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                tick(app, ui.ctx());
+                card = ui.ctx().memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.id == egui::Id::unique("cc_opening")));
+            });
+            out.textures_delta.clear();
+            (card, app.session.docs.len() - before)
+        };
+        assert_eq!(shown(&mut app), (true, 0));
+        let built = Built { drawing: cadcraft_doc::Drawing::default(), missing: 0 };
+        tx.send(Ok(Some(built))).unwrap();
+        // The plan came in after this frame drew its page.
+        assert_eq!(shown(&mut app), (true, 1));
+        assert!(app.opening.sample.is_none());
+    }
 
     /// Without the package, which no test has, each plan is a house to look at, in a new drawing that was never saved
     /// and has nothing to undo.

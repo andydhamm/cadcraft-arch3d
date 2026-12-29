@@ -19,6 +19,7 @@ mod dxf_ext;
 mod dxf_framing;
 mod dxf_furnishing;
 mod dxf_image;
+mod dxf_kept;
 mod dxf_layer_states;
 mod dxf_light;
 mod dxf_mleader;

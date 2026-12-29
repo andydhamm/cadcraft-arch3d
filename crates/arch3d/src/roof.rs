@@ -194,10 +194,10 @@ pub fn roof_plane_mesh(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchI
         indices.extend_from_slice(&[base, base + i_u32, base + i_u32 + 1]);
     }
 
-    mesh.positions = positions;
-    mesh.normals = normals;
-    mesh.uvs = uvs;
-    mesh.indices = indices;
+    mesh.positions = positions.into();
+    mesh.normals = normals.into();
+    mesh.uvs = uvs.into();
+    mesh.indices = indices.into();
     mesh.level_elevation = eave_z;
 
     Some(mesh)

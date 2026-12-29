@@ -100,10 +100,10 @@ fn preview_hardware_meshes(lib: &mut Library, item: &ItemRecord) -> Result<Optio
             },
         );
         let mut mesh = Mesh::new(&key, ArchId(0));
-        mesh.positions = part.positions.clone();
-        mesh.normals = part.normals.clone();
-        mesh.uvs = part.uvs.clone();
-        mesh.indices = part.indices.clone();
+        mesh.positions = part.positions.clone().into();
+        mesh.normals = part.normals.clone().into();
+        mesh.uvs = part.uvs.clone().into();
+        mesh.indices = part.indices.clone().into();
         mesh.level_elevation = f64::NAN;
         meshes.push(mesh);
     }

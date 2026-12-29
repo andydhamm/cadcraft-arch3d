@@ -10,6 +10,9 @@ use crate::lit::LitFrame;
 use crate::offscreen::Offscreen;
 use crate::types::Scene3d;
 
+/// Corners a frame draws for the shadows of lamps while things arrive.
+const CORNERS_A_FRAME: usize = 60_000_000;
+
 /// What the interactive view keeps between frames: the fixture atlas, the shadowed selection and
 /// the scene/lights key it was made for, and the sun map.
 #[derive(Default)]
@@ -21,6 +24,11 @@ pub struct LitState {
     shadowed: Vec<usize>,
     /// `occluder_key` of the scene uploaded under this key.
     occluders: Option<(u64, u64)>,
+    /// The things that cast the shadows of the lamps, and whether the ones before them are all among them still.
+    casters: std::collections::HashSet<u64>,
+    only_more: bool,
+    /// Layers of lamp shadows a frame draws again while things arrive.
+    layers_a_frame: usize,
     /// The sun map and the (scene, ground, direction bits) it was built for.
     sun_key: Option<(u64, bool, [u32; 3], Option<[[f32; 3]; 2]>)>,
     sun_map: Option<crate::shadow::ShadowMap>,
@@ -29,7 +37,7 @@ pub struct LitState {
     /// The convolved SH of the environment with this key (p19-env-raster).
     sh: Option<(u64, [[f32; 3]; 9])>,
     /// The environment as metals mirror it.
-    sky: Option<crate::lit::SkyMirror>,
+    pub(crate) sky: Option<crate::lit::SkyMirror>,
     /// The rooms of the scene uploaded under this key, for this clip box.
     rooms: Option<((u64, Option<[[f32; 3]; 2]>), crate::indoors::Indoors)>,
 }
@@ -144,10 +152,30 @@ impl Offscreen {
         self.lit_state.slots
     }
 
+    /// Lamps whose shadows lack something that arrived: the next frames bring it.
+    pub fn shadows_behind(&self) -> usize {
+        self.lit_state.atlas.as_ref().map_or(0, crate::shadow_atlas::ShadowAtlas::behind)
+    }
+
     /// Group 2 for drawing `scene` (uploaded under `scene_key`, with the ground quad when
     /// `ground`) seen from `eye`, lit by `lighting` and the scene's fixture lights. `None` when the
     /// lit pipelines are unavailable; the caller then draws without fixture lights.
     pub fn lit_frame(&mut self, scene: &Scene3d, scene_key: u64, eye: [f64; 3], lighting: &Lighting, ground: bool) -> Option<LitFrame> {
+        let watch = crate::faults::Watch::on(&self.device);
+        let frame = self.make_lit_frame(scene, scene_key, eye, lighting, ground);
+        // Shadow maps take a good part of a card's memory: without them there is no frame, and it says so.
+        match self.fault(watch, "light") {
+            Some(fault) => {
+                self.refuse((scene_key, ground), &fault, scene);
+                None
+            }
+            None => frame,
+        }
+    }
+
+    fn make_lit_frame(&mut self, scene: &Scene3d, scene_key: u64, eye: [f64; 3], lighting: &Lighting, ground: bool) -> Option<LitFrame> {
+        // Without a frame nothing is behind.
+        self.lit_state.atlas.iter_mut().for_each(crate::shadow_atlas::ShadowAtlas::not_behind);
         if self.lit_pipelines.is_none() {
             self.lit_pipelines = crate::lit::LitPipelines::new(&self.device, &self.gpu);
         }
@@ -169,6 +197,13 @@ impl Offscreen {
             _ => {
                 let o = crate::shadow_atlas::occluder_key(scene);
                 self.lit_state.occluders = Some((scene_key, o));
+                if self.beside.is_some() {
+                    let now = crate::shadow_atlas::caster_shapes(scene).collect();
+                    let corners: usize = scene.meshes.iter().map(|m| m.indices.len()).sum();
+                    self.lit_state.layers_a_frame = CORNERS_A_FRAME / corners.max(1);
+                    let before = std::mem::replace(&mut self.lit_state.casters, now);
+                    self.lit_state.only_more = before.is_subset(&self.lit_state.casters);
+                }
                 o
             }
         };
@@ -199,9 +234,13 @@ impl Offscreen {
             let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
             if d.is_finite() { (d + 1.0).max(1.0) as f32 } else { 1.0 }
         };
+        let sky_now = lighting.environment.as_ref().map(|e| self.sky_now(e));
+        let paced = self.beside.is_some() && self.lit_state.only_more && !self.redraws_slowly() && !self.draws_at_once();
         let atlas =
             self.lit_state.atlas.get_or_insert_with(|| crate::shadow_atlas::ShadowAtlas::new(&self.device, crate::lights::INTERACTIVE_SHADOW_SIZE));
         atlas.set_clip(clip);
+        // Beside the window lamps get the shadows of what arrived a few in a frame; what went leaves no shadow behind.
+        atlas.set_pace(paced.then_some(self.lit_state.layers_a_frame.max(1)));
         let (_, meshes) = self.meshes.as_ref()?;
         let before = atlas.maps_built();
         let slots = atlas.update(&self.device, &self.queue, meshes, occluders, &scene.lights, &self.lit_state.shadowed, far);
@@ -224,7 +263,7 @@ impl Offscreen {
                 None
             }
         };
-        let environment = lighting.environment.as_deref();
+        let environment = sky_now.as_deref();
         if self.lit_state.sky.as_ref().map(|s| s.key) != environment.map(|e| e.key) {
             self.lit_state.sky = environment.and_then(|e| crate::lit::SkyMirror::of(&self.device, &self.queue, e));
         }

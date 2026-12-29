@@ -187,8 +187,8 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "cabinet-box".into(),
             object: ArchId(0),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 
@@ -230,8 +230,8 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "fixture-sink".into(),
             object: ArchId(0),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 
@@ -248,8 +248,8 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "fixture-range".into(),
             object: ArchId(0),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 
@@ -271,8 +271,8 @@ mod tests {
 
         let mut scene = Scene3d::default();
         let box_mesh = Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2, 0, 2, 3],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2, 0, 2, 3].into(),
             object: cabinet,
             material: "cabinet-box".into(),
             ..Mesh::default()
@@ -300,8 +300,8 @@ mod tests {
         model.countertops.push(cadcraft_doc::arch::Countertop { id: ArchId(4), level: 0, ..cadcraft_doc::arch::Countertop::default() });
         let mut scene = Scene3d::default();
         let m = Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2, 0, 2, 3],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2, 0, 2, 3].into(),
             object: ArchId(4),
             material: "countertop".into(),
             ..Mesh::default()
@@ -323,8 +323,8 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "cabinet-box".into(),
             object: ArchId(2),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 
@@ -340,8 +340,8 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "fixture-bogus".into(),
             object: ArchId(0),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 
@@ -360,8 +360,8 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "cabinet-box".into(),
             object: ArchId(0),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 
@@ -379,22 +379,22 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "fixture-sink".into(),
             object: ArchId(0),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
         scene.meshes.push(Mesh {
             material: "fixture-toilet".into(),
             object: ArchId(1),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
         scene.meshes.push(Mesh {
             material: "fixture-dishwasher".into(),
             object: ArchId(2),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 
@@ -417,8 +417,8 @@ mod tests {
         scene.meshes.push(Mesh {
             material: "cabinet-box".into(),
             object: ArchId(0),
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::default()
         });
 

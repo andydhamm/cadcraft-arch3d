@@ -30,7 +30,7 @@ fn sheet(material: &str, id: u32, corners: [[f32; 3]; 4]) -> Mesh {
     m.positions.extend(corners);
     m.normals.extend([[0.0, 0.0, 1.0]; 4]);
     m.uvs.extend([[0.0; 2]; 4]);
-    m.indices = vec![0, 1, 2, 0, 2, 3];
+    m.indices = vec![0, 1, 2, 0, 2, 3].into();
     m
 }
 

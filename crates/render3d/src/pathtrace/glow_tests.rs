@@ -29,10 +29,10 @@ fn block(material: &str, id: u32, lo: [f64; 3], hi: [f64; 3]) -> Mesh {
 /// A level rectangle at height `z`, its corners' UVs those of the whole picture.
 fn sheet(material: &str, id: u32, lo: [f32; 2], hi: [f32; 2], z: f32) -> Mesh {
     let mut m = Mesh::new(material, ArchId(id));
-    m.positions = vec![[lo[0], lo[1], z], [hi[0], lo[1], z], [hi[0], hi[1], z], [lo[0], hi[1], z]];
-    m.normals = vec![[0.0, 0.0, 1.0]; 4];
-    m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-    m.indices = vec![0, 1, 2, 0, 2, 3];
+    m.positions = vec![[lo[0], lo[1], z], [hi[0], lo[1], z], [hi[0], hi[1], z], [lo[0], hi[1], z]].into();
+    m.normals = vec![[0.0, 0.0, 1.0]; 4].into();
+    m.uvs = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].into();
+    m.indices = vec![0, 1, 2, 0, 2, 3].into();
     m
 }
 
@@ -208,7 +208,7 @@ fn a_lamp_shut_in_its_model_gives_light() {
     let below = |g: &[u32]| g.iter().all(|i| open.positions[*i as usize][2] < 0.91);
     let kept: Vec<u32> = open.indices.chunks_exact(3).filter(|g| !below(g)).flatten().copied().collect();
     assert!(kept.len() < open.indices.len());
-    open.indices = kept;
+    open.indices = kept.into();
     assert!(with(vec![open]) < 1e-6, "past the edge of an open shade it is dark");
 }
 

@@ -267,22 +267,22 @@ mod tests {
         let scene = Scene3d {
             meshes: vec![
                 Mesh {
-                    positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-                    indices: vec![0, 1, 2, 0, 2, 3],
+                    positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+                    indices: vec![0, 1, 2, 0, 2, 3].into(),
                     material: "terrain".into(),
                     object: ArchId(0),
                     ..Mesh::default()
                 },
                 Mesh {
-                    positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-                    indices: vec![0, 1, 2, 0, 2, 3],
+                    positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+                    indices: vec![0, 1, 2, 0, 2, 3].into(),
                     material: "plant-trunk".into(),
                     object: ArchId(0),
                     ..Mesh::default()
                 },
                 Mesh {
-                    positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-                    indices: vec![0, 1, 2, 0, 2, 3],
+                    positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+                    indices: vec![0, 1, 2, 0, 2, 3].into(),
                     material: "path-asphalt-driveway".into(),
                     object: ArchId(0),
                     ..Mesh::default()

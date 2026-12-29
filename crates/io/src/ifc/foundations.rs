@@ -41,8 +41,8 @@ mod tests {
 
     fn square(material: &str, object: u32) -> Mesh {
         Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
-            indices: vec![0, 1, 2, 0, 2, 3],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2, 0, 2, 3].into(),
             material: material.into(),
             object: ArchId(object),
             ..Mesh::default()

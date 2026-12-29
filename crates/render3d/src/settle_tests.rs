@@ -1,0 +1,713 @@
+//! A scene that settles on the card beside the window ([`crate::settle`]): on the way a frame is the picture of the part
+//! that is there, and at the end the picture a renderer that never left anything out gives, to the last pixel.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use cadcraft_arch3d::SceneCache;
+use cadcraft_arch3d::arrivals::Order;
+use cadcraft_doc::ArchModel;
+use cadcraft_doc::arch::{ExposureSetting, Furnishing, ImageRgba, MaterialRef, Paint, Room, SymbolMesh, SymbolPart, Wall};
+use cadcraft_geom::{Vec2, Vec3};
+
+use crate::camera::{Camera, FullCamera};
+use crate::environment::Environment;
+use crate::frame_look::MeterView;
+use crate::light::Light;
+use crate::lit_frame::Lighting;
+use crate::offscreen::{Offscreen, RenderOptions, Style};
+use crate::settle::{FrameShare, Kind, Settled};
+use crate::types::{ArchId, Scene3d};
+
+const SIZE: (u32, u32) = (96, 72);
+
+fn camera() -> Camera {
+    Camera::Full(FullCamera::new(Vec3::new(3.0, -9.0, 5.0), Vec3::new(3.0, 2.0, 0.8), 55.0))
+}
+
+fn lighting() -> Lighting {
+    let mut l = Lighting { sun: Some(Light { dir: [0.4, -0.5, 0.77], ..Light::DEFAULT }), sun_shadow: true, ..Default::default() };
+    l.look.exposure = ExposureSetting::Auto;
+    // A dim day: in full sun the exposure is at the end of its range whatever the meter sees.
+    l.look.sun.intensity = 400.0;
+    let mut sky = Environment::uniform([200.0, 220.0, 260.0], 32, 16);
+    sky.daylight = true;
+    sky.rekey();
+    l.environment = Some(Arc::new(sky));
+    l
+}
+
+/// A model with a picture of `colour` stripes: a box and a fin on it.
+fn symbol(key: &str, colour: [u8; 3], high: f32) -> SymbolMesh {
+    let ring = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(|p| Vec2::new(p[0], p[1]));
+    let mut cube = crate::types::Mesh::new("", ArchId(0));
+    cube.push_prism(&ring, 0.0, f64::from(high));
+    let body = SymbolPart {
+        normals: cube.normals.into(),
+        uvs: cube.positions.iter().map(|p| [p[0] + p[1], p[2]]).collect(),
+        positions: cube.positions.into(),
+        indices: cube.indices.into(),
+        base_color: [1.0; 4],
+        texture: Some(0),
+        roughness: 0.7,
+        ..Default::default()
+    };
+    let fin = SymbolPart {
+        positions: vec![[0.0, 0.0, high], [0.4, 0.0, high], [0.0, 0.0, high + 0.6]],
+        normals: vec![[0.0, -1.0, 0.0]; 3],
+        indices: vec![0, 1, 2],
+        base_color: [0.8, 0.1, 0.1, 1.0],
+        ..Default::default()
+    };
+    let stripes = (0..64u32).flat_map(|i| if i % 8 < 4 { [colour[0], colour[1], colour[2], 255] } else { [240, 240, 240, 255] }).collect();
+    SymbolMesh::new(key.into(), vec![body, fin], vec![ImageRgba::new(8, 8, stripes)])
+}
+
+fn house() -> ArchModel {
+    let mut m = ArchModel::default();
+    let corners = [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]].map(|p| Vec2::new(p[0], p[1]));
+    for (i, a) in corners.iter().enumerate() {
+        m.push_wall(Wall { start: *a, end: corners[(i + 1) % 4], height: 1.0, ..Default::default() });
+    }
+    m.rooms.push(Room { id: ArchId(0), polygon: corners.to_vec(), ..Default::default() });
+    m.symbols.insert("a".into(), symbol("a", [30, 90, 200], 1.0));
+    m.symbols.insert("b".into(), symbol("b", [30, 160, 60], 1.6));
+    for i in 0..8u32 {
+        let at = [f64::from(i % 4) * 1.5 + 0.7, f64::from(i / 4) * 2.5 - 1.0];
+        place(&mut m, if i % 3 == 0 { "b" } else { "a" }, at, f64::from(i) * 20.0);
+    }
+    m
+}
+
+fn place(m: &mut ArchModel, symbol: &str, at: [f64; 2], rotation: f64) {
+    m.push_furnishing(Furnishing { symbol: symbol.into(), at, rotation, size: [0.8, 0.8, 1.2], ..Default::default() });
+}
+
+fn renderer() -> Option<Offscreen> {
+    let (device, queue) = crate::gputest::shared_device()?;
+    let mut off = Offscreen::with_device(device, queue, SIZE);
+    off.worth_sharing = 1;
+    Some(off)
+}
+
+fn picture(off: &mut Offscreen, scene: &Scene3d, key: u64) -> Vec<u8> {
+    let (camera, lighting) = (camera(), lighting());
+    let eye = camera.eye();
+    let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &lighting, true);
+    off.render_with(scene, key, &camera, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+    off.read_rgba().unwrap()
+}
+
+/// The picture of `scene` by a renderer that never saw anything else.
+fn fresh(scene: &Scene3d) -> Vec<u8> {
+    picture(&mut renderer().unwrap(), scene, 1)
+}
+
+fn settle(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64) -> Settled {
+    off.settle(scene, (key, key), true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()))
+}
+
+/// Frames until the scene is whole.
+fn wait(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64) -> Settled {
+    let start = Instant::now();
+    loop {
+        let s = settle(off, scene, key);
+        if s.whole {
+            return s;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "it never settles");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn beside(threads: bool) -> Option<Offscreen> {
+    let mut off = renderer()?;
+    off.work_beside(Arc::new(|| {}), threads, FrameShare::none());
+    Some(off)
+}
+
+#[test]
+fn the_house_is_drawn_first_and_the_whole_scene_as_ever() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    for threads in [false, true] {
+        let Some(mut off) = beside(threads) else { return };
+        let first = settle(&mut off, &scene, 7);
+        assert!(!first.whole && first.key != 7);
+        assert_eq!(first.lacks, 8);
+        assert!(first.scene.meshes.iter().all(|m| m.copy_of.is_none()) && !first.scene.meshes.is_empty());
+        assert!(!crate::offscreen::pixels_are_uniform(&picture(&mut off, &first.scene, first.key)));
+        let last = wait(&mut off, &scene, 7);
+        assert!(Arc::ptr_eq(&last.scene, &scene) && (last.key, last.lacks) == (7, 0));
+        assert_eq!(picture(&mut off, &last.scene, last.key), fresh(&scene), "threads {threads}");
+        assert!(off.problem().is_none());
+    }
+}
+
+/// New pictures give the old ones other places. Until the scene is put together again, what is drawn keeps its own.
+#[test]
+fn pictures_that_arrive_between_two_steps_change_nothing_yet() {
+    let mut m = house();
+    m.furnishings.retain(|f| f.symbol == "a");
+    let (mut cache, _) = SceneCache::new(&m);
+    let before = Arc::new(cache.scene().clone());
+    m.symbols.insert("A".into(), symbol("A", [200, 40, 20], 1.3));
+    for i in 0..4 {
+        place(&mut m, "A", [f64::from(i) * 1.4 + 0.5, 3.0], 10.0);
+    }
+    cache.update(&m);
+    let scene = Arc::new(cache.scene().clone());
+    let Some(mut off) = renderer() else { return };
+    off.work_beside(Arc::new(|| {}), false, FrameShare { pause: 1000.0, ..FrameShare::none() });
+    wait(&mut off, &before, 1);
+    let first = settle(&mut off, &scene, 2);
+    assert_eq!((first.whole, first.lacks), (false, 4));
+    let want = picture(&mut off, &first.scene, first.key);
+    let (mut frames, mut shown) = (0, settle(&mut off, &scene, 2));
+    while !shown.whole {
+        if shown.key == first.key {
+            assert!(picture(&mut off, &shown.scene, shown.key) == want, "frame {frames}");
+        }
+        frames += 1;
+        assert!(frames < 1000);
+        shown = settle(&mut off, &scene, 2);
+    }
+    assert!(frames > 1, "the pictures and the geometry come in one frame each");
+    assert!(picture(&mut off, &shown.scene, 2) == fresh(&scene));
+}
+
+/// Moving one model sends only that one, and painting one sends nothing.
+#[test]
+fn an_edit_sends_what_changed() {
+    let Some(mut off) = renderer() else { return };
+    off.worth_sharing = usize::MAX;
+    off.work_beside(Arc::new(|| {}), true, FrameShare::default());
+    let mut m = house();
+    let (mut cache, _) = SceneCache::new(&m);
+    assert!(settle(&mut off, &Arc::new(cache.scene().clone()), 1).whole, "so little is there at once");
+    let all = off.stock.size();
+    m.furnishings[0].at[0] += 0.3;
+    cache.update(&m);
+    assert!(settle(&mut off, &Arc::new(cache.scene().clone()), 2).whole);
+    let moved = off.stock.size();
+    assert_eq!(moved.0, all.0 + 1, "one more slab");
+    assert!((moved.1 - all.1) * 10 < all.1, "a small one: {moved:?} after {all:?}");
+    m.paints.insert("furnishing/f1/1".into(), Paint { material: Some(MaterialRef::Colour([9, 9, 200])), ..Default::default() });
+    cache.update(&m);
+    assert!(settle(&mut off, &Arc::new(cache.scene().clone()), 3).whole);
+    assert!(off.stock.size().1 < moved.1 + 2000, "nothing but the ground under it");
+    let want = {
+        let mut other = renderer().unwrap();
+        other.worth_sharing = usize::MAX;
+        picture(&mut other, cache.scene(), 1)
+    };
+    assert_eq!(picture(&mut off, cache.scene(), 3), want);
+}
+
+#[test]
+fn a_forgotten_scene_leaves_nothing_behind() {
+    let Some(mut off) = beside(true) else { return };
+    let scene = Arc::new(Scene3d::build(&house()));
+    settle(&mut off, &scene, 1);
+    off.forget_scene();
+    assert_eq!(off.stock.size(), (0, 0));
+    let mut m = house();
+    m.furnishings.truncate(2);
+    let other = Arc::new(Scene3d::build(&m));
+    let last = wait(&mut off, &other, 2);
+    assert_eq!(picture(&mut off, &last.scene, last.key), fresh(&other));
+}
+
+/// A card that has no memory for a scene says so, as it does without this.
+#[test]
+fn a_scene_that_is_too_big_is_refused_in_words() {
+    let Some(mut off) = beside(true) else { return };
+    let mut m = crate::types::Mesh::new("terrain", ArchId(1));
+    m.positions = vec![[0.0; 3]; 9_000_000].into();
+    m.indices = vec![0, 1, 2].into();
+    let scene = Arc::new(Scene3d { meshes: vec![m], ..Default::default() });
+    let s = settle(&mut off, &scene, 1);
+    assert!(s.whole);
+    off.render(&s.scene, s.key, &camera(), &Light::DEFAULT);
+    assert!(off.problem().is_some_and(|why| why.starts_with("the scene is too big")));
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as usize % sides
+    }
+}
+
+fn edit(m: &mut ArchModel, dice: &mut Dice) {
+    let n = m.furnishings.len();
+    match dice.roll(6) {
+        0 if n > 0 => m.furnishings[dice.roll(n)].at[0] += 0.4,
+        1 if n > 1 => drop(m.furnishings.remove(dice.roll(n))),
+        2 => m.walls[dice.roll(4)].height += 0.2,
+        3 if n > 0 => {
+            let id = m.furnishings[dice.roll(n)].id;
+            let paint = Paint { material: Some(MaterialRef::Colour([200, dice.roll(255) as u8, 30])), ..Default::default() };
+            m.paints.insert(format!("furnishing/f{}/1", id.0), paint);
+        }
+        4 => {
+            let key = format!("s{}", dice.roll(1000));
+            m.symbols.insert(key.clone(), symbol(&key, [dice.roll(255) as u8, 60, 60], 1.0));
+            place(m, &key, [dice.roll(6) as f64, 1.0], 0.0);
+        }
+        _ => place(m, ["a", "b"][dice.roll(2)], [dice.roll(6) as f64, dice.roll(4) as f64], 15.0),
+    }
+}
+
+/// Edits and undone edits while the models are made, and while what is made goes onto the card. Every frame is the picture
+/// of what it says it shows, all of that is in the house as it is at that moment, and the last frame is that of a fresh
+/// renderer with a fresh build.
+#[test]
+fn edits_while_a_scene_settles_never_show_anything_old() {
+    for seed in 0..14u64 {
+        let mut dice = Dice(seed * 6151 + 3);
+        let Some(mut off) = beside(seed % 2 == 0) else { return };
+        let mut past = vec![Arc::new(house())];
+        let mut m = past[0].clone();
+        let (mut cache, _) = SceneCache::new_in_steps(m.clone(), 0);
+        let (mut orders, mut key): (Vec<Order>, u64) = (Vec::new(), 1);
+        let mut scene = Arc::new(cache.scene().clone());
+        for step in 0..12 {
+            match dice.roll(4) {
+                0 => orders.extend(cache.orders()),
+                1 if !orders.is_empty() => drop(cache.take_in([orders.remove(dice.roll(orders.len())).make()])),
+                2 if past.len() > 1 => {
+                    m = past[dice.roll(past.len())].clone();
+                    cache.update_in_steps(m.clone(), 0);
+                }
+                _ => {
+                    let mut next = (*m).clone();
+                    edit(&mut next, &mut dice);
+                    m = Arc::new(next);
+                    past.push(m.clone());
+                    cache.update_in_steps(m.clone(), dice.roll(2) * 1000);
+                }
+            }
+            key += 1;
+            scene = Arc::new(cache.scene().clone());
+            for _ in 0..dice.roll(3) + 1 {
+                let s = settle(&mut off, &scene, key);
+                let what = format!("seed {seed}, step {step}");
+                let mut full = scene.meshes.iter();
+                assert!(s.scene.meshes.iter().all(|a| full.any(|b| a == b)), "{what}: it shows what is not in the house");
+                assert_eq!(s.whole, s.scene.meshes.len() == scene.meshes.len() && s.key == key, "{what}");
+                let drawn = picture(&mut off, &s.scene, s.key);
+                if s.whole {
+                    assert_eq!(drawn, fresh(&s.scene), "{what}");
+                }
+            }
+        }
+        cache.take_in(orders.into_iter().map(|o| o.make()));
+        let left: Vec<_> = cache.orders().into_iter().map(|o| o.make()).collect();
+        cache.take_in(left);
+        scene = if cache.missing().0 == 0 { Arc::new(cache.scene().clone()) } else { scene };
+        let last = wait(&mut off, &scene, key + 1);
+        assert_eq!(picture(&mut off, &last.scene, last.key), fresh(&Scene3d::build(&m)), "seed {seed}, at the end");
+    }
+}
+
+/// A day without a sun under a sky with a picture of its own: the exposure is what the meter sees.
+fn under_a_sky(tint: f32) -> Lighting {
+    let mut e = Environment::uniform([200.0, 220.0 * tint, 260.0], 64, 32);
+    e.rgb.iter_mut().enumerate().for_each(|(i, c)| c[0] += (i % 37) as f32 * 3.0);
+    (e.daylight, e.visible) = (true, true);
+    e.rekey();
+    Lighting { sun: None, sun_shadow: false, environment: Some(Arc::new(e)), ..lighting() }
+}
+
+/// A frame of the window: what it draws, and whether it says that nothing is missing.
+fn frame(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting, style: Style) -> (Vec<u8>, bool) {
+    let s = off.settle(scene, (key, key), true, l, MeterView::of(&camera(), SIZE, l));
+    let p = drawn(off, &s.scene, s.key, l, style);
+    (p, s.whole && !off.lacks_details(style))
+}
+
+fn drawn(off: &mut Offscreen, scene: &Scene3d, key: u64, l: &Lighting, style: Style) -> Vec<u8> {
+    let camera = camera();
+    let eye = camera.eye();
+    let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], l, true);
+    let opts = RenderOptions { lit: frame.as_ref(), ground: true, style, ..Default::default() };
+    off.render_with(scene, key, &camera, &Light::DEFAULT, &opts);
+    off.read_rgba().unwrap()
+}
+
+/// Frames until nothing is missing; `None` when that does not come.
+fn ends(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting, style: Style) -> Option<Vec<u8>> {
+    (0..600).map(|_| frame(off, scene, key, l, style)).find(|(_, whole)| *whole).map(|(p, _)| p)
+}
+
+/// Ways to leave a scene that is loading.
+#[derive(Clone, Copy, Debug)]
+enum Exit {
+    Stay,
+    Style(Style),
+    /// Another drawing, under the same sky when `true`.
+    Another(bool),
+    /// Another drawing for a frame, and back.
+    There,
+    Edit,
+    EditAndUndo,
+    NoSky,
+    FixedExposure,
+    FailedThread,
+    FailedThreadThenEdit,
+    /// All threads end without a word; the window has waited long enough.
+    Silence,
+}
+
+/// Whatever is still to come and whenever the scene is left: the next one ends, as the picture of a renderer that saw
+/// nothing else, and what was begun for the last one changes nothing any more.
+#[test]
+fn every_way_out_of_a_loading_scene_ends() {
+    use Exit::{Another, Edit, EditAndUndo, FailedThread, FailedThreadThenEdit, FixedExposure, NoSky, Silence, Stay, There};
+    let mut m = house();
+    let (mut cache, _) = SceneCache::new(&m);
+    let one = Arc::new(cache.scene().clone());
+    m.furnishings[1].at[0] += 0.4;
+    m.symbols.insert("z".into(), symbol("z", [200, 60, 60], 1.4));
+    place(&mut m, "z", [2.0, 3.2], 30.0);
+    cache.update(&m);
+    let two = Arc::new(cache.scene().clone());
+    let (sky, other_sky) = (under_a_sky(1.0), under_a_sky(0.4));
+    let mut fixed = sky.clone();
+    fixed.look.exposure = ExposureSetting::Manual { ev100: 9.0 };
+    let plain = Lighting { environment: None, ..sky.clone() };
+    let mut known: Vec<((u64, usize, Style), Vec<u8>)> = Vec::new();
+    let lights = [&sky, &other_sky, &fixed, &plain];
+    let mut wanted = |second: bool, light: usize, style: Style| {
+        let key = (u64::from(second), light, style);
+        if let Some((_, p)) = known.iter().find(|(k, _)| *k == key) {
+            return p.clone();
+        }
+        let p = drawn(&mut renderer().unwrap(), if second { &two } else { &one }, 1, lights[light], style);
+        known.push((key, p.clone()));
+        p
+    };
+    let begin = |style: Style, frames: usize| {
+        let mut off = beside(false)?;
+        let done = (0..frames).filter(|_| frame(&mut off, &one, 1, &sky, style).1).count();
+        Some((off, done > 0))
+    };
+    let exits = [
+        Stay,
+        Exit::Style(Style::Shaded),
+        Exit::Style(Style::Technical),
+        Another(true),
+        Another(false),
+        There,
+        Edit,
+        EditAndUndo,
+        NoSky,
+        FixedExposure,
+        FailedThread,
+        FailedThreadThenEdit,
+        Silence,
+    ];
+    for style in [Style::ShadedEdges, Style::Shaded] {
+        let Some(mut whole) = beside(false) else { return };
+        let all = (1..600).find(|_| frame(&mut whole, &one, 1, &sky, style).1).unwrap();
+        for (frames, exit) in (0..7).flat_map(|k| exits.map(|e| (k * all / 6, e))) {
+            let Some((mut off, _)) = begin(style, frames) else { return };
+            // The scene, the lighting and the style from now on.
+            let (mut second, mut light, mut now) = (false, 0, style);
+            match exit {
+                Stay => {}
+                Exit::Style(s) => now = s,
+                Another(same_sky) => {
+                    off.forget_scene();
+                    (second, light) = (true, usize::from(!same_sky));
+                }
+                There => {
+                    off.forget_scene();
+                    frame(&mut off, &two, 2, &other_sky, style);
+                    off.forget_scene();
+                }
+                Edit => second = true,
+                EditAndUndo => drop(frame(&mut off, &two, 2, &sky, style)),
+                NoSky => light = 3,
+                FixedExposure => light = 2,
+                FailedThread => off.lose_a_thread(Kind::Pictures),
+                FailedThreadThenEdit => {
+                    off.lose_a_thread(Kind::Slabs);
+                    frame(&mut off, &one, 1, &sky, style);
+                    second = true;
+                }
+                Silence => {
+                    off.lose_all_jobs();
+                    off.draw_at_once();
+                }
+            }
+            let (scene, key) = if second { (&two, 2) } else { (&one, 1) };
+            let what = format!("{style:?}, {exit:?} after {frames} of {all} frames");
+            let got = ends(&mut off, scene, key, lights[light], now);
+            assert!(got.is_some(), "{what}: it never ends");
+            let want = wanted(second, light, now);
+            assert!(got.unwrap() == want, "{what}: another picture");
+            // What is left of the work changes neither the picture nor what tells a new one.
+            let details = off.details(now);
+            while off.jobs() > 0 {
+                assert!(frame(&mut off, scene, key, lights[light], now) == (want.clone(), true), "{what}: it goes on");
+            }
+            frame(&mut off, scene, key, lights[light], now);
+            assert!(!off.waits(), "{what}: something is waited for");
+            assert_eq!(off.details(now), details, "{what}: a finished picture would be cancelled");
+        }
+    }
+}
+
+/// Lines are a matter of the styles that draw them: another style does not wait for them, and with the next one that has
+/// lines they are there or still on their way.
+#[test]
+fn a_style_without_lines_waits_for_none() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let l = lighting();
+    let Some(mut off) = beside(false) else { return };
+    let shaded = ends(&mut off, &scene, 1, &l, Style::Shaded).unwrap();
+    assert!(!frame(&mut off, &scene, 1, &l, Style::ShadedEdges).1 && off.jobs() > 1);
+    assert!(frame(&mut off, &scene, 1, &l, Style::Shaded) == (shaded, true) && off.jobs() > 0);
+    let lines = ends(&mut off, &scene, 1, &l, Style::ShadedEdges).unwrap();
+    assert!(lines == drawn(&mut renderer().unwrap(), &scene, 1, &l, Style::ShadedEdges));
+}
+
+/// On threads: another drawing under the same sky while that is made, again and again.
+#[test]
+fn drawings_under_one_sky_in_quick_turns_all_get_it() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let l = under_a_sky(1.0);
+    let Some(mut off) = beside(true) else { return };
+    for turn in 0..12u64 {
+        off.forget_scene();
+        frame(&mut off, &scene, turn, &l, Style::Shaded);
+        std::thread::sleep(Duration::from_millis(turn));
+    }
+    let start = Instant::now();
+    loop {
+        let (p, whole) = frame(&mut off, &scene, 11, &l, Style::Shaded);
+        if whole {
+            return assert!(p == drawn(&mut renderer().unwrap(), &scene, 1, &l, Style::Shaded));
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "no sky");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A sky that is another one in every frame, as while the sun is dragged: a generated one shows in each, and of a large one
+/// a single picture is made at a time.
+#[test]
+fn a_sky_that_changes_with_every_frame() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let Some(mut off) = renderer() else { return };
+    off.work_beside(Arc::new(|| {}), false, FrameShare::default());
+    let sun = |i: u32| [0.3, f64::from(i) * 0.05, 0.8];
+    for i in 0..4 {
+        let sky = Arc::new(crate::environment::bake_sky(sun(i), 3.0, false, true));
+        let l = Lighting { environment: Some(sky.clone()), ..lighting() };
+        frame(&mut off, &scene, 1, &l, Style::Shaded);
+        assert!(!off.lacks_sky(sky.key), "frame {i}");
+    }
+    let Some(mut off) = beside(false) else { return };
+    for i in 0..5u8 {
+        let before = off.jobs();
+        off.settle(&scene, (1, 1), true, &under_a_sky(0.3 + f32::from(i) * 0.1), None);
+        assert!(i == 0 || off.jobs() <= before, "a job for every frame");
+    }
+}
+
+/// A thread that fails every time is not begun again for ever: the scene is drawn at once.
+#[test]
+fn work_that_always_fails_is_given_up() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let l = under_a_sky(1.0);
+    let Some(mut off) = beside(false) else { return };
+    let mut whole = 0;
+    for _ in 0..10 {
+        off.lose_a_thread(Kind::Slabs);
+        whole += usize::from(frame(&mut off, &scene, 1, &l, Style::ShadedEdges).1);
+    }
+    assert!(whole >= 9 && off.jobs() == 0, "{whole} of 10 frames are whole");
+}
+
+/// Whatever work fails, every time it is tried: it is tried once for a drawing, told once, and the pictures are right. In
+/// another drawing it is tried again.
+#[test]
+fn work_that_fails_is_done_in_the_frames_from_then_on() {
+    let l = under_a_sky(1.0);
+    for kind in [Kind::Slabs, Kind::Pictures, Kind::Field, Kind::Sky, Kind::Edges] {
+        let mut m = house();
+        let (mut cache, _) = SceneCache::new(&m);
+        let Some(mut off) = beside(false) else { return };
+        let (mut failed, mut told) = (0, 0);
+        for edit in 0..5u64 {
+            m.furnishings[1].at[0] += 0.3;
+            let name = format!("new{edit}");
+            m.symbols.insert(name.clone(), symbol(&name, [90, 60 + edit as u8 * 20, 60], 1.0));
+            place(&mut m, &name, [edit as f64, 2.0], 0.0);
+            cache.update(&m);
+            let scene = Arc::new(cache.scene().clone());
+            let sky = under_a_sky(1.0 - edit as f32 * 0.1);
+            let end = (0..600).find_map(|_| {
+                failed += off.fail_all(kind);
+                let (p, whole) = frame(&mut off, &scene, edit, &sky, Style::ShadedEdges);
+                told += usize::from(off.take_notice().is_some());
+                whole.then_some(p)
+            });
+            assert!(end.unwrap() == drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges), "{kind:?}, edit {edit}");
+        }
+        let begun = if kind == Kind::Edges { 1..=cadcraft_arch3d::at_once::threads() } else { 1..=1 };
+        assert!(begun.contains(&failed) && told == 1, "{kind:?} failed {failed} times and was told {told} times");
+        off.forget_scene();
+        m.symbols.insert("other".into(), symbol("other", [9, 9, 200], 2.0));
+        place(&mut m, "other", [5.0, 2.0], 0.0);
+        cache.update(&m);
+        let scene = Arc::new(cache.scene().clone());
+        let again = (0..200).any(|_| {
+            frame(&mut off, &scene, 9, &l, Style::ShadedEdges);
+            off.fail_all(kind) > 0
+        });
+        assert!(again, "{kind:?} is not tried for another drawing");
+    }
+}
+
+/// Until the pictures of a sky are there, a coarse copy stands for it: the right colours in the right places.
+#[test]
+fn a_sky_that_is_made_shows_its_colours_meanwhile() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let mut e = crate::environment::bake_sky([0.5, -0.4, 0.5], 3.0, false, true);
+    e.rekey();
+    let l = Lighting { sun: None, sun_shadow: false, environment: Some(Arc::new(e)), ..lighting() };
+    let mut l = l;
+    l.look.exposure = ExposureSetting::Manual { ev100: 13.0 };
+    let Some(mut off) = beside(false) else { return };
+    let (first, whole) = frame(&mut off, &scene, 1, &l, Style::Shaded);
+    assert!(!whole && off.lacks_sky(l.environment.as_ref().unwrap().key));
+    let last = ends(&mut off, &scene, 1, &l, Style::Shaded).unwrap();
+    // The uppermost rows show nothing but sky.
+    let row = SIZE.0 as usize * 4;
+    let far = first.iter().zip(&last).take(6 * row).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(far < 12 && last[..row].iter().any(|v| *v > 40 && *v < 250), "{far} apart, {:?}", &last[..4]);
+}
+
+/// A card that is full in the middle of a frame: an empty picture and a word, and the whole picture once there is room.
+#[test]
+fn a_card_that_is_full_for_a_while_ends_with_the_whole_picture() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let l = lighting();
+    for (frames, part) in [0, 2, 5, 11, 300].into_iter().flat_map(|k| [(k, "light"), (k, "picture")]) {
+        let Some(mut off) = beside(false) else { return };
+        for _ in 0..frames {
+            frame(&mut off, &scene, 1, &l, Style::Shaded);
+        }
+        off.full_at = Some(part);
+        let s = off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
+        let eye = camera().eye();
+        let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
+        off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() });
+        assert!(off.read_rgba().is_err() && off.problem().is_some_and(|w| w.contains("no memory")), "{part} after {frames}");
+        // It is tried again after a second.
+        let end = (0..2000).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(if off.problem().is_some() { 20 } else { 0 }));
+            let s = off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
+            let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
+            let opts = RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() };
+            off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &opts);
+            (s.whole && !off.lacks_details(Style::Shaded) && off.problem().is_none()).then(|| off.read_rgba().unwrap())
+        });
+        assert!(end.unwrap() == fresh(&scene), "{part} after {frames}");
+    }
+}
+
+/// What the scenes no longer show leaves the card.
+#[test]
+fn the_card_holds_no_more_than_the_scene() {
+    let mut m = house();
+    let (mut cache, _) = SceneCache::new(&m);
+    let Some(mut off) = beside(false) else { return };
+    let mut sizes = Vec::new();
+    for edit in 0..30u64 {
+        m.walls[(edit % 4) as usize].height = 1.0 + edit as f64 * 0.05;
+        cache.update(&m);
+        wait(&mut off, &Arc::new(cache.scene().clone()), edit);
+        sizes.push(off.stock.size().1);
+    }
+    let one = sizes.first().copied().unwrap();
+    assert!(sizes.iter().all(|s| *s < 2 * one), "{sizes:?}");
+}
+
+/// A picture that is another one under its name is never shown as it was.
+#[test]
+fn a_picture_changed_under_its_name_shows_at_once() {
+    use cadcraft_doc::arch::ImageFile;
+    let scene = |colour: [u8; 4]| {
+        let mut s = Scene3d::build(&house());
+        let file = ImageFile::of(&ImageRgba::new(16, 16, colour.repeat(256))).unwrap();
+        s.image_files.insert("mine".into(), file);
+        for m in s.meshes.iter_mut().filter(|m| m.copy_of.is_none()) {
+            m.material = "mine".into();
+        }
+        let def = crate::types::MaterialDef { texture: Some("mine".into()), ..Default::default() };
+        s.materials.insert("mine".into(), def);
+        Arc::new(s)
+    };
+    let l = lighting();
+    let (red, blue) = (scene([220, 30, 30, 255]), scene([30, 30, 220, 255]));
+    let Some(mut off) = beside(false) else { return };
+    let old = ends(&mut off, &red, 1, &l, Style::Shaded).unwrap();
+    let new = drawn(&mut renderer().unwrap(), &blue, 1, &l, Style::Shaded);
+    let shows_red = |p: &[u8]| p.chunks_exact(4).filter(|c| c[0] > c[2].saturating_add(60)).count();
+    // The models have some red of their own.
+    assert!(shows_red(&old) > 2 * shows_red(&new) + 100, "{} and {}", shows_red(&old), shows_red(&new));
+    for _ in 0..600 {
+        let (p, whole) = frame(&mut off, &blue, 2, &l, Style::Shaded);
+        assert!(shows_red(&p) <= shows_red(&new), "the old picture");
+        if whole {
+            return assert!(p == new);
+        }
+    }
+    panic!("it never ends");
+}
+
+/// The tests of this file can see a wrong exposure: it is not at an end of its range.
+#[test]
+fn the_exposure_here_follows_the_meter() {
+    let Some(mut off) = renderer() else { return };
+    let mut m = house();
+    picture(&mut off, &Scene3d::build(&m), 1);
+    let one = off.last_frame_look().exposure;
+    m.walls.iter_mut().for_each(|w| w.height = 6.0);
+    for w in &m.walls {
+        for side in ["left", "right"] {
+            let paint = Paint { material: Some(MaterialRef::Colour([5, 5, 5])), ..Default::default() };
+            m.paints.insert(format!("wall/w{}/{side}", w.id.0), paint);
+        }
+    }
+    picture(&mut off, &Scene3d::build(&m), 2);
+    let two = off.last_frame_look().exposure;
+    assert!((one / two - 1.0).abs() > 0.05, "{one} and {two}");
+}
+
+/// A card that is gone brings nothing: nobody waits for it, whatever was on its way.
+#[test]
+fn nothing_is_waited_for_from_a_lost_card() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let l = under_a_sky(1.0);
+    for frames in [1, 4, 12, 30] {
+        let Some((device, queue)) = crate::gputest::device_and_queue() else { return };
+        crate::faults::watch_loss(&device);
+        let mut off = Offscreen::with_device(device.clone(), queue, SIZE);
+        off.worth_sharing = 1;
+        off.work_beside(Arc::new(|| {}), false, FrameShare::none());
+        for _ in 0..frames {
+            frame(&mut off, &scene, 1, &l, Style::ShadedEdges);
+        }
+        device.destroy();
+        let s = off.settle(&scene, (1, 1), true, &l, None);
+        assert!(s.whole && !off.lacks_details(Style::ShadedEdges) && !off.waits() && off.jobs() == 0, "after {frames} frames");
+        assert!(off.problem().is_some());
+    }
+}

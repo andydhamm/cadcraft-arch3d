@@ -108,7 +108,8 @@ pub(crate) fn bend(wall: &Wall, shape: Option<&WallShape>, mesh: Mesh) -> Mesh {
     let ends = Ends::of(wall, &path, shape);
     let step = path.step();
     let cuts = path.points().len() - 1;
-    let mut out = Mesh { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), indices: Vec::new(), ..mesh.clone() };
+    let mut out =
+        Mesh { positions: Vec::new().into(), normals: Vec::new().into(), uvs: Vec::new().into(), indices: Vec::new().into(), ..mesh.clone() };
     let mut seen: BTreeMap<[u32; 8], u32> = BTreeMap::new();
     let vertex = |i: u32| -> Option<Vertex> {
         let i = i as usize;
@@ -164,7 +165,7 @@ pub(crate) fn bend(wall: &Wall, shape: Option<&WallShape>, mesh: Mesh) -> Mesh {
         }
         piece(&rest);
     }
-    out.indices = indices;
+    out.indices = indices.into();
     out
 }
 

@@ -225,17 +225,17 @@ pub(crate) fn draw_casters(
     }
     pass.set_pipeline(&depth.pipeline);
     pass.set_bind_group(0, group, &[]);
-    meshes.bind(pass);
+    let mut bound = None;
     let with_holes = depth.holes.as_ref().zip(meshes.holes.as_ref());
     for d in meshes.draws.iter().filter(|d| casts(d) && !(d.cutout && with_holes.is_some())) {
-        meshes.draw(pass, d);
+        meshes.draw(pass, d, &mut bound);
     }
     let Some((pipeline, holes)) = with_holes else { return };
     pass.set_pipeline(pipeline);
     pass.set_bind_group(1, &holes.textures, &[]);
     for (i, d) in (0u32..).zip(meshes.draws.iter().filter(|d| d.cutout)).filter(|(_, d)| casts(d)) {
         pass.set_bind_group(2, &holes.places, &[i * holes.stride]);
-        meshes.draw(pass, d);
+        meshes.draw(pass, d, &mut bound);
     }
 }
 
@@ -610,7 +610,7 @@ impl Standing {
                 "path" => out.paths.push(i),
                 _ if m.positions.is_empty() => {}
                 _ => {
-                    let [min, max] = crate::pipeline::reach(&m.positions).map(|p| p.map(f64::from));
+                    let [min, max] = m.positions.reach().map(|p| p.map(f64::from));
                     out.bounds.extend(&Bounds3::new(min, max));
                 }
             }
@@ -850,7 +850,7 @@ pub fn ground_mesh(bounds: &Bounds3) -> Mesh {
         m.normals.push([0.0, 0.0, 1.0]);
         m.uvs.push([x, y]);
     }
-    m.indices = vec![0, 1, 2, 0, 2, 3];
+    m.indices = vec![0, 1, 2, 0, 2, 3].into();
     m.level_elevation = bounds.min[2];
     m
 }
@@ -953,8 +953,9 @@ mod tests {
     fn the_map_is_fitted_to_what_casts_shadows() {
         let ground = |top: f32| {
             let mut m = Mesh::new("terrain", ArchId(9));
-            m.positions = vec![[-40.0, -40.0, 0.0], [40.0, -40.0, 0.0], [40.0, 40.0, 0.0], [-40.0, 40.0, 0.0], [0.0, 0.0, top], [0.0, 0.0, -1.0]];
-            m.indices = vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 0, 1, 5, 1, 2, 5, 2, 3, 5, 3, 0, 5];
+            m.positions =
+                vec![[-40.0, -40.0, 0.0], [40.0, -40.0, 0.0], [40.0, 40.0, 0.0], [-40.0, 40.0, 0.0], [0.0, 0.0, top], [0.0, 0.0, -1.0]].into();
+            m.indices = vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 0, 1, 5, 1, 2, 5, 2, 3, 5, 3, 0, 5].into();
             m
         };
         let scene = |top: f32| {

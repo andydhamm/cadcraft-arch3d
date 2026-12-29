@@ -2044,7 +2044,6 @@ menu	View	视图
 	a folder, or an unknown address	文件夹或未知地址
 	Your catalog comes from	您的目录来自
 	The catalog for this plan comes from	此平面图的目录来自
-	Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.	正在将真实物品放入您的平面图。CADCraft 可能会有一两分钟没有响应。请稍候。
 	Loading things from your catalogs: {done} of {count}	正在从您的目录加载物品：{done}/{count}
 	This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them.	此图形使用这些目录中的物品。没有这些目录的人打开此图形时，会被询问是否要下载。
 	None yet. When you use something from a catalog that can be downloaded, the catalog is added here.	暂无。当您使用可下载目录中的物品时，该目录会添加到此处。
@@ -2145,3 +2144,9 @@ menu	View	视图
 	There is no secure connection to {site}. Check your internet connection and the date and time of your computer.	无法与 {site} 建立安全连接。请检查您的互联网连接以及计算机的日期和时间。
 	{site} did not answer as expected. Check your internet connection and whether you have to sign in to the network.	{site} 的响应不符合预期。请检查您的互联网连接，以及是否需要登录网络。
 	The connection to {site} was lost. Check your internet connection.	与 {site} 的连接已断开。请检查您的互联网连接。
+	Putting the real things into your plan.	正在将真实物品放入您的平面图。
+	Loading the 3D view: {done} of {count} things	正在加载三维视图：{done}/{count} 件物品
+	Loading the 3D view: pictures and light	正在加载三维视图：图片和光线
+	The 3D view did not get any further. What was missing was drawn at once.	三维视图没有继续加载。缺少的部分已一次性绘制。
+	Waiting for the 3D view	正在等待三维视图
+	A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.	三维视图的一部分无法在后台生成。从现在起，窗口可能会短暂停顿。

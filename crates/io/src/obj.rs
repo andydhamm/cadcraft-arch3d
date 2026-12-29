@@ -169,10 +169,10 @@ mod tests {
 
     fn mesh(material: &str, id: u32, tris: bool) -> Mesh {
         let mut m = Mesh::new(material, ArchId(id));
-        m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 3.0]];
-        m.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m.uvs = vec![[0.0, 0.0]; 3];
-        m.indices = if tris { vec![0, 1, 2] } else { Vec::new() };
+        m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 3.0]].into();
+        m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m.uvs = vec![[0.0, 0.0]; 3].into();
+        m.indices = if tris { vec![0, 1, 2].into() } else { Vec::new().into() };
         m.level_elevation = 0.0;
         m
     }
@@ -317,10 +317,10 @@ mod tests {
     #[test]
     fn obj_groups_follow_the_shared_nodes() {
         let mesh = |material: &str, object: u32| Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]],
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            uvs: vec![[0.0, 0.0]; 3],
-            indices: vec![0, 1, 2],
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0]].into(),
+            normals: vec![[0.0, 0.0, 1.0]; 3].into(),
+            uvs: vec![[0.0, 0.0]; 3].into(),
+            indices: vec![0, 1, 2].into(),
             ..Mesh::new(material, ArchId(object))
         };
         let scene = Scene3d {
@@ -485,10 +485,10 @@ mod tests {
     fn obj_furnishing_non_finite_values_become_zero() {
         let mut s = Scene3d::default();
         let mut m = Mesh::new("test", ArchId(0));
-        m.positions = vec![[f32::NAN, f32::INFINITY, f32::NEG_INFINITY], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
-        m.normals = vec![[0.0, 0.0, 1.0]; 3];
-        m.uvs = vec![[0.0, 0.0]; 3];
-        m.indices = vec![0, 1, 2];
+        m.positions = vec![[f32::NAN, f32::INFINITY, f32::NEG_INFINITY], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into();
+        m.normals = vec![[0.0, 0.0, 1.0]; 3].into();
+        m.uvs = vec![[0.0, 0.0]; 3].into();
+        m.indices = vec![0, 1, 2].into();
         m.level_elevation = 0.0;
         s.meshes = vec![m];
         let obj = write_obj(&s, "x.mtl");
@@ -530,7 +530,7 @@ mod tests {
         let mut s = Scene3d::default();
         let full = mesh("wall", 1, true);
         let mut partial = mesh("wall", 2, false);
-        partial.indices = vec![0, 1];
+        partial.indices = vec![0, 1].into();
         s.meshes = vec![full, partial];
         let obj = write_obj(&s, "x.mtl");
         let groups: Vec<&str> = obj.lines().filter_map(|l| l.strip_prefix("o ")).collect();

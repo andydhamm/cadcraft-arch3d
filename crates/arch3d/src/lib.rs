@@ -8,6 +8,8 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod arrivals;
+pub mod at_once;
 pub mod backsplash;
 pub(crate) mod bend;
 pub(crate) mod boards;
@@ -41,6 +43,7 @@ pub mod projecting;
 
 pub mod floors;
 pub(crate) mod framing;
+pub mod held;
 pub mod hlr;
 pub mod icon;
 pub mod incremental;
@@ -92,6 +95,7 @@ pub mod walls;
 
 pub use crate::electrical::PlateBox;
 pub use crate::furnishing::FurnishingBox;
+pub use crate::held::Held;
 pub use crate::incremental::{ObjectKey, ObjectKind, RebuildStats, SceneCache, changed_objects, object_key};
 pub use crate::material_ext::MaterialExt;
 pub use crate::mesh::{Bounds3, Mesh};
@@ -100,6 +104,7 @@ pub use cadcraft_doc::ArchId;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use crate::walls::{RoofClip, WallProfile, elevation_profile, roof_top_polyline};
 use cadcraft_arch::join::solve_joins;
@@ -168,7 +173,7 @@ fn raw_wall_mesh(wall: &Wall, base: f64, top: f64, object: ArchId) -> Option<Mes
         2, 3, 4, 2, 4, 6, // right
     ];
 
-    Some(Mesh { positions, normals, uvs, indices, ..Mesh::new("wall", object) })
+    Some(Mesh { positions: positions.into(), normals: normals.into(), uvs: uvs.into(), indices: indices.into(), ..Mesh::new("wall", object) })
 }
 
 /// The span opening `o` of `w` is built in: the wall's, its bottom moved to the floor the opening
@@ -287,6 +292,8 @@ pub struct Scene3d {
     pub exits: Vec<exits::Exit>,
     /// What is indoors between a wall and the panels of a bay window, under no room's ceiling. No part of the digest.
     pub bays: Vec<spaces::Space>,
+    /// What is known of the copies among its meshes already. No part of the digest.
+    pub notes: Arc<copies::Notes>,
 }
 
 /// How a named mesh material looks (phase 14): base colour, metallic and roughness, an optional
@@ -448,6 +455,33 @@ impl Scene3d {
     /// Width and height of [`Scene3d::image`] without decoding it.
     pub fn image_size(&self, key: &str) -> Option<[u32; 2]> {
         self.image_file(key).map(|f| f.size).or_else(|| self.textures.get(key).filter(|i| i.is_valid()).map(|i| [i.width, i.height]))
+    }
+
+    /// The scene without its meshes.
+    pub fn without_meshes(&self) -> Scene3d {
+        self.with_meshes_of(|_, _| false)
+    }
+
+    /// The scene with those of its meshes `keep` says, by their number. Everything else is as it was, its bounds too.
+    pub fn with_meshes_of(&self, keep: impl Fn(usize, &Mesh) -> bool) -> Scene3d {
+        let kept = self.meshes.iter().enumerate().filter(|(i, m)| keep(*i, m)).map(|(_, m)| m.clone()).collect();
+        Scene3d {
+            meshes: kept,
+            horizon: self.horizon.clone(),
+            bounds: self.bounds,
+            revision: self.revision,
+            lights: self.lights.clone(),
+            lamps_off: self.lamps_off.clone(),
+            materials: self.materials.clone(),
+            textures: self.textures.clone(),
+            image_files: self.image_files.clone(),
+            backdrop: self.backdrop.clone(),
+            spaces: self.spaces.clone(),
+            exits: self.exits.clone(),
+            bays: self.bays.clone(),
+            notes: self.notes.clone(),
+            ..Default::default()
+        }
     }
 
     /// Number of meshes in the scene.
@@ -889,9 +923,7 @@ fn point_to_line_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
 /// non-finite coordinates (which would produce `null` in GLTF min/max and
 /// break the file).
 fn mesh_is_finite(mesh: &Mesh) -> bool {
-    mesh.positions.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
-        && mesh.normals.iter().all(|n| n[0].is_finite() && n[1].is_finite() && n[2].is_finite())
-        && mesh.uvs.iter().all(|uv| uv[0].is_finite() && uv[1].is_finite())
+    mesh.positions.is_finite() && mesh.normals.is_finite() && mesh.uvs.is_finite()
 }
 
 /// XY bounding box of a mesh, derived from its f32 vertex positions.
@@ -1958,7 +1990,7 @@ mod tests {
         ];
         let uvs: Vec<[f32; 2]> = vec![[0.0, 0.0]; 8];
         let indices: Vec<u32> = vec![0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2];
-        Mesh { positions, normals, uvs, indices, ..Mesh::new(material, object) }
+        Mesh { positions: positions.into(), normals: normals.into(), uvs: uvs.into(), indices: indices.into(), ..Mesh::new(material, object) }
     }
 
     #[test]

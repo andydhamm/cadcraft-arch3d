@@ -20,6 +20,7 @@
 //! textures and backdrop are filled from the model after every build and update.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use cadcraft_arch::casework_layout::counter_runs;
 use cadcraft_arch::floor;
@@ -34,6 +35,7 @@ use cadcraft_doc::arch::{
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
+use crate::arrivals::FurnishingPart;
 use crate::mesh::{Bounds3, Mesh};
 use crate::probe::part_of;
 use crate::walls::{RoofClip, elevation_profile, roof_top_polyline_in};
@@ -260,7 +262,7 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
         return None;
     }
     // A key is the hash of its symbol's file, so new content under an old key is a corrupt model.
-    if next.symbols.iter().any(|(key, symbol)| prev.symbols.get(key).is_some_and(|old| old != symbol)) {
+    if next.symbols.iter().any(|(key, symbol)| prev.symbols.get(key).is_some_and(|old| !std::ptr::eq(old, symbol) && old != symbol)) {
         return None;
     }
     let mut changes = BTreeSet::new();
@@ -402,7 +404,7 @@ pub struct RebuildStats {
 /// A model, its built scene, and the parts the scene was assembled from.
 #[derive(Clone, Debug)]
 pub struct SceneCache {
-    model: ArchModel,
+    model: Arc<ArchModel>,
     sections: Sections,
     scene: Scene3d,
 }
@@ -410,38 +412,97 @@ pub struct SceneCache {
 impl SceneCache {
     /// A full build of `model`.
     pub fn new(model: &ArchModel) -> (SceneCache, RebuildStats) {
-        let sections = Sections::make(model, None);
-        let mut scene = sections.scene(model);
-        fill_materials(model, &mut scene);
+        SceneCache::made(Arc::new(model.clone()), Sections::default(), None)
+    }
+
+    /// The scene of `model`, but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
+    pub fn new_in_steps(model: Arc<ArchModel>, at_once: usize) -> (SceneCache, RebuildStats) {
+        SceneCache::made(model, Sections::default(), Some(at_once))
+    }
+
+    /// A build with nothing of `prev` but the parts that need not be made again.
+    fn made(model: Arc<ArchModel>, prev: Sections, at_once: Option<usize>) -> (SceneCache, RebuildStats) {
+        let sections = Sections::make_in_steps(&model, Some(prev), at_once);
+        let mut scene = sections.scene(&model);
+        fill_materials(&model, &mut scene);
         let objects = object_keys(&scene.meshes).len();
-        (SceneCache { model: model.clone(), sections, scene }, RebuildStats { rebuilt: objects, objects, incremental: false })
+        (SceneCache { model, sections, scene }, RebuildStats { rebuilt: objects, objects, incremental: false })
     }
 
     /// Bring the scene up to `model`: a full build when something global changed (see
     /// [`changed_objects`]), else only the parts whose inputs changed are made again. Either way the
     /// materials, textures and backdrop are filled again from `model`.
     pub fn update(&mut self, model: &ArchModel) -> RebuildStats {
-        let Some(changed) = changed_objects(&self.model, model) else {
-            let (cache, stats) = SceneCache::new(model);
+        self.bring_up_to(Arc::new(model.clone()), None)
+    }
+
+    /// [`SceneCache::update`], but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
+    pub fn update_in_steps(&mut self, model: Arc<ArchModel>, at_once: usize) -> RebuildStats {
+        self.bring_up_to(model, Some(at_once))
+    }
+
+    fn bring_up_to(&mut self, model: Arc<ArchModel>, at_once: Option<usize>) -> RebuildStats {
+        let Some(changed) = changed_objects(&self.model, &model) else {
+            // What nothing global can change: the models without paint, while their symbols are the same.
+            let same = |key: &str| self.model.symbols.get(key).zip(model.symbols.get(key)).is_none_or(|(a, b)| std::ptr::eq(a, b));
+            let mut furnishings = std::mem::take(&mut self.sections.furnishings);
+            furnishings.retain(|p| p.input.paints.is_empty() && same(&p.input.furnishing.symbol));
+            let (cache, stats) = SceneCache::made(model, Sections { furnishings, ..Default::default() }, at_once);
             *self = cache;
             return stats;
         };
-        if !changed.is_empty() {
-            self.sections = Sections::make(model, Some(std::mem::take(&mut self.sections)));
-            self.scene = self.sections.scene(model);
+        // What was left out before is made now when nothing may be left out.
+        let made_up = at_once.is_none() && self.missing().0 > 0;
+        if !changed.is_empty() || made_up {
+            self.sections = Sections::make_in_steps(&model, Some(std::mem::take(&mut self.sections)), at_once);
+            let notes = std::mem::take(&mut self.scene.notes);
+            self.scene = Scene3d { notes, ..self.sections.scene(&model) };
         }
-        fill_materials(model, &mut self.scene);
-        self.model = model.clone();
+        fill_materials(&model, &mut self.scene);
+        self.model = model;
         let present = object_keys(&self.scene.meshes);
         let fresh = self.sections.fresh_keys();
         let rebuilt = if changed.is_empty() { 0 } else { fresh.intersection(&present).count() };
         RebuildStats { rebuilt, objects: present.len(), incremental: true }
     }
 
-    /// The cached scene: equal to `Scene3d::build` of the last model given.
+    /// The cached scene: equal to `Scene3d::build` of the last model given, but for what is [`SceneCache::missing`].
     pub fn scene(&self) -> &Scene3d {
         &self.scene
     }
+
+    /// The model the scene is of.
+    pub fn model(&self) -> &Arc<ArchModel> {
+        &self.model
+    }
+
+    pub(crate) fn furnishings(&self) -> &[FurnishingPart] {
+        &self.sections.furnishings
+    }
+
+    pub(crate) fn furnishings_mut(&mut self) -> &mut [FurnishingPart] {
+        &mut self.sections.furnishings
+    }
+
+    /// Remember what was found out about furnishings that arrived, for the symbols there still are.
+    pub(crate) fn add_notes(&mut self, new: crate::copies::Notes) {
+        let used: BTreeSet<&str> = self.model.furnishings.iter().map(|f| f.symbol.as_str()).collect();
+        let notes = Arc::make_mut(&mut self.scene.notes);
+        notes.add(new);
+        notes.keep(|symbol| used.contains(symbol));
+    }
+
+    /// Put the scene together again from its parts.
+    pub(crate) fn assemble(&mut self) {
+        let notes = std::mem::take(&mut self.scene.notes);
+        self.scene = Scene3d { notes, ..self.sections.scene(&self.model) };
+        fill_materials(&self.model, &mut self.scene);
+    }
+}
+
+/// The meshes of the furnishing `input` in `model`.
+pub(crate) fn furnishing_part(model: &ArchModel, input: &FurnishingIn, shared: &furnishing::Shared) -> Vec<Mesh> {
+    painted(model, furnishing::meshes_with(model, &input.furnishing, input.stand_in.as_ref(), shared))
 }
 
 fn object_keys(meshes: &[Mesh]) -> BTreeSet<ObjectKey> {
@@ -451,13 +512,13 @@ fn object_keys(meshes: &[Mesh]) -> BTreeSet<ObjectKey> {
 /// One object's meshes in one section, the inputs they were made from, and whether they were made
 /// in the last build (else moved over from the one before).
 #[derive(Clone, Debug)]
-struct Part<I, T = ()> {
-    id: ArchId,
-    input: I,
-    meshes: Vec<Mesh>,
+pub(crate) struct Part<I, T = ()> {
+    pub(crate) id: ArchId,
+    pub(crate) input: I,
+    pub(crate) meshes: Vec<Mesh>,
     /// What else is worked out from its inputs.
-    more: T,
-    fresh: bool,
+    pub(crate) more: T,
+    pub(crate) fresh: bool,
 }
 
 /// Parts for `items` (id, inputs), in their order: a part of `prev` with the same id (the n-th
@@ -467,7 +528,7 @@ fn parts<I: PartialEq>(prev: Vec<Part<I>>, items: Vec<(ArchId, I)>, make: impl F
 }
 
 /// [`parts`] that keep something beside their meshes.
-fn parts_with<I: PartialEq, T>(prev: Vec<Part<I, T>>, items: Vec<(ArchId, I)>, make: impl Fn(&I) -> (Vec<Mesh>, T)) -> Vec<Part<I, T>> {
+pub(crate) fn parts_with<I: PartialEq, T>(prev: Vec<Part<I, T>>, items: Vec<(ArchId, I)>, make: impl Fn(&I) -> (Vec<Mesh>, T)) -> Vec<Part<I, T>> {
     let mut old: BTreeMap<(ArchId, usize), Part<I, T>> = BTreeMap::new();
     let mut seen: BTreeMap<ArchId, usize> = BTreeMap::new();
     for p in prev {
@@ -695,12 +756,12 @@ struct CaseworkFixtureIn {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct FurnishingIn {
-    furnishing: Furnishing,
-    level: Level,
+pub(crate) struct FurnishingIn {
+    pub(crate) furnishing: Furnishing,
+    pub(crate) level: Level,
     /// The floor under it, above the level's.
-    floor: f64,
-    paints: Vec<(String, Paint)>,
+    pub(crate) floor: f64,
+    pub(crate) paints: Vec<(String, Paint)>,
     /// Whether the model has the symbol (`furnishing.symbol` names its content): a missing one
     /// builds a box.
     has_symbol: bool,
@@ -772,7 +833,7 @@ pub(crate) struct Sections {
     fixtures: Vec<Part<FixtureIn>>,
     cabinets: Vec<Part<CabinetIn>>,
     casework_fixtures: Vec<Part<CaseworkFixtureIn>>,
-    furnishings: Vec<Part<FurnishingIn>>,
+    furnishings: Vec<FurnishingPart>,
     electrical: Vec<Part<ElectricalIn>>,
     soffits: Vec<Part<crate::soffit::SoffitIn>>,
     foundations: Vec<Part<crate::foundation::FoundationIn>>,
@@ -796,6 +857,12 @@ pub(crate) struct Sections {
 impl Sections {
     /// The parts of `model`'s scene, moving over every part of `prev` whose inputs are unchanged.
     pub(crate) fn make(model: &ArchModel, prev: Option<Sections>) -> Sections {
+        Sections::make_in_steps(model, prev, None)
+    }
+
+    /// [`Sections::make`], but for furnishings that take long to make ([`crate::arrivals`]): with `at_once` those are left
+    /// out when more than so many corners are to be made.
+    fn make_in_steps(model: &ArchModel, prev: Option<Sections>, at_once: Option<usize>) -> Sections {
         let Sections {
             walls: pw,
             openings: po,
@@ -1200,7 +1267,7 @@ impl Sections {
                 (f.id, input)
             })
             .collect();
-        let furnishings = parts(pfu, furnishing_items, |i| painted(model, furnishing::meshes_with(model, &i.furnishing, i.stand_in.as_ref())));
+        let furnishings = crate::arrivals::parts(model, pfu, furnishing_items, at_once);
 
         let electrical_items = model
             .electrical
@@ -1333,6 +1400,10 @@ impl Sections {
     pub(crate) fn scene(&self, model: &ArchModel) -> Scene3d {
         let meshes = self.all_parts().flatten().filter(|m| keep(m)).cloned().collect();
         let mut scene = with_meshes(self.counts(model), meshes);
+        // The scene is framed and lit as large as it will be.
+        if let Some(room) = crate::arrivals::room_for(&self.furnishings) {
+            scene.bounds = if scene.meshes.is_empty() { room } else { scene.bounds.with(&room) };
+        }
         scene.horizon = crate::site::horizon_mesh(model);
         scene
     }

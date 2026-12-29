@@ -2437,7 +2437,6 @@
 	a folder, or an unknown address	тека або невідома адреса
 	Your catalog comes from	Ваш каталог походить з
 	The catalog for this plan comes from	Каталог для цього плану походить з
-	Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.	Справжні речі додаються до вашого плану. CADCraft може не відповідати хвилину-дві. Зачекайте, будь ласка.
 	Loading things from your catalogs: {done} of {count}	Завантаження речей із ваших каталогів: {done} з {count}
 	This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them.	Це креслення використовує речі з цих каталогів. Тих, хто відкриє креслення без них, запитають, чи хочуть вони їх завантажити.
 	None yet. When you use something from a catalog that can be downloaded, the catalog is added here.	Поки немає. Коли ви використаєте щось із каталогу, який можна завантажити, він з'явиться тут.
@@ -2536,3 +2535,9 @@
 	There is no secure connection to {site}. Check your internet connection and the date and time of your computer.	Немає безпечного з’єднання з {site}. Перевірте з’єднання з інтернетом, а також дату й час на комп’ютері.
 	{site} did not answer as expected. Check your internet connection and whether you have to sign in to the network.	{site} відповідає не так, як очікувалося. Перевірте з’єднання з інтернетом і чи не потрібно ввійти в мережу.
 	The connection to {site} was lost. Check your internet connection.	З’єднання з {site} втрачено. Перевірте з’єднання з інтернетом.
+	Putting the real things into your plan.	Справжні речі додаються до вашого плану.
+	Loading the 3D view: {done} of {count} things	Завантаження 3D-вигляду: {done} з {count} речей
+	Loading the 3D view: pictures and light	Завантаження 3D-вигляду: зображення та світло
+	The 3D view did not get any further. What was missing was drawn at once.	3D-вигляд більше не завантажувався. Те, чого бракувало, намальовано за один раз.
+	Waiting for the 3D view	Очікування 3D-вигляду
+	A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.	Частину 3D-вигляду не вдалося підготувати у фоновому режимі. Відтепер вікно може іноді ненадовго зупинятися.

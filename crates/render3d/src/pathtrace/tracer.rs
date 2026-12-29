@@ -3134,8 +3134,8 @@ mod tests {
     fn no_black_line_where_the_land_ends() {
         let Some(gpu) = compute() else { return };
         let mut land = Mesh::new("terrain", ArchId(0));
-        land.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]];
-        land.indices = vec![0, 1, 2, 0, 2, 3];
+        land.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]].into();
+        land.indices = vec![0, 1, 2, 0, 2, 3].into();
         let scene = Scene3d { horizon: Some(land), ..Default::default() };
         // From 30 m up the land ends 0.18 degrees below the level line: nine pixels of these.
         let (eye, target) = (Vec3::new(0.0, 0.0, 30.0), Vec3::new(0.0, 100.0, 30.0));
@@ -3167,13 +3167,13 @@ mod tests {
 
         // Small terrain quad at z = 0, 4x4 m, centred at the origin.
         let mut terrain = Mesh::new("terrain", ArchId(1));
-        terrain.positions = vec![[-2.0, -2.0, 0.0], [2.0, -2.0, 0.0], [2.0, 2.0, 0.0], [-2.0, 2.0, 0.0]];
-        terrain.indices = vec![0, 1, 2, 0, 2, 3];
+        terrain.positions = vec![[-2.0, -2.0, 0.0], [2.0, -2.0, 0.0], [2.0, 2.0, 0.0], [-2.0, 2.0, 0.0]].into();
+        terrain.indices = vec![0, 1, 2, 0, 2, 3].into();
 
         // Horizon mesh, kilometres across, at z = 0.
         let mut horizon = Mesh::new("terrain", ArchId(0));
-        horizon.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]];
-        horizon.indices = vec![0, 1, 2, 0, 2, 3];
+        horizon.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]].into();
+        horizon.indices = vec![0, 1, 2, 0, 2, 3].into();
 
         let scene = Scene3d { bounds: terrain.bounds(), meshes: vec![terrain], horizon: Some(horizon), lights: Vec::new(), ..Default::default() };
 

@@ -157,7 +157,7 @@ fn block(a: [f32; 3], b: [f32; 3]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>) {
 fn block_mesh(material: &str, object: u32, a: [f32; 3], b: [f32; 3]) -> Mesh {
     let (positions, normals, indices) = block(a, b);
     let uvs = vec![[0.0; 2]; positions.len()];
-    Mesh { positions, normals, uvs, indices, ..Mesh::new(material, ArchId(object)) }
+    Mesh { positions: positions.into(), normals: normals.into(), uvs: uvs.into(), indices: indices.into(), ..Mesh::new(material, ArchId(object)) }
 }
 
 /// `scene` in a room with a window toward the camera: a pane before it, a ceiling and a floor.

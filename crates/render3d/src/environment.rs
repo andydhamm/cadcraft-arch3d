@@ -57,6 +57,26 @@ impl Environment {
         self.header_ok() && self.rgb.iter().all(|c| c.iter().all(ok))
     }
 
+    /// The same sky in 64 x 32 texels, made in no time: what stands for it until its pictures are there.
+    pub(crate) fn coarse(&self) -> Self {
+        const SIZE: [u32; 2] = [64, 32];
+        let texel = |x: u32, y: u32| {
+            // Four texels of the map from each of this one's quarters.
+            let at = |i: u32, n: u32, of: u32, half: u32| ((2 * i + half) * of / (2 * n)).min(of - 1) as usize;
+            let part = |k: u32| self.rgb.get(at(y, SIZE[1], self.height, k / 2) * self.width as usize + at(x, SIZE[0], self.width, k % 2));
+            let sum = (0..4).filter_map(part).fold([0.0; 3], |a, c| [a[0] + c[0], a[1] + c[1], a[2] + c[2]]);
+            sum.map(|v| v / 4.0)
+        };
+        let rgb = (0..SIZE[0] * SIZE[1]).map(|i| texel(i % SIZE[0], i / SIZE[0])).collect();
+        Environment { width: SIZE[0], height: SIZE[1], rgb, detail: None, key: self.key.rotate_left(1) ^ 0x5bd1_e995, ..self.clone_plain() }
+    }
+
+    /// All but the texels.
+    fn clone_plain(&self) -> Self {
+        let Environment { width, height, intensity, rotation_deg, horizon_deg, visible, daylight, key, .. } = *self;
+        Environment { width, height, intensity, rotation_deg, horizon_deg, visible, daylight, key, ..Default::default() }
+    }
+
     /// The O(1) part of [`is_valid`](Self::is_valid): legal size, pixel count matching it, and
     /// finite parameters. It never looks at the texels.
     pub fn header_ok(&self) -> bool {

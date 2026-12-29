@@ -37,6 +37,11 @@ impl<T> SharedMap<T> {
         self.0.get(key).map(|v| &**v)
     }
 
+    /// The values as the maps share them.
+    pub fn all_shared(&self) -> impl Iterator<Item = &Arc<T>> {
+        self.0.values()
+    }
+
     /// Whether there is a value of `key`.
     pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
     where

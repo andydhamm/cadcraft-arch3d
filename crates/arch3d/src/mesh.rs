@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use cadcraft_doc::ArchId;
 use cadcraft_geom::Vec2;
 
+use crate::held::Held;
+
 /// Axis-aligned bounding box in 3D world space.
 ///
 /// Build it with [`Bounds3::new`], [`Bounds3::empty`] or `..Default::default()`, not an
@@ -29,6 +31,12 @@ impl Bounds3 {
         Bounds3 { min: [0.0; 3], max: [0.0; 3] }
     }
 
+    /// The box around both.
+    pub fn with(mut self, other: &Bounds3) -> Self {
+        self.extend(other);
+        self
+    }
+
     /// Grow `self` to include `other`.
     pub fn extend(&mut self, other: &Bounds3) {
         for i in 0..3 {
@@ -41,17 +49,17 @@ impl Bounds3 {
 /// A triangulated 3D mesh with per-vertex attributes.
 ///
 /// Start from [`Mesh::new`] (material and owning object are the required fields) and set the
-/// vertex data with `Mesh { positions, indices, ..Mesh::new(material, object) }`.
+/// vertex data with `Mesh { positions, indices, ..Mesh::new(material, object) }`. A copy of a mesh shares its lists.
 #[derive(Debug, Clone)]
 pub struct Mesh {
     /// World-space vertex positions (x, y, z).
-    pub positions: Vec<[f32; 3]>,
+    pub positions: Held<[f32; 3]>,
     /// Per-vertex unit normals.
-    pub normals: Vec<[f32; 3]>,
+    pub normals: Held<[f32; 3]>,
     /// Per-vertex texture coordinates (world-box UV: u = x, v = z).
-    pub uvs: Vec<[f32; 2]>,
+    pub uvs: Held<[f32; 2]>,
     /// Triangle vertex indices (groups of three).
-    pub indices: Vec<u32>,
+    pub indices: Held<u32>,
     /// Material name.
     pub material: String,
     /// The arch object this mesh belongs to.
@@ -75,10 +83,10 @@ impl Mesh {
     /// Create an empty mesh.
     pub fn new(material: &str, object: ArchId) -> Self {
         Mesh {
-            positions: Vec::new(),
-            normals: Vec::new(),
-            uvs: Vec::new(),
-            indices: Vec::new(),
+            positions: Held::new(),
+            normals: Held::new(),
+            uvs: Held::new(),
+            indices: Held::new(),
             material: material.to_string(),
             object,
             level_elevation: f64::NAN,
@@ -95,6 +103,18 @@ impl Mesh {
         self.indices.extend(other.indices.iter().map(|i| i + first));
     }
 
+    /// Find out now what is asked of a mesh again and again, and stays with its lists.
+    pub fn look_over(&self) {
+        self.bounds();
+        crate::mesh_is_finite(self);
+        self.print();
+    }
+
+    /// A number made of the corners and triangles: meshes of one shape at one place have the same.
+    pub fn print(&self) -> u64 {
+        self.positions.print().rotate_left(17) ^ self.indices.print()
+    }
+
     /// Number of triangles in this mesh.
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
@@ -105,19 +125,8 @@ impl Mesh {
         if self.positions.is_empty() {
             return Bounds3::empty();
         }
-        let mut min = [f64::MAX; 3];
-        let mut max = [f64::MIN; 3];
-        for p in &self.positions {
-            for i in 0..3 {
-                let v = p[i] as f64;
-                if v < min[i] {
-                    min[i] = v;
-                }
-                if v > max[i] {
-                    max[i] = v;
-                }
-            }
-        }
+        let [lo, hi] = self.positions.reach();
+        let (min, max) = (lo.map(|v| f64::from(v).min(f64::MAX)), hi.map(|v| f64::from(v).max(f64::MIN)));
         Bounds3 { min, max }
     }
 

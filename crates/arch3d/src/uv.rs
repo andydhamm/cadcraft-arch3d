@@ -14,7 +14,8 @@ use crate::mesh::Mesh;
 pub fn face_uvs(mesh: &Mesh, tile: [f64; 2]) -> Mesh {
     let ok = |t: f64| if t.is_finite() && t > 0.0 { t } else { 1.0 };
     let (tu, tv) = (ok(tile[0]), ok(tile[1]));
-    let mut out = Mesh { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), indices: Vec::new(), ..mesh.clone() };
+    let mut out =
+        Mesh { positions: Vec::new().into(), normals: Vec::new().into(), uvs: Vec::new().into(), indices: Vec::new().into(), ..mesh.clone() };
     let pos = |i: u32| mesh.positions.get(i as usize).map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]);
     for tri in mesh.indices.chunks_exact(3) {
         let (Some(&i0), Some(&i1), Some(&i2)) = (tri.first(), tri.get(1), tri.get(2)) else {
@@ -137,7 +138,8 @@ fn normal_of(mesh: &Mesh, t: &[u32]) -> Option<[f64; 3]> {
 /// `mesh` with its own vertices per triangle and the UVs `uv(triangle, normal, corner)`; the
 /// normals stay the mesh's.
 fn unshared(mesh: &Mesh, uv: impl Fn(usize, [f64; 3], [f64; 3]) -> [f64; 2]) -> Mesh {
-    let mut out = Mesh { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), indices: Vec::new(), ..mesh.clone() };
+    let mut out =
+        Mesh { positions: Vec::new().into(), normals: Vec::new().into(), uvs: Vec::new().into(), indices: Vec::new().into(), ..mesh.clone() };
     for (k, t) in mesh.indices.chunks_exact(3).enumerate() {
         if t.iter().any(|&i| i as usize >= mesh.positions.len()) {
             continue;
@@ -381,7 +383,7 @@ mod tests {
     use cadcraft_doc::ArchId;
 
     fn quad(pts: [[f32; 3]; 4]) -> Mesh {
-        Mesh { positions: pts.to_vec(), indices: vec![0, 1, 2, 0, 2, 3], ..Mesh::new("wall", ArchId(7)) }
+        Mesh { positions: pts.to_vec().into(), indices: vec![0, 1, 2, 0, 2, 3].into(), ..Mesh::new("wall", ArchId(7)) }
     }
 
     fn span(r: &Mesh, axis: usize) -> f32 {
@@ -432,7 +434,7 @@ mod tests {
         assert_eq!(r.material, "wall");
         assert_eq!(r.object, ArchId(7));
         // A degenerate triangle keeps +z; a triangle with a bad index is dropped.
-        let d = Mesh { positions: vec![[0.0; 3]; 3], indices: vec![0, 1, 2, 0, 1, 9], ..Mesh::new("x", ArchId(1)) };
+        let d = Mesh { positions: vec![[0.0; 3]; 3].into(), indices: vec![0, 1, 2, 0, 1, 9].into(), ..Mesh::new("x", ArchId(1)) };
         let rd = face_uvs(&d, [1.0, 1.0]);
         assert_eq!(rd.indices.len(), 3);
         assert_eq!(rd.normals[0], [0.0, 0.0, 1.0]);
@@ -488,8 +490,11 @@ mod tests {
 
     #[test]
     fn face_uvs_with_nan_positions_does_not_crash() {
-        let m =
-            Mesh { positions: vec![[0.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], [0.0, 0.0, 0.0]], indices: vec![0, 1, 2], ..Mesh::new("wall", ArchId(0)) };
+        let m = Mesh {
+            positions: vec![[0.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], [0.0, 0.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
+            ..Mesh::new("wall", ArchId(0))
+        };
         let r = face_uvs(&m, [1.0, 1.0]);
         assert_eq!(r.positions.len(), 3);
         // Degenerate triangle (two vertices coincide) keeps +z normal.
@@ -498,7 +503,11 @@ mod tests {
 
     #[test]
     fn face_uvs_single_triangle() {
-        let m = Mesh { positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], indices: vec![0, 1, 2], ..Mesh::new("floor", ArchId(5)) };
+        let m = Mesh {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].into(),
+            indices: vec![0, 1, 2].into(),
+            ..Mesh::new("floor", ArchId(5))
+        };
         let r = face_uvs(&m, [1.0, 1.0]);
         assert_eq!(r.positions.len(), 3);
         assert_eq!(r.indices.len(), 3);

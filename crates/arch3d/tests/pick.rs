@@ -34,10 +34,10 @@ fn pick_hit_owner_is_material_aware() {
     use cadcraft_arch3d::incremental::ObjectKind;
     let tri = |material: &str, object: u32, y: f32| {
         let mut m = Mesh::new(material, ArchId(object));
-        m.positions = vec![[-1.0, y, -1.0], [1.0, y, -1.0], [0.0, y, 1.0]];
-        m.normals = vec![[0.0, -1.0, 0.0]; 3];
-        m.uvs = vec![[0.0, 0.0]; 3];
-        m.indices = vec![0, 1, 2];
+        m.positions = vec![[-1.0, y, -1.0], [1.0, y, -1.0], [0.0, y, 1.0]].into();
+        m.normals = vec![[0.0, -1.0, 0.0]; 3].into();
+        m.uvs = vec![[0.0, 0.0]; 3].into();
+        m.indices = vec![0, 1, 2].into();
         m
     };
     let owner = |material: &str, y: f32| {

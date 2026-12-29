@@ -154,7 +154,7 @@ pub fn landing_mesh(s: &Stair, base: f64) -> Option<crate::mesh::Mesh> {
             n[2] = 1.0;
         }
     }
-    mesh.normals = normals;
+    mesh.normals = normals.into();
     mesh.uvs = mesh.positions.iter().map(|p| [p[0], p[2]]).collect();
 
     Some(mesh)
