@@ -6,7 +6,7 @@ use cadcraft_doc::{Drawing, EntityKind, MText};
 use cadcraft_geom::{Vec2, Vec3};
 
 use super::mirror_attribs::{justified_left, keep_readable, turned_over_by};
-use super::{Entity, Handle, Mat3, Result, Session, Value, Vec2, bad, bool_or, erase_kept, f64_req, json, point_param, point_req, targets};
+use super::{Entity, Handle, Mat3, Result, Session, Value, bad, bool_or, erase_kept, f64_req, json, point_param, point_req, targets};
 
 // ---------------- core operations ----------------
 
@@ -69,10 +69,8 @@ fn transform_each(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: im
         Vec::new()
     } else {
         let pairs = clip_pairs(s, &ordinary);
-        let sizes = mirror_sizes(s.doc()?, &ordinary, &pairs, m);
         edit_entities(s, &ordinary, copy, &pairs, |e| {
-            // Of the callers, only grip MIRROR reflects.
-            transform_reading_forward(&mut e.kind, m, sizes.get(&e.handle));
+            edit(e);
             e.common.transform_moves(m);
         })?
     };
@@ -80,14 +78,15 @@ fn transform_each(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: im
         out.extend(framing::apply(s, &framing, m, copy)?);
     }
     out.extend(placed.made.iter().filter(|(was, _)| building.names(*was)).filter_map(|(_, (kind, id))| object_handle(kind, *id)));
+    let hosts = hosts_of(&furnishings, s)?;
     if !furnishings.is_empty() {
-        out.extend(moved_furnishings(s, &furnishings, m, copy, &hosts_of(&furnishings, s))?);
+        out.extend(moved_furnishings(s, &furnishings, m, copy)?);
     }
     if !out.is_empty() {
-        building::keep_hosts(&mut s.doc_mut()?, &building, &placed);
-        s.doc_mut()?.touch_arch();
+        let mut d = s.doc_mut()?;
+        building::keep_hosts(&mut d.arch, &hosts, &placed);
+        d.touch_arch();
     }
-    let _ = edit;
     Ok(out)
 }
 
@@ -115,14 +114,8 @@ fn room_for_furnishings(s: &Session, more: usize) -> Result<()> {
 
 /// Move or copy the furnishings `furnishings` holds by `m`: their place, rotation and mirrored
 /// flag, with their host cleared (a moved copy has no host of its own), and their paints carried
-/// over to the copy. `hosts` is each furnishing's host as it was, for [`building::keep_hosts`].
-fn moved_furnishings(
-    s: &mut Session,
-    furnishings: &[(Handle, ArchId)],
-    m: &Mat3,
-    copy: bool,
-    hosts: &[(ArchId, ArchId, FurnishingHost)],
-) -> Result<Vec<Handle>> {
+/// over to the copy. The caller keeps each furnishing's host as it was for [`building::keep_hosts`].
+fn moved_furnishings(s: &mut Session, furnishings: &[(Handle, ArchId)], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
     // The angle of m's x axis, and whether m mirrors (then the image of the x axis is at twice
     // the mirror line's angle).
     let turn = m.rotation().to_degrees();
@@ -147,9 +140,7 @@ fn moved_furnishings(
                 })
                 .collect();
             let nid = d.arch.push_furnishing(fresh);
-            hosts.iter().filter(|(was, _, _)| was == id).for_each(|(_, nid, _)| {
-                out.push(furnishing_handle(*nid));
-            });
+            out.push(furnishing_handle(nid));
             for (part, paint) in paints {
                 d.arch.paints.insert(Surface::Furnishing { furnishing: nid, part }.key(), paint);
             }
@@ -440,10 +431,11 @@ pub(super) fn mirror_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bo
     // copy is made.
     crate::image_lock::refuse_moved(s, hs, copy)?;
     refuse_ole_frames(s, hs, m, copy)?;
-    say_skipped(s, hs, copy);
     let pairs = clip_pairs(s, hs);
     let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
-    edit_entities(s, hs, copy, &pairs, |e| mirror_kind(&mut e.kind, m, sizes.get(&e.handle)))
+    let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m, sizes.get(&e.handle)))?;
+    say_skipped(s, hs, copy);
+    Ok(done)
 }
 
 /// Scale `hs` by `f` about `base` in 3D, as AutoCAD 2024's SCALE does: about the base point's XY,
