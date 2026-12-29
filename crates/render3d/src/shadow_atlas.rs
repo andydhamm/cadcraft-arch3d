@@ -311,14 +311,7 @@ pub fn casts_fixture_shadow(material: &str) -> bool {
 /// scenes give equal keys; moving a fixture leaves it unchanged.
 pub fn occluder_key(scene: &Scene3d) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    occluders(scene).for_each(|one| one.hash(&mut h));
-    h.finish()
-}
-
-/// A key of every mesh that casts a fixture shadow.
-pub(crate) fn occluders(scene: &Scene3d) -> impl Iterator<Item = u64> + '_ {
-    scene.meshes.iter().filter(|m| casts_fixture_shadow(&m.material)).map(|m| {
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in casters(scene) {
         (m.positions.len(), m.print()).hash(&mut h);
         if let Some(def) = scene.materials.get(&m.material).filter(|d| d.cutout || d.blend) {
             def.texture.hash(&mut h);
@@ -326,8 +319,18 @@ pub(crate) fn occluders(scene: &Scene3d) -> impl Iterator<Item = u64> + '_ {
             m.uvs.print().hash(&mut h);
             def.tile.iter().for_each(|v| v.to_bits().hash(&mut h));
         }
-        h.finish()
-    })
+    }
+    h.finish()
+}
+
+/// The meshes that cast a fixture shadow.
+fn casters(scene: &Scene3d) -> impl Iterator<Item = &crate::types::Mesh> {
+    scene.meshes.iter().filter(|m| casts_fixture_shadow(&m.material))
+}
+
+/// A key of the shape of every mesh that casts a fixture shadow.
+pub(crate) fn caster_shapes(scene: &Scene3d) -> impl Iterator<Item = u64> + '_ {
+    casters(scene).map(crate::types::Mesh::print)
 }
 
 #[cfg(test)]

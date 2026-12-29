@@ -171,7 +171,7 @@ struct FinalUi {
     view_error: Option<String>,
     /// How long until the view tries the scene again: the card was full, which can pass.
     view_retry: Option<std::time::Duration>,
-    /// Something of the scene is still on its way to the card: how many furnishings.
+    /// Something of the drawing was missing in the last frame: how many furnishings.
     lacks: Option<usize>,
     /// The scene key the pane last asked another frame for, to show what `view_error` became.
     view_key: u64,
@@ -1434,7 +1434,7 @@ impl Pane3d {
             scene,
             beside: self.loader.as_ref().filter(|_| !self.blank).map(|l| l.beside.clone()),
             drawing: self.drawing,
-            complete: self.cache.as_ref().is_none_or(|c| c.missing().0 == 0),
+            missing: self.cache.as_ref().map_or(0, |c| c.missing().0),
             blank: self.blank,
             key,
             camera: self.camera(),
@@ -1450,8 +1450,9 @@ impl Pane3d {
     /// How far the view is, while something is still missing.
     pub fn loading(&self) -> Option<Loading> {
         let (missing, all) = self.cache.as_ref().map_or((0, 0), cadcraft_arch3d::SceneCache::missing);
+        // What the last frame of the view lacked, when it is being drawn.
         let lacks = lock_final(&self.finalize).lacks.filter(|_| self.loader.is_some() && self.has_content && (self.was_drawn || self.drawn));
-        (missing > 0 || lacks.is_some()).then(|| Loading { here: all.saturating_sub(missing + lacks.unwrap_or(0)), all })
+        (missing > 0 || lacks.is_some()).then(|| Loading { here: all.saturating_sub(lacks.unwrap_or(missing)), all })
     }
 
     /// Rebuild the scene for `revision` from `model` (`None` = no document).
@@ -2587,8 +2588,8 @@ struct Pane3dCallback {
     beside: Option<Beside>,
     /// Counts the drawings shown: what the card has of another one is given up.
     drawing: u64,
-    /// The scene has all its models.
-    complete: bool,
+    /// Models the scene has not yet.
+    missing: usize,
     /// A blank frame (`view3d.blank`): `scene` holds no meshes and the exposure stays as it was.
     blank: bool,
     key: u64,
@@ -2723,7 +2724,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         let mut ui_state = lock_final(&self.finalize);
         ui_state.observe(&state);
         // Until the renderer says otherwise in this frame nothing is missing; the line that says so is laid out before it.
-        let lacks = (!whole).then_some(settled.lacks);
+        let lacks = (!whole || self.missing > 0).then_some(self.missing + settled.lacks);
         if ui_state.lacks != lacks || behind > 0 {
             ui_state.lacks = lacks;
             if let Some(beside) = &self.beside {
@@ -2736,7 +2737,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             res.final_image = None;
         }
         // A finished picture is of the whole scene: it waits for what is on its way.
-        let ready = whole && self.complete;
+        let ready = whole && self.missing == 0;
         if ready && std::mem::take(&mut ui_state.request) && res.final_render.is_none() {
             res.final_image = None;
             ui_state.done = None;
@@ -4579,7 +4580,7 @@ mod tests {
 
     /// A house with a garden of `plants` things from three models, each with a picture of its own.
     fn garden(plants: u32) -> cadcraft_doc::ArchModel {
-        use cadcraft_doc::arch::{Furnishing, ImageRgba, SymbolMesh, SymbolPart};
+        use cadcraft_doc::arch::{Furnishing, ImageRgba, LightFixture, LightKind, SymbolMesh, SymbolPart};
         let mut m = house();
         for (key, high, colour) in [("chair", 0.9f32, 90u8), ("bush", 1.3, 160), ("tree", 3.0, 30)] {
             let p = [[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, high]];
@@ -4595,6 +4596,12 @@ mod tests {
             };
             let stripes = (0..64u32).flat_map(|i| if i % 8 < 4 { [colour, 200, 40, 255] } else { [250, 250, colour, 255] }).collect();
             m.symbols.insert(key.into(), SymbolMesh::new(key.into(), vec![part], vec![ImageRgba::new(8, 8, stripes)]));
+        }
+        // Lamps, whose shadows follow what arrives.
+        for (x, kind) in [(1.0f64, LightKind::Point), (4.0, LightKind::Spot), (6.0, LightKind::Point)] {
+            let position = cadcraft_geom::Vec2::new(x, -1.0);
+            let id = cadcraft_doc::ArchId(m.lights.len() as u32);
+            m.lights.push(LightFixture { kind, height: Some(2.6), lumens: 900.0, ..LightFixture::new(id, "x", position) });
         }
         for i in 0..plants {
             let at = [f64::from(i % 5) * 1.7 - 1.0, f64::from(i / 5) * 1.9 - 3.0];
@@ -4662,6 +4669,7 @@ mod tests {
             assert!(first > 0 && rig.pixels().chunks_exact(4).any(|p| p != &rig.pixels()[..4]), "the house shows in the first frame");
             finish(&mut pane, &mut rig, (1, 1), &m);
             assert!(pane.scene().expect("a scene").meshes.len() > first);
+            assert!(rig.res().offscreen.as_ref().is_some_and(|o| o.shadowed_lights() > 1), "lamps cast shadows here");
             assert!(rig.pixels() == want, "threads {threads}: another picture than that of a pane that waits");
             // It is at rest: nothing is drawn again.
             let draws = rig.res().draws;
