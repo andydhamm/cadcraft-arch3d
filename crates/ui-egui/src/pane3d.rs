@@ -4979,7 +4979,13 @@ pub(crate) mod tests {
         assert!(pane.loading().is_some() && pane.take_note().is_none());
         pane.patience = std::time::Duration::from_millis(1);
         std::thread::sleep(std::time::Duration::from_millis(5));
-        finish(&mut pane, &mut rig, (1, 1), &m);
+        // What the renderer still brings begins the wait anew.
+        let gave_up = (0..1000).find(|_| {
+            step(&mut pane, &mut rig, (1, 1), &m);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            pane.note.is_some()
+        });
+        assert!(gave_up.is_some() && pane.loading().is_none(), "the frame that waits no longer has everything");
         assert!(pane.take_note().is_some() && pane.take_note().is_none());
         assert!(rig.pixels() == want);
         // It goes on as before: the next edit leaves things for later again.
