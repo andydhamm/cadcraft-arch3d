@@ -375,13 +375,14 @@ fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under:
         let wide = spread(&ring, &out)?;
         outline = if outline.is_empty() { vec![wide] } else { combined(&outline, &[wide], BoolOp::Union)?.concat() };
     }
-    outline.iter_mut().for_each(|r| *r = bends(r));
+    let tags: Vec<Tagged> = merged(tags).into_iter().map(|t| (t.a, t.b, t.along == Along::Ledger, t.held)).collect();
+    outline.iter_mut().for_each(|r| *r = bends(r, &tags));
     let first = alike.first()?;
     Some(CeilingIn {
         level: first.room.level,
         rooms: alike.iter().map(|c| (c.room.id, c.room.polygon.clone())).collect(),
         outline,
-        tags: tags.into_iter().map(|t| (t.a, t.b, t.along == Along::Ledger, t.held)).collect(),
+        tags,
         foot,
         held,
         own,
@@ -389,15 +390,48 @@ fn joined(alike: &[&Ceiled], (foot, held, own): (f64, Held, RoomFraming), under:
     })
 }
 
-/// The corners of `ring` where it bends: where an inside wall ended at an outside one it does not, and the same outline is
-/// the same whatever stood under it.
-fn bends(ring: &[Vec2]) -> Vec<Vec2> {
+/// The widest wall two rooms along one side are parted by (m).
+const WALL_BETWEEN: f64 = 0.6;
+
+/// `tags` with those of one kind that go on from each other along one line as one.
+fn merged(tags: Vec<Tag>) -> Vec<Tag> {
+    let mut out: Vec<Tag> = Vec::new();
+    for mut t in tags {
+        let d = (t.b - t.a).normalized();
+        while let Some(k) = out.iter().position(|o| {
+            let line = |p: Vec2| d.cross(p - t.a).abs() < 3e-3;
+            let (from, to) = (t.a.dot(d) - WALL_BETWEEN, t.b.dot(d) + WALL_BETWEEN);
+            (o.along == t.along && o.held == t.held) && line(o.a) && line(o.b) && (o.b - o.a).dot(d) > 0.0 && o.a.dot(d) < to && o.b.dot(d) > from
+        }) {
+            let o = out.swap_remove(k);
+            t.a = if o.a.dot(d) < t.a.dot(d) { o.a } else { t.a };
+            t.b = if o.b.dot(d) > t.b.dot(d) { o.b } else { t.b };
+        }
+        out.push(t);
+    }
+    out
+}
+
+/// The one of `tags` that the edge `a`-`b` lies on.
+fn tag_of(tags: &[Tagged], a: Vec2, b: Vec2) -> Option<&Tagged> {
+    let on = tags.iter().filter(|(p, q, ..)| {
+        let d = (*q - *p).normalized();
+        let near = |x: Vec2| d.cross(x - *p).abs() < 3e-3;
+        near(a) && near(b) && (b - a).dot(d) > 0.0 && (a.mid(b) - *p).dot(d) > -0.02 && (a.mid(b) - *q).dot(d) < 0.02
+    });
+    on.min_by(|s, t| s.0.dist(s.1).total_cmp(&t.0.dist(t.1)))
+}
+
+/// The corners of `ring` where it bends, or where what is along it changes: where an inside wall ended at an outside one
+/// neither does, and the outline is the same whatever stood under it.
+fn bends(ring: &[Vec2], tags: &[Tagged]) -> Vec<Vec2> {
     let n = ring.len();
     let off = |i: usize| {
         let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
         (b - a).cross(c - a).abs() / a.dist(c).max(1e-9)
     };
-    let mut out: Vec<Vec2> = (0..n).filter(|i| off(*i) > 1e-6).map(|i| ring[i]).collect();
+    let kind = |i: usize| tag_of(tags, ring[i % n], ring[(i + 1) % n]).map(|t| (t.2, t.3));
+    let mut out: Vec<Vec2> = (0..n).filter(|i| off(*i) > 1e-6 || kind(i + n - 1) != kind(*i)).map(|i| ring[i]).collect();
     // From the same corner on.
     if let Some(first) = (0..out.len()).min_by(|i, j| out[*i].x.total_cmp(&out[*j].x).then(out[*i].y.total_cmp(&out[*j].y))) {
         out.rotate_left(first);
@@ -729,11 +763,7 @@ impl Made<'_> {
 
     /// The side of a room that the edge `a`-`b` of a piece lies on.
     fn on(&self, a: Vec2, b: Vec2) -> Option<&Tagged> {
-        self.c.tags.iter().find(|(p, q, ..)| {
-            let d = (*q - *p).normalized();
-            let near = |x: Vec2| d.cross(x - *p).abs() < 3e-3;
-            near(a) && near(b) && (b - a).dot(d) > 0.0 && (a.mid(b) - *p).dot(d) > -0.02 && (a.mid(b) - *q).dot(d) < 0.02
-        })
+        tag_of(&self.c.tags, a, b)
     }
 
     /// Whether the edge `a`-`b` lies along the floor of a storey over a part of the ceiling.

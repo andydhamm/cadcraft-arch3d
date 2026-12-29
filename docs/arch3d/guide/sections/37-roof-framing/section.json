@@ -40,7 +40,7 @@
     {"run": "arch.inspect", "params": {"framing": true}},
     {"expect": {"at": "/reply/framing/roomFraming/0/ceilingJoistDirection", "equals": 0}},
     {"scroll": "Tool Sets", "to": "Skylight", "say": "Scroll the tool set up to the Roof and Ceilings group."},
-    {"label": "Roof Framing Plan", "in": "Tool Sets", "say": "Click **Roof Framing Plan**. A new tab opens over the plan with the rafters, the ridge and their sizes. **Ceiling Framing Plan** in the Roof and Ceilings menu does the same for the joists over the ceiling."},
+    {"label": "Roof Framing Plan", "in": "Tool Sets", "say": "Click **Roof Framing Plan**. A new tab opens over the plan with the rafters, the ridge and their sizes. **Ceiling Framing Plan** in the Framing menu under Roof and Ceilings does the same for the joists over the ceiling."},
     {"run": "arch.inspect", "params": {"plan": true}},
     {"expect": {"at": "/reply/plan/kind", "equals": "framing"}},
     {"expect": {"at": "/reply/plan/labels", "minLen": 4}},

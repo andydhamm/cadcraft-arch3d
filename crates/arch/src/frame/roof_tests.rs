@@ -317,6 +317,27 @@ fn an_inside_wall_that_moves_leaves_the_roof_alone() {
     }
 }
 
+/// Walls between the rooms that end at an outside wall leave its ledger whole: every room has its joists.
+#[test]
+fn rooms_side_by_side_have_joists_from_end_to_end() {
+    for (wall, by) in [(2.4, 0.0), (2.7, 0.0), (2.7, 30.0)] {
+        let mut m = over(&SQUARE, House { wall, turn: by, ..PLAIN });
+        let ends = turn(&[(2.7, 0.0), (2.7, 3.2), (5.4, 0.0), (5.4, 3.2), (4.0, 3.2), (4.0, 6.0)], by);
+        for p in ends.chunks(2) {
+            inside(&mut m, p[0], p[1]);
+        }
+        m.walls.iter_mut().for_each(|w| w.height = wall);
+        find_rooms(&mut m, PLAIN.ceiling);
+        assert_eq!(m.rooms.len(), 5);
+        let h = frame(&m);
+        for r in &m.rooms {
+            let joists = h.ceiling(r.id).map_or(0, |c| c.iter().filter(|m| m.key.role == Joist).count());
+            assert!(joists >= 5, "{wall} {by}: {joists} joists over {:?}", r.id);
+        }
+        assert!(!h.roof_notes().any(|n| n.text.contains("left out")), "{wall} {by}");
+    }
+}
+
 /// Joists on the plates have their ends cut along the rafters, and a piece between them stands over the inside wall.
 #[test]
 fn joists_on_low_plates_are_cut_along_the_rafters() {
