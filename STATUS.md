@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-29 21:16 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-29 21:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 32 of 45: Phase 32 — 21 of 21 segments merged · 4 of 4 acceptance checks**
+**Phase 33 of 43: Framing: the count, and changes by hand**
 
-24,819 workspace tests passing at the last merge · 2208 segments merged in all · 0 of 15 seats working · PAUSED
+24,819 workspace tests passing at the last merge · 2208 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -42,25 +42,26 @@ Updated 2026-12-29 21:16 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | 4 / 4 | 249.7 h so far · expected done Dec 29 21:16–Jan 07 19:53 UTC |
-| 33 | Framing: the count, and changes by hand | planned | — | — |
+| 32 | Phase 32 | pending | 4 / 4 | 249.9 h so far · expected done Dec 29 21:30–Jan 07 20:07 UTC |
+| 33 | Framing: the count, and changes by hand | done | — | — |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
 | 37 | The materials list, with costs | planned | — | — |
-| 38 | Wall types of your own | planned | — | — |
-| 39 | Remodelling: existing, to be demolished, new | planned | — | — |
+| 38 | Phase 38 | planned | — | — |
+| 39 | Phase 39 | planned | — | — |
 | 40 | House details | planned | — | — |
 | 41 | Light that bounces, indoors, in the live 3D view | planned | — | — |
 | 42 | The estate house, furnished and landscaped | planned | — | — |
 | 43 | What the overview videos showed, part 1: seeing and typing | planned | — | — |
-| 44 | What the overview videos showed, part 2: rooms, cabinets and foundations | planned | — | — |
-| 45 | What the overview videos showed, part 3: sheets and ready-made rooms | planned | — | — |
 
-## Phase 32 segments
+## Phase 33 segments
 
-21 merged, 11 abandoned
+1 working
 
+| Segment | What | State | Seat |
+|---|---|---|---|
+| `upstream-sync-8de467a90` | merge upstream upstream/main up to 8de467a90 (39 commits) | working | qwen4-ws1 |
 
 ## Recent merges
 
@@ -83,18 +84,18 @@ Updated 2026-12-29 21:16 UTC. This page and the card in the README are regenerat
 
 | Seat | Model | State | Rounds |
 |---|---|---|---|
-| bonsai-a | bonsai2-27b | idle | 1744 |
-| bonsai-b | bonsai2-27b | idle | 1686 |
-| bonsai-ws2-a | bonsai2-27b | idle | 1488 |
-| bonsai-ws2-b | bonsai2-27b | idle | 1414 |
-| bonsai-ws5 | bonsai2-27b | idle | 396 |
-| claude-sonnet-a | sonnet | idle | 294 |
-| claude-sonnet-b | sonnet | idle | 304 |
-| claude-sonnet-c | sonnet | idle | 201 |
-| claude-sonnet-d | sonnet | idle | 232 |
+| bonsai-a | bonsai2-27b | down | 1744 |
+| bonsai-b | bonsai2-27b | down | 1686 |
+| bonsai-ws2-a | bonsai2-27b | down | 1488 |
+| bonsai-ws2-b | bonsai2-27b | down | 1414 |
+| bonsai-ws5 | bonsai2-27b | held | 396 |
+| claude-sonnet-a | sonnet | held | 294 |
+| claude-sonnet-b | sonnet | held | 304 |
+| claude-sonnet-c | sonnet | held | 201 |
+| claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2201 |
 | qwen4-mac2 | qwen4 | idle | 9 |
-| qwen4-ws1 | qwen4 | idle | 629 |
-| qwen4-ws2 | qwen4 | idle | 143 |
-| qwen4-ws5 | qwen4 | idle | 255 |
+| qwen4-ws1 | qwen4 | agent | 629 |
+| qwen4-ws2 | qwen4 | held | 143 |
+| qwen4-ws5 | qwen4 | agent | 255 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1794 |
