@@ -1340,6 +1340,8 @@ mod menu_group_tests {
             ("planview.close", vec!["Architecture", VS, "Plan Views", "Close Plan View"]),
             ("planview.list", vec!["Architecture", VS, "Plan Views", "List Plan Views"]),
             ("framing.plan", vec!["Architecture", VS, "Plan Views", "Framing Plan"]),
+            ("framing.ceilings", vec!["Architecture", VS, "Plan Views", "Ceiling Framing Plan"]),
+            ("framing.roofs", vec!["Architecture", VS, "Plan Views", "Roof Framing Plan"]),
         ];
         let specs = crate::cmd::command_specs();
         for (id, expected) in &table {

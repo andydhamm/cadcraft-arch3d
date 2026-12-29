@@ -64,6 +64,9 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `room.label` | Room Label |  |
 | `room.moldings` | Room Moldings |  |
 | `room.framing` | Room Framing |  |
+| `roof.framing` | Roof Framing |  |
+| `framing.ceilings` | Ceiling Framing Plan |  |
+| `framing.roofs` | Roof Framing Plan |  |
 | `room.delete` | Delete Room |  |
 | `roomdetect` | Room Detect | `rd` |
 

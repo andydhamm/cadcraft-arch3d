@@ -20,6 +20,8 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
 const PLAN: &str = "framing.plan";
+const CEILINGS: &str = "framing.ceilings";
+const ROOFS: &str = "framing.roofs";
 const WALLS: &str = "framing.walls";
 const EDIT: &str = "view.edit";
 /// The space round the drawings of walls, and how far a row of them goes on (m).
@@ -29,6 +31,18 @@ const ROW: f64 = 40.0;
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(PLAN, "Framing Plan", run_plan).menu(&["Architecture", "Views and Sheets", "Plan Views", "Framing Plan"]),
+        CommandSpec::new(CEILINGS, "Ceiling Framing Plan", |s, p| open_plan(s, CEILINGS, p, Of::Ceiling)).menu(&[
+            "Architecture",
+            "Views and Sheets",
+            "Plan Views",
+            "Ceiling Framing Plan",
+        ]),
+        CommandSpec::new(ROOFS, "Roof Framing Plan", |s, p| open_plan(s, ROOFS, p, Of::Roof)).menu(&[
+            "Architecture",
+            "Views and Sheets",
+            "Plan Views",
+            "Roof Framing Plan",
+        ]),
         CommandSpec::new(WALLS, "Wall Framing Drawings", run_walls)
             .menu(&["Architecture", "Walls", "Wall Framing Drawings"])
             .interactive(|_| Ok(Box::new(WallsM))),
@@ -82,31 +96,36 @@ fn framing_view(model: &ArchModel, level: Option<u32>, of: Of) -> Option<(PlanVi
 }
 
 fn run_plan(s: &mut Session, p: &Value) -> Result<Value> {
-    let model = &s.doc()?.arch;
     let of = match (flag(PLAN, p, "roof")?, flag(PLAN, p, "ceiling")?) {
         (true, true) => return Err(bad(PLAN, "give `roof` or `ceiling`, not both: each is a plan of its own")),
         (true, _) => Of::Roof,
         (_, true) => Of::Ceiling,
         _ => Of::Floor,
     };
+    open_plan(s, PLAN, p, of)
+}
+
+/// Opens the framing plan `of` a level, for the command `cmd`.
+fn open_plan(s: &mut Session, cmd: &str, p: &Value, of: Of) -> Result<Value> {
+    let model = &s.doc()?.arch;
     let roof = of == Of::Roof;
-    let level = match given_level(PLAN, "level", model, p)? {
+    let level = match given_level(cmd, "level", model, p)? {
         Some(l) => Some(l),
         None if roof => None,
         None => Some(model.plan_level.unwrap_or(0)).filter(|l| model.level(*l).is_some()),
     };
     if let Some(l) = level.and_then(|l| model.level(l)).filter(|l| roof && !model.roofs.iter().any(|r| r.level == l.index)) {
-        return Err(bad(PLAN, format!("no roof belongs to {}: leave out `level` for the roofs of the whole house", l.name.trim())));
+        return Err(bad(cmd, format!("no roof belongs to {}: leave out `level` for the roofs of the whole house", l.name.trim())));
     }
     if let Some(l) = level.and_then(|l| model.level(l)).filter(|l| of == Of::Ceiling && !model.roofs.iter().any(|r| r.level == l.index)) {
-        return Err(bad(PLAN, format!("no roof belongs to {}: the joists of the floor over it carry its ceilings", l.name.trim())));
+        return Err(bad(cmd, format!("no roof belongs to {}: the joists of the floor over it carry its ceilings", l.name.trim())));
     }
-    let (view, new) = framing_view(model, level, of).ok_or_else(|| bad(PLAN, "no name is left for the plan"))?;
+    let (view, new) = framing_view(model, level, of).ok_or_else(|| bad(cmd, "no name is left for the plan"))?;
     if new {
         if model.plan_views.len() >= MAX_PLAN_VIEWS {
-            return Err(bad(PLAN, format!("a drawing holds at most {MAX_PLAN_VIEWS} plan views")));
+            return Err(bad(cmd, format!("a drawing holds at most {MAX_PLAN_VIEWS} plan views")));
         }
-        cadcraft_doc::arch::validate_plan_view(&view, model.levels.len()).map_err(|e| bad(PLAN, e))?;
+        cadcraft_doc::arch::validate_plan_view(&view, model.levels.len()).map_err(|e| bad(cmd, e))?;
         s.doc_mut()?.arch.plan_views.push(view.clone());
     }
     let mut out = super::planview::open_plan_view(s, &view.name)?;
@@ -342,6 +361,15 @@ mod tests {
         run(&mut s, "planview.open", json!({ "name": "Working" }));
         assert!(on(&s).is_empty());
         assert!(s.execute("framing.plan", &json!({ "roof": true, "level": 0 })).is_err());
+        assert!(s.execute("framing.plan", &json!({ "roof": true, "ceiling": true })).is_err());
+        // The joists over the ceilings of the level under the roof have a plan of their own.
+        let r = run(&mut s, "framing.ceilings", json!({ "level": 1 }));
+        assert_eq!((&r["planView"], &r["level"]), (&json!("Upper Ceiling Framing Plan"), &json!(1)));
+        assert_eq!(on(&s), [cadcraft_doc::arch::LAYER_FRAME_CEILING, cadcraft_doc::arch::LAYER_FRAME_LABEL]);
+        let views = s.doc().unwrap().arch.plan_views.len();
+        run(&mut s, "framing.plan", json!({ "ceiling": true, "level": 1 }));
+        assert_eq!(s.doc().unwrap().arch.plan_views.len(), views);
+        assert!(s.execute("framing.ceilings", &json!({ "level": 0 })).is_err(), "a floor lies over it");
         assert!(s.execute("framing.plan", &json!({ "level": 9 })).is_err());
     }
 

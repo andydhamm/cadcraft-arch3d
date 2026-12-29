@@ -99,6 +99,8 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchWalk, "walkthrough", "Walkthrough"),
             (Icon::ArchSheet, "sheet", "Sheet"),
             (Icon::ArchPlanView, "framing.plan", "Framing Plan"),
+            (Icon::ArchPlanView, "framing.ceilings", "Ceiling Framing Plan"),
+            (Icon::ArchPlanView, "framing.roofs", "Roof Framing Plan"),
             (Icon::ArchElevation, "framing.walls", "Wall Framing Drawings"),
         ],
     ),
