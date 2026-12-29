@@ -68,6 +68,14 @@ impl Interactive for Guarded {
         })
     }
 
+    fn holds_point(&self) -> bool {
+        self.broken.get().is_some() || catch_unwind(AssertUnwindSafe(|| self.inner.holds_point())).unwrap_or(true)
+    }
+
+    fn holds_object(&self) -> bool {
+        self.broken.get().is_none() && catch_unwind(AssertUnwindSafe(|| self.inner.holds_object())).unwrap_or(false)
+    }
+
     fn group_named(&mut self, old: &str, new: Option<&str>) {
         if self.broken.get().is_none() && catch_unwind(AssertUnwindSafe(|| self.inner.group_named(old, new))).is_err() {
             self.broken.set(Some("panic in group name"));
@@ -434,7 +442,9 @@ pub(crate) mod tests {
             started,
             selection_before,
             doc_uid: st.uid,
-            roots: crate::file_access::current(),
+            drawing: st.shown_drawing_id,
+            points_in: None,
+            mods_in: None,
         });
         s.feed(None)
     }
