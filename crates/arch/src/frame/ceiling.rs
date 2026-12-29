@@ -185,7 +185,9 @@ struct OnWall<'a> {
 }
 
 /// The wall of `walls` on `level` whose face the side `a`-`b` of a room lies on for the most part.
-fn wall_at<'a>(walls: &'a [WallAt<'a>], level: u32, (a, b): (Vec2, Vec2)) -> Option<OnWall<'a>> {
+fn wall_at<'a>(walls: &[(&'a WallAt<'a>, Box2)], level: u32, (a, b): (Vec2, Vec2)) -> Option<OnWall<'a>> {
+    let (x, y) = ((a.x.min(b.x), a.x.max(b.x)), (a.y.min(b.y), a.y.max(b.y)));
+    let beside = |o: &Box2| x.0 < o[0].1 && x.1 > o[0].0 && y.0 < o[1].1 && y.1 > o[1].0;
     let len = a.dist(b);
     let dir = (b - a) / len.max(1e-9);
     let on = |w: &'a WallAt<'a>| {
@@ -200,7 +202,7 @@ fn wall_at<'a>(walls: &'a [WallAt<'a>], level: u32, (a, b): (Vec2, Vec2)) -> Opt
         let u = (p.min(q).max(-wall.thickness), p.max(q).min(wall.start.dist(wall.end) + wall.thickness));
         (on && u.1 - u.0 > 0.3 * len).then_some(OnWall { wall: w, u, left: v > 0.0 })
     };
-    walls.iter().filter_map(on).max_by(|x, y| (x.u.1 - x.u.0).total_cmp(&(y.u.1 - y.u.0)))
+    walls.iter().filter(|w| beside(&w.1)).filter_map(|w| on(w.0)).max_by(|x, y| (x.u.1 - x.u.0).total_cmp(&(y.u.1 - y.u.0)))
 }
 
 /// The slopes over `level`.
@@ -216,6 +218,12 @@ fn ceiled<'a>(
     storeys: &impl Fn(u32) -> Vec<Vec<Vec2>>,
 ) -> (Vec<Ceiled<'a>>, Vec<ArchId>) {
     let (mut out, mut bare): (Vec<Ceiled>, Vec<ArchId>) = Default::default();
+    // Each wall with the box round it, as far as a side can lie on it.
+    let round = |w: &WallAt| {
+        let far = w.wall.thickness + ON_FACE;
+        box_of(&[w.wall.start, w.wall.end]).map(|(lo, hi)| (lo - far, hi + far))
+    };
+    let boxed: Vec<(&WallAt, Box2)> = walls.iter().map(|w| (w, round(w))).collect();
     let levels: BTreeMap<u32, Vec<Vec<Vec2>>> = roofs.iter().filter(|(_, s)| !s.is_empty()).map(|(l, _)| (*l, storeys(*l))).collect();
     // A hole in a floor is a room too: where it lies in another one that has the ceiling.
     let in_another = |r: &Room| {
@@ -244,7 +252,7 @@ fn ceiled<'a>(
         }
         if covered && room.polygon.iter().all(|p| p.is_finite()) {
             let ring = crate::poly::ensure_ccw(&room.polygon);
-            let on = sides(&ring).map(|s| wall_at(walls, room.level, s)).collect();
+            let on = sides(&ring).map(|s| wall_at(&boxed, room.level, s)).collect();
             out.push(Ceiled { room, height, sides: on, part: out.len() });
         }
     }
