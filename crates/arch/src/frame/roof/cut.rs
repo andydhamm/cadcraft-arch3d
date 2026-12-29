@@ -6,6 +6,8 @@ use cadcraft_geom::Vec2;
 const BESIDE: f64 = 1e-6;
 /// The least length of a piece (m).
 const SHORTEST: f64 = 0.02;
+/// A corner this near to the line between its neighbours is none (m).
+const IN_LINE: f64 = 1.5e-3;
 /// How far the end of a piece can jump at a side of the outline that runs along it (m).
 const JUMP: f64 = 2e-3;
 
@@ -94,8 +96,8 @@ fn ends(mut line: Vec<Vec2>, across: (f64, f64), up: bool) -> Vec<Vec2> {
     for p in line {
         while let [.., a, b] = out.as_slice() {
             // On the line between its neighbours, or a point that another one lies on.
-            let turn = (*b - *a).cross(p - *b);
-            if turn.abs() > 1e-9 * a.dist(p).max(1e-3) && b.dist(p) > 1e-5 {
+            let off = (*b - *a).cross(p - *a).abs() / a.dist(p).max(1e-9);
+            if off > IN_LINE && b.dist(p) > 1e-5 {
                 break;
             }
             out.pop();

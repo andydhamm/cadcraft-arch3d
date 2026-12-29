@@ -221,5 +221,6 @@ pub(super) fn prune(
 pub(super) fn said(out: &[(MemberRole, usize)], what: &str) -> Option<String> {
     let one = |(role, n): &(MemberRole, usize)| format!("{n} {}{}", role.word(), if *n == 1 { "" } else { "s" });
     let all: Vec<String> = out.iter().map(one).collect();
-    (!all.is_empty()).then(|| format!("{} left out: there is nothing for them to {what} on", all.join(", ")))
+    let them = if matches!(out, [(_, 1)]) { "it" } else { "them" };
+    (!all.is_empty()).then(|| format!("{} left out: there is nothing for {them} to {what} on", all.join(", ")))
 }

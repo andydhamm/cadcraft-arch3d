@@ -104,12 +104,14 @@ const PHASE30_SECTIONS: [&str; 6] = [
 ];
 /// The sections phase 31 adds: listed like the planned ones, with their own setup rule.
 const PHASE31_SECTIONS: [&str; 1] = ["35-types-and-marks"];
+/// The section on the frames of roofs: listed like the planned ones.
+const FRAMING_SECTIONS: [&str; 1] = ["36-roof-framing"];
 /// Library id prefixes a `text` step may not type.
 const LIBRARY_PREFIXES: [&str; 8] = ["item:", "finish:", "material:", "device:", "hardware:", "fixture:", "user:", "local:"];
 
 /// Whether `name` is a planned or a phase-30 section folder.
 fn is_known_section(name: &str) -> bool {
-    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name) || PHASE31_SECTIONS.contains(&name)
+    PLANNED_SECTIONS.contains(&name) || PHASE30_SECTIONS.contains(&name) || PHASE31_SECTIONS.contains(&name) || FRAMING_SECTIONS.contains(&name)
 }
 
 /// A step's kind: the one runner kind or `expect` among its keys.

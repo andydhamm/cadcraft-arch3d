@@ -755,7 +755,11 @@ impl Made<'_> {
         let open = |a: Vec2, b: Vec2| p.short.is_none() && self.on(a, b).is_none() && !self.at_a_storey(a, b);
         let along =
             p.rings.iter().flat_map(|r| sides(r)).filter(|(a, b)| a.dist(*b) > LEAST_SHORT && (*b - *a).normalized().cross(p.way).abs() < SAME_WAY);
-        let mid = |(a, b): (Vec2, Vec2)| (a.dot(n) + b.dot(n)) / 2.0 + (b - a).perp().dot(n).signum() * self.size.width / 2.0;
+        // Beside all of an edge that the last digits of its corners turn a little.
+        let mid = |(a, b): (Vec2, Vec2)| {
+            let (p, q) = (a.dot(n), b.dot(n));
+            if (b - a).perp().dot(n) > 0.0 { p.max(q) + self.size.width / 2.0 + 1e-5 } else { p.min(q) - self.size.width / 2.0 - 1e-5 }
+        };
         let mut out: Vec<f64> = along.filter(|(a, b)| open(*a, *b)).map(mid).collect();
         out.sort_by(f64::total_cmp);
         out

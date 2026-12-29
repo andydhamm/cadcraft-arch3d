@@ -1911,6 +1911,7 @@ menu	View	视图
 	Wall Framing	墙体构架
 	Opening Framing	洞口构架
 	Room Framing	房间楼面构架
+	Roof Framing	屋顶构架
 	Stud size	立柱尺寸
 	Stud spacing	立柱间距
 	Top plates	顶梁板
@@ -1928,6 +1929,14 @@ menu	View	视图
 	Joist direction	搁栅方向
 	Joist size	搁栅尺寸
 	Joist spacing	搁栅间距
+	Ceiling joist direction	天花板搁栅方向
+	Ceiling joist size	天花板搁栅尺寸
+	Ceiling joist spacing	天花板搁栅间距
+	Rafter size	椽子尺寸
+	Rafter spacing	椽子间距
+	Ridge size	屋脊板尺寸
+	Lookouts	挑檐短梁
+	Rafter ties	椽子系梁
 	Cast Concrete Wall	现浇混凝土墙
 	Window Frame	窗框
 	Canopy	雨篷
@@ -1947,6 +1956,8 @@ menu	View	视图
 	Picture rail	挂镜线
 	Stacked crown	组合顶角线
 	Framing Plan	构架平面图
+	Ceiling Framing Plan	天花板构架平面图
+	Roof Framing Plan	屋顶构架平面图
 	Wall Framing Drawings	墙体构架图
 	Edit View	编辑视图
 	View name	视图名称

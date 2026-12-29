@@ -2268,6 +2268,7 @@
 	Wall Framing	Каркас стіни
 	Opening Framing	Каркас прорізу
 	Room Framing	Каркас підлоги кімнати
+	Roof Framing	Каркас даху
 	Stud size	Розмір стійок
 	Stud spacing	Крок стійок
 	Top plates	Верхні обв'язки
@@ -2285,6 +2286,14 @@
 	Joist direction	Напрям балок
 	Joist size	Розмір балок
 	Joist spacing	Крок балок
+	Ceiling joist direction	Напрям балок стелі
+	Ceiling joist size	Розмір балок стелі
+	Ceiling joist spacing	Крок балок стелі
+	Rafter size	Розмір крокв
+	Rafter spacing	Крок крокв
+	Ridge size	Розмір гребеневої дошки
+	Lookouts	Виносні бруски
+	Rafter ties	Затяжки крокв
 	Cast Concrete Wall	Монолітна бетонна стіна
 	Window Frame	Рама вікна
 	Canopy	Козирок
@@ -2304,6 +2313,8 @@
 	Picture rail	Рейка для картин
 	Stacked crown	Складений карниз
 	Framing Plan	План каркаса
+	Ceiling Framing Plan	План каркаса стелі
+	Roof Framing Plan	План каркаса даху
 	Wall Framing Drawings	Креслення каркаса стін
 	Edit View	Змінити вигляд
 	View name	Назва вигляду
