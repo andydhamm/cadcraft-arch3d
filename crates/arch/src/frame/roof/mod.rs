@@ -34,6 +34,8 @@ const OVERHANG: f64 = 0.12;
 /// How far apart the studs under the board round a flat roof stand, and the least height of one (m).
 const POSTS: f64 = 0.4064;
 const LEAST_POST: f64 = 0.02;
+/// The deepest of these studs (m).
+const DEEPEST_POST: f64 = 0.14;
 
 /// Something a roof can rest on, or that stands in its way: seen from above, with its foot and the plane its top lies in,
 /// z = a x + b y + c.
@@ -240,14 +242,19 @@ impl Lay<'_> {
     }
 
     /// Studs from the plates up to the board `b` round a flat roof that rises over them.
-    fn posts(&mut self, b: &Beam) {
+    fn posts(&mut self, b: &Beam, s: &Slope) {
         let (d, w) = (b.dir(), b.size.width);
-        let plane = [b.grad.x, b.grad.y, b.foot];
+        let plane = [s.grad.x, s.grad.y, s.z0];
         let foot = |p: &Vec2| plane[0] * p.x + plane[1] * p.y + plane[2];
         let span = crate::panelling::extent(&b.ring, d);
         let count = ((span.1 - span.0 - w) / POSTS).ceil().max(1.0);
         for r in self.rests.clone().iter().filter(|r| r.is_level() && crate::poly::ring_area(&cut::common(&b.ring, &r.ring)) > 0.01) {
-            let (along, across) = (crate::panelling::extent(&r.ring, d), crate::panelling::extent(&r.ring, d.perp()));
+            let (along, whole) = (crate::panelling::extent(&r.ring, d), crate::panelling::extent(&r.ring, d.perp()));
+            // Right under the board where the wall is thicker than a stud.
+            let mid = crate::poly::centre(&b.ring).dot(d.perp());
+            let deep = (whole.1 - whole.0).min(DEEPEST_POST);
+            let from = (mid - deep / 2.0).clamp(whole.0, whole.1 - deep);
+            let across = (from, from + deep);
             let size = lines::named(self.timber.standard, w, across.1 - across.0);
             for k in 0..=count as usize {
                 let u = span.0 + (span.1 - span.0 - w) * k as f64 / count;
@@ -439,9 +446,15 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     for b in beams.iter().filter(|b| first(b) == Some(id)) {
         lay.beam(b);
         if b.fold == Fold::Rim {
-            lay.posts(b);
+            if let Some(s) = b.slopes.first().and_then(|k| slopes.get(*k)) {
+                lay.posts(b, s);
+            }
         }
     }
+    // Those of the roofs that go on from it hold its rafters too.
+    let mut others = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber };
+    beams.iter().filter(|b| first(b) != Some(id)).for_each(|b| others.beam(b));
+    let others = others.out.done();
     let on_lines: Vec<MemberKey> = if stepped { lay.out.all().iter().map(|m| m.key).collect() } else { Vec::new() };
     let starts = starts(&slopes, &beams, &i.rests, (lookouts, &i.ceilings));
     let hips: Vec<&Beam> = beams.iter().filter(|b| b.fold == Fold::Hip).collect();
@@ -464,17 +477,23 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     if stepped {
         notes.push("two of its slopes lie beside each other at different heights: each has a rafter of its own along that line".to_string());
     }
-    notes.extend(left_out(&mut members, &on_lines, &i.rests, (&slopes, &under)));
+    notes.extend(left_out(&mut members, (&on_lines, &others), &i.rests, (&slopes, &under)));
     let planes = members.iter().map(|m| planes_of(&i.roof, m)).collect();
     let of = Host::new(Framed::Roof, id);
     RoofMade { members, planes, notes: notes.into_iter().map(|text| RoofNote::new(of, text)).collect() }
 }
 
-/// Leaves the rafters out that nothing holds, not those `on_lines`; what there is to say about them.
-fn left_out(members: &mut Vec<Member>, on_lines: &[MemberKey], rests: &[Rest], (slopes, under): (&[Slope], &[Slope])) -> Option<String> {
+/// Leaves the rafters out that nothing holds, not those `on_lines`; what there is to say about them. `others` are boards
+/// of other roofs beside it.
+fn left_out(
+    members: &mut Vec<Member>,
+    (on_lines, others): (&[MemberKey], &[Member]),
+    rests: &[Rest],
+    (slopes, under): (&[Slope], &[Slope]),
+) -> Option<String> {
     let top = |s: &Slope| [s.grad.x, s.grad.y, s.z0 + s.whole_depth()];
     let covers = under.iter().chain(slopes).filter_map(|s| Some(held::Body::cover(s.rings.first()?, top(s))));
-    let beside: Vec<held::Body> = rests.iter().map(held::Body::rest).chain(covers).collect();
+    let beside: Vec<held::Body> = rests.iter().map(held::Body::rest).chain(covers).chain(others.iter().map(|m| held::Body::of(&m.board))).collect();
     let counts = |m: &Member| {
         matches!(m.key.role, MemberRole::Rafter | MemberRole::Lookout | MemberRole::Trimmer | MemberRole::Header) && !on_lines.contains(&m.key)
     };

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, LumberSize, Room, RoomFraming};
+use cadcraft_doc::arch::{ArchId, ArchModel, LumberSize, Room, RoomFraming, RoomType};
 use cadcraft_geom::Vec2;
 use cadcraft_geom::bool2d::BoolOp;
 
@@ -201,7 +201,13 @@ fn over(roofs: &[Slopes], level: u32) -> impl Iterator<Item = &Slope> {
 fn ceiled<'a>(model: &'a ArchModel, walls: &'a [WallAt<'a>], roofs: &[Slopes], storeys: &impl Fn(u32) -> Vec<Vec<Vec2>>) -> Vec<Ceiled<'a>> {
     let mut out: Vec<Ceiled> = Vec::new();
     let levels: BTreeSet<u32> = roofs.iter().filter(|(_, s)| !s.is_empty()).map(|(l, _)| *l).collect();
-    for room in model.rooms.iter().filter(|r| r.flat_ceiling && levels.contains(&r.level) && r.polygon.len() >= 3) {
+    // A hole in a floor is a room too: where it lies in another one that has the ceiling.
+    let in_another = |r: &Room| {
+        let mid = crate::poly::centre(&r.polygon);
+        let holds = |o: &Room| o.id != r.id && o.level == r.level && o.room_type.has_ceiling() && cadcraft_geom::point_in_polygon(&o.polygon, mid);
+        r.room_type == RoomType::OpenBelow && model.rooms.iter().any(holds)
+    };
+    for room in model.rooms.iter().filter(|r| r.flat_ceiling && levels.contains(&r.level) && r.polygon.len() >= 3 && !in_another(r)) {
         let Some(height) = crate::ceiling::flat_ceiling_z(model, room) else { continue };
         // Over a tray the joists lie at its top.
         let lifts = room.polygon.iter().copied().chain([crate::poly::centre(&room.polygon)]).map(|p| crate::ceiling::tray::lift(model, room, p));
@@ -262,12 +268,13 @@ pub(super) fn plan(
         };
         feet.insert(*part, foot);
     }
-    // Whether no room with a ceiling is on that side of a wall.
-    let is_open = |w: &WallAt, u: (f64, f64), left: bool| {
+    // Whether no room with a ceiling is on that side of a wall, or a vaulted one the wall does not go up into past `foot`.
+    let is_open = |w: &WallAt, u: (f64, f64), left: bool, foot: f64| {
+        let low = w.span.is_some_and(|(_, top)| top <= foot + 0.02);
         let d = (w.wall.end - w.wall.start).normalized();
         let off = d.perp() * ((w.wall.thickness / 2.0 + 0.05) * if left { 1.0 } else { -1.0 });
         let p = w.wall.start + d * ((u.0 + u.1) / 2.0) + off;
-        crate::ceiling::room_at_point(model, w.wall.base_level, p).is_none_or(|r| !r.room_type.has_ceiling())
+        crate::ceiling::room_at_point(model, w.wall.base_level, p).is_none_or(|r| !r.room_type.has_ceiling() || (low && !r.flat_ceiling))
     };
     out.caps = caps(&rooms, &inner, &feet, is_open);
     let usual = RoomFraming::default();
@@ -313,7 +320,7 @@ fn caps(
     rooms: &[Ceiled],
     inner: &Inner,
     feet: &BTreeMap<usize, (f64, Held)>,
-    is_open: impl Fn(&WallAt, (f64, f64), bool) -> bool,
+    is_open: impl Fn(&WallAt, (f64, f64), bool, f64) -> bool,
 ) -> BTreeMap<ArchId, Vec<Cap>> {
     let mut on: BTreeMap<ArchId, Vec<(&WallAt, (f64, f64), bool, f64)>> = BTreeMap::new();
     for (c, s) in rooms.iter().flat_map(|c| c.sides.iter().flatten().map(move |s| (c, s))) {
@@ -330,7 +337,7 @@ fn caps(
         for (w, u, left, foot) in &list {
             let there: Vec<(f64, f64)> = list.iter().filter(|x| x.2 != *left).map(|x| x.1).collect();
             let alone = super::storeys::without(vec![*u], &there).into_iter().filter(|u| u.1 - u.0 > 0.05);
-            own.extend(alone.filter(|u| is_open(w, *u, !*left)).map(|u| Cap::new(u, *foot, w.wall.base_level)));
+            own.extend(alone.filter(|u| is_open(w, *u, !*left, *foot)).map(|u| Cap::new(u, *foot, w.wall.base_level)));
         }
         for (w, u, _, foot) in list.iter().filter(|x| x.2) {
             for (_, v, _, other) in list.iter().filter(|x| !x.2) {
@@ -808,7 +815,11 @@ impl Made<'_> {
                         .any(|(_, v, r)| (v.0 - mid - w / 2.0).abs().min((v.1 - mid + w / 2.0).abs()) < 2e-3 && r.0 < u + 0.05 && r.1 > u - 0.05)
                 };
                 let before = gaps.len();
-                gaps.retain(|g| by(g.from + 0.03) && by(g.to - 0.03));
+                let on_a_wall = |u: f64| {
+                    let p = p.way * u + n * mid;
+                    self.c.walls.iter().any(|(a, b, half, _)| crate::poly::point_segment_dist(p, *a, *b) < half + 0.06)
+                };
+                gaps.retain(|g| [g.from + 0.03, g.to - 0.03].into_iter().all(|u| by(u) || on_a_wall(u)));
                 open |= gaps.len() < before;
             }
             if !gaps.is_empty() {

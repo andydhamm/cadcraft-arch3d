@@ -4,7 +4,7 @@
 use cadcraft_doc::arch::LumberSize;
 use cadcraft_geom::Vec2;
 
-use super::cut::common;
+use super::cut::{common, left_of};
 use super::{Ceiling, Lay, RoofIn};
 use crate::boards::{Board, Trim};
 use crate::frame::member::{Member, MemberRole, Place};
@@ -15,8 +15,10 @@ use crate::poly::ring_area;
 const TIE: f64 = 0.14;
 /// Rafters this near to one line are a pair (m).
 const PAIR: f64 = 0.02;
-/// The longest tie (m): 24 feet, the longest board one buys.
+/// The longest board one buys, 24 feet (m); a longer tie is of two.
 const LONGEST: f64 = 7.32;
+/// How far those two lie beside each other (m).
+const LAP: f64 = 1.2;
 /// The least height at the end of a tie under the top of the rafter beside it (m).
 const LEAST_END: f64 = 0.05;
 
@@ -77,20 +79,37 @@ pub(super) fn lay(lay: &mut Lay, i: &RoofIn, spacing: f64) -> Option<String> {
             continue;
         }
         let Some((ring, trims, size)) = tie(a, b, lay) else { continue };
-        if !is_free(&ring, (a.z, a.z + size.depth), i, lay) {
+        if !is_free(&ring, (a.z, a.z + size.depth), i, lay, [true, true]) {
             continue;
         }
         last = Some((ridge, a.v.0));
         let reach = extent(&ring, a.d);
-        if reach.1 - reach.0 > LONGEST {
+        let len = reach.1 - reach.0;
+        if len > 2.0 * LONGEST - LAP {
             long = true;
             continue;
         }
-        let board =
-            Board { z: (a.z, a.z + size.depth), along: a.d, trims, material: lay.timber.material.clone(), ring: ring.clone(), ..Default::default() };
-        lay.out.add(MemberRole::Tie, Place::At(crate::poly::centre(&ring)), size, board);
+        let z = (a.z, a.z + size.depth);
+        let put = |lay: &mut Lay, ring: Vec<Vec2>, trims: Vec<Trim>| {
+            let place = Place::At(crate::poly::centre(&ring));
+            let board = Board { z, along: a.d, trims, material: lay.timber.material.clone(), ring, ..Default::default() };
+            lay.out.add(MemberRole::Tie, place, size.clone(), board);
+        };
+        if len <= LONGEST {
+            put(lay, ring, trims);
+            continue;
+        }
+        // Two boards that lap in the middle.
+        let (n, mid) = (a.d.perp(), (reach.0 + reach.1) / 2.0);
+        let part = |from: f64, to: f64| left_of(&left_of(&ring, a.d * from, -n), a.d * to, n);
+        let of = |from: f64, to: f64| trims.iter().filter(|t| t.from < to && t.to > from).copied().collect::<Vec<Trim>>();
+        let second: Vec<Vec2> = part(mid - LAP / 2.0, reach.1).iter().map(|p| *p + n * size.width).collect();
+        if second.len() >= 3 && is_free(&second, z, i, lay, [false, true]) {
+            put(lay, part(reach.0, mid + LAP / 2.0), of(reach.0, mid));
+            put(lay, second, of(mid, reach.1));
+        }
     }
-    long.then(|| format!("it has no ties between its plates: they would be longer than {LONGEST} m"))
+    long.then(|| "it has no ties between its plates: they would be longer than two boards".to_string())
 }
 
 /// The board beside the rafters `a` and `b`, from the outer edge of one plate to that of the other, with its ends cut along
@@ -117,14 +136,15 @@ fn tie(a: &Foot, b: &Foot, lay: &Lay) -> Option<(Vec<Vec2>, Vec<Trim>, LumberSiz
     (to - from > 0.6).then_some((ring, trims, size))
 }
 
-/// Whether nothing stands in the place of a tie: joists on the plates hold the rafters themselves, a vaulted room has none.
-fn is_free(ring: &[Vec2], z: (f64, f64), i: &RoofIn, lay: &mut Lay) -> bool {
+/// Whether nothing stands in the place of a tie, and a plate lies under those of its ends that are `on_plates`: joists on
+/// the plates hold the rafters themselves, a vaulted room has none.
+fn is_free(ring: &[Vec2], z: (f64, f64), i: &RoofIn, lay: &mut Lay, on_plates: [bool; 2]) -> bool {
     let over = |r: &[Vec2]| ring_area(&common(&crate::poly::ensure_ccw(r), ring)).abs() > 1e-3;
     let joists = |(rings, top): &Ceiling| *top > z.0 + 1e-3 && rings.iter().any(|r| over(r));
     if i.vaults.iter().any(|r| over(r)) || i.ceilings.iter().any(joists) {
         return false;
     }
-    // On a plate at both ends.
+    // On a plate at its ends.
     let d = (ring[1] - ring[0]).normalized();
     let (from, to) = extent(ring, d);
     let lies = |end: (f64, f64)| {
@@ -136,7 +156,7 @@ fn is_free(ring: &[Vec2], z: (f64, f64), i: &RoofIn, lay: &mut Lay) -> bool {
         };
         i.rests.iter().any(here)
     };
-    if !lies((from, from + 0.1)) || !lies((to - 0.1, to)) {
+    if (on_plates[0] && !lies((from, from + 0.1))) || (on_plates[1] && !lies((to - 0.1, to))) {
         return false;
     }
     let walls = i.rests.iter().filter(|r| r.foot < z.1 && r.ring.iter().any(|p| r.top(*p) > z.0 + 1e-3));
