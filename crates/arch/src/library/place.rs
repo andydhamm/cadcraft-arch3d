@@ -829,17 +829,71 @@ mod tests {
     }
 
     /// A cut-out item over a base cabinet of another level is hosted by none and stands at the
-    /// counter's own height, and no cabinet is named under its point on that level.
+    /// counter's own height, and no cabinet is named under its point on the level the item is asked
+    /// for.
     #[test]
     fn a_cutout_item_over_a_cabinet_of_another_level_names_none() {
         let mut m = model_with(vec![cab(0, 0.0)]);
+        // The only base cabinet stands on level 1, and its own footprint holds the point.
         m.cabinets[0].level = 1;
-        let mut r = sink_req([0.1, 0.2]);
-        r.level = 1;
+        // The item is asked for on level 0, which holds no base cabinet at all.
+        let r = sink_req([0.1, 0.2]);
         let (at, _, el, host) = placed(place(&m, &r));
         assert_eq!(host, FurnishingHost::None);
         assert_eq!((at, el), ([0.1, 0.2], COUNTER_HEIGHT));
-        assert_eq!(base_cabinet_under(&m, 1, at), None);
+        assert_eq!(base_cabinet_under(&m, 0, at), None);
+    }
+
+    /// A cut-out item asked for on an upper level is hosted by that level's base cabinet, at its
+    /// centre, and the sink-base rule names the same cabinet there; a base on level 0 hosts nothing
+    /// asked for on level 1, and the same point asked for on level 0 finds no cabinet at all.
+    #[test]
+    fn a_cutout_item_on_an_upper_level_is_hosted_by_that_levels_base() {
+        let mut m = model_with(vec![cab(0, 0.0), cab(1, 2.0)]);
+        m.cabinets[1].level = 1;
+        let mut r = sink_req([2.1, 0.2]);
+        r.level = 1;
+        let (at, _, el, host) = placed(place(&m, &r));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(1) });
+        assert!((at[0] - 2.0).abs() < 1e-9 && (at[1] - 0.3).abs() < 1e-9, "{at:?}");
+        assert!((el - (0.914 - 0.2 + 0.01)).abs() < 1e-9, "{el}");
+        assert_eq!(base_cabinet_under(&m, 1, at), Some(ArchId(1)));
+        // The same point on level 0: the level-0 base is elsewhere, so nothing hosts it.
+        assert_eq!(
+            place(&m, &sink_req([2.1, 0.2])),
+            Ok(PlaceOutcome::Place { at: [2.1, 0.2], rotation: 0.0, elevation: COUNTER_HEIGHT, host: FurnishingHost::None })
+        );
+    }
+
+    /// A cut-out item on a base cabinet turned 90 degrees is hosted by it at its own centre, facing
+    /// the other way, and the sink-base rule names the same cabinet at that point: the two answers
+    /// agree however the cabinet is turned.
+    #[test]
+    fn a_cutout_item_on_a_rotated_base_is_hosted_by_it() {
+        let mut m = model_with(vec![cab(4, 1.0)]);
+        m.cabinets[0].rotation = 90.0;
+        m.cabinets[0].width = 0.9;
+        let (at, rot, el, host) = placed(place(&m, &sink_req([1.0, 0.2])));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(4) });
+        // The cabinet's centre line is half its depth along the turned width axis.
+        assert!((at[0] - 0.7).abs() < 1e-9 && at[1].abs() < 1e-9, "{at:?}");
+        assert!((rot - 270.0).abs() < 1e-9, "{rot}");
+        assert!((el - (0.914 - 0.2 + 0.01)).abs() < 1e-9, "{el}");
+        assert_eq!(base_cabinet_under(&m, 0, at), Some(ArchId(4)));
+    }
+
+    /// A base cabinet with no depth at all is still the one a cut-out item dropped on its centre line
+    /// is hosted by, and the sink-base rule names the same cabinet there: the degenerate footprint is
+    /// read the same way by both answers.
+    #[test]
+    fn a_cutout_item_on_a_zero_depth_base_is_hosted_by_it() {
+        let mut m = model_with(vec![cab(2, 1.0)]);
+        m.cabinets[0].depth = 0.0;
+        let (at, _, el, host) = placed(place(&m, &sink_req([1.0, 0.0])));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(2) });
+        assert_eq!(at, [1.0, 0.0]);
+        assert!((el - (0.914 - 0.2 + 0.01)).abs() < 1e-9, "{el}");
+        assert_eq!(base_cabinet_under(&m, 0, at), Some(ArchId(2)));
     }
 
     /// A cut-out item at a huge coordinate finds no cabinet, still stands at the counter's own
