@@ -111,6 +111,18 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
             return Err(bad(cmd, format!("the {verb} would push o{} off w{}", o.id.0, o.host.0)));
         }
     }
+    // Shift framing edits for walls whose start moved, so pieces stay where they are in the world.
+    for (wid, old_start, _) in old_walls {
+        let Some(w) = arch.walls.iter_mut().find(|w| w.id == *wid) else { continue };
+        if w.start == *old_start || w.framing.edits.is_empty() {
+            continue;
+        }
+        let new_dir = (w.end - w.start).normalized();
+        let shift_amt = (old_start - w.start).dot(new_dir);
+        if shift_amt.abs() > 1e-9 {
+            cadcraft_doc::arch::frame_edits::shift(&mut w.framing.edits, shift_amt);
+        }
+    }
     Ok(())
 }
 
@@ -935,6 +947,37 @@ mod tests {
             world.x,
             world.y
         );
+    }
+
+    /// A framing edit on a wall shifts with the wall when its start moves, so the
+    /// piece stays where it is in the world.
+    #[test]
+    fn a_change_stays_in_the_world_when_the_start_of_its_wall_moves() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
+        {
+            let d = s.doc_mut().expect("doc");
+            let wall = d.arch.walls.get_mut(0).expect("w0");
+            wall.framing.edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Change {
+                on: cadcraft_doc::arch::frame_edits::PieceRef {
+                    role: "stud".into(),
+                    place: cadcraft_doc::arch::frame_edits::EditPlace::Along(2.0),
+                    nth: 0,
+                },
+                to: Some(cadcraft_doc::arch::frame_edits::EditPlace::Along(3.0)),
+                size: None,
+            });
+        }
+        s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "start", "to": [-1.0, 0.0]})).expect("stretch");
+        let d = s.doc().expect("doc");
+        let wall = d.arch.walls.get(0).expect("w0");
+        assert_eq!(wall.framing.edits.len(), 1);
+        if let cadcraft_doc::arch::frame_edits::MemberEdit::Change { on, to, .. } = &wall.framing.edits[0] {
+            assert_eq!(on.place, cadcraft_doc::arch::frame_edits::EditPlace::Along(3.0));
+            assert_eq!(*to, Some(cadcraft_doc::arch::frame_edits::EditPlace::Along(4.0)));
+        } else {
+            panic!("expected Change edit");
+        }
     }
 
     /// Moving the end wall of a U moves only it and its single neighbour; the far
