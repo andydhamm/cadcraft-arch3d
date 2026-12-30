@@ -23,6 +23,8 @@ struct LabelBlock {
     /// The bounding box of the block centered at `anchor`.
     box_w: f64,
     box_h: f64,
+    /// The distance from the first line to the last, which the block is centred on.
+    stack: f64,
     /// The room's polygon and holes for containment checks.
     polygon: Vec<Vec2>,
     holes: Vec<Vec<Vec2>>,
@@ -170,9 +172,12 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
 
         let anchor = if name_only { avg } else { ring_label_point(&r.polygon, &holes).unwrap_or(avg) };
 
-        // Calculate block dimensions
+        // The block's height runs from the top of its first line to the foot of its last: the
+        // stack from one line to the next, with half of each of the two ends.
         let mut max_w = 0.0;
-        let mut total_h = 0.0;
+        let mut stack = 0.0;
+        let mut first = 0.0;
+        let mut last = 0.0;
         let mut prev_h: Option<f64> = None;
 
         for (_, text, height) in &lines {
@@ -181,19 +186,19 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
                 max_w = w;
             }
             if let Some(ph) = prev_h {
-                total_h += LINE_PITCH * ph.max(*height);
+                stack += LINE_PITCH * ph.max(*height);
             } else {
-                total_h += *height;
+                first = *height;
             }
+            last = *height;
             prev_h = Some(*height);
         }
 
-        // The box height is the span from top of first line to bottom of last.
-        // The anchor is the center of the block vertically?
-        // In the original code, `y` started at `anchor.y + span / 2.0` and decremented.
-        // This implies the anchor is the vertical center of the block.
+        // The anchor is the middle of the block, so the first line lies half a stack above it and
+        // the last half a stack below.
+        let box_h = stack + (first + last) / 2.0;
 
-        blocks.push(LabelBlock { room_id: r.id.0, lines, anchor, box_w: max_w, box_h: total_h, polygon: r.polygon.clone(), holes });
+        blocks.push(LabelBlock { room_id: r.id.0, lines, anchor, box_w: max_w, box_h, stack, polygon: r.polygon.clone(), holes });
     }
 
     // Sort by Y for spatial optimization (though with 500 rooms, O(N^2) might be acceptable,
@@ -268,9 +273,8 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
             }
         }
 
-        // Emit labels
-        let span = block.box_h;
-        let mut y = block.anchor.y + span / 2.0;
+        // Emit labels, top line first, the whole block moving with its anchor.
+        let mut y = block.anchor.y + block.stack / 2.0;
         let mut prev: Option<f64> = None;
 
         for (kind, text, height) in &block.lines {
