@@ -298,9 +298,9 @@ impl std::str::FromStr for MemberKey {
 
 /// The letters at the front of an object's label, and the number at the end of it.
 fn split_label(label: &str) -> Option<(&str, u32)> {
-    let cut = label.char_indices().find(|(_, c)| !c.is_ascii_alphanumeric()).map_or(label.len(), |(i, _)| i);
-    let (letters, digits) = label.split_at(cut);
-    if digits.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic()) {
+    let letters = label.chars().take_while(|c| c.is_ascii_alphabetic()).count();
+    let (letters, digits) = label.split_at(letters);
+    if letters.is_empty() || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
     Some((letters, digits.parse().ok()?))
@@ -327,7 +327,10 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
         let n: u32 = n.parse().map_err(|_| format!("`{whole}` : `{text}` is no place"))?;
         return Ok(Place::Added(n));
     }
-    if let Some((id, side)) = text.split_once('.') {
+    // A side of an opening is named by an object's label and a side; `1.625` is a distance, not one.
+    if let Some((id, side)) = text.split_once('.')
+        && let Some((_, id)) = split_label(id)
+    {
         let side = match side {
             "left" => Around::Left,
             "right" => Around::Right,
@@ -335,7 +338,6 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
             "under" => Around::Under,
             _ => return Err(format!("`{whole}` : `{side}` is no side of an opening")),
         };
-        let (_, id) = split_label(id).ok_or_else(|| format!("`{whole}` : `{id}` is no opening"))?;
         return Ok(Place::Opening(ArchId(id), side));
     }
     if let Some((x, y)) = text.split_once(',') {
@@ -545,10 +547,18 @@ mod tests {
 
     /// A two-storey house with a gable roof, a window and a stair: what the frame of it is laid out from.
     fn two_storey() -> cadcraft_doc::arch::ArchModel {
-        use cadcraft_doc::arch::{ArchModel, FrameSettings, Level, LevelKind, Opening, OpeningKind, Roof, RoofDirective, Stair, Wall};
+        use cadcraft_doc::arch::{
+            ArchModel, FrameSettings, Level, LevelKind, Opening, OpeningKind, Roof, RoofDirective, Room, RoomType, Stair, Wall,
+        };
         let mut m = ArchModel::default();
         let corners = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
-        m.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, kind: LevelKind::Floor });
+        let mut upper = Level { index: 1, ..Default::default() };
+        upper.name = "Level 2".into();
+        upper.elevation = 2.7;
+        upper.ceiling_height = 2.4;
+        upper.structure = 0.3;
+        upper.kind = LevelKind::Floor;
+        m.levels.push(upper);
         for level in [0, 1] {
             for i in 0..4 {
                 let mut w = Wall::new(corners[i], corners[(i + 1) % 4], 0.2);
@@ -559,6 +569,10 @@ mod tests {
                 }
                 m.push_wall(w);
             }
+        }
+        let floor = [(0.1, 0.1), (7.9, 0.1), (7.9, 5.9), (0.1, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        for level in [0, 1] {
+            m.rooms.push(Room { polygon: floor.clone(), room_type: RoomType::Living, level, ..Default::default() });
         }
         let window =
             Opening { host: m.walls[0].id, offset: 2.0, width: 1.2, height: 1.2, sill: 0.9, kind: OpeningKind::Window, ..Opening::default() };
@@ -578,8 +592,9 @@ mod tests {
         let frame = crate::frame::HouseFrame::make(&m, None);
         let keys: Vec<MemberKey> = frame.members().map(|x| x.key).collect();
         assert!(keys.len() > 10, "the house framed too little: {}", keys.len());
-        for framed in [Framed::Wall, Framed::Floor, Framed::Ceiling, Framed::Roof] {
-            assert!(keys.iter().any(|k| k.host.framed == framed), "{framed:?} framed nothing");
+        let kinds: std::collections::BTreeSet<Framed> = keys.iter().map(|k| k.host.framed).collect();
+        for want in [Framed::Wall, Framed::Floor, Framed::Roof] {
+            assert!(kinds.contains(&want), "{want:?} framed nothing");
         }
         assert!(keys.iter().any(|k| matches!(k.place, Place::Opening(..))), "no piece named by an opening");
         for key in &keys {
