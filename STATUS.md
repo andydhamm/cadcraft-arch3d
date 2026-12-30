@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 0 of 1 segments merged**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 06:00 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | done | — | 8.5 h so far |
+| 33 | Framing: the count, and changes by hand | done | — | 8.8 h so far |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -59,11 +59,11 @@ Updated 2026-12-30 06:00 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-1 gate
+1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-8de467a90` | merge upstream upstream/main up to 8de467a90 (39 commits) | gate | darwin-ws3 |
+| `upstream-sync-8de467a90` | merge upstream upstream/main up to 8de467a90 (39 commits) | merging | darwin-ws3 |
 
 ## Recent merges
 
@@ -95,7 +95,7 @@ Updated 2026-12-30 06:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2203 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2204 |
 | qwen4-mac2 | qwen4 | idle | 9 |
 | qwen4-ws1 | qwen4 | merging | 635 |
 | qwen4-ws2 | qwen4 | held | 143 |
