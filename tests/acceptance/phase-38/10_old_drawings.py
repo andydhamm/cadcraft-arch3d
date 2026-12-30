@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Houses that use none of this come out as before, to the byte: the drawing, the plan as SVG, the 3D model and the IFC of the
+# Houses that use none of this come out as before, to the byte (the real numbers in a drawing file to 6 decimals): the drawing, the plan as SVG, the 3D model and the IFC of the
 # sample houses, the showcase houses and one house made here that has every kind of wall there was (split, glass, curved, of
 # another height, with a finish, trim and cast face, two storeys, foundation, frame, dimensions, a section and an
 # elevation). A drawing that the version before saved opens and is saved again the same. The digests in
@@ -8,6 +8,7 @@
 # To write them again: CADCRAFT_CLI=<the version before> python3 10_old_drawings.py --write
 import hashlib, os, re, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
+from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p38lib.inc')).read())
 
 FIX = os.path.join(ROOT, 'tests', 'fixtures', 'phase-38', 'old-drawings.json')
@@ -36,8 +37,45 @@ EVERY = [
 ]
 
 
+def rounded(m):
+    # First to 10 decimals, so that a value that is half of the last one goes the same way whatever its last digits are.
+    v = Decimal(m.group().decode()).quantize(Decimal('1e-10'), ROUND_HALF_EVEN).quantize(Decimal('1e-6'), ROUND_HALF_UP)
+    return b'%.6f' % abs(v) if v == 0 else str(v).encode()
+
+
+REAL = re.compile(rb'-?\d+(?:\.\d+(?:[eE][-+]?\d+)?|[eE][-+]?\d+)')
+TOLD = re.compile(rb'"(?:\\.|[^"\\])*"|' + REAL.pattern)
+# The group codes of a DXF file whose value is a real number.
+REALS = {*range(10, 60), *range(110, 150), *range(210, 240), *range(460, 470), *range(1010, 1060)}
+
+
+def steady(data):
+    """A drawing file with every real number rounded to 6 decimals: the last digits of a sine or a power can depend on the machine.
+    Everything else stays as it is: names, handles, layers, order, whole numbers and text, also text with numbers in it.
+    The house is JSON in lines cut to length, and where they are cut goes by the digits, so they are put together first."""
+    lines, out, house = data.split(b'\r\n'), [], None
+    for code, value in zip(lines[::2], lines[1::2]):
+        n = int(code)
+        if house is not None and n == 1:
+            house.append(value)
+            continue
+        if house is not None:
+            out.append(TOLD.sub(lambda m: m.group() if m.group().startswith(b'"') else rounded(m), b''.join(house)))
+            house = None
+        if n == 1 and value.startswith(b'{"version":'):
+            out.append(code)
+            house = [value]
+            continue
+        out += [code, REAL.sub(rounded, value) if n in REALS else value]
+    if house is not None or len(lines) % 2 != 1 or lines[-1]:
+        fail('a drawing file that does not end as one')
+    return b'\r\n'.join(out)
+
+
 def digest(path):
     data = open(path, 'rb').read()
+    if path.endswith('.dxf'):
+        data = steady(data)
     if path.endswith('.ifc'):
         # The time it was written is in its head.
         data = re.sub(rb"(?m)^FILE_NAME\([^\n]*$", b"", data, count=1)
