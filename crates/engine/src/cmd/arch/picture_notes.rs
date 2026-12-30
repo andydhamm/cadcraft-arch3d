@@ -196,7 +196,7 @@ impl Taken {
         if let Some((level, lower)) = crate::cmd::arch::render::overview_of(c, m) {
             filter = filter.with_overview(m, level, lower);
         }
-        Ok(Taken { picture: Picture { camera, lens, pixels }, filter })
+        Ok(Taken { picture: Picture::new(camera, lens, pixels), filter })
     }
 
     fn scene(&self, m: &ArchModel) -> Scene3d {

@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value, json};
 
 use cadcraft_arch::casework::{cabinet_defaults, fixture_defaults};
-use cadcraft_arch::room_sets::{Asked, Fit, Piece, RoomSet, Solid, Spot, Taken, fit, set, sets};
+use cadcraft_arch::room_sets::{Asked, Fit, Piece, PiecePlace, PieceSize, RoomSet, Taken, fit, set, sets};
 use cadcraft_doc::arch::{CabinetKind, FixtureKind, Placement, Room, room_label};
 use cadcraft_doc::{ArchModel, Drawing};
 use cadcraft_geom::{Vec2, point_in_polygon};
@@ -54,7 +54,7 @@ fn run_list(_s: &mut Session, _p: &Value) -> Result<Value> {
 }
 
 /// A piece's size, or why there is none.
-fn solid(s: &mut Session, p: &Piece) -> std::result::Result<Solid, String> {
+fn solid(s: &mut Session, p: &Piece) -> std::result::Result<PieceSize, String> {
     let own = match p.what.split_once(':') {
         Some(("cabinet", kind)) => {
             let kind = match kind {
@@ -66,32 +66,27 @@ fn solid(s: &mut Session, p: &Piece) -> std::result::Result<Solid, String> {
             let c = cabinet_defaults(kind);
             let top = if kind == CabinetKind::Base { c.counter_thickness } else { 0.0 };
             let height = p.height.unwrap_or(c.height) + top;
-            return Ok(Solid {
-                width: p.width.unwrap_or(c.width),
-                depth: p.depth.unwrap_or(c.depth),
-                height,
-                elevation: p.elevation.unwrap_or(c.elevation),
-            });
+            return Ok(PieceSize::new(p.width.unwrap_or(c.width), p.depth.unwrap_or(c.depth), height, p.elevation.unwrap_or(c.elevation)));
         }
         Some(("fixture", kind)) => {
             let kind = fixture_kind(kind).ok_or_else(|| format!("no fixture is called {kind}"))?;
             let f = fixture_defaults(kind);
-            Solid { width: f.width, depth: f.depth, height: f.height, elevation: f.elevation }
+            PieceSize::new(f.width, f.depth, f.height, f.elevation)
         }
         Some(("item", id)) => {
             let item = packs::item_of(s, id).ok_or_else(|| format!("the library has no {id}"))?;
             let (_, [width, depth, height]) = s.library.symbol_and_size(&item).map_err(|e| e.to_string())?;
-            Solid { width, depth, height, elevation: item.elevation.unwrap_or(0.0) }
+            PieceSize::new(width, depth, height, item.elevation.unwrap_or(0.0))
         }
-        _ if p.what == "countertop" => Solid { width: 0.6, depth: 0.625, height: COUNTER, elevation: COUNTER_AT },
+        _ if p.what == "countertop" => PieceSize::new(0.6, 0.625, COUNTER, COUNTER_AT),
         _ => return Err(format!("nobody knows what {} is", p.what)),
     };
-    Ok(Solid {
-        width: p.width.unwrap_or(own.width),
-        depth: p.depth.unwrap_or(own.depth),
-        height: p.height.unwrap_or(own.height),
-        elevation: p.elevation.unwrap_or(own.elevation),
-    })
+    Ok(PieceSize::new(
+        p.width.unwrap_or(own.width),
+        p.depth.unwrap_or(own.depth),
+        p.height.unwrap_or(own.height),
+        p.elevation.unwrap_or(own.elevation),
+    ))
 }
 
 fn fixture_kind(name: &str) -> Option<FixtureKind> {
@@ -101,31 +96,26 @@ fn fixture_kind(name: &str) -> Option<FixtureKind> {
 /// What stands in a room: the command that deletes it, its label and its place.
 fn standing(m: &ArchModel, room: &Room) -> Vec<(&'static str, String, Taken)> {
     let mut out = Vec::new();
-    let mut add = |cmd: &'static str, label: String, name: &str, spot: Spot| {
+    let mut add = |cmd: &'static str, label: String, name: &str, spot: PiecePlace| {
         if point_in_polygon(&room.polygon, spot.center()) {
             let band = [spot.solid.elevation, spot.solid.elevation + spot.solid.height];
             out.push((cmd, label.clone(), Taken { outline: spot.outline().to_vec(), band, what: format!("the {name} {label}") }));
         }
     };
     let ray = |deg: f64| Vec2::new(deg.to_radians().cos(), deg.to_radians().sin());
-    let boxed = |width, depth, height, elevation| Solid { width, depth, height, elevation };
     for f in m.furnishings.iter().filter(|f| f.level == room.level && !f.on_terrain && f.placement != Placement::Ceiling) {
         let facing = ray(f.rotation - 90.0);
-        let solid = boxed(f.size[0], f.size[1], f.size[2], f.elevation);
+        let solid = PieceSize::new(f.size[0], f.size[1], f.size[2], f.elevation);
         let back = Vec2::new(f.at[0], f.at[1]) - facing * (solid.depth / 2.0);
-        add("furnishing.delete", cadcraft_doc::arch::furnishing_label(f.id), &f.name.to_lowercase(), Spot { piece: 0, solid, back, facing });
+        add("furnishing.delete", cadcraft_doc::arch::furnishing_label(f.id), &f.name.to_lowercase(), PiecePlace::new(0, solid, back, facing));
     }
     for f in m.fixtures.iter().filter(|f| f.level == room.level) {
-        let spot = Spot { piece: 0, solid: boxed(f.width, f.depth, f.height, f.elevation), back: f.position, facing: ray(f.rotation + 90.0) };
+        let spot = PiecePlace::new(0, PieceSize::new(f.width, f.depth, f.height, f.elevation), f.position, ray(f.rotation + 90.0));
         add("fixture.delete", cadcraft_doc::arch::fixture_label(f.id), "fixture", spot);
     }
     for c in m.cabinets.iter().filter(|c| c.level == room.level) {
-        let spot = Spot {
-            piece: 0,
-            solid: boxed(c.width, c.depth, c.height + c.counter_thickness, c.elevation),
-            back: c.position,
-            facing: ray(c.rotation + 90.0),
-        };
+        let spot =
+            PiecePlace::new(0, PieceSize::new(c.width, c.depth, c.height + c.counter_thickness, c.elevation), c.position, ray(c.rotation + 90.0));
         add("cabinet.delete", cadcraft_doc::arch::cabinet_label(c.id), "cabinet", spot);
     }
     out
@@ -159,7 +149,8 @@ fn furnish(s: &mut Session, p: &Value) -> Result<Value> {
             Some(quarter.ok_or_else(|| bad(CMD, "`turn` must be 0, 90, 180 or 270"))? as u32)
         }
     };
-    let ask = Asked { turn, mirrored: flag(p, "mirrored")? };
+    let mut ask = Asked { turn, ..Asked::default() };
+    ask.mirrored = flag(p, "mirrored")?;
     let replace = flag(p, "replace")?.unwrap_or(false);
     let level = present(p, "level").map(|v| super::level_ref::level_named(CMD, "level", &s.doc()?.arch, v)).transpose()?;
     let room = super::views::find_room(CMD, &s.doc()?.arch, asked, level)?.clone();
@@ -185,7 +176,7 @@ fn furnish(s: &mut Session, p: &Value) -> Result<Value> {
         sizes.push(solid(s, piece));
     }
     let known: Vec<Piece> = set.pieces.iter().zip(&sizes).filter(|(_, x)| x.is_ok()).map(|(p, _)| p.clone()).collect();
-    let solids: Vec<Solid> = sizes.iter().filter_map(|x| x.as_ref().ok().copied()).collect();
+    let solids: Vec<PieceSize> = sizes.iter().filter_map(|x| x.as_ref().ok().copied()).collect();
     let unknown = set.pieces.iter().zip(&sizes).filter_map(|(p, x)| x.as_ref().err().map(|e| (p.name.clone(), e.clone())));
     let mut left_out: Vec<(String, String)> = unknown.collect();
     let set = RoomSet { pieces: known, ..set.clone() };
@@ -237,7 +228,7 @@ fn says(set: &RoomSet, fit: &Fit, placed: usize, left_out: &[(String, String)]) 
 }
 
 /// Place one piece with its command; the label of what is made.
-fn put(s: &mut Session, p: &Piece, spot: &Spot, level: u32) -> Result<String> {
+fn put(s: &mut Session, p: &Piece, spot: &PiecePlace, level: u32) -> Result<String> {
     let deg = |v: Vec2| (v.y.atan2(v.x).to_degrees() + 360.0) % 360.0;
     let x = spot.solid;
     let (cmd, params) = match p.what.split_once(':') {

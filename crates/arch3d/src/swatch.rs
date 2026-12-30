@@ -139,7 +139,9 @@ mod tests {
         let mut m = ArchModel::default();
         m.push_room(Room::default());
         let s = Surface::RoomFloor(ArchId(0));
-        m.paints.insert(s.key(), Paint { material: Some(material), tint });
+        let mut paint = Paint { tint, ..Paint::default() };
+        paint.material = Some(material);
+        m.paints.insert(s.key(), paint);
         (m, s)
     }
 

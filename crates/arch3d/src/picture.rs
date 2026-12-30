@@ -25,6 +25,11 @@ pub struct Picture {
 }
 
 impl Picture {
+    /// An image of `pixels` by the camera through the lens.
+    pub fn new(camera: Camera, lens: LensView, pixels: [u32; 2]) -> Picture {
+        Picture { camera, lens, pixels }
+    }
+
     /// The proportions in a size that keeps places fine enough for single precision.
     fn size(&self) -> (u32, u32) {
         (self.pixels[0].max(1), self.pixels[1].max(1))

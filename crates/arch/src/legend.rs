@@ -129,7 +129,7 @@ fn into_row(e: Entry, columns: &[String]) -> LegendRow {
             _ => String::new(),
         })
         .collect();
-    LegendRow { row: ScheduleRow { number: e.code.to_string(), count: e.members.len(), members: e.members, cells }, lines: e.lines, swatch: None }
+    LegendRow { row: ScheduleRow::new(e.code.to_string(), e.members, cells), lines: e.lines, swatch: None }
 }
 
 /// The layers as a sheet shows them for `view`: as they were before any plan view was opened, then by its rules.

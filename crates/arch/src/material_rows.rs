@@ -105,7 +105,7 @@ fn into_row(e: Entry, columns: &[String]) -> LegendRow {
             _ => String::new(),
         })
         .collect();
-    let row = ScheduleRow { number: e.key, count: e.members.len(), members: e.members, cells };
+    let row = ScheduleRow::new(e.key, e.members, cells);
     LegendRow { row, swatch: Some(e.surface), ..LegendRow::default() }
 }
 
@@ -138,7 +138,9 @@ mod tests {
     }
 
     fn paint(m: &mut ArchModel, s: Surface, material: &str, tint: Option<[u8; 3]>) {
-        m.paints.insert(s.key(), Paint { material: MaterialRef::parse(material), tint });
+        let mut paint = Paint { tint, ..Paint::default() };
+        paint.material = MaterialRef::parse(material);
+        m.paints.insert(s.key(), paint);
     }
 
     #[test]

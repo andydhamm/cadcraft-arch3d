@@ -142,26 +142,36 @@ pub fn set(name: &str) -> Option<&'static RoomSet> {
 
 /// How large a piece is: width, depth, height and the height of its underside above the floor.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Solid {
+pub struct PieceSize {
     pub width: f64,
     pub depth: f64,
     pub height: f64,
     pub elevation: f64,
 }
 
+impl PieceSize {
+    pub fn new(width: f64, depth: f64, height: f64, elevation: f64) -> PieceSize {
+        PieceSize { width, depth, height, elevation }
+    }
+}
+
 /// A piece's place in the plan.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Spot {
+pub struct PiecePlace {
     /// The piece's number in the set.
     pub piece: usize,
-    pub solid: Solid,
+    pub solid: PieceSize,
     /// The middle of its back edge.
     pub back: Vec2,
     /// The way it faces.
     pub facing: Vec2,
 }
 
-impl Spot {
+impl PiecePlace {
+    pub fn new(piece: usize, solid: PieceSize, back: Vec2, facing: Vec2) -> PiecePlace {
+        PiecePlace { piece, solid, back, facing }
+    }
+
     /// The middle of its outline.
     pub fn center(&self) -> Vec2 {
         self.back + self.facing * (self.solid.depth / 2.0)
@@ -195,7 +205,7 @@ pub struct Fit {
     /// Width and depth of the rectangle used, and whether the room has more than that.
     pub size: [f64; 2],
     pub part: bool,
-    pub placed: Vec<Spot>,
+    pub placed: Vec<PiecePlace>,
     /// The pieces left out, with the reason.
     pub left_out: Vec<(usize, String)>,
 }
@@ -395,7 +405,7 @@ impl Frame {
     }
 
     /// Where a piece goes, in the plan.
-    fn spot(&self, i: usize, p: &Piece, solid: Solid, least: [f64; 2]) -> Result<Spot, String> {
+    fn spot(&self, i: usize, p: &Piece, solid: PieceSize, least: [f64; 2]) -> Result<PiecePlace, String> {
         let [w, d] = self.size;
         let along = matches!(p.wall, SetWall::Back | SetWall::Front);
         let (length, was, across) = if along { (w, least[0], d) } else { (d, least[1], w) };
@@ -434,14 +444,14 @@ impl Frame {
         };
         let world = |v: [f64; 2]| self.x * v[0] + self.y * v[1];
         let facing = world(facing);
-        Ok(Spot { piece: i, solid, back: self.origin + world(at) - facing * (solid.depth / 2.0), facing })
+        Ok(PiecePlace::new(i, solid, self.origin + world(at) - facing * (solid.depth / 2.0), facing))
     }
 }
 
 /// The best way to put `set` into `room`: of the four turns, mirrored or not (or of the one asked for), the one that
 /// leaves out the least. `solids` are the pieces' sizes, `height` is the room's, `there` what stands in it. Without its
 /// main piece a set isn't placed.
-pub fn fit(model: &ArchModel, room: &Room, set: &RoomSet, solids: &[Solid], height: f64, there: Vec<Taken>, ask: Asked) -> Result<Fit, String> {
+pub fn fit(model: &ArchModel, room: &Room, set: &RoomSet, solids: &[PieceSize], height: f64, there: Vec<Taken>, ask: Asked) -> Result<Fit, String> {
     let (rect, part) = largest(room).ok_or("the room has no outline")?;
     let mut taken = taken(model, room);
     taken.extend(there);
@@ -476,7 +486,7 @@ pub fn fit(model: &ArchModel, room: &Room, set: &RoomSet, solids: &[Solid], heig
 fn attempt(
     room: &Room,
     set: &RoomSet,
-    solids: &[Solid],
+    solids: &[PieceSize],
     height: f64,
     rect: &Rect,
     (turn, mirrored): (u32, bool),
@@ -520,7 +530,7 @@ fn attempt(
 }
 
 /// Whether the back of a piece is along a wall of the room.
-fn at_wall(room: &Room, s: &Spot) -> bool {
+fn at_wall(room: &Room, s: &PiecePlace) -> bool {
     let [a, b, ..] = s.outline();
     [a, b].iter().all(|p| {
         room.polygon.iter().zip(room.polygon.iter().cycle().skip(1)).any(|(q, r)| {
@@ -541,11 +551,8 @@ mod tests {
         Room { polygon: points.iter().map(|p| Vec2::new(p[0], p[1])).collect(), ..Room::default() }
     }
 
-    fn solids(s: &RoomSet) -> Vec<Solid> {
-        s.pieces
-            .iter()
-            .map(|p| Solid { width: p.width.unwrap_or(0.5), depth: p.depth.unwrap_or(0.5), height: 0.8, elevation: p.elevation.unwrap_or(0.0) })
-            .collect()
+    fn solids(s: &RoomSet) -> Vec<PieceSize> {
+        s.pieces.iter().map(|p| PieceSize::new(p.width.unwrap_or(0.5), p.depth.unwrap_or(0.5), 0.8, p.elevation.unwrap_or(0.0))).collect()
     }
 
     #[test]

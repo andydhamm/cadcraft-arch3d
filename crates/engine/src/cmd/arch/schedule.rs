@@ -50,7 +50,8 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     let id = doc.arch.next_schedule_id;
     let label = format!("sc{id}");
 
-    let schedule = Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, group, view, room, at: [at.x, at.y] };
+    let mut schedule = Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, group, view, ..Schedule::default() };
+    (schedule.room, schedule.at) = (room, [at.x, at.y]);
 
     let rows = rows_in(&doc, &schedule);
     if kind == ScheduleKind::Legend && rows.is_empty() {

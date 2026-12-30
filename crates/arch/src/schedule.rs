@@ -20,6 +20,13 @@ pub struct ScheduleRow {
     pub cells: Vec<String>,
 }
 
+impl ScheduleRow {
+    /// A row that counts its members.
+    pub fn new(number: String, members: Vec<String>, cells: Vec<String>) -> ScheduleRow {
+        ScheduleRow { number, count: members.len(), members, cells }
+    }
+}
+
 fn mm(value: f64) -> Option<i64> {
     if !value.is_finite() || value < 0.0 || value > 1_000_000.0 {
         return None;
