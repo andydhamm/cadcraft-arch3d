@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn a_wider_image_keeps_the_subject_and_not_the_place() {
         let (a, b) = (picture([0.0; 3], [960, 640]), picture([0.0; 3], [1200, 400]));
-        let subject = Vec3::new(1.0, 10.0, 2.0);
+        let subject = Vec3::new(3.0, 10.0, 2.0);
         let (at, want) = (a.place(subject).unwrap(), b.place(subject).unwrap());
         assert!((at[0] - want[0]).abs() > 0.05, "the test needs a place that moves: {at:?} {want:?}");
         let got = a.same_subject(at, &b, |_, _| None).unwrap();
