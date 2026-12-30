@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 0 of 1 segments merged**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 03:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | done | — | 5.8 h so far |
+| 33 | Framing: the count, and changes by hand | done | — | 6.0 h so far |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -69,6 +69,7 @@ Updated 2026-12-30 03:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 30 03:20 | `harden-p31-projecting-3d` | refused | 24,897 pass | qwen4-ws5 |
 | Dec 30 00:35 | `harden-p31-fix-tool-type-section` | refused | 24,894 pass | qwen4-ws5 |
 | Dec 29 21:03 | `upstream-sync-4ef7468e8` | merged | 24,819 pass | qwen4-ws1 |
 | Dec 29 12:11 | `upstream-sync-4d86133b0` | merged | 24,702 pass | qwen4-mac2 |
@@ -80,7 +81,6 @@ Updated 2026-12-30 03:15 UTC. This page and the card in the README are regenerat
 | Dec 22 15:46 | `upstream-sync-7e4d4103c` | merged | 20,744 pass | qwen4-ws1 |
 | Dec 22 13:50 | `upstream-sync-131c29ce4` | merged | 20,722 pass | qwen4-ws1 |
 | Dec 21 21:11 | `p32-final-review` | merged | 20,149 pass | qwen4-ws1 |
-| Dec 21 12:04 | `upstream-sync-6e523c676` | merged | 20,136 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -99,5 +99,5 @@ Updated 2026-12-30 03:15 UTC. This page and the card in the README are regenerat
 | qwen4-mac2 | qwen4 | idle | 9 |
 | qwen4-ws1 | qwen4 | idle | 632 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | agent | 272 |
+| qwen4-ws5 | qwen4 | gate | 272 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1794 |
