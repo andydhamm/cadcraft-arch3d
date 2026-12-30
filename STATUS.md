@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-30 20:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 21:01 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 33 of 45: Framing: the count, and changes by hand — 2 of 17 segments merged · 1 of 11 acceptance checks**
+**Phase 33 of 45: Framing: the count, and changes by hand — 3 of 17 segments merged · 1 of 11 acceptance checks**
 
-25,087 workspace tests passing at the last merge · 2215 segments merged in all · 0 of 15 seats working
+25,120 workspace tests passing at the last merge · 2216 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,12 +43,12 @@ Updated 2026-12-30 20:45 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 9.9 h so far · expected done Jan 02 08:08–Feb 05 09:43 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 10.2 h so far · expected done Jan 01 13:40–Jan 12 15:20 UTC |
 | 34 | Trusses for gable and shed roofs | planning | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
 | 37 | The materials list, with costs | planned | — | — |
-| 38 | Wall types of your own | done | 12 / 13 | — |
+| 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | planned | — | — |
 | 40 | House details | planned | — | — |
 | 41 | Light that bounces, indoors, in the live 3D view | planned | — | — |
@@ -59,11 +59,10 @@ Updated 2026-12-30 20:45 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-10 queued, 2 merged, 2 merging, 2 stuck, 1 escalate
+10 queued, 3 merged, 2 stuck, 1 merging, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-00352159f` | merge upstream upstream/main up to 00352159f (39 commits) | merging | qwen4-ws1 |
 | `p33-piece-names` | A piece found by its name | merging | qwen4-ws1 |
 | `p33-edits-follow` | Changes go with their wall, room or roof | escalate |  |
 
@@ -71,6 +70,7 @@ Updated 2026-12-30 20:45 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 30 20:57 | `upstream-sync-00352159f` | merged | 25,120 pass | qwen4-ws1 |
 | Dec 30 19:33 | `harden-p31-sink-base` | merged | 25,087 pass | qwen4-ws5 |
 | Dec 30 17:53 | `p33-edit-data` | merged | 25,048 pass | qwen4-ws5 |
 | Dec 30 15:31 | `harden-p31-projecting-3d` | refused | 25,065 pass, 1 fail | qwen4-ws5 |
@@ -82,7 +82,6 @@ Updated 2026-12-30 20:45 UTC. This page and the card in the README are regenerat
 | Dec 30 08:04 | `harden-p31-sink-base` | refused | 24,919 pass | qwen4-ws5 |
 | Dec 30 05:00 | `upstream-sync-8de467a90` | refused | 24,923 pass | qwen4-ws1 |
 | Dec 30 03:20 | `harden-p31-projecting-3d` | refused | 24,897 pass | qwen4-ws5 |
-| Dec 30 00:35 | `harden-p31-fix-tool-type-section` | refused | 24,894 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
