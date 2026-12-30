@@ -955,7 +955,7 @@ mod tests {
                     nth: 0,
                 },
             });
-            wall.framing.edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Add {
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Add {
                 id: 1,
                 role: "stud".into(),
                 at: cadcraft_doc::arch::frame_edits::EditPlace::Along(7.0),
