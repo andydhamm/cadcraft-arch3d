@@ -45,6 +45,12 @@ fn usable(v: f64) -> Option<f64> {
 }
 
 impl Scale {
+    /// Plotted so that a metre is `mm` millimetres.
+    #[cfg(test)]
+    pub(crate) fn on_paper(mm: f64) -> Scale {
+        Scale { paper: Some(mm), seen: Some(mm) }
+    }
+
     /// That of model space built with `opts`.
     pub(crate) fn of_model(opts: &Options) -> Self {
         let paper = usable(opts.paper_mm);

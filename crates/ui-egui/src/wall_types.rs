@@ -231,13 +231,10 @@ fn list(ui: &mut egui::Ui, app: &CadApp, (types, names): (&[WallType], &[&WallTy
 /// What a new type starts with: a framed wall with a finish outside and a board inside.
 fn first_layers() -> [WallLayer; 4] {
     let layer = |material: &str, thickness: f64, function: LayerFunction| WallLayer {
-        name: String::new(),
         thickness,
         material: material.into(),
         function: Some(function),
-        fill: None,
-        line: None,
-        r_value: None,
+        ..WallLayer::default()
     };
     [
         layer("siding", 0.015, LayerFunction::Finish),

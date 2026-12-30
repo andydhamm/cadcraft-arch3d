@@ -196,7 +196,7 @@ mod tests {
     fn lines(m: &ArchModel, seen: f64) -> Vec<f64> {
         let all = plan_layers(m);
         let mut list = DisplayList::default();
-        let scale = Scale { paper: Some(seen), seen: Some(seen) };
+        let scale = Scale::on_paper(seen);
         if !push_plan_layers(&mut list, Handle(1), &INK, all.values().next().unwrap(), 0, scale) {
             return Vec::new();
         }
@@ -231,7 +231,7 @@ mod tests {
         for t in &mut d.arch.types {
             t.layers.iter_mut().for_each(|l| l.fill = Some(NO_FILL.into()));
         }
-        let scale = Scale { paper: Some(50.0), seen: Some(50.0) };
+        let scale = Scale::on_paper(50.0);
         let list = crate::arch::build_arch_with(&d, false, &crate::arch_plan::plan_annotation(&d), scale);
         let lines = list.prims.iter().filter(|p| matches!(p.kind, Kind::Polyline));
         lines.flat_map(|p| list.verts[p.start as usize..(p.start + p.len) as usize].windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect()

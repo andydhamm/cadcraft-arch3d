@@ -416,7 +416,7 @@ impl ArchModel {
             Some((below, height)) => {
                 w.thickness = below.total();
                 w.layers = bands(below);
-                w.split = Some(WallSplit { height, upper: t.name.clone(), upper_thickness: t.total() });
+                w.split = Some(WallSplit::new(height, t.name.clone(), t.total()));
             }
             None => {
                 w.thickness = t.total();

@@ -71,7 +71,8 @@ fn layer_of(cmd: &str, n: usize, v: &Value) -> Result<WallLayer> {
     };
     let functions = || LayerFunction::ALL.map(LayerFunction::key).join(", ");
     let function = text("function")?.ok_or_else(|| bad(cmd, format!("layer {n}: `function` is required: {}", functions())))?;
-    Ok(WallLayer {
+    let r_value = number("rValue")?;
+    let layer = WallLayer {
         name: text("name")?.unwrap_or_default(),
         thickness: number("thickness")?.ok_or_else(|| bad(cmd, format!("layer {n}: `thickness` is required, in metres")))?,
         material: text("material")?.ok_or_else(|| bad(cmd, format!("layer {n}: `material` is required")))?,
@@ -80,8 +81,9 @@ fn layer_of(cmd: &str, n: usize, v: &Value) -> Result<WallLayer> {
         ),
         fill: text("fill")?,
         line: number("line")?,
-        r_value: number("rValue")?,
-    })
+        ..WallLayer::default()
+    };
+    Ok(WallLayer { r_value, ..layer })
 }
 
 /// What the call says about `t`; what it leaves out stays. `Ok(false)`: it says nothing.

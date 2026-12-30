@@ -608,6 +608,13 @@ pub struct WallSplit {
     pub upper_thickness: f64,
 }
 
+impl WallSplit {
+    /// A wall of the type `upper`, `upper_thickness` thick, over the height `height`.
+    pub fn new(height: f64, upper: impl Into<String>, upper_thickness: f64) -> WallSplit {
+        WallSplit { height, upper: upper.into(), upper_thickness }
+    }
+}
+
 pub fn is_glass_type(name: &str) -> bool {
     name.trim().eq_ignore_ascii_case(GLASS_WALL_TYPE)
 }

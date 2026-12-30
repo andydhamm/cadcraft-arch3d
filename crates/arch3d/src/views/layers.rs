@@ -84,7 +84,7 @@ pub(super) fn split_rings(model: &ArchModel, view: &OrthoView, plane: &Plane, ri
 /// A cut through a wall's own body: not its boards, not its glass.
 fn is_wall(r: &ViewRing) -> bool {
     let m = r.material.to_ascii_lowercase();
-    r.kind == ArchKind::Wall && !m.contains("glass") && !m.starts_with("wall-trim") && !m.starts_with("wall-cast")
+    r.kind == ArchKind::Wall && m != crate::wall_glass::MATERIAL && !m.starts_with("wall-trim") && !m.starts_with("wall-cast")
 }
 
 /// The heights over the ground of the part of the split wall `w` that has no layers, when it has one.

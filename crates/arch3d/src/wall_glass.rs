@@ -8,6 +8,9 @@ use cadcraft_doc::arch::is_glass_type;
 use cadcraft_doc::arch::{GLASS_THICKNESS, GLASS_WALL_HEIGHT, GLASS_WALL_TYPE, Opening, Wall, WallPart};
 use cadcraft_geom::Vec2;
 
+/// The material of a glass wall's own mesh.
+pub(crate) const MATERIAL: &str = "glass-wall";
+
 fn straight_wall_shape(wall: &Wall, thickness: f64) -> Option<WallShape> {
     let dx = wall.end.x - wall.start.x;
     let dy = wall.end.y - wall.start.y;
@@ -83,7 +86,7 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
     let Some(split) = split else {
         let mut mesh = wall_base_mesh_span(i, i.span?)?;
         crate::wall_wedge::push(&mut mesh, &i.wedges);
-        mesh.material = "glass-wall".to_string();
+        mesh.material = MATERIAL.to_string();
         return Some(vec![mesh]);
     };
 
@@ -95,7 +98,7 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
     lower_in.openings = segment_openings(i, 0.0, split_height);
     if let Some(mut lower) = wall_base_mesh_span(&lower_in, (base, lower_top)) {
         if is_glass_type(&wall.wall_type) {
-            lower.material = "glass-wall".to_string();
+            lower.material = MATERIAL.to_string();
         }
         crate::niche::add_back_blocks(&mut lower, &i.wall, &lower_in.openings, (base, lower_top));
         let (rest, outer) = crate::finish::split_exterior_face(wall, i.outer, lower);
@@ -107,7 +110,7 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
         out.extend(crate::niche::back_skins(wall, &lower_in.openings, (base, lower_top)));
     }
 
-    let upper = if is_glass_type(&split.upper) { "glass-wall" } else { "wall" };
+    let upper = if is_glass_type(&split.upper) { MATERIAL } else { "wall" };
     if let Some(mut mesh) = upper_mesh(i, base, lower_top, top, upper) {
         crate::wall_wedge::push(&mut mesh, &i.wedges);
         out.extend(crate::wall_faces::split(&i.faces, wall, (WallPart::Above, split.upper_thickness), i.outer, vec![mesh]));
