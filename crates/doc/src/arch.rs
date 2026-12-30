@@ -3306,6 +3306,34 @@ mod tests {
         assert_eq!(w.end, Vec2::new(1.0, 0.0));
     }
 
+    /// A wall's layer bands are stored as pairs of name and thickness and survive a JSON round trip
+    /// with the model, so a saved drawing keeps the build-up it was drawn with.
+    #[test]
+    fn wall_layer_bands_round_trip_with_a_model() {
+        let mut m = ArchModel::default();
+        let id = m.push_wall(Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.138,
+            height: 2.7,
+            layers: vec![("siding".into(), 0.02), ("sheathing".into(), 0.015), ("stud".into(), 0.09)],
+            ..Wall::default()
+        });
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains("\"layers\""), "bands written nowhere: {json}");
+        let back: ArchModel = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            back.wall(id).map(|w| w.layers.clone()),
+            Some(vec![("siding".to_string(), 0.02), ("sheathing".to_string(), 0.015), ("stud".to_string(), 0.09)])
+        );
+        // A wall without bands writes the empty list it always wrote and comes back empty.
+        let plain = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.2);
+        let v = serde_json::to_value(&plain).unwrap();
+        assert_eq!(v["layers"], serde_json::json!([]));
+        let round: Wall = serde_json::from_value(v).unwrap();
+        assert!(round.layers.is_empty());
+    }
+
     #[test]
     fn wall_default_is_a_usable_thin_wall() {
         let w = Wall::default();

@@ -96,9 +96,10 @@ pub fn offset_line(a: Vec2, b: Vec2, d: f64) -> Option<(Vec2, Vec2)> {
 /// from the outer edge inward. Bands are clamped so their total thickness does not
 /// exceed the wall thickness. Returns an empty vec when the wall is degenerate.
 pub fn wall_layer_polygons(w: &Wall) -> Vec<(String, Vec<Vec2>)> {
-    let Some(poly) = wall_polygon(w) else {
+    // A degenerate wall has no poché, so it has no bands to lay out.
+    if wall_polygon(w).is_none() {
         return Vec::new();
-    };
+    }
     let dir = (w.end - w.start).normalized();
     let perp = dir.perp();
     let half = w.thickness / 2.0;
@@ -464,6 +465,116 @@ mod tests {
         assert_eq!(polys.len(), 2);
         for (_, pts) in &polys {
             assert!(pts.iter().all(|p| p.is_finite()));
+        }
+    }
+
+    /// A wall of an enormous thickness still lays its bands on its own faces: every band is finite,
+    /// each keeps the width it asked for, the outermost starts on the outer face and the innermost
+    /// ends one half thickness in.
+    #[test]
+    fn layer_bands_on_a_wall_of_enormous_thickness_are_finite_and_correct() {
+        let w = Wall {
+            start: Vec2::new(1e15, 1e15),
+            end: Vec2::new(1e15 + 10.0, 1e15),
+            thickness: 1e15,
+            height: 3.0,
+            layers: vec![("a".into(), 0.5), ("b".into(), 0.5)],
+            ..Wall::default()
+        };
+        let polys = wall_layer_polygons(&w);
+        assert_eq!(polys.len(), 2);
+        let perp = (w.end - w.start).normalized().perp();
+        let half = w.thickness / 2.0;
+        for (name, pts) in &polys {
+            assert!(pts.iter().all(|p| p.is_finite()), "band {name} is not finite");
+            let width = (pts[0] - pts[3]).dot(perp).abs();
+            assert!((width - 0.5).abs() < 1e-9, "band {name} width {width}");
+        }
+        assert!((polys[0].1[0] - (w.start - perp * half)).len() < 1.0, "outer face");
+        assert!((polys[1].1[3] - (w.start - perp * (half - 1.0))).len() < 1.0, "inner face");
+    }
+
+    /// Bands are laid from the outer face inward with no gap and no overlap between two
+    /// neighbours, whatever the wall's direction, and together they fill the wall.
+    #[test]
+    fn consecutive_layer_bands_share_one_edge_on_a_diagonal_wall() {
+        let w = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(3.0, 4.0),
+            thickness: 2.0,
+            height: 3.0,
+            layers: vec![("a".into(), 0.5), ("b".into(), 1.0), ("c".into(), 0.5)],
+            ..Wall::default()
+        };
+        let polys = wall_layer_polygons(&w);
+        assert_eq!(polys.len(), 3);
+        let perp = (w.end - w.start).normalized().perp();
+        let length = w.start.dist(w.end);
+        for (name, pts) in &polys {
+            // Each band is as long as the wall and as wide as its layer.
+            assert!((pts[0] - pts[1]).len().abs_diff(length) < 1e-9, "band {name} length");
+            assert!((pts[1] - pts[2]).len().abs_diff(length) < 1e-9, "band {name} other length");
+        }
+        for i in 0..polys.len() - 1 {
+            let a = polys[i].1[3];
+            let b = polys[i + 1].1[0];
+            assert!((a - b).len() < 1e-9, "bands {i} and {} do not share an edge", i + 1);
+        }
+        let widths: Vec<f64> = polys.iter().map(|(_, pts)| (pts[0] - pts[3]).dot(perp).abs()).collect();
+        assert!((widths[0] - 0.5).abs() < 1e-9 && (widths[1] - 1.0).abs() < 1e-9 && (widths[2] - 0.5).abs() < 1e-9, "band widths {widths:?}");
+        let sum: f64 = widths.iter().sum();
+        assert!((sum - w.thickness).abs() < 1e-9, "bands fill {sum} of a {} wall", w.thickness);
+    }
+
+    /// A band thicker than what is left takes exactly what is left and the bands after it are left
+    /// out: the drawn bands fill the wall, no band is negative and none crosses to the inner face.
+    #[test]
+    fn a_band_thicker_than_what_is_left_takes_the_rest_and_stops_the_run() {
+        let w = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 2.0,
+            height: 3.0,
+            layers: vec![("a".into(), 0.5), ("b".into(), 100.0), ("c".into(), 0.5)],
+            ..Wall::default()
+        };
+        let polys = wall_layer_polygons(&w);
+        let names: Vec<&str> = polys.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, vec!["a", "b"], "band c has nothing left");
+        let perp = (w.end - w.start).normalized().perp();
+        let widths: Vec<f64> = polys.iter().map(|(_, pts)| (pts[0] - pts[3]).dot(perp).abs()).collect();
+        assert!((widths[0] - 0.5).abs() < 1e-9, "band a width {}", widths[0]);
+        assert!((widths[1] - 1.5).abs() < 1e-9, "band b width {}", widths[1]);
+        for (name, pts) in &polys {
+            for p in pts {
+                assert!((p - w.start).dot(perp) <= 1e-9, "band {name} point {p:?} is past the outer face");
+            }
+        }
+    }
+
+    /// Bands are laid from the outer face of `start -> end`: turning the wall round puts them on the
+    /// other face, each keeping its own width, and every point is the one reflected about the
+    /// wall's middle.
+    #[test]
+    fn layer_bands_move_to_the_other_face_when_the_wall_is_reversed() {
+        let fwd = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 2.0,
+            height: 3.0,
+            layers: vec![("a".into(), 0.5), ("b".into(), 1.5)],
+            ..Wall::default()
+        };
+        let rev = Wall { start: Vec2::new(10.0, 0.0), end: Vec2::new(0.0, 0.0), ..fwd.clone() };
+        let a = wall_layer_polygons(&fwd);
+        let b = wall_layer_polygons(&rev);
+        assert_eq!(a.len(), b.len());
+        assert_eq!(a.iter().map(|(n, _)| n).collect::<Vec<_>>(), b.iter().map(|(n, _)| n).collect::<Vec<_>>());
+        for ((_, pa), (_, pb)) in a.iter().zip(b.iter()) {
+            assert_eq!(pa.len(), pb.len());
+            for (i, p) in pa.iter().enumerate() {
+                assert!((pb[i].x + p.x - 10.0).abs() < 1e-9 && (pb[i].y + p.y).abs() < 1e-9, "{p:?} vs {:?}", pb[i]);
+            }
         }
     }
 

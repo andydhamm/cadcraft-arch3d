@@ -981,6 +981,25 @@ mod tests {
         assert_eq!(wall_prims.len(), 4, "wall poché prims should be untouched: {}", wall_prims.len());
     }
 
+    /// Layer bands on a wall change nothing the plan draws: the poché is the wall's whole rectangle
+    /// either way, and no band becomes a polyline of its own.
+    #[test]
+    fn wall_layer_bands_do_not_change_the_plan_poché() {
+        let build = |layers: Vec<(String, f64)>| {
+            let mut d = Drawing::new_metric();
+            d.arch.push_wall(Wall { layers, ..wall(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2) });
+            d.touch_arch();
+            build_arch(&d, &Options::default(), false)
+        };
+        let plain = build(Vec::new());
+        let banded = build(vec![("siding".into(), 0.05), ("stud".into(), 0.1)]);
+        assert_eq!(plain.prims.len(), banded.prims.len(), "prim counts differ");
+        assert_eq!(plain.verts.len(), banded.verts.len(), "vertex counts differ");
+        for (a, b) in plain.verts.iter().zip(banded.verts.iter()) {
+            assert!((a.x - b.x).abs() < 1e-12 && (a.y - b.y).abs() < 1e-12, "vertex drift: {a:?} vs {b:?}");
+        }
+    }
+
     #[test]
     fn walls_without_openings_are_unchanged() {
         let mut d = Drawing::new_metric();
