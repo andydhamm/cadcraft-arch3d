@@ -601,9 +601,10 @@ mod tests {
         m
     }
 
-    /// Two places are one place when their numbers agree as far as the name writes them.
+    /// Two places are one place when their numbers agree as far as the name writes them: to the millimetre, which is
+    /// the measure its words carry, so a value half a millimetre off one of those reads back to it.
     fn same_place(a: &Place, b: &Place) -> bool {
-        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let near = |a: f64, b: f64| (a * 1000.0).round() == (b * 1000.0).round();
         match (a, b) {
             (Place::Along(u), Place::Along(v)) => near(*u, *v),
             (Place::At(p), Place::At(q)) => near(p.x, q.x) && near(p.y, q.y),
