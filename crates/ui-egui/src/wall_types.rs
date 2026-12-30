@@ -4,14 +4,14 @@
 use cadcraft_arch::library::ItemKind;
 use cadcraft_arch::wall_layers::fill_of;
 use cadcraft_doc::arch::{
-    DimensionTo, LUMBER, LayerFunction, NO_FILL, RefSide, SOLID_FILL, WallLayer, WallType, is_builtin_wall_type, is_glass_type,
+    DimensionTo, Finish, LUMBER, LayerFunction, NO_FILL, RefSide, SOLID_FILL, WallLayer, WallType, is_builtin_wall_type, is_glass_type,
 };
 use cadcraft_geom::Vec2;
 use egui::{Align2, RichText, Sense, pos2, vec2};
 use serde_json::{Value, json};
 
 use crate::CadApp;
-use crate::palettes::{edit_field, number, pick_menu, prop_row};
+use crate::palettes::{edit_field, number, pick_menu_named, prop_row};
 use crate::theme::Tokens;
 
 pub(crate) const DIALOG: &str = "walltypes";
@@ -124,9 +124,9 @@ fn function_label(f: LayerFunction) -> &'static str {
     }
 }
 
-/// Pick one of `all`, shown by `label`.
-fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, now: T, all: &[T], label: impl Fn(T) -> String) -> Option<T> {
-    let picked = pick_menu(ui, &label(now), all.iter().map(|x| label(*x)))?;
+/// Pick one of `all`, shown by `label`; `name` is what assistive technology calls the menu.
+fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, name: &str, now: T, all: &[T], label: impl Fn(T) -> String) -> Option<T> {
+    let picked = pick_menu_named(ui, name, &label(now), all.iter().map(|x| label(*x)))?;
     all.iter().copied().find(|x| label(*x) == picked).filter(|x| *x != now)
 }
 
@@ -151,7 +151,7 @@ pub(crate) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                 ui.set_width(LIST);
                 list(ui, app, (&types, &names), &mut state, &mut todo);
             });
-            ui.separator();
+            ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.set_width(SIDE);
                 match &shown {
@@ -220,7 +220,7 @@ fn list(ui: &mut egui::Ui, app: &CadApp, (types, names): (&[WallType], &[&WallTy
     }
     let saved: Vec<_> = app.session.library.items().iter().filter(|r| r.kind == ItemKind::WallType).collect();
     if !saved.is_empty()
-        && let Some(picked) = pick_menu(ui, crate::tl!("Get From User Catalog"), saved.iter().map(|r| r.name.clone()))
+        && let Some(picked) = pick_menu_named(ui, "User catalog", crate::tl!("Get From User Catalog"), saved.iter().map(|r| r.name.clone()))
         && let Some(item) = saved.iter().find(|r| r.name == picked)
     {
         let name = free_name(types, item.wall_types.first().map_or(&item.name, |t| &t.name));
@@ -376,14 +376,18 @@ fn layer_table(ui: &mut egui::Ui, w: &WallType, (id, length): Show<'_>, state: &
                 if ui.selectable_label(i == state.layer, format!("  {}  ", i + 1)).clicked() {
                     state.layer = i;
                 }
-                cell(ui, 150.0, of(crate::tl!("Material")), |ui| {
+                cell(ui, 165.0, of(crate::tl!("Material")), |ui| {
                     let shown = if l.material.starts_with("item:") { l.label() } else { &l.material };
-                    if let Some(v) = edit_field(ui, row.with("material"), shown.to_string()) {
+                    let typed = ui.allocate_ui(vec2(130.0, 22.0), |ui| edit_field(ui, row.with("material"), shown.to_string())).inner;
+                    // A finish shows in 3D. Any other word is only what the layer is called.
+                    let finishes = Finish::ALL.iter().filter(|f| f.for_walls()).map(|f| f.name().to_string());
+                    let picked = pick_menu_named(ui, &of(crate::tl!("Finish")), "...", finishes);
+                    if let Some(v) = typed.or(picked) {
                         change(i, &|l| (l.material, l.name) = (v.trim().to_string(), String::new()));
                     }
                 });
                 cell(ui, 100.0, of(crate::tl!("Function")), |ui| {
-                    if let Some(f) = choice(ui, l.role(), &LayerFunction::ALL, |f| function_label(f).to_string()) {
+                    if let Some(f) = choice(ui, &of(crate::tl!("Function")), l.role(), &LayerFunction::ALL, |f| function_label(f).to_string()) {
                         change(i, &|l| l.function = Some(f));
                     }
                 });
@@ -402,7 +406,7 @@ fn layer_table(ui: &mut egui::Ui, w: &WallType, (id, length): Show<'_>, state: &
                         Some(SOLID_FILL) => crate::tl!("Filled").to_string(),
                         Some(name) => name.to_string(),
                     };
-                    if let Some(picked) = pick_menu(ui, &label(&own), all.iter().map(label))
+                    if let Some(picked) = pick_menu_named(ui, &of(crate::tl!("Pattern")), &label(&own), all.iter().map(label))
                         && let Some(f) = all.iter().find(|f| label(f) == picked).filter(|f| **f != own)
                     {
                         change(i, &|l| l.fill = f.clone());
@@ -489,7 +493,7 @@ fn settings(ui: &mut egui::Ui, (w, types): (&WallType, &[WallType]), (id, length
                 l.map_or_else(automatic, |l| format!("{m} {}", l.label()))
             };
             let all: Vec<u32> = (0..=u32::try_from(w.layers.len()).unwrap_or(0)).collect();
-            if let Some(m) = choice(ui, w.main_layer.unwrap_or(0), &all, named) {
+            if let Some(m) = choice(ui, "Main layer", w.main_layer.unwrap_or(0), &all, named) {
                 *todo = Some(edit("mainLayer", if m == 0 { Value::Null } else { json!(m) }));
             }
         });
@@ -499,7 +503,7 @@ fn settings(ui: &mut egui::Ui, (w, types): (&WallType, &[WallType]), (id, length
                 DimensionTo::MainLayer => crate::tl!("Main layer").to_string(),
                 DimensionTo::Center => crate::tl!("Middle").to_string(),
             };
-            if let Some(d) = choice(ui, w.dimension_to, &DimensionTo::ALL, label) {
+            if let Some(d) = choice(ui, "Dimensions to", w.dimension_to, &DimensionTo::ALL, label) {
                 *todo = Some(edit("dimensionTo", json!(d.key())));
             }
         });
@@ -511,14 +515,14 @@ fn settings(ui: &mut egui::Ui, (w, types): (&WallType, &[WallType]), (id, length
                 RefSide::Left => crate::tl!("Inside").to_string(),
                 RefSide::Centre => crate::tl!("Middle").to_string(),
             };
-            if let Some(r) = choice(ui, w.reference, &[RefSide::Right, RefSide::Left, RefSide::Centre], label) {
+            if let Some(r) = choice(ui, "Side that stays", w.reference, &[RefSide::Right, RefSide::Left, RefSide::Centre], label) {
                 *todo = Some(edit("reference", json!(r.key())));
             }
         });
         row(ui, "Stud size", &mut |ui| {
             let now = w.stud.as_ref().map_or_else(house, ToString::to_string);
             let sizes = std::iter::once(house()).chain(LUMBER.iter().map(|(_, name, ..)| (*name).to_string()).filter(|n| !n.starts_with("LVL")));
-            if let Some(size) = pick_menu(ui, &now, sizes) {
+            if let Some(size) = pick_menu_named(ui, "Stud size", &now, sizes) {
                 *todo = Some(edit("studSize", if size == house() { Value::Null } else { json!(size) }));
             }
         });
@@ -535,7 +539,7 @@ fn settings(ui: &mut egui::Ui, (w, types): (&WallType, &[WallType]), (id, length
         row(ui, "Type below", &mut |ui| {
             let now = w.below.as_ref().map_or_else(none, |b| b.wall_type.clone());
             let others = offered(types).into_iter().filter(|t| t.rules && t.name != w.name).map(|t| t.name.clone());
-            if let Some(name) = pick_menu(ui, &now, std::iter::once(none()).chain(others)) {
+            if let Some(name) = pick_menu_named(ui, "Type below", &now, std::iter::once(none()).chain(others)) {
                 *todo = Some(edit("below", if name == none() { Value::Null } else { json!({ "type": name, "height": height }) }));
             }
         });

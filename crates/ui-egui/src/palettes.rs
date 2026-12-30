@@ -1037,12 +1037,12 @@ fn report_bad(app: &mut CadApp, bad: Option<String>) {
 }
 
 /// A drop-down of `items` showing `current`; returns the item clicked.
-pub(crate) fn pick_menu(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
+fn pick_menu(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
     pick_menu_response(ui, current, items).0
 }
 
 /// [`pick_menu`] named "label: current" for assistive technology, for a row labelled `label`.
-fn pick_menu_named(ui: &mut egui::Ui, label: &str, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
+pub(crate) fn pick_menu_named(ui: &mut egui::Ui, label: &str, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
     let (picked, button) = pick_menu_response(ui, current, items);
     button.accessible_name(format!("{}: {current}", crate::i18n::t(label)));
     picked
