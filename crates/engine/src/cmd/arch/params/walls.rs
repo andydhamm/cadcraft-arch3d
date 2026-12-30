@@ -53,7 +53,7 @@ const TYPE_PARTS: &[Param] = &[
     may("reference", "outside|inside|center", "the face that stays when the type gets thicker"),
     may("studSize", "\"2x6\"|\"38x140\"|null", "a name or mm; null: as in the house"),
     may("studSpacing", "m|null", "distance between studs; null: as in the house"),
-    may("below", "{type, height}|null", "another type under it: a pony wall")
+    may("below", "{type, height}|null", "another type under it up to a height: a two-part wall")
         .of(&[&[must("type", "a type of the drawing", ""), must("height", "m", "how high it goes")]]),
 ];
 

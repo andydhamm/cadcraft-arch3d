@@ -121,6 +121,9 @@ impl DimensionTo {
     }
 }
 
+/// A wall is thicker than this (m).
+const MIN_TOTAL: f64 = 1e-4;
+
 /// Another type under the wall's own, up to a height: a pony wall.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -157,6 +160,21 @@ pub struct LayeredPart<'a> {
     /// Where it starts and ends above the wall's bottom (m); `None`: at the wall's own top.
     pub from: f64,
     pub to: Option<f64>,
+    /// How far its middle lies out of the wall's line, to the outside (m): the upper part of a pony wall stands with the
+    /// outer face of its main layer over that of the lower one, studs over studs.
+    pub out: f64,
+}
+
+impl LayeredPart<'_> {
+    /// How far its middle lies to the left of the wall's line, where `outer` is the wall's outer side.
+    pub fn left(&self, outer: Side) -> f64 {
+        if outer == Side::Right { -self.out } else { self.out }
+    }
+
+    /// The offsets of its boundaries left of the wall's line, from the outside face in.
+    pub fn offsets(&self, outer: Side) -> Vec<f64> {
+        ArchModel::boundary_offsets(self.ty, outer).into_iter().map(|n| n + self.left(outer)).collect()
+    }
 }
 
 impl RefSide {
@@ -266,6 +284,27 @@ impl WallType {
             .collect()
     }
 
+    /// How far the outer face of the main layer lies out of the middle of the type (m).
+    fn main_out(&self) -> f64 {
+        self.total() / 2.0 - self.main_band().0
+    }
+
+    /// Whether a wall of this type is an outside one when nobody says: its layers have an outer and an inner side. That is
+    /// so with sheathing or an air gap on one side of the main layer alone, that being the outer one, and with a finish
+    /// outside and none inside. The same on both sides is a partition; a main layer that is bare outside makes an outside
+    /// wall when it is masonry.
+    pub fn is_outside(&self) -> bool {
+        let Some(main) = self.main() else { return false };
+        let (outer, inner) = (self.layers.get(..main).unwrap_or_default(), self.layers.get(main + 1..).unwrap_or_default());
+        let has = |side: &[WallLayer], f: LayerFunction| side.iter().any(|l| l.role() == f);
+        let weather = |side: &[WallLayer]| has(side, LayerFunction::Sheathing) || has(side, LayerFunction::Air);
+        match (outer, inner) {
+            ([], _) if !weather(inner) => self.layers.get(main).is_some_and(|l| super::foundation::is_masonry(&l.material)),
+            _ if weather(outer) != weather(inner) => weather(outer),
+            _ => has(outer, LayerFunction::Finish) && !has(inner, LayerFunction::Finish),
+        }
+    }
+
     /// Where its main layer starts and ends, from the outside face (m).
     pub fn main_band(&self) -> (f64, f64) {
         let at = self.boundaries();
@@ -294,6 +333,9 @@ impl WallType {
         let structure = self.layers.iter().filter(|l| l.role() == LayerFunction::Structure).count();
         if self.main_layer.is_none() && structure > 1 {
             return Err(format!("{structure} layers are structure: say with `mainLayer` which one is the main layer"));
+        }
+        if self.total() <= MIN_TOTAL {
+            return Err(format!("the layers are {:.4} m thick together: a wall must be more than {MIN_TOTAL} m", self.total()));
         }
         self.stud.as_ref().map_or(Ok(()), |s| s.check("studSize"))?;
         if let Some(v) = self.stud_spacing {
@@ -345,6 +387,11 @@ impl ArchModel {
         self.ruling_type(&below.wall_type).map(|b| (b, below.height))
     }
 
+    /// Whether walls of the type `t` are outside ones when nobody says: it says so itself, or what is below it does.
+    pub fn is_outside_type(&self, t: &WallType) -> bool {
+        t.is_outside() || self.type_below(t).is_some_and(|(b, _)| b.is_outside())
+    }
+
     /// The parts of `w` that have layers, from the floor up: none for a wall no type rules, nor for a part that is not as
     /// thick as its type (another command made it with a thickness of its own).
     pub fn layered_parts<'a>(&'a self, w: &Wall) -> Vec<LayeredPart<'a>> {
@@ -356,7 +403,7 @@ impl ArchModel {
         let Some(split) = &w.split else {
             return own
                 .filter(|t| fits(t, w.thickness))
-                .map(|ty| LayeredPart { part: WallPart::Whole, ty, from: 0.0, to: None })
+                .map(|ty| LayeredPart { part: WallPart::Whole, ty, from: 0.0, to: None, out: 0.0 })
                 .into_iter()
                 .collect();
         };
@@ -365,8 +412,13 @@ impl ArchModel {
             Some((b, t)) => (Some(b), Some(t)),
             None => (own, self.ruling_type(&split.upper)),
         };
-        let low = low.filter(|t| fits(t, w.thickness)).map(|ty| LayeredPart { part: WallPart::Below, ty, from: 0.0, to: Some(split.height) });
-        let high = high.filter(|t| fits(t, split.upper_thickness)).map(|ty| LayeredPart { part: WallPart::Above, ty, from: split.height, to: None });
+        let low =
+            low.filter(|t| fits(t, w.thickness)).map(|ty| LayeredPart { part: WallPart::Below, ty, from: 0.0, to: Some(split.height), out: 0.0 });
+        let below = low.map(|p| p.ty);
+        let high = high.filter(|t| fits(t, split.upper_thickness)).map(|ty| {
+            let out = below.map_or(0.0, |low| low.main_out() - ty.main_out());
+            LayeredPart { part: WallPart::Above, ty, from: split.height, to: None, out }
+        });
         low.into_iter().chain(high).collect()
     }
 
@@ -384,9 +436,9 @@ impl ArchModel {
     /// its lowest part, or of its framed one. `None` for a wall no type rules.
     pub fn main_layer(&self, w: &Wall, outer: Side, lowest: bool) -> Option<(f64, f64)> {
         let parts = self.layered_parts(w);
-        let t = if lowest { parts.first() } else { parts.last() }?.ty;
-        let i = t.main()?;
-        let at = ArchModel::boundary_offsets(t, outer);
+        let part = if lowest { parts.first() } else { parts.last() }?;
+        let i = part.ty.main()?;
+        let at = part.offsets(outer);
         let (a, b) = (*at.get(i)?, *at.get(i + 1)?);
         Some((a.min(b), a.max(b)))
     }
@@ -398,6 +450,12 @@ impl ArchModel {
         framing.stud = framing.stud.or_else(|| t.size.cloned());
         framing.stud_spacing = framing.stud_spacing.or(t.spacing);
         std::borrow::Cow::Owned(Wall { framing: Some(Box::new(framing)), ..w.clone() })
+    }
+
+    /// Whether the wall `was` of `before` was split by hand and gets a lower part by its type as `now` here.
+    pub fn loses_split(&self, before: &ArchModel, was: &Wall, now: &Wall) -> bool {
+        let below = |m: &ArchModel, w: &Wall| m.wall_ruler(w).is_some_and(|t| m.type_below(t).is_some());
+        was.split.is_some() && !below(before, was) && below(self, now)
     }
 
     /// Give `w` the thickness, the layers and the lower part of the type that rules it. The line of the wall stays. A wall

@@ -41,7 +41,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ]),
         CommandSpec::new(ADD, "Wall Type From User Catalog", run_add).menu(&["Architecture", "Walls", "Wall Types", "Wall Type From User Catalog"]),
         CommandSpec::new(DELETE, "Delete Wall Type", run_delete).menu(&["Architecture", "Walls", "Wall Types", "Delete Wall Type"]),
-        CommandSpec::new(LIST, "List Wall Types", run_list).menu(&["Architecture", "Walls", "Wall Types", "List Wall Types"]),
+        CommandSpec::new(LIST, "List Wall Types", run_list).menu(&["Architecture", "Walls", "Wall Types", "List Wall Types"]).noundo(),
         CommandSpec::new(USE, "Draw With Wall Type", run_use).menu(&["Architecture", "Walls", "Wall Types", "Draw With Wall Type"]),
     ]
 }
@@ -265,6 +265,9 @@ fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     let before = s.doc()?.clone();
     let mut then = before.arch.clone();
     let part = ArchModel { types: types.clone(), ..ArchModel::default() };
+    if types.get(1).is_some_and(|b| b.name.trim().eq_ignore_ascii_case(&name)) {
+        return Err(bad(ADD, format!("the type below it is called `{name}` already: give another `name`")));
+    }
     let names = super::wall_clip::adopt_types(&mut then, &part).map_err(|e| bad(ADD, e))?;
     let called = |n: &str| names.get(&n.trim().to_ascii_lowercase()).cloned().unwrap_or_else(|| n.to_string());
     if given && called(&name) != name && before.arch.wall_type(&name).is_some() {
@@ -346,18 +349,54 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if !ids.is_empty() {
         unlocked(EDIT, s)?;
     }
+    split_by_hand(&before, &base, &ids).map_err(|e| bad(EDIT, e))?;
     let grown = change_walls(s, None, |m| {
         *m = base;
         follow_types(EDIT, m, &before, &ids)
     })?;
     let m = &s.doc()?.arch;
-    let rows = ids.iter().filter_map(|id| Some((before.wall(*id)?, m.wall(*id)?))).filter(|(a, b)| (a.thickness - b.thickness).abs() > 1e-9);
-    let rows: Vec<Value> = rows.map(|(a, b)| json!({ "id": wall_label(b.id), "was": a.thickness, "thickness": b.thickness })).collect();
+    // Under a new name alone a wall is what it was.
+    let differs = |a: &cadcraft_doc::Wall, b: &cadcraft_doc::Wall| {
+        let parts = |w: &cadcraft_doc::Wall| w.split.as_ref().map(|s| (s.height, s.upper_thickness));
+        a.thickness != b.thickness || a.layers != b.layers || parts(a) != parts(b) || (a.start, a.end) != (b.start, b.end)
+    };
+    // The upper part of a pony wall is not in the wall's own numbers.
+    let other_layers = m.wall_type(&name).is_none_or(|t| t.layers != was.layers);
+    let rows = ids.iter().filter_map(|id| Some((before.wall(*id)?, m.wall(*id)?))).filter(|(a, b)| other_layers || differs(a, b));
+    let rows: Vec<Value> = rows
+        .map(|(a, b)| {
+            let mut row = json!({ "id": wall_label(b.id), "was": a.thickness, "thickness": b.thickness });
+            let upper = |w: &cadcraft_doc::Wall| w.split.as_ref().map(|s| s.upper_thickness);
+            if upper(a).or(upper(b)).is_some() {
+                (row["upperWas"], row["upperThickness"]) = (json!(upper(a)), json!(upper(b)));
+            }
+            row
+        })
+        .collect();
     Ok(json!({
         "type": m.wall_type(&name).map(|t| type_row(m, t)),
         "walls": rows,
         "grownBothWays": grown.into_iter().map(wall_label).collect::<Vec<_>>(),
     }))
+}
+
+/// The walls of `ids` that were split by hand and would lose that to what `after` puts below their type: refused, with
+/// their names.
+fn split_by_hand(before: &ArchModel, after: &ArchModel, ids: &[ArchId]) -> std::result::Result<(), String> {
+    let lost = |id: &&ArchId| before.wall(**id).zip(after.wall(**id)).is_some_and(|(was, now)| after.loses_split(before, was, now));
+    let walls: Vec<String> = ids.iter().filter(lost).map(|id| wall_label(*id)).collect();
+    if walls.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{}: split by hand, and `below` would replace that: take the split off first", some_of(&walls)))
+    }
+}
+
+/// The first of `walls`, and how many more there are.
+fn some_of(walls: &[String]) -> String {
+    let list = walls.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+    let more = walls.len().saturating_sub(NAMED);
+    if more > 0 { format!("{list} and {more} more") } else { list }
 }
 
 /// Call the type `old` `new` wherever it is named.
@@ -399,10 +438,7 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let users: Vec<String> =
         m.walls.iter().filter(|w| is(&w.wall_type) || w.split.as_ref().is_some_and(|s| is(&s.upper))).map(|w| wall_label(w.id)).collect();
     if !users.is_empty() {
-        let more = users.len().saturating_sub(NAMED);
-        let list = users.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
-        let list = if more > 0 { format!("{list} and {more} more") } else { list };
-        return Err(bad(DELETE, format!("`{name}` is the type of {list}: give them another type first")));
+        return Err(bad(DELETE, format!("`{name}` is the type of {}: give them another type first", some_of(&users))));
     }
     if let Some(over) = m.types_over(&name).first() {
         return Err(bad(DELETE, format!("`{name}` is below `{}`: take it off there first", over.name)));
@@ -462,6 +498,7 @@ fn type_row(m: &ArchModel, t: &WallType) -> Value {
         "name": t.name,
         "builtIn": own(&t.name),
         "rules": t.rules,
+        "outside": m.is_outside_type(t),
         "thickness": t.total(),
         "mainLayer": t.main().map(|i| i + 1),
         "dimensionTo": t.dimension_to.key(),
@@ -519,7 +556,13 @@ pub(super) fn shifts(before: &ArchModel, after: &ArchModel, ids: &[ArchId]) -> B
             RefSide::Centre => 0.0,
         };
         // Inwards is to the left where outside is right.
-        let by = if cadcraft_arch::outer_side::outer_side(before, was) == Side::Right { by } else { -by };
+        // One that becomes an outside wall in this step has the outer side it gets.
+        let outer = if was.exterior == now.exterior {
+            cadcraft_arch::outer_side::outer_side(before, was)
+        } else {
+            cadcraft_arch::outer_side::outer_side(after, now)
+        };
+        let by = if outer == Side::Right { by } else { -by };
         Some((*id, by))
     };
     ids.iter().filter_map(of).collect()

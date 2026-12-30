@@ -393,3 +393,133 @@ fn nothing_is_said_of_studs_that_are_as_the_type_says() {
         assert_eq!(super::super::frame_parts::stud_notes(&m, &frame).len(), notes, "{size}");
     }
 }
+
+fn new_type() -> Value {
+    json!([
+        {"material": "siding", "thickness": 0.015, "function": "finish"}, {"material": "osb", "thickness": 0.012, "function": "sheathing"},
+        {"material": "wood", "thickness": 0.14, "function": "structure"}, {"material": "drywall", "thickness": 0.0125, "function": "board"},
+    ])
+}
+
+#[test]
+fn a_type_says_by_its_layers_whether_its_walls_are_outside_ones() {
+    use cadcraft_arch::outer_side::outer_side;
+    let ring = [[0, 0], [6, 0], [6, 4], [0, 4]];
+    for turned in [false, true] {
+        let mut s = Session::new();
+        go(&mut s, "walltype", json!({"name": "New", "layers": new_type()}));
+        // One segment after the other, as the Wall tool draws them.
+        for i in 0..4_usize {
+            let (a, b) = (ring[i], ring[(i + 1) % 4]);
+            let points = if turned { [b, a] } else { [a, b] };
+            go(&mut s, "wall", json!({"points": points, "type": "New", "height": 2.4}));
+        }
+        let m = arch(&s);
+        assert!(m.walls.iter().all(|w| w.exterior && outer_side(&m, w) == if turned { Side::Left } else { Side::Right }));
+        assert!(cadcraft_arch::roof::level_footprint(&m, 0).is_some());
+        go(&mut s, "roomdetect", json!({}));
+        go(&mut s, "roofauto", json!({"pitch": 6}));
+        go(&mut s, "foundation", json!({"kind": "stem"}));
+        assert!(!arch(&s).roofs.is_empty());
+    }
+    // As thick as one likes, a wall with the same on both sides is a partition; the call goes before the layers.
+    let mut s = Session::new();
+    let board = json!({"material": "drywall", "thickness": 0.05, "function": "board"});
+    go(&mut s, "walltype", json!({"name": "Thick", "layers": [board, {"material": "wood", "thickness": 0.2, "function": "structure"}, board]}));
+    go(&mut s, "walltype", json!({"name": "New", "layers": new_type()}));
+    go(&mut s, "wall", json!({"points": [[0, 0], [4, 0]], "type": "Thick"}));
+    go(&mut s, "wall", json!({"points": [[0, 2], [4, 2]], "type": "Thick", "exterior": true}));
+    go(&mut s, "wall", json!({"points": [[0, 4], [4, 4]], "type": "New", "exterior": false}));
+    assert_eq!(arch(&s).walls.iter().map(|w| w.exterior).collect::<Vec<_>>(), [false, true, false]);
+}
+
+#[test]
+fn the_reply_names_the_walls_whose_upper_part_changes() {
+    let mut s = house("outside");
+    go(&mut s, "walltype", json!({"name": "Low", "layers": [{"material": "concrete", "thickness": 0.5, "function": "structure"}]}));
+    go(&mut s, "walltype.edit", json!({"name": "Mine", "below": {"type": "Low", "height": 0.8}}));
+    let r = go(&mut s, "walltype.edit", json!({"name": "Mine", "layers": thicker()}));
+    let rows = r["walls"].as_array().unwrap();
+    assert_eq!(rows.len(), 4, "{r}");
+    assert!(rows.iter().all(|w| w["was"] == w["thickness"] && w["upperWas"] != w["upperThickness"]), "{r}");
+    let r = go(&mut s, "walltype.edit", json!({"name": "Mine", "dimensionTo": "mainLayer"}));
+    assert_eq!(r["walls"], json!([]));
+}
+
+#[test]
+fn the_upper_part_stands_with_its_main_layer_over_that_of_the_lower_one() {
+    let mut s = house("outside");
+    let low = json!([
+        {"material": "brick", "thickness": 0.09, "function": "finish"}, {"material": "air", "thickness": 0.025, "function": "air"},
+        {"material": "osb", "thickness": 0.012, "function": "sheathing"}, {"material": "wood", "thickness": 0.14, "function": "structure"},
+        {"material": "drywall", "thickness": 0.013, "function": "board"},
+    ]);
+    go(&mut s, "walltype", json!({"name": "Low", "layers": low}));
+    go(&mut s, "walltype.edit", json!({"name": "Mine", "below": {"type": "Low", "height": 0.8}}));
+    let m = arch(&s);
+    for outer in [Side::Left, Side::Right] {
+        let (a, b) = (m.main_layer(&m.walls[0], outer, true).unwrap(), m.main_layer(&m.walls[0], outer, false).unwrap());
+        assert!((a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9, "{a:?} {b:?}");
+    }
+    assert_eq!(go(&mut s, "framing", json!({}))["notFramed"], json!([]));
+}
+
+#[test]
+fn a_split_made_by_hand_is_not_replaced() {
+    let mut s = house("outside");
+    go(&mut s, "wall.split", json!({"id": "w0", "height": 1.0, "upper": "glass"}));
+    go(&mut s, "walltype", json!({"name": "Low", "layers": [{"material": "concrete", "thickness": 0.5, "function": "structure"}]}));
+    go(&mut s, "walltype", json!({"name": "Two", "layers": layers(), "below": {"type": "Low", "height": 0.5}}));
+    let why = no(&mut s, "walltype.edit", json!({"name": "Mine", "below": {"type": "Low", "height": 0.5}}));
+    assert!(why.contains("w0") && !why.contains("w1"), "{why}");
+    assert!(no(&mut s, "wall.edit", json!({"id": "w0", "type": "Two"})).contains("w0"));
+    go(&mut s, "wall.split", json!({"id": "w0", "height": null}));
+    go(&mut s, "walltype.edit", json!({"name": "Mine", "below": {"type": "Low", "height": 0.5}}));
+}
+
+#[test]
+fn a_wall_that_becomes_an_outside_one_with_its_type_keeps_the_face_that_is_outside_then() {
+    let mut s = Session::new();
+    go(&mut s, "walltype", json!({"name": "Mine", "layers": layers(), "reference": "outside"}));
+    let ring = json!([[0, 4], [6, 4], [6, 0], [0, 0]]);
+    go(&mut s, "wall", json!({"points": ring, "closed": true, "type": "interior", "thickness": 0.1, "height": 2.4}));
+    go(&mut s, "wall.edit", json!({"ids": ["w0", "w1", "w2", "w3"], "type": "Mine", "exterior": true}));
+    // The outer face of the north wall was at 4.05; 0.26 m thick its line is at 3.92.
+    let m = arch(&s);
+    assert!((m.walls[0].start.y - 3.92).abs() < 1e-9, "{:?}", ends(&m));
+}
+
+#[test]
+fn small_refusals_say_what_is_wrong() {
+    let dir = std::env::temp_dir().join(format!("cadcraft-walltype-below-{}", std::process::id()));
+    let mut s = Session::new();
+    s.library = crate::library::Library::with_user_dir(Some(dir.clone()));
+    let thin = json!([{"material": "paint", "thickness": 0.0001, "function": "structure"}]);
+    assert!(no(&mut s, "walltype", json!({"name": "Film", "layers": thin})).contains("0.0001"));
+    go(&mut s, "walltype", json!({"name": "Low", "layers": [{"material": "concrete", "thickness": 0.5, "function": "structure"}]}));
+    go(&mut s, "walltype", json!({"name": "Two", "layers": layers(), "below": {"type": "Low", "height": 0.5}}));
+    let item = go(&mut s, "library.add", json!({"kind": "wallType", "objects": ["Two"], "name": "Two"}));
+    let id = item["item"].clone();
+    let why = no(&mut s, "walltype.add", json!({"item": id, "name": "Low"}));
+    assert!(why.contains("below") && !why.contains("(2)"), "{why}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn wood_that_sounds_like_masonry_has_studs() {
+    let mut s = Session::new();
+    for (name, material) in [("A", "timber blocking"), ("B", "blockwork"), ("C", "Concrete 0.2")] {
+        go(&mut s, "walltype", json!({"name": name, "layers": [{"material": material, "thickness": 0.14, "function": "structure"}]}));
+    }
+    let m = arch(&s);
+    let laid = |t: &str| m.is_concrete_wall(&Wall { wall_type: t.into(), ..Wall::default() });
+    assert_eq!([laid("A"), laid("B"), laid("C")], [false, true, true]);
+}
+
+#[test]
+fn the_wall_tool_says_which_type_it_draws() {
+    let mut s = house("outside");
+    go(&mut s, "walltype.use", json!({"name": "Mine"}));
+    s.start("wall").unwrap();
+    assert!(s.current_prompt().unwrap().message.contains("Mine"));
+}

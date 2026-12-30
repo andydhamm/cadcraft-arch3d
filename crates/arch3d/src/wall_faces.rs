@@ -34,6 +34,11 @@ pub(crate) fn faces(model: &ArchModel, wall: &Wall) -> Vec<LayerFace> {
     out
 }
 
+/// How far the middle of the upper part of `wall` lies out of its line, to the outside.
+pub(crate) fn upper_out(model: &ArchModel, wall: &Wall) -> f64 {
+    model.layered_parts(wall).iter().find(|p| p.part == WallPart::Above).map_or(0.0, |p| p.out)
+}
+
 /// `meshes`, made for `wall` or for its part `part`, with the faces of its layers as meshes of their own. `thickness` is
 /// that of the part.
 pub(crate) fn split(faces: &[LayerFace], wall: &Wall, (part, thickness): (WallPart, f64), outer: Side, meshes: Vec<Mesh>) -> Vec<Mesh> {
@@ -74,7 +79,7 @@ pub fn layer_at(model: &ArchModel, id: ArchId, n: f64, up: f64) -> Option<(Strin
     let w = model.wall(id)?;
     let part = model.layered_parts(w).into_iter().find(|p| up >= p.from - 1e-9 && p.to.is_none_or(|to| up < to))?;
     let outer = cadcraft_arch::outer_side::outer_side(model, w);
-    let offs = ArchModel::boundary_offsets(part.ty, outer);
+    let offs = part.offsets(outer);
     let at = offs.windows(2).position(|b| matches!(b, [a, c] if n >= a.min(*c) - 1e-9 && n <= a.max(*c) + 1e-9))?;
     Some((part.ty.name.clone(), at + 1))
 }

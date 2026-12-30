@@ -174,6 +174,13 @@ impl Edit {
             // A type of the drawing's own says nothing about where the wall stands.
             out.exterior = w.exterior;
         }
+        if m.loses_split(m, w, &out) {
+            let (label, name) = (wall_label(w.id), &out.wall_type);
+            return Err(bad(
+                CMD,
+                format!("{label} is split by hand, and `{name}` has a type below it that would replace that: take the split off first"),
+            ));
+        }
         m.follow_type(&mut out);
         self.apply_height(m, &mut out)?;
         let label = wall_label(w.id);

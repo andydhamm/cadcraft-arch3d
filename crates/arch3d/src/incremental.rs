@@ -581,6 +581,8 @@ pub(crate) struct WallIn {
     pub(crate) cast: Option<cadcraft_arch::cast::CastWall>,
     /// The materials its outermost layers show.
     pub(crate) faces: Vec<crate::wall_faces::LayerFace>,
+    /// How far the middle of its upper part lies out of its line, to the outside.
+    pub(crate) upper_out: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -939,6 +941,7 @@ impl Sections {
                     frame: house.wall(wall.id).filter(|_| house.shows(model, wall)).cloned(),
                     cast: None,
                     faces: crate::wall_faces::faces(model, wall),
+                    upper_out: crate::wall_faces::upper_out(model, wall),
                 };
                 if let Some((base, top)) = span {
                     input.flight_cuts = cadcraft_arch::flight_cut::flight_cuts(model, wall);

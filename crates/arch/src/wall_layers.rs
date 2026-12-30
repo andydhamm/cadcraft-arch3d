@@ -36,6 +36,16 @@ pub struct LayerPiece {
     pub inner: (f64, f64),
 }
 
+impl LayerPiece {
+    /// Move it `by` along the wall.
+    fn go(&mut self, by: f64) {
+        for (a, b) in [&mut self.outer, &mut self.inner] {
+            *a += by;
+            *b += by;
+        }
+    }
+}
+
 /// Where another wall passes through a layer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Notch {
@@ -136,10 +146,16 @@ pub fn wall_layers(model: &ArchModel, openings: bool) -> Vec<WallLayers<'_>> {
     let mut out = solve(model, model, &solve_joins(model), &sides, openings, |w| of(w, false));
     if model.walls.iter().any(|w| of(w, true).is_some()) {
         // The upper parts meet each other, and the walls without parts, in the thickness they have up there.
+        // Their middle need not be over the wall's line, so the corners are solved where they stand.
         let mut upper = model.clone();
+        let lefts = model.walls.iter().filter_map(|w| of(w, true).filter(|p| p.out.abs() > EPS).map(|p| (w.id, p.left(sides.of(w)))));
+        let lines = crate::wall_shift::shift_walls(model, &lefts.collect()).ends;
         for w in &mut upper.walls {
             if let Some(s) = w.split.take() {
                 w.thickness = s.upper_thickness;
+            }
+            if let Some((start, end)) = lines.get(&w.id) {
+                (w.start, w.end) = (*start, *end);
             }
         }
         let shapes = solve_joins(&upper);
@@ -237,7 +253,9 @@ impl<'a> Strip<'a> {
             Some(p) => {
                 let main = p.ty.main()?;
                 let strength = p.ty.layers.iter().enumerate().map(|(i, l)| if i == main { MAIN } else { l.role().strength() }).collect();
-                (ArchModel::boundary_offsets(p.ty, outer), strength, main)
+                // What its line was not moved by is in the offsets.
+                let rest = moved_by(own, &w).1;
+                (p.offsets(outer).into_iter().map(|n| n - rest).collect(), strength, main)
             }
             None => (vec![-half, half], vec![SOLID], 0),
         };
@@ -401,15 +419,34 @@ fn solve<'a>(
     let mut out = Vec::new();
     for mut s in strips {
         let Some(p) = s.part else { continue };
+        let Some((own, path)) = model.wall(s.wall.id).and_then(|w| Some((w, w.path()?))) else { continue };
+        let (along, left) = moved_by(own, &s.wall);
         if openings {
             for (a, b) in crate::symbol::poché_gaps(model, s.wall.id) {
-                s.cuts.iter_mut().for_each(|c| c.push(Cut { outer: (a, b), inner: (a, b), by: None }));
+                let span = (a - along, b - along);
+                s.cuts.iter_mut().for_each(|c| c.push(Cut { outer: span, inner: span, by: None }));
             }
         }
-        let (pieces, notches) = s.pieces().into_iter().unzip();
+        let (mut pieces, mut notches): (Vec<Vec<LayerPiece>>, Vec<Vec<Notch>>) = s.pieces().into_iter().unzip();
+        // Everything is told along the wall's own line.
+        if along != 0.0 || left != 0.0 {
+            pieces.iter_mut().flatten().for_each(|p| p.go(along));
+            notches.iter_mut().flatten().for_each(|n| n.piece.go(along));
+            s.offsets.iter_mut().for_each(|n| *n += left);
+            s.path = path;
+        }
         out.push(WallLayers { wall: s.wall.id, part: p.part, ty: p.ty, offsets: s.offsets, pieces, notches, path: s.path });
     }
     out
+}
+
+/// How far the line of `now` starts along the line of `own`, and how far it lies to the left of it: a wall in two places.
+fn moved_by(own: &Wall, now: &Wall) -> (f64, f64) {
+    if own.curve.is_some() || (own.start == now.start && own.end == now.end) {
+        return (0.0, 0.0);
+    }
+    let (dir, by) = ((own.end - own.start).normalized(), now.start - own.start);
+    (by.dot(dir), by.dot(dir.perp()))
 }
 
 /// Two strips to change, by their places.
@@ -1215,6 +1252,32 @@ mod tests {
         assert_eq!(parts, [(WallPart::Below, 1), (WallPart::Above, 2)]);
         let areas: Vec<Vec<f64>> = all.iter().map(|l| net_areas(&m, l)).collect();
         assert!((areas[0][0] - 4.0 * 0.9).abs() < 1e-9 && (areas[1][0] - 4.0 * 1.5).abs() < 1e-9, "{areas:?}");
+    }
+
+    #[test]
+    fn upper_parts_out_of_the_middle_still_meet_in_clean_corners() {
+        for turned in [false, true] {
+            let mut m = model();
+            m.types.push(ty("Base", &[(0.09, Finish), (0.2, Structure)]));
+            m.types.push(WallType {
+                below: Some(BelowPart { wall_type: "Base".into(), height: 0.9 }),
+                ..ty("On a base", &[(0.013, Board), (0.089, Structure), (0.013, Board)])
+            });
+            let at = [(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)];
+            for i in 0..4 {
+                let (a, b) = (at[i], at[(i + 1) % 4]);
+                let (a, b) = if turned { (b, a) } else { (a, b) };
+                wall(&mut m, "On a base", a, b, true);
+            }
+            let all = wall_layers(&m, false);
+            let high: Vec<_> = all.iter().filter(|l| l.part == WallPart::Above).collect();
+            let area: f64 = high.iter().flat_map(|l| (0..3).flat_map(|i| l.rings(i))).map(|r| polygon_area(&r).abs()).sum();
+            // Its faces are 0.068 m outside the line and 0.047 m inside it, all round.
+            let want = (6.0 + 0.136) * (4.0 + 0.136) - (6.0 - 0.094) * (4.0 - 0.094);
+            assert!((area - want).abs() < 1e-9, "{area} {want}");
+            let far = high.iter().flat_map(|l| l.rings(0)).flatten().fold(f64::INFINITY, |a, p| a.min(p.y));
+            assert!((far + 0.068).abs() < 1e-9, "{far}");
+        }
     }
 
     /// Worked out by hand: a wall 4 m long, 2.4 m high, a door of 0.9 x 2.1 whose hole is 1.02 x 2.22 and a window of

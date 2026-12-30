@@ -31,11 +31,14 @@ pub const SLAB_EDGE_DEPTH: f64 = 0.3;
 pub const CONCRETE_WALL_TYPE: &str = "Concrete 0.2";
 
 /// Whether a layer of this name is cast or laid, so that nothing in it is a stud.
-fn is_masonry(name: &str) -> bool {
+pub(super) fn is_masonry(name: &str) -> bool {
     let name = name.to_lowercase();
-    ["concrete", "masonry", "brick", "block", "stone", "adobe"]
-        .iter()
-        .any(|word| name.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(word)))
+    // The word itself, more of them, or what is built of them: blocking and stonecoat are something else.
+    let is = |w: &str| {
+        let rest = ["concrete", "masonry", "brick", "block", "stone", "adobe"].iter().find_map(|word| w.strip_prefix(word));
+        rest.is_some_and(|rest| matches!(rest, "" | "s" | "work"))
+    };
+    name.split(|c: char| !c.is_alphanumeric()).any(is)
 }
 
 impl super::ArchModel {
