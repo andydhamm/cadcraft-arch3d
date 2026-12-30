@@ -754,6 +754,27 @@ mod tests {
         assert_eq!(base_cabinet_under(&m, 0, [1.0, 0.65]), None);
     }
 
+    /// Two base cabinets whose footprints both hold the centre name neither: the mark needs exactly
+    /// one cabinet under it.
+    #[test]
+    fn base_cabinet_under_when_two_overlap_marks_neither() {
+        // cab(0, 0.0) spans x -0.3..0.3 and cab(1, 0.2) spans x -0.1..0.5; both hold (0.0, 0.3).
+        let m = model_with(vec![cab(0, 0.0), cab(1, 0.2)]);
+        assert_eq!(base_cabinet_under(&m, 0, [0.0, 0.3]), None);
+        // A point inside only the second one still names it.
+        assert_eq!(base_cabinet_under(&m, 0, [0.4, 0.3]), Some(ArchId(1)));
+    }
+
+    /// A cabinet of no width at all holds only its own centre line, so a point on that line names it
+    /// and a point a hundredth of a metre to one side does not.
+    #[test]
+    fn base_cabinet_under_a_zero_width_cabinet_holds_only_its_line() {
+        let mut m = model_with(vec![cab(2, 1.0)]);
+        m.cabinets[0].width = 0.0;
+        assert_eq!(base_cabinet_under(&m, 0, [1.0, 0.3]), Some(ArchId(2)));
+        assert_eq!(base_cabinet_under(&m, 0, [1.01, 0.3]), None);
+    }
+
     #[test]
     fn base_cabinet_under_accepts_an_unshared_edge() {
         let m = model_with(vec![cab(0, 0.0)]);

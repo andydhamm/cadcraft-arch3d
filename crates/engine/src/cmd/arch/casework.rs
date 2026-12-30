@@ -2311,10 +2311,61 @@ mod tests {
             });
             d.touch_arch();
         }
-        // The fixture's centre is depth/2 in front of its position: (1.0, 1.0) with depth 0 is the
-        // cabinet's own footprint.
-        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.0 })).unwrap();
+        // The fixture's centre is depth/2 in front of its position, so a 0.6 m deep sink clicked at
+        // (1.0, 0.7) has its centre on the zero-depth cabinet's own footprint line.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 0.7], "width": 0.6, "depth": 0.6 })).unwrap();
         assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    /// A filler is a base cabinet like any other, so a sink whose centre lies on its footprint marks
+    /// it: the mark follows the stored kind, never the cabinet's role in a run.
+    #[test]
+    fn a_sink_over_a_filler_base_marks_it() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                position: Vec2::new(1.0, 1.0),
+                width: 0.09,
+                depth: 0.6,
+                filler: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "{:?}", cabinets(&s));
+    }
+
+    /// A sink placed against a wall marks the base whose footprint holds its centre: the wall
+    /// placement puts the fixture's back edge on the face, and its centre is half a depth in front.
+    #[test]
+    fn a_wall_placed_sink_marks_the_base_under_its_centre() {
+        let mut s = session();
+        run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0, "width": 0.6, "depth": 0.6 })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "wall": "w0", "offset": 1.0, "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "{:?}", cabinets(&s));
+    }
+
+    /// A base cabinet stored with a non-finite frame is never a sink base: the sink still places,
+    /// no cabinet is marked and the drawing is not disturbed.
+    #[test]
+    fn a_sink_over_a_cabinet_with_a_non_finite_position_marks_nothing() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                position: Vec2::new(f64::NAN, 1.0),
+                width: 0.6,
+                depth: 0.6,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+        let r = run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base), "a cabinet of no finite place is never a sink base");
     }
 
     /// Anything that is not `true` or `false` is refused for `sinkBase`, naming the field, and a
