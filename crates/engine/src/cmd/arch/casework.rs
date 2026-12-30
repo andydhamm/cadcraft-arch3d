@@ -27,7 +27,7 @@ use crate::{Result, Session};
 const MAX_RUN: usize = 32;
 
 const CABINET_KINDS: [(&str, CabinetKind); 3] = [("base", CabinetKind::Base), ("wall", CabinetKind::Wall), ("tall", CabinetKind::Tall)];
-const FIXTURE_KINDS: [(&str, FixtureKind); 23] = [
+pub(super) const FIXTURE_KINDS: [(&str, FixtureKind); 23] = [
     ("sink", FixtureKind::Sink),
     ("lavatory", FixtureKind::Lavatory),
     ("toilet", FixtureKind::Toilet),

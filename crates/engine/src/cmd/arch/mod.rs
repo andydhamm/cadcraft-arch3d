@@ -91,6 +91,7 @@ pub mod roofplane;
 pub mod roofstyle;
 pub mod room;
 pub mod room_finish_inspect;
+pub(crate) mod room_furnish;
 pub mod room_moldings;
 pub mod roomdetect;
 pub mod roomlabel;
@@ -202,6 +203,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(sheet::specs());
     v.extend(sheets::specs());
     v.extend(picture_notes::specs());
+    v.extend(room_furnish::specs());
     v.extend(paint::specs());
     v.extend(archdetect::specs());
     v.extend(site::specs());

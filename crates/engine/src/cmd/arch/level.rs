@@ -492,7 +492,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(LevelM::default()))),
         CommandSpec::new("level.edit", "Edit Level", run_level_edit).menu(&["Architecture", "Rooms and Levels", "Edit Level"]),
         CommandSpec::new("level.delete", "Delete Level", run_level_delete)
-            .menu(&["Architecture", "Rooms and Levels", "Delete Level"])
+            .menu(&["Architecture", "Rooms and Levels", "Delete", "Delete Level"])
             .interactive(|_| Ok(Box::new(DeleteLevelM::default()))),
         CommandSpec::new("level.show", "Show Level", run_level_show)
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])

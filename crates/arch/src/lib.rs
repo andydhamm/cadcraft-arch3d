@@ -96,6 +96,7 @@ pub mod roofedge;
 pub mod room;
 pub mod room_finish;
 pub mod room_follow;
+pub mod room_sets;
 pub mod schedule;
 pub mod site;
 pub mod stair;

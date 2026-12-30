@@ -1495,6 +1495,28 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --save schedules.dxf
 ```
 
+## Furnished rooms
+
+**Furnish Room** (Architecture > Rooms and Levels) puts a whole room of furniture into a room of your plan: five kitchens, five baths, three bedrooms, three
+living rooms and three offices. Choose the kind, then the room, and click inside the room. The set is turned and mirrored so
+that most of it fits, away from door swings and high windows, and the command line names what was left out and why. One undo
+takes it all away. In a script:
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points":[[0,0],[4,0],[4,3.4],[0,3.4]],"closed":true,"thickness":0.2,"exterior":true}' \
+  --cmd 'roomdetect {}' \
+  --cmd 'door {"wall":"w0","offset":3.2,"width":0.8}' \
+  --cmd 'room.furnish.list {}' \
+  --cmd 'room.furnish {"room":"r0","set":"kitchen-l"}' \
+  --save kitchen.dxf
+```
+
+`turn` (0, 90, 180 or 270: the set's back wall at the lower, right, upper or left side of the plan) and `mirrored` choose the way
+round yourself. `replace` takes the furniture, cabinets and fixtures of
+the room away first; without it, a room in which less than three quarters of the set finds a place is refused. The cabinets and fixtures are ordinary ones: change, move or delete each as usual. In a room that isn't
+a rectangle the largest one in it is used, and the command says so.
+
 ## Numbered notes on a picture
 
 A camera picture on a sheet can carry numbers, with a list of what they mean beside it. Open the sheet, choose **View Note**

@@ -177,6 +177,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("moldingline.edit", json!({"id": "ml0"})),
         ("moldingline.delete", json!({"id": "ml0"})),
         ("roomdetect", json!({})),
+        ("room.furnish", json!({"room": "r0", "set": "bath-shower", "level": 0, "turn": 90, "mirrored": true, "replace": true})),
+        ("room.furnish.list", json!({})),
         ("room.label", json!({"id": "r0", "labelArea": "standard"})),
         ("level", json!({"above": 1})),
         ("level", json!({"below": 0})),

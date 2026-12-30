@@ -1410,3 +1410,18 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
 - Between two pictures nothing moves: the picture still shows the object where it was.
 - `layout.copy` of a sheet makes a sheet (its own record, number, notes and images), so the copy's notes are live as well.
 - Not built: a leader from a number to its subject, changing a note's text or place in the list (delete it and make it anew).
+
+### Furnished rooms (A4)
+
+- `crates/arch/src/room_sets.json` has the sets: a name, a type, the least size, the door they are made for and a list of
+  pieces. A piece has a wall, the end `at` is measured from, a distance and, where needed, a size, a turn and the piece it
+  stands on. A set is added there and nowhere else. Dimensions and arrangements are ours; the items are the built-in
+  library's CC0 ones and our own.
+- `cadcraft_arch::room_sets::fit` finds the way in: the largest rectangle in the room along its longest wall, four turns, each
+  mirrored or not. It takes the way that leaves out the least. In the way are door swings (always the full width of the
+  door, on both sides), windows for what is higher than their sill, stairs, posts and what stands in the room. Pieces may
+  touch each other by 1 cm. A piece that doesn't fit is left out with the reason. Without its main piece a set isn't placed.
+- `room.furnish` places each piece with its own command (`cabinet`, `fixture`, `countertop`, `library.place`) inside one undo
+  step, so counters, moldings, schedules and trade codes work on them.
+- `grow` lets a corner cabinet take up the length a wall has more than the least size.
+- Open for later: sets of the user's own, saved in the same form.

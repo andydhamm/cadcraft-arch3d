@@ -66,6 +66,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `room.framing` | Room Framing |  |
 | `room.delete` | Delete Room |  |
 | `roomdetect` | Room Detect | `rd` |
+| `room.furnish` | Furnish Room |  |
 
 ## Architecture › Stairs and Railings
 
@@ -282,6 +283,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `camera.delete` | Delete Camera |  |
 | `camera.edit` | Edit Camera |  |
 | `camera.list` | List Cameras |  |
+| `room.furnish.list` | List Furnished Rooms |  |
 | `camera.orbit` | Orbit Camera |  |
 | `camera.reset` | Reset Camera |  |
 | `camera.use` | Use Camera |  |

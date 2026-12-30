@@ -208,6 +208,8 @@ pub const NO_FILES: &[&str] = &[
     "roofplane.edit",
     "room",
     "room.edit",
+    "room.furnish",
+    "room.furnish.list",
     "roomdetect",
     "room.label",
     "room.moldings",
