@@ -32,6 +32,8 @@
     {"plan": [12, 9], "say": "Click inside the house in the plan to look over the walls the foundation sits under."},
     {"scroll": "Tool Sets", "to": "Camera", "say": "Scroll the tool set down to the Views and Sheets group so the Camera tool is in reach."},
     {"label": "Camera", "in": "Tool Sets", "say": "In the Views and Sheets group, click **Camera** to place a saved camera in the plan."},
+    {"inspect": true},
+    {"expect": {"at": "/reply/session/running", "equals": "camera"}},
     {"label": "Name", "say": "Click **Name** in the command line so the saved camera can be called **under**."},
     {"click": [500, 845], "say": "Click the command line at the bottom of the window so the keyboard goes there."},
     {"text": "under", "say": "Type **under** for the camera name."},
