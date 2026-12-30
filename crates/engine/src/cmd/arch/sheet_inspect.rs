@@ -50,6 +50,9 @@ pub(crate) fn inspect_schedules(d: &Drawing, p: &Value, out: &mut JsonMap<String
             if s.kind == ScheduleKind::Legend {
                 out["view"] = json!(s.view);
             }
+            if s.kind == ScheduleKind::Material {
+                out["room"] = json!(s.room.map(cadcraft_doc::arch::room_label));
+            }
             out
         })
         .collect();

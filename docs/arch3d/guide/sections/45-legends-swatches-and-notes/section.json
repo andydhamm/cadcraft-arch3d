@@ -17,6 +17,7 @@
     {"run": "switch", "params": {"kind": "three-way", "wall": "w0", "offset": 5.0, "side": "left"}, "setup": true},
     {"run": "outlet", "params": {"kind": "duplex", "wall": "w0", "offset": 6.5, "side": "left"}, "setup": true},
     {"run": "lightfixture", "params": {"type": "Surface ceiling fixture", "at": [12, 8]}, "setup": true},
+    {"run": "paint.material", "params": {"material": "finish:wood", "target": "room/r0/floor", "scope": "component"}, "setup": true},
     {"run": "zoom", "params": {"mode": "center", "center": [16, 8], "height": 18}, "setup": true},
     {"label": "3D View", "in": "status bar", "say": "In the status bar, click **3D View** to hide the 3D panel, so that the plan has room for the legend."},
     {"shot": "house", "caption": "The house with its electrical symbols, before it has a legend."},
@@ -33,7 +34,13 @@
     {"key": "Delete", "say": "Press **Delete**. It was the only window, so its row leaves the legend."},
     {"run": "arch.inspect", "params": {"schedules": true}},
     {"expect": {"at": "/reply/schedules/0/rows", "len": 5}},
-    {"shot": "row-gone", "caption": "Without the window the legend has one row less."}
+    {"shot": "row-gone", "caption": "Without the window the legend has one row less."},
+    {"label": "Schedule", "in": "Tool Sets", "say": "A list of the materials is a schedule too. Click **Schedule** again."},
+    {"keyword": "Material", "say": "Click **Material** in the command line."},
+    {"plan": [8, 3], "say": "Click below the house."},
+    {"key": "Enter", "say": "Press **Enter**. Each material the house shows is there once, with a picture of it."},
+    {"run": "arch.inspect", "params": {"schedules": true}},
+    {"shot": "materials", "caption": "The materials of the house, each with its swatch."}
   ],
   "notes": "Whose symbols the legend shows is chosen in the Properties of the table (Symbols of). Without an open plan view it is the whole plan."
 }

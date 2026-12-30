@@ -1456,7 +1456,7 @@ finals out of a full run. The photoreal finals take much longer than everything 
 ## Schedules and labels
 
 A schedule is a live TABLE in the drawing, linked to a `Schedule` record by id (`sc0`, `sc1`, …). The kinds are
-`door`, `window`, `cabinet`, `room`, `electrical`, `fixture`, `sheet` and `legend`. A `sheet` schedule is the sheet index: the
+`door`, `window`, `cabinet`, `room`, `electrical`, `fixture`, `sheet`, `legend` and `material`. A `sheet` schedule is the sheet index: the
 number and title of every sheet, kept up to date. `schedule {"kind": "door", "at": [x, y]}` places one on `A-ANNO-SCHD`; its
 rows are recomputed after every command that changes the model, so a resized door moves into its group at once.
 Identical items share one number: doors (and garage doors and cased openings) group by kind, style, width and height;
@@ -1470,6 +1470,13 @@ A `legend` shows each electrical and plan symbol a plan view uses, once, with it
 its `symbol` column has the lines of the symbol in the plan; an export to CSV has the symbol's code there. The rows follow the
 plan like those of every schedule: with the last three-way switch its row is gone. A plan view that a legend shows can be
 renamed but not deleted.
+
+A `material` schedule shows the materials you really see, once each: `schedule {"kind": "material", "room": "Kitchen"}`. The
+`swatch` column has a small picture of the material, or its color, and `where` tells what it is on, floor first, then walls,
+ceiling and the rest. Without `room`, or with `"room": "all"`, it lists the house, with `level` one level. Painted, a surface's
+swatch follows. A tint makes a swatch of its own. An export to CSV has the material's key in the `swatch` column, and another
+program that opens the DXF shows each swatch as a square of the material's average color. In the window it is **Schedule** >
+**Material**, and **Materials of** in the Properties of the table chooses the room. Send it to a sheet like every schedule.
 
 The numbers also draw in the plan: a plan view whose `labels.numbers` is on (Working, Floor Plan, Kitchen & Bath)
 puts each door, window and cabinet number beside it on `A-DOOR-IDEN`, `A-GLAZ-IDEN` and `A-FLOR-CASE-IDEN`, and every

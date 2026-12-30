@@ -7,12 +7,13 @@ use crate::Session;
 use crate::cmd::CommandSpec;
 use crate::cmd::table::make_table;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use cadcraft_arch::legend::{LegendRow, SYMBOL_COLUMN, cell_drawing, rows_in};
+use cadcraft_arch::legend::{LegendRow, picture_column, rows_in};
+use cadcraft_arch3d::swatch::cell_drawing;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, LAYER_SCHEDULE, LINK_SCHEDULE, MAX_SCHEDULE_ROWS, MAX_SCHEDULES, Schedule, ScheduleGroup, ScheduleKind, link_tags, read_link,
-    set_link,
+    room_label, set_link,
 };
-use cadcraft_doc::{Drawing, EntityKind, Handle, Space, Table, TableStyle};
+use cadcraft_doc::{Drawing, EntityKind, Handle, Rasters, Space, Table, TableStyle};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -36,6 +37,7 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
         None if kind == ScheduleKind::Legend => open_view(s.doc()?),
         None => None,
     };
+    let room = parse_room(&s.doc()?.arch, kind, params.get("room"))?;
 
     let at = if let Some(v) = params.get("at") { parse_at(v)? } else { default_at(s.doc()?, kind)? };
 
@@ -48,15 +50,18 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     let id = doc.arch.next_schedule_id;
     let label = format!("sc{id}");
 
-    let schedule =
-        Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, group, view, at: [at.x, at.y], ..Default::default() };
+    let schedule = Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, group, view, room, at: [at.x, at.y] };
 
     let rows = rows_in(&doc, &schedule);
     if kind == ScheduleKind::Legend && rows.is_empty() {
         let shown = schedule.view.as_ref().map_or("the plan".to_string(), |v| format!("the plan view `{v}`"));
         return Err(EngineError::Other(format!("{shown} shows no electrical or plan symbol, so there is nothing to put in a legend")));
     }
-    let table = build_table(&schedule, &rows, at)?;
+    if kind == ScheduleKind::Material && rows.is_empty() {
+        let what = room.map_or("the plan".to_string(), |r| format!("room {}", room_label(r)));
+        return Err(EngineError::Other(format!("{what} shows no material: there is no surface with a finish, a material or a color")));
+    }
+    let table = build_table(&doc.arch, &mut doc.rasters, &schedule, &rows, at)?;
     let view = schedule.view.clone();
 
     doc.ensure_layer(LAYER_SCHEDULE);
@@ -84,6 +89,9 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     if kind == ScheduleKind::Legend {
         out["view"] = json!(view);
     }
+    if kind == ScheduleKind::Material {
+        out["room"] = json!(room.map(room_label));
+    }
     Ok(out)
 }
 
@@ -98,6 +106,24 @@ pub(crate) fn rows_json(rows: &[LegendRow]) -> Vec<Value> {
             v
         })
         .collect()
+}
+
+/// The room whose materials are listed: a room's label or name, or `"all"` or null for the whole house.
+fn parse_room(arch: &ArchModel, kind: ScheduleKind, v: Option<&Value>) -> Result<Option<ArchId>> {
+    let Some(v) = v else { return Ok(None) };
+    if kind != ScheduleKind::Material {
+        return Err(EngineError::Other(format!("`room` belongs to a list of materials, not to a {} schedule", kind.key())));
+    }
+    if v.is_null() {
+        return Ok(None);
+    }
+    let name = v.as_str().map(str::trim).ok_or_else(|| EngineError::Other("room must be a room's label or name, or \"all\"".into()))?;
+    match super::views::find_room("schedule", arch, name, None) {
+        Ok(room) => Ok(Some(room.id)),
+        Err(_) if name.eq_ignore_ascii_case("all") => Ok(None),
+        Err(EngineError::BadParams { msg, .. }) => Err(EngineError::Other(msg)),
+        Err(e) => Err(e),
+    }
 }
 
 /// The name of the open plan view.
@@ -186,6 +212,14 @@ fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
         }
     }
 
+    if let Some(v) = params.get("room") {
+        let room = parse_room(&doc.arch, schedule.kind, Some(v))?;
+        if room != schedule.room {
+            schedule.room = room;
+            changed = true;
+        }
+    }
+
     if !changed {
         return Err(EngineError::Other("no changes specified".into()));
     }
@@ -193,7 +227,7 @@ fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     let rows = rows_in(&doc, &schedule);
     let label = format!("sc{}", id.0);
     let at_vec = Vec2::new(schedule.at[0], schedule.at[1]);
-    let table = build_table(&schedule, &rows, at_vec)?;
+    let table = build_table(&doc.arch, &mut doc.rasters, &schedule, &rows, at_vec)?;
 
     if let Some(handle) = schedule_table(&doc, &label) {
         // Rewrite table
@@ -228,6 +262,7 @@ fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     let group_key = schedule.group.key();
     let columns = schedule.columns.clone();
     let view = (schedule.kind == ScheduleKind::Legend).then(|| schedule.view.clone());
+    let room = (schedule.kind == ScheduleKind::Material).then_some(schedule.room);
 
     doc.arch.schedules[idx] = schedule;
     s.state_mut()?.doc = Arc::new(doc);
@@ -242,6 +277,9 @@ fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     });
     if let Some(view) = view {
         out["view"] = json!(view);
+    }
+    if let Some(room) = room {
+        out["room"] = json!(room.map(room_label));
     }
     Ok(out)
 }
@@ -293,6 +331,7 @@ pub(crate) fn refresh_schedules(s: &mut Session) {
         return;
     }
     let mut doc = s.doc().ok().cloned().unwrap_or_default();
+    let mut rasters = doc.rasters.clone();
     let mut to_remove = Vec::new();
     let mut to_update: Vec<(Handle, Table)> = Vec::new();
 
@@ -307,7 +346,7 @@ pub(crate) fn refresh_schedules(s: &mut Session) {
 
         if let Some(handle) = schedule_table(&doc, &label) {
             let at_vec = Vec2::new(schedule.at[0], schedule.at[1]);
-            let expected_table = match build_table(schedule, &rows, at_vec) {
+            let expected_table = match build_table(&doc.arch, &mut rasters, schedule, &rows, at_vec) {
                 Ok(t) => t,
                 Err(_) => continue,
             };
@@ -334,6 +373,7 @@ pub(crate) fn refresh_schedules(s: &mut Session) {
     }
 
     let mut changed = false;
+    doc.rasters = rasters;
 
     // Second pass: apply changes (mutable on doc)
     if !to_remove.is_empty() {
@@ -366,7 +406,7 @@ pub(crate) fn refresh_schedules(s: &mut Session) {
     }
 }
 
-fn build_table(schedule: &Schedule, rows: &[LegendRow], at: Vec2) -> Result<Table> {
+fn build_table(arch: &ArchModel, rasters: &mut Rasters, schedule: &Schedule, rows: &[LegendRow], at: Vec2) -> Result<Table> {
     let style = TableStyle::default();
     let cols = schedule.columns.len();
     let row_count = 1 + rows.len(); // Header + data rows
@@ -398,20 +438,21 @@ fn build_table(schedule: &Schedule, rows: &[LegendRow], at: Vec2) -> Result<Tabl
         col_widths[i] = w;
     }
 
-    // A symbol needs more room than a line of text.
-    let symbols = schedule.columns.iter().position(|c| c == SYMBOL_COLUMN);
-    let tall = symbols.map(|_| 2.0 * (style.text_height * 5.0 / 3.0 + 2.0 * style.margin));
+    // A symbol or a swatch needs more room than a line of text.
+    let pictures = picture_column(&schedule.columns);
+    let tall = pictures.map(|_| 2.0 * (style.text_height * 5.0 / 3.0 + 2.0 * style.margin));
     let mut table = make_table(&style, at, rows.len(), cols, None, None, Some(&schedule.name), Some(cells[0].clone()), &cells[1..]);
 
-    if let (Some(column), Some(tall)) = (symbols, tall) {
+    if let (Some(column), Some(tall)) = (pictures, tall) {
         if let Some(w) = col_widths.get_mut(column) {
-            *w = w.max(tall * 1.5);
+            // The text under a picture is not drawn, so its length asks for no room.
+            *w = tall * 1.5;
         }
-        // The title and the header row come before the symbols.
+        // The title and the header row come before the pictures.
         for ((height, cells), row) in table.row_heights.iter_mut().zip(&mut table.cells).skip(2).zip(rows) {
             *height = tall;
             if let Some(cell) = cells.get_mut(column) {
-                cell.drawing = cell_drawing(&row.lines);
+                cell.drawing = cell_drawing(arch, rasters, row);
             }
         }
     }
@@ -516,6 +557,7 @@ fn default_name(kind: ScheduleKind) -> String {
         ScheduleKind::Fixture => "Fixture Schedule".to_string(),
         ScheduleKind::Sheet => "Sheet Index".to_string(),
         ScheduleKind::Legend => "Legend".to_string(),
+        ScheduleKind::Material => "Materials".to_string(),
     }
 }
 
@@ -532,7 +574,7 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
 }
 
 /// The kind keywords of the interactive `schedule` prompt.
-const KINDS: [(&str, ScheduleKind); 8] = [
+const KINDS: [(&str, ScheduleKind); 9] = [
     ("Door", ScheduleKind::Door),
     ("Window", ScheduleKind::Window),
     ("Cabinet", ScheduleKind::Cabinet),
@@ -541,6 +583,7 @@ const KINDS: [(&str, ScheduleKind); 8] = [
     ("Fixture", ScheduleKind::Fixture),
     ("Sheet", ScheduleKind::Sheet),
     ("Legend", ScheduleKind::Legend),
+    ("Material", ScheduleKind::Material),
 ];
 
 /// Interactive `schedule` machine: a keyword picks what is scheduled (default doors), a click
@@ -608,7 +651,7 @@ impl Interactive for ScheduleM {
         let view = if self.kind == ScheduleKind::Legend { open_view(d) } else { None };
         let schedule = Schedule { name: default_name(self.kind), kind: self.kind, columns, view, at: [at.x, at.y], ..Default::default() };
         let rows = rows_in(d, &schedule);
-        build_table(&schedule, &rows, at).map(|t| vec![EntityKind::Table(t)]).unwrap_or_default()
+        build_table(&d.arch, &mut Rasters::default(), &schedule, &rows, at).map(|t| vec![EntityKind::Table(t)]).unwrap_or_default()
     }
 }
 

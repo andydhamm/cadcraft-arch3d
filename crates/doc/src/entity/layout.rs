@@ -229,11 +229,20 @@ pub struct TableCell {
     pub drawing: Option<CellDrawing>,
 }
 
-/// Lines drawn in a table cell, as large as the cell's margins let them be.
+/// What is drawn in a table cell, as large as the cell's margins let it be: lines, or a square of one colour with a
+/// picture over it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct CellDrawing {
     /// Polylines around the origin; the longer side of them all is 1.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<Vec<Vec2>>,
+    /// The square's colour, the average of its picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<[u8; 3]>,
+    /// The picture's name among the drawing's rasters. Where it isn't loaded the colour shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 impl CellDrawing {
@@ -249,10 +258,10 @@ impl CellDrawing {
             return None;
         }
         let c = b.center();
-        Some(CellDrawing { lines: lines.iter().map(|l| l.iter().map(|p| (*p - c) * (1.0 / size)).collect()).collect() })
+        Some(CellDrawing { lines: lines.iter().map(|l| l.iter().map(|p| (*p - c) * (1.0 / size)).collect()).collect(), ..CellDrawing::default() })
     }
 
-    /// The drawing's width and height.
+    /// The width and height of the lines.
     pub fn size(&self) -> Vec2 {
         let mut b = Bounds2::EMPTY;
         self.lines.iter().flatten().for_each(|p| b.add(*p));

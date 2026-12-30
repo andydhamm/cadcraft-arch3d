@@ -43,38 +43,57 @@ pub(crate) fn schedule_section(app: &mut CadApp, ui: &mut egui::Ui, selection: &
                 }
             });
         });
-        legend_view_row(app, ui, &id);
+        subject_row(app, ui, &id);
         ui.add_space(2.0);
         ui.painter().hline(ui.max_rect().x_range().shrink(6.0), ui.cursor().min.y, egui::Stroke::new(1.0, t.border));
     });
     true
 }
 
-/// The plan view whose symbols a legend shows; nothing for another kind of schedule.
-fn legend_view_row(app: &mut CadApp, ui: &mut egui::Ui, id: &str) {
-    use cadcraft_doc::arch::{ScheduleKind, parse_schedule_label};
+/// What a schedule with pictures is about: the plan view whose symbols a legend shows, or the room whose materials are
+/// listed. Nothing for another kind of schedule.
+fn subject_row(app: &mut CadApp, ui: &mut egui::Ui, id: &str) {
+    use cadcraft_doc::arch::{ScheduleKind, parse_schedule_label, room_label};
     let Ok(d) = app.session.doc() else { return };
-    let Some(legend) = parse_schedule_label(id).and_then(|id| d.arch.schedule(id)).filter(|s| s.kind == ScheduleKind::Legend) else { return };
-    let (now, names) = (legend.view.clone(), d.arch.plan_views.iter().map(|v| v.name.clone()).collect::<Vec<_>>());
+    let Some(s) = parse_schedule_label(id).and_then(|id| d.arch.schedule(id)) else { return };
+    // Each choice as (what the command takes, what the list shows).
+    let (label, whole, key, now, choices): (_, _, _, Option<String>, Vec<(String, String)>) = match s.kind {
+        ScheduleKind::Legend => {
+            let views = d.arch.plan_views.iter().map(|v| (v.name.clone(), v.name.clone())).collect();
+            ("Symbols of", "Whole plan", "view", s.view.clone(), views)
+        }
+        ScheduleKind::Material => {
+            let shown = |r: &cadcraft_doc::arch::Room| {
+                let id = room_label(r.id);
+                if r.name.trim().is_empty() { id } else { format!("{} ({id})", r.name.trim()) }
+            };
+            let rooms = d.arch.rooms.iter().map(|r| (room_label(r.id), shown(r))).collect();
+            ("Materials of", "Whole house", "room", s.room.map(room_label), rooms)
+        }
+        _ => return,
+    };
     let mut picked = None;
-    row(ui, "Symbols of", |ui| {
-        let whole = crate::i18n::t("Whole plan");
-        let shown = now.clone().unwrap_or_else(|| whole.to_string());
-        let combo = egui::ComboBox::from_id_salt("legend-view").selected_text(shown.as_str()).show_ui(ui, |ui| {
+    row(ui, label, |ui| {
+        let whole = crate::i18n::t(whole);
+        let shown = match &now {
+            Some(now) => choices.iter().find(|(id, _)| id == now).map_or_else(|| now.clone(), |(_, name)| name.clone()),
+            None => whole.to_string(),
+        };
+        let combo = egui::ComboBox::from_id_salt("schedule-subject").selected_text(shown.as_str()).show_ui(ui, |ui| {
             if ui.selectable_label(now.is_none(), whole).clicked() {
                 picked = Some("all".to_string());
             }
-            for name in &names {
-                if ui.selectable_label(now.as_ref() == Some(name), name).clicked() {
-                    picked = Some(name.clone());
+            for (id, name) in &choices {
+                if ui.selectable_label(now.as_ref() == Some(id), name).clicked() {
+                    picked = Some(id.clone());
                 }
             }
         });
-        let label = crate::i18n::t("Symbols of").to_string();
-        combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{label}: {shown}")));
+        let name = crate::i18n::t(label).to_string();
+        combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{name}: {shown}")));
     });
-    if let Some(view) = picked {
-        let _ = app.run("schedule.edit", json!({ "id": id, "view": view }));
+    if let Some(picked) = picked {
+        let _ = app.run("schedule.edit", json!({ "id": id, key: picked }));
     }
 }
 

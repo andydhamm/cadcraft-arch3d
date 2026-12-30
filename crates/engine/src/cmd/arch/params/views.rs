@@ -193,13 +193,18 @@ pub(super) const TABLES: &[ParamTable] = &[
     table(
         "schedule",
         &[&[
-            must("kind", "door|window|cabinet|room|electrical|fixture|sheet|legend", "legend: the symbols a plan view shows"),
+            must(
+                "kind",
+                "door|window|cabinet|room|electrical|fixture|sheet|legend|material",
+                "legend: the symbols a plan view shows; material: swatches of the materials",
+            ),
             may("columns", "[word, ...]", ""),
             may("name", "text", ""),
             may("at", "[x,y]", ""),
             may("level", "name|index|all", ""),
             may("group", "none|type", "rows by type"),
             may("view", "plan view name|all", "legend: whose symbols; default the open plan view"),
+            may("room", "\"r0\"|name|all", "material: the room whose materials are listed"),
         ]],
         "",
     ),
@@ -213,6 +218,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("at", "[x,y]", ""),
             may("group", "none|type", "rows by type"),
             may("view", "plan view name|all", "legend: whose symbols"),
+            may("room", "\"r0\"|name|all", "material: whose materials"),
         ]],
         "",
     ),

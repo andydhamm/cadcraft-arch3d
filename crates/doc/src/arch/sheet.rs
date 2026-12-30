@@ -80,6 +80,8 @@ pub enum ScheduleKind {
     Sheet,
     /// The symbols a plan view shows, each once.
     Legend,
+    /// The materials a room or the house shows, each with its picture.
+    Material,
 }
 
 impl ScheduleKind {
@@ -94,6 +96,7 @@ impl ScheduleKind {
             ScheduleKind::Fixture => "fixture",
             ScheduleKind::Sheet => "sheet",
             ScheduleKind::Legend => "legend",
+            ScheduleKind::Material => "material",
         }
     }
 
@@ -108,6 +111,7 @@ impl ScheduleKind {
             "fixture" => Some(ScheduleKind::Fixture),
             "sheet" => Some(ScheduleKind::Sheet),
             "legend" => Some(ScheduleKind::Legend),
+            "material" => Some(ScheduleKind::Material),
             _ => None,
         }
     }
@@ -174,6 +178,9 @@ pub struct Schedule {
     /// The plan view a legend explains; `None` is the whole plan.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
+    /// The room whose materials are listed; `None` is all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<ArchId>,
     /// Insertion point of the TABLE in model space.
     pub at: [f64; 2],
 }

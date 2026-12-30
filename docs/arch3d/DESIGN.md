@@ -1381,3 +1381,15 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   lines, so the reader draws them again (`legend::draw_symbols`).
 - A plan view that a legend shows can't be deleted, and a renamed one takes its legends along.
 - Not in a legend: outlines of furniture, plants and fixtures, callouts of sections and elevations, the north arrow.
+
+### Material swatches (A2)
+
+- A list of materials is a schedule too (`ScheduleKind::Material`), with `Schedule.room` for one room, `level` for one level.
+  `cadcraft_arch::material_rows` finds the surfaces of the shown objects and keeps each material once, tinted ones apart. It
+  goes by rooms and not by a camera: what a camera can see depends on what stands in the way, and the list would change with it.
+- The picture and the average color come from `cadcraft_arch3d::swatch`, which is above `arch` and has the material's
+  definition and pictures. Pictures are 96 pixels wide, made once and kept by what they are made of. They are put into the
+  drawing's `rasters` under `swatch:<hash>` and never into the file: `CellDrawing::picture` is that name and
+  `CellDrawing::fill` the average color, used when the picture isn't there.
+- `swatch::draw_cells` fills the cells of legends and swatch lists after a file is read. In a DXF each swatch is a SOLID of the
+  average color in the table's block, for programs that only know that.

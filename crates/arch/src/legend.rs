@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use cadcraft_doc::arch::opening_type::{DoorOperation, OpeningType, Projection, WindowOperation};
 use cadcraft_doc::arch::{
     ArchId, ArchModel, ElectricalDevice, ElectricalKind, FixtureShape, LightFixture, Opening, OpeningKind, PlanLayer, PlanView, PlateStyle, Schedule,
-    ScheduleKind, Stair, Wall, WallSide,
+    ScheduleKind, Stair, Surface, Wall, WallSide,
 };
 use cadcraft_doc::{CellDrawing, Drawing, Layer};
 use cadcraft_geom::Vec2;
@@ -18,6 +18,8 @@ use crate::schedule::{self, ScheduleRow};
 
 /// The column that shows the drawn symbol. Its text is the symbol's code, for exports without pictures.
 pub const SYMBOL_COLUMN: &str = "symbol";
+/// The column that shows a material's picture. Its text is the material's key.
+pub const SWATCH_COLUMN: &str = "swatch";
 /// The layer lights and the lines from a switch to its lights are drawn on.
 const LAYER_LIGHT: &str = "E-LITE";
 /// Most points a symbol's drawing may have.
@@ -25,13 +27,20 @@ const MAX_POINTS: usize = 4096;
 
 type Lines = Vec<Vec<Vec2>>;
 
-/// One row of a legend.
+/// One row of a schedule with what its picture cell shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LegendRow {
     /// The texts, as every schedule has them.
     pub row: ScheduleRow,
     /// The symbol's lines, in metres as in the plan.
     pub lines: Lines,
+    /// A surface that shows the row's material.
+    pub swatch: Option<Surface>,
+}
+
+/// Which of `columns` shows symbols or swatches.
+pub fn picture_column(columns: &[String]) -> Option<usize> {
+    columns.iter().position(|c| c == SYMBOL_COLUMN || c == SWATCH_COLUMN)
 }
 
 /// What tells one symbol from another, in the order of the rows: electrical, lights, doors and windows, stairs.
@@ -57,49 +66,20 @@ impl Legend {
 /// The rows of any schedule of a drawing. A legend asks the drawing which layers its view shows; the other kinds go by
 /// the model alone.
 pub fn rows_in(d: &Drawing, s: &Schedule) -> Vec<LegendRow> {
-    if s.kind == ScheduleKind::Legend {
-        return legend_rows(d, s);
+    match s.kind {
+        ScheduleKind::Legend => legend_rows(d, s),
+        ScheduleKind::Material => crate::material_rows::rows(&d.arch, s),
+        _ => schedule::rows(&d.arch, s).into_iter().map(|row| LegendRow { row, ..LegendRow::default() }).collect(),
     }
-    schedule::rows(&d.arch, s).into_iter().map(|row| LegendRow { row, lines: Vec::new() }).collect()
 }
 
 /// The drawing of a legend row's symbol cell; `None` for a row without lines.
-pub fn cell_drawing(lines: &Lines) -> Option<CellDrawing> {
+pub fn symbol_drawing(lines: &Lines) -> Option<CellDrawing> {
     let points = lines.iter().map(Vec::len).sum::<usize>();
     if points == 0 || points > MAX_POINTS {
         return None;
     }
     CellDrawing::fitted(lines)
-}
-
-/// Draw the symbols into the tables of the drawing's legends. A file keeps a table's texts but not our lines in its
-/// cells, so a reader calls this once the model is there.
-pub fn draw_symbols(d: &mut Drawing) {
-    use cadcraft_doc::arch::{LINK_SCHEDULE, read_link, schedule_label};
-    let legends: Vec<Schedule> = d.arch.schedules.iter().filter(|s| s.kind == ScheduleKind::Legend).cloned().collect();
-    for s in legends {
-        let Some(column) = s.columns.iter().position(|c| c == SYMBOL_COLUMN) else { continue };
-        let label = schedule_label(s.id);
-        let rows = rows_in(d, &s);
-        let table = d.model.iter().find(|e| {
-            matches!(e.kind, cadcraft_doc::EntityKind::Table(_))
-                && read_link(&e.common.xdata).is_some_and(|(r, k, _)| r == LINK_SCHEDULE && k == label)
-        });
-        let Some(mut entity) = table.map(|e| (**e).clone()) else { continue };
-        if let cadcraft_doc::EntityKind::Table(t) = &mut entity.kind {
-            // The title and the headers come first. Only a table that still has these rows gets their lines.
-            let head = usize::from(t.title) + usize::from(t.header);
-            if t.cells.len() != rows.len() + head {
-                continue;
-            }
-            for (cells, row) in t.cells.iter_mut().skip(head).zip(&rows) {
-                if let Some(cell) = cells.get_mut(column).filter(|c| c.text == row.row.number) {
-                    cell.drawing = cell_drawing(&row.lines);
-                }
-            }
-        }
-        d.model.replace(entity);
-    }
 }
 
 fn legend_rows(d: &Drawing, s: &Schedule) -> Vec<LegendRow> {
@@ -149,7 +129,7 @@ fn into_row(e: Entry, columns: &[String]) -> LegendRow {
             _ => String::new(),
         })
         .collect();
-    LegendRow { row: ScheduleRow { number: e.code.to_string(), count: e.members.len(), members: e.members, cells }, lines: e.lines }
+    LegendRow { row: ScheduleRow { number: e.code.to_string(), count: e.members.len(), members: e.members, cells }, lines: e.lines, swatch: None }
 }
 
 /// The layers as a sheet shows them for `view`: as they were before any plan view was opened, then by its rules.

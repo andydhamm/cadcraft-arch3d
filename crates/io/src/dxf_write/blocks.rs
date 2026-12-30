@@ -100,6 +100,16 @@ pub(crate) fn table_block_entities(d: &Drawing, t: &Table, layer: &str) -> Vec<E
             kind: EntityKind::Solid(Solid { corners: [a, b, dd, cc] }),
         });
     }
+    // A block can't name our pictures: another program shows a swatch's colour.
+    for p in &g.pictures {
+        let [a, b, cc, dd] = p.corners().map(|p| p.to3(0.0));
+        let [red, green, blue] = p.fill;
+        out.push(Entity {
+            handle: Handle(0),
+            common: Common { color: Color::True(cadcraft_color::Rgb(red, green, blue)), ..c.clone() },
+            kind: EntityKind::Solid(Solid { corners: [a, b, dd, cc] }),
+        });
+    }
     for l in &g.lines {
         out.push(Entity {
             handle: Handle(0),

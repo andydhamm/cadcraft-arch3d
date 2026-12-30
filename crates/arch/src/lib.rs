@@ -68,6 +68,7 @@ pub mod library;
 pub mod light;
 pub mod light_symbol;
 pub mod material_library;
+pub mod material_rows;
 pub mod molding_line;
 pub mod molding_profile;
 pub mod molding_runs;
