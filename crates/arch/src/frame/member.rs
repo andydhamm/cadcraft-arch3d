@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, HeaderKind, LumberSize, opening_label, roof_label, room_label, wall_label};
+use cadcraft_doc::arch::{ArchId, EditPlace, EditSide, HeaderKind, LumberSize, PieceRef, opening_label, roof_label, room_label, wall_label};
 use cadcraft_geom::Vec2;
 
 use crate::boards::Board;
@@ -140,7 +140,17 @@ const PARTS: [(Framed, MemberRole, &str); 46] = [
 /// What the name of a mesh `frame-<part>` says: the part of the house and the role.
 pub fn of_mesh(material: &str) -> Option<(Framed, MemberRole)> {
     let part = material.strip_prefix("frame-")?.split(':').next()?;
-    PARTS.iter().find(|(.., name)| *name == part).map(|(framed, role, _)| (*framed, *role))
+    part_of(part)
+}
+
+/// The word a piece of `framed` in the role `role` is called in the name of its mesh.
+pub fn part_word(framed: Framed, role: MemberRole) -> &'static str {
+    role.part(framed)
+}
+
+/// What one of those words says: the part of the house and the role it belongs to.
+pub fn part_of(word: &str) -> Option<(Framed, MemberRole)> {
+    PARTS.iter().find(|(.., name)| *name == word).map(|(framed, role, _)| (*framed, *role))
 }
 
 impl MemberRole {
@@ -227,6 +237,8 @@ pub enum Place {
     At(Vec2),
     /// Round an opening.
     Opening(ArchId, Around),
+    /// A piece laid by hand, named by the count it was added as; nothing is laid there by a layout.
+    Added(u32),
 }
 
 /// What tells a member from every other one: its object, its role and its place, and which one it is of those that
@@ -258,8 +270,123 @@ impl std::fmt::Display for MemberKey {
                 };
                 write!(f, "{}.{side}", opening_label(id))?;
             }
+            Place::Added(n) => write!(f, "added{n}")?,
         }
         if self.nth > 0 { write!(f, "#{}", self.nth) } else { Ok(()) }
+    }
+}
+
+/// Reads back what [`std::fmt::Display`] writes: `w3/stud@1.625`, `w3/trimmer@o2.left`,
+/// `r0/roof-trimmer@1.200,3.000`, `level0/level-joist@2.000,3.000`, `w0/stud@added3`, with `#n` on the
+/// second and later pieces of one place. The word after the `/` says what part of the house and what role
+/// the piece is of, and the letter of the object's label must fit it.
+impl std::str::FromStr for MemberKey {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (host, rest) = s.split_once('/').ok_or_else(|| format!("`{s}` is no piece name: it has no `/`"))?;
+        let (part, place) = rest.split_once('@').ok_or_else(|| format!("`{s}` is no piece name: it has no `@`"))?;
+        let (framed, role) = part_of(part).ok_or_else(|| format!("`{s}` : `{part}` is no kind of piece"))?;
+        let host = host_of(host, part, framed)?;
+        let (place, nth) = match place.rsplit_once('#') {
+            Some((place, n)) => (place, n.parse().map_err(|_| format!("`{s}` : `{n}` is no count of pieces in a place"))?),
+            None => (place, 0),
+        };
+        Ok(MemberKey { host, role, place: place_of_text(place, host.framed, s)?, nth })
+    }
+}
+
+/// The letters at the front of an object's label, and the number at the end of it.
+fn split_label(label: &str) -> Option<(&str, u32)> {
+    let cut = label.char_indices().find(|(_, c)| !c.is_ascii_alphanumeric()).map_or(label.len(), |(i, _)| i);
+    let (letters, digits) = label.split_at(cut);
+    if digits.is_empty() || !letters.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some((letters, digits.parse().ok()?))
+}
+
+/// The object a label names, when the word of the piece and the label agree on the kind of it.
+fn host_of(label: &str, part: &str, framed: Framed) -> Result<Host, String> {
+    let (letters, id) = split_label(label).ok_or_else(|| format!("`{label}` is no object: it names no number"))?;
+    let word = match framed {
+        Framed::Wall => "w",
+        Framed::Floor | Framed::Ceiling | Framed::Roof => "r",
+        Framed::Level => "level",
+    };
+    if letters != word {
+        return Err(format!("`{label}` is no object of the kind `{part}`: one of those is `{word}<n>`"));
+    }
+    Ok(Host::new(framed, ArchId(id)))
+}
+
+/// The place a piece is in, as its name writes it.
+fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, String> {
+    let number = |v: &str| v.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("`{whole}` : `{v}` is no number"));
+    if let Some(n) = text.strip_prefix("added") {
+        let n: u32 = n.parse().map_err(|_| format!("`{whole}` : `{text}` is no place"))?;
+        return Ok(Place::Added(n));
+    }
+    if let Some((id, side)) = text.split_once('.') {
+        let side = match side {
+            "left" => Around::Left,
+            "right" => Around::Right,
+            "over" => Around::Over,
+            "under" => Around::Under,
+            _ => return Err(format!("`{whole}` : `{side}` is no side of an opening")),
+        };
+        let (_, id) = split_label(id).ok_or_else(|| format!("`{whole}` : `{id}` is no opening"))?;
+        return Ok(Place::Opening(ArchId(id), side));
+    }
+    if let Some((x, y)) = text.split_once(',') {
+        return Ok(Place::At(Vec2::new(number(x)?, number(y)?)));
+    }
+    Ok(Place::Along(number(text)?))
+}
+
+impl MemberKey {
+    /// This piece as the object it belongs to stores it: the word its role has, where it is put and which of those that
+    /// share a place it is. `None` for a piece laid by hand, which no layout has a place for.
+    pub fn piece(&self) -> Option<PieceRef> {
+        match self.place {
+            Place::Added(_) => None,
+            _ => Some(PieceRef { role: self.role.part(self.host.framed).to_string(), place: edit_place(self.place)?, nth: self.nth }),
+        }
+    }
+}
+
+/// Where a piece is in the frame, as the object it belongs to stores it.
+pub fn place_of(p: &EditPlace) -> Place {
+    match p {
+        EditPlace::Along(u) => Place::Along(*u),
+        EditPlace::At(v) => Place::At(Vec2::new(v[0], v[1])),
+        EditPlace::Opening { opening, side } => Place::Opening(
+            *opening,
+            match side {
+                EditSide::Left => Around::Left,
+                EditSide::Right => Around::Right,
+                EditSide::Over => Around::Over,
+                EditSide::Under => Around::Under,
+            },
+        ),
+    }
+}
+
+/// Where a place in the frame is in the object that stores it, `None` for a piece laid by hand.
+pub fn edit_place(p: Place) -> Option<EditPlace> {
+    match p {
+        Place::Along(u) => Some(EditPlace::Along(u)),
+        Place::At(v) => Some(EditPlace::At([v.x, v.y])),
+        Place::Opening(id, side) => Some(EditPlace::Opening {
+            opening: id,
+            side: match side {
+                Around::Left => EditSide::Left,
+                Around::Right => EditSide::Right,
+                Around::Over => EditSide::Over,
+                Around::Under => EditSide::Under,
+            },
+        }),
+        Place::Added(_) => None,
     }
 }
 
@@ -374,6 +501,8 @@ impl Laid {
             Place::Along(u) => (mm(u), i64::MAX),
             Place::At(p) => (mm(p.x), mm(p.y)),
             Place::Opening(id, side) => (i64::from(id.0), i64::MIN + side as i64),
+            // Nothing is laid here, so no two can share a place.
+            Place::Added(n) => (i64::from(n), i64::MIN + 9),
         };
         let count = self.seen.entry((role, a, b)).or_insert(0);
         let key = MemberKey { host: self.host, role, place, nth: *count };
@@ -411,6 +540,78 @@ mod tests {
         }
         for other in ["frame-", "frame-oak", "window-frame-dormer", "stud"] {
             assert_eq!(of_mesh(other), None, "{other}");
+        }
+    }
+
+    /// A two-storey house with a gable roof, a window and a stair: what the frame of it is laid out from.
+    fn two_storey() -> cadcraft_doc::arch::ArchModel {
+        use cadcraft_doc::arch::{ArchModel, FrameSettings, Level, LevelKind, Opening, OpeningKind, Roof, RoofDirective, Stair, Wall};
+        let mut m = ArchModel::default();
+        let corners = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+        m.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ceiling_height: 2.4, structure: 0.3, kind: LevelKind::Floor });
+        for level in [0, 1] {
+            for i in 0..4 {
+                let mut w = Wall::new(corners[i], corners[(i + 1) % 4], 0.2);
+                w.base_level = level;
+                // The end walls carry the gable.
+                if i == 1 || i == 3 {
+                    w.roof_directive = RoofDirective::Gable;
+                }
+                m.push_wall(w);
+            }
+        }
+        let window =
+            Opening { host: m.walls[0].id, offset: 2.0, width: 1.2, height: 1.2, sill: 0.9, kind: OpeningKind::Window, ..Opening::default() };
+        m.push_opening(window);
+        m.push_stair(Stair { from_level: 0, to_level: 1, ..Stair::default() });
+        if let Ok(roof) = crate::roof::build_roof(&m, 1, &Roof::default()) {
+            m.push_roof(roof);
+        }
+        m.frame = Some(FrameSettings { enabled: true, whole: true, ..FrameSettings::default() });
+        m
+    }
+
+    /// Every piece of a two-storey house is called by a name that reads back to the very piece it names.
+    #[test]
+    fn every_piece_reads_back_from_its_name() {
+        let m = two_storey();
+        let frame = crate::frame::HouseFrame::make(&m, None);
+        let keys: Vec<MemberKey> = frame.members().map(|x| x.key).collect();
+        assert!(keys.len() > 10, "the house framed too little: {}", keys.len());
+        for framed in [Framed::Wall, Framed::Floor, Framed::Ceiling, Framed::Roof] {
+            assert!(keys.iter().any(|k| k.host.framed == framed), "{framed:?} framed nothing");
+        }
+        assert!(keys.iter().any(|k| matches!(k.place, Place::Opening(..))), "no piece named by an opening");
+        for key in &keys {
+            let text = key.to_string();
+            let back: MemberKey = text.parse().unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!(back, *key, "{text}");
+            assert_eq!(back.to_string(), text);
+            assert!(back.piece().is_some(), "{text}");
+        }
+        // A piece laid by hand is called by its own count, reads back to itself, and is stored by nothing.
+        let added = MemberKey { host: Host::new(Framed::Wall, ArchId(0)), role: MemberRole::Stud, place: Place::Added(3), nth: 0 };
+        assert_eq!(added.to_string(), "w0/stud@added3");
+        assert_eq!(added.to_string().parse::<MemberKey>().unwrap_or_else(|e| panic!("{e}")), added);
+        assert!(added.piece().is_none());
+    }
+
+    /// A name that names nothing says what is wrong with it.
+    #[test]
+    fn a_name_that_is_none_says_what_is_wrong() {
+        for (name, wrong) in [
+            ("w0/banana@1", "`banana` is no kind of piece"),
+            ("w0 stud@1", "it has no `/`"),
+            ("w0/stud 1", "it has no `@`"),
+            ("x0/stud@1", "is no object of the kind `stud`"),
+            ("w0/joist@1.0", "is no object of the kind `joist`"),
+            ("w0/stud@1,x", "`x` is no number"),
+            ("w0/stud@o2.beside", "`beside` is no side of an opening"),
+            ("w0/stud@added", "`added` is no place"),
+            ("w0/stud@1#x", "`x` is no count"),
+        ] {
+            let err = name.parse::<MemberKey>().expect_err(name);
+            assert!(err.contains(wrong), "{name}: {err}");
         }
     }
 
