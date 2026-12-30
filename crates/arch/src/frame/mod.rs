@@ -87,6 +87,19 @@ fn not_built_of_studs(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(is, why)| is.then_some(why))
+    .or_else(|| on_another_wall(model, w))
+}
+
+/// Why the studs of the upper part of `w` can't go down through its lower one, a wall type of its own: that is of concrete,
+/// or its main layer is not where they stand.
+fn on_another_wall(model: &ArchModel, w: &Wall) -> Option<&'static str> {
+    let parts = model.layered_parts(w);
+    let [low, _] = parts.as_slice() else { return None };
+    if model.is_concrete_wall(&Wall { wall_type: low.ty.name.clone(), ..Wall::default() }) {
+        return Some("concrete");
+    }
+    let ((a, b), (p, q)) = (model.main_layer(w, Side::Right, true)?, model.main_layer(w, Side::Right, false)?);
+    (p < a - 1e-6 || q > b + 1e-6).then_some("below")
 }
 
 /// Whether `w` is to show its framing in place of its finish; [`HouseFrame::shows`] says whether it has one to show.

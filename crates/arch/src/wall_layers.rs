@@ -24,12 +24,25 @@ const SAME_CORNER: f64 = 1e-6;
 /// The strength of a main layer, and of a wall that has no layers.
 const MAIN: u8 = 6;
 const SOLID: u8 = 7;
+/// Two walls whose directions have a cross product below this run beside each other.
+const LEAST_TURN: f64 = 0.05;
+/// A wall that ends this little under the top of another one, or starts this little over its bottom, is as high (m).
+const AS_HIGH: f64 = 0.05;
 
 /// A piece of a layer: from where to where it goes along the layer's outer and its inner boundary (`u`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayerPiece {
     pub outer: (f64, f64),
     pub inner: (f64, f64),
+}
+
+/// Where another wall passes through a layer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Notch {
+    /// What it takes out of the layer.
+    pub piece: LayerPiece,
+    /// The wall that passes.
+    pub by: ArchId,
 }
 
 /// The layers of one wall, or of the lower or the upper part of one.
@@ -42,6 +55,8 @@ pub struct WallLayers<'a> {
     pub offsets: Vec<f64>,
     /// The pieces of each layer, from outside in.
     pub pieces: Vec<Vec<LayerPiece>>,
+    /// Where other walls pass through each layer. Over a lower one the layer goes on: [`passes`].
+    pub notches: Vec<Vec<Notch>>,
     path: WallPath,
 }
 
@@ -194,6 +209,8 @@ pub fn core_model(model: &ArchModel) -> Option<ArchModel> {
 struct Cut {
     outer: (f64, f64),
     inner: (f64, f64),
+    /// The wall that cuts; `None` for an opening.
+    by: Option<ArchId>,
 }
 
 /// A wall being worked on.
@@ -275,25 +292,25 @@ impl<'a> Strip<'a> {
         Some((*self.offsets.get(layer)?, *self.offsets.get(layer + 1)?))
     }
 
-    /// Let a band of another wall, between its lines `a` and `b`, through the layer `layer`.
-    fn cut(&mut self, layer: usize, a: (Vec2, Vec2), b: (Vec2, Vec2)) {
+    /// Let a band of the wall `by`, between its lines `a` and `b`, through the layer `layer`.
+    fn cut(&mut self, layer: usize, by: ArchId, a: (Vec2, Vec2), b: (Vec2, Vec2)) {
         let cut = self.band(layer).and_then(|(out, inn)| {
             let on = |n: f64| Some((self.crossing(n, a)?, self.crossing(n, b)?));
             let sorted = |(p, q): (f64, f64)| if p <= q { (p, q) } else { (q, p) };
-            Some(Cut { outer: sorted(on(out)?), inner: sorted(on(inn)?) })
+            Some(Cut { outer: sorted(on(out)?), inner: sorted(on(inn)?), by: Some(by) })
         });
         if let (Some(cut), Some(cuts)) = (cut, self.cuts.get_mut(layer)) {
             cuts.push(cut);
         }
     }
 
-    /// What is left of each layer between its ends and its cuts.
-    fn pieces(&mut self) -> Vec<Vec<LayerPiece>> {
+    /// What is left of each layer between its ends and its cuts, and what other walls took.
+    fn pieces(&mut self) -> Vec<(Vec<LayerPiece>, Vec<Notch>)> {
         let ends = self.starts.iter().zip(&self.ends);
         ends.zip(&mut self.cuts)
             .map(|((start, end), cuts)| {
                 cuts.sort_by(|a, b| (a.outer.0 + a.inner.0).total_cmp(&(b.outer.0 + b.inner.0)));
-                let mut out = Vec::new();
+                let (mut out, mut notches) = (Vec::new(), Vec::new());
                 let mut from = *start;
                 let mut push = |from: (f64, f64), to: (f64, f64)| {
                     if to.0 - from.0 + to.1 - from.1 > 2.0 * EPS {
@@ -306,10 +323,14 @@ impl<'a> Strip<'a> {
                         continue;
                     }
                     push(from, a);
+                    let taken = LayerPiece { outer: (a.0.max(from.0), b.0.min(end.0)), inner: (a.1.max(from.1), b.1.min(end.1)) };
+                    if let Some(by) = c.by.filter(|_| taken.outer.1 - taken.outer.0 > EPS && taken.inner.1 - taken.inner.0 > EPS) {
+                        notches.push(Notch { piece: taken, by });
+                    }
                     from = (from.0.max(b.0), from.1.max(b.1));
                 }
                 push(from, *end);
-                out
+                (out, notches)
             })
             .collect()
     }
@@ -382,11 +403,11 @@ fn solve<'a>(
         let Some(p) = s.part else { continue };
         if openings {
             for (a, b) in crate::symbol::poché_gaps(model, s.wall.id) {
-                s.cuts.iter_mut().for_each(|c| c.push(Cut { outer: (a, b), inner: (a, b) }));
+                s.cuts.iter_mut().for_each(|c| c.push(Cut { outer: (a, b), inner: (a, b), by: None }));
             }
         }
-        let pieces = s.pieces();
-        out.push(WallLayers { wall: s.wall.id, part: p.part, ty: p.ty, offsets: s.offsets, pieces, path: s.path });
+        let (pieces, notches) = s.pieces().into_iter().unzip();
+        out.push(WallLayers { wall: s.wall.id, part: p.part, ty: p.ty, offsets: s.offsets, pieces, notches, path: s.path });
     }
     out
 }
@@ -397,9 +418,57 @@ fn two<'s, 'a>(strips: &'s mut [Strip<'a>], i: usize, j: usize) -> Option<(&'s m
     Some((a, b))
 }
 
-/// Clean up the walls that end at one place: a corner of two, or one wall against two that go straight on.
+/// Let the wall `i` end square where it ends at `end`.
+fn square(strips: &mut [Strip<'_>], (i, end): (usize, End)) {
+    let Some(s) = strips.get_mut(i) else { return };
+    let u = s.along(end.point(&s.wall));
+    let ends = if end == End::Start { &mut s.starts } else { &mut s.ends };
+    ends.iter_mut().for_each(|e| *e = (u, u));
+}
+
+/// Where the face of `host` lies, left of its line, that a wall going `back` from it stands at.
+fn near_face(host: &Strip<'_>, back: Vec2) -> Option<f64> {
+    let far = |a: f64, b: f64| if host.dir().perp().dot(back) > 0.0 { a.max(b) } else { a.min(b) };
+    Some(far(*host.offsets.first()?, *host.offsets.last()?))
+}
+
+/// The walls `stems` end at one place on `hosts` from its two sides, with no more than one on each: each stands against
+/// the hosts as if it were alone. `hosts` is as in [`stem`].
+fn both_sides(strips: &mut [Strip<'_>], stems: &[(usize, End)], hosts: &[(usize, bool)]) -> bool {
+    let Some(host) = hosts.first() else { return false };
+    let away = |s: &Strip<'_>, end: End| if end == End::Start { s.dir() } else { -s.dir() };
+    let side = |strips: &[Strip<'_>], (i, end): (usize, End)| Some(strips.get(host.0)?.dir().cross(away(strips.get(i)?, end)));
+    let sides: Option<Vec<f64>> = stems.iter().map(|s| side(strips, *s)).collect();
+    if !sides.is_some_and(|s| matches!(s.as_slice(), [a, b] if a.abs() > LEAST_TURN && b.abs() > LEAST_TURN && a * b < 0.0)) {
+        return false;
+    }
+    for (i, end) in stems {
+        let Some((s, h)) = two(strips, *i, host.0) else { continue };
+        if s.part.is_none() {
+            continue;
+        }
+        let Some(face) = near_face(h, away(s, *end)) else { continue };
+        for layer in 0..s.strength.len() {
+            let Some((out, inn)) = s.band(layer) else { continue };
+            if let (Some(p), Some(q)) = (s.crossing(out, h.line(face)), s.crossing(inn, h.line(face))) {
+                s.end_mut(layer, *end).into_iter().for_each(|e| *e = (p, q));
+            }
+        }
+        stem(strips, (*i, *end), hosts);
+    }
+    true
+}
+
+/// Clean up the walls that end at one place: a corner of two, one wall against two that go straight on, or two walls that
+/// end on a third from its two sides.
 fn clean_node(model: &ArchModel, strips: &mut [Strip<'_>], ends: &[(ArchId, End)]) {
     let at: Vec<(usize, End)> = ends.iter().filter_map(|(id, end)| Some((strips.iter().position(|s| s.wall.id == *id)?, *end))).collect();
+    if let [a, b] = at.as_slice()
+        && let Some(host) = host_of(model, strips, *a, *b)
+        && both_sides(strips, &[*a, *b], &[(host, false)])
+    {
+        return;
+    }
     let fit = |i: usize| strips.get(i).is_some_and(|s| s.part.is_some() && s.straight());
     if at.iter().any(|(i, _)| !fit(*i)) {
         return;
@@ -428,19 +497,52 @@ fn clean_node(model: &ArchModel, strips: &mut [Strip<'_>], ends: &[(ArchId, End)
                     && let Some(turned) = straight_on(strips, (i, a), (j, b))
                 {
                     // Both parts of the straight wall end square where the third one comes in.
-                    for (s, end) in [(i, a), (j, b)] {
-                        let Some(s) = strips.get_mut(s) else { continue };
-                        let u = s.along(end.point(&s.wall));
-                        let ends = if end == End::Start { &mut s.starts } else { &mut s.ends };
-                        ends.iter_mut().for_each(|e| *e = (u, u));
-                    }
+                    square(strips, (i, a));
+                    square(strips, (j, b));
                     stem(strips, (k, c), &[(i, false), (j, turned)]);
                     return;
                 }
             }
         }
+        // A crossing drawn as four walls: two go on, and the others stand against them.
+        [w, x, y, z] if [(w, x), (w, y), (w, z), (x, y), (x, z), (y, z)].iter().all(|(p, q)| p.0 != q.0 && meet(p.0, q.0)) => {
+            for (a, b, c, d) in [(w, x, y, z), (w, y, x, z), (w, z, x, y), (x, y, w, z), (x, z, w, y), (y, z, w, x)] {
+                if let Some(turned) = straight_on(strips, *a, *b) {
+                    let was: Vec<_> =
+                        [a, b].into_iter().filter_map(|(i, _)| strips.get(*i).map(|s| (*i, s.starts.clone(), s.ends.clone()))).collect();
+                    square(strips, *a);
+                    square(strips, *b);
+                    if both_sides(strips, &[*c, *d], &[(a.0, false), (b.0, turned)]) {
+                        return;
+                    }
+                    for (i, starts, ends) in was {
+                        if let Some(s) = strips.get_mut(i) {
+                            (s.starts, s.ends) = (starts, ends);
+                        }
+                    }
+                }
+            }
+        }
         _ => {}
     }
+}
+
+/// The wall that two others end on the middle of, both at the same place.
+fn host_of(model: &ArchModel, strips: &[Strip<'_>], (i, a): (usize, End), (j, b): (usize, End)) -> Option<usize> {
+    let (s, t) = (strips.get(i)?, strips.get(j)?);
+    if i == j || !s.straight() || !t.straight() || (s.part.is_none() && t.part.is_none()) {
+        return None;
+    }
+    let (p, q) = (a.point(&s.wall), b.point(&t.wall));
+    let on = |h: &Strip<'_>| on_middle(h, p) && on_middle(h, q) && share_level(model, &s.wall, &h.wall) && share_level(model, &t.wall, &h.wall);
+    strips.iter().enumerate().position(|(k, h)| k != i && k != j && on(h))
+}
+
+/// Whether `p` lies on the line of the straight wall `h`, between its ends.
+fn on_middle(h: &Strip<'_>, p: Vec2) -> bool {
+    let (u, len) = (h.along(p), h.path.length());
+    let off = (p - h.path.point(0.0, 0.0)).cross(h.dir());
+    h.straight() && off.abs() < ENDPOINT_TOL && u > ENDPOINT_TOL && u < len - ENDPOINT_TOL
 }
 
 /// Whether two walls that end at one place go straight on through it with the same layers in the same places. `Some(true)`:
@@ -577,17 +679,8 @@ fn clean_stems(model: &ArchModel, strips: &mut [Strip<'_>]) {
                 continue;
             }
             let p = end.point(&s.wall);
-            let host = strips.iter().position(|h| {
-                let (u, len) = (h.along(p), h.path.length());
-                let off = (p - h.path.point(0.0, 0.0)).cross(h.dir());
-                h.straight()
-                    && h.part.is_some()
-                    && h.wall.id != s.wall.id
-                    && off.abs() < ENDPOINT_TOL
-                    && u > ENDPOINT_TOL
-                    && u < len - ENDPOINT_TOL
-                    && share_level(model, &s.wall, &h.wall)
-            });
+            let host =
+                strips.iter().position(|h| h.part.is_some() && h.wall.id != s.wall.id && on_middle(h, p) && share_level(model, &s.wall, &h.wall));
             found.extend(host.map(|h| (i, end, h)));
         }
     }
@@ -621,6 +714,7 @@ fn stem(strips: &mut [Strip<'_>], (i, end): (usize, End), hosts: &[(usize, bool)
     if !ok {
         return;
     }
+    let by = s.wall.id;
     let mut stops = Vec::new();
     let mut cuts = Vec::new();
     for (l, strength) in s.strength.iter().enumerate() {
@@ -636,7 +730,7 @@ fn stem(strips: &mut [Strip<'_>], (i, end): (usize, End), hosts: &[(usize, bool)
     }
     for (host, turned) in hosts {
         let Some(h) = strips.get_mut(*host) else { continue };
-        cuts.iter().for_each(|(k, a, b)| h.cut(if *turned { n - 1 - k } else { *k }, *a, *b));
+        cuts.iter().for_each(|(k, a, b)| h.cut(if *turned { n - 1 - k } else { *k }, by, *a, *b));
     }
     if let Some(s) = strips.get_mut(i) {
         for (l, e) in stops {
@@ -672,45 +766,97 @@ fn clean_crossings(model: &ArchModel, strips: &mut [Strip<'_>]) {
                 let (Some(x), Some(y)) = (s.band(a), t.band(b)) else { continue };
                 if s.strength.get(a) >= t.strength.get(b) {
                     let lines = (s.line(x.0), s.line(x.1));
-                    t.cut(b, lines.0, lines.1);
+                    t.cut(b, s.wall.id, lines.0, lines.1);
                 } else {
                     let lines = (t.line(y.0), t.line(y.1));
-                    s.cut(a, lines.0, lines.1);
+                    s.cut(a, t.wall.id, lines.0, lines.1);
                 }
             }
         }
     }
 }
 
+/// The bottom of `w` (absolute z) and its top along it, over that: what the roof makes of it, or a ceiling that slopes.
+fn top_line(model: &ArchModel, w: &Wall) -> Option<(f64, Vec<Vec2>)> {
+    let (base, top) = crate::wall_top::wall_span(model, w)?;
+    let straight = crate::roof_parts::straight(model);
+    let roof = crate::outer_side::with_footprint(model, w.base_level, |fp| crate::wall_top::roof_top_polyline_in(&straight, fp, w, base, top));
+    let line = roof.map(|l| past_ends(l, w.thickness)).or_else(|| crate::ceiling::vault::risen_top(model, w, base, top));
+    Some((base, line.unwrap_or_else(|| vec![Vec2::new(0.0, top - base), Vec2::new(w.length(), top - base)])))
+}
+
+/// `line` going on by `by` past its two ends as it runs there: at a corner the outer layers do.
+fn past_ends(mut line: Vec<Vec2>, by: f64) -> Vec<Vec2> {
+    let on = |a: Vec2, b: Vec2| (a.x - b.x).abs().gt(&EPS).then(|| a + (a - b) * (by / (a.x - b.x).abs()));
+    if let [a, b, ..] = line.as_slice()
+        && let Some(p) = on(*a, *b)
+    {
+        line.insert(0, p);
+    }
+    if let [.., b, a] = line.as_slice()
+        && let Some(p) = on(*a, *b)
+    {
+        line.push(p);
+    }
+    line
+}
+
+/// The bottom and the top of `w` beside the place `p` (absolute z).
+fn rises(model: &ArchModel, w: &Wall, p: Vec2) -> Option<(f64, f64)> {
+    let (base, line) = top_line(model, w)?;
+    let u = w.path()?.project(p).0.clamp(0.0, w.length());
+    Some((base, base + height_on(&line, u)))
+}
+
+/// From where to where `other` passes through the layers of `host` at the place `p` (absolute z); a side to which it goes as
+/// far as `host` does is endless. `None` when one of them is not there.
+pub fn passes(model: &ArchModel, host: &Wall, other: &Wall, p: Vec2) -> Option<(f64, f64)> {
+    let ((bottom, top), (from, to)) = (rises(model, host, p)?, rises(model, other, p)?);
+    Some((if from > bottom + AS_HIGH { from } else { f64::NEG_INFINITY }, if to < top - AS_HIGH { to } else { f64::INFINITY }))
+}
+
 /// The net area of each layer of `layers`, as made without openings (m2): what its pieces cover seen square to the wall, up
-/// to the wall's own top under a roof, less the holes for its doors and windows, each once.
+/// to the wall's own top under a roof or a sloped ceiling, less the holes for its doors and windows, each once. Over a lower
+/// wall that ends on this one its layers go on.
 pub fn net_areas(model: &ArchModel, layers: &WallLayers<'_>) -> Vec<f64> {
     let none = || vec![0.0; layers.pieces.len()];
     let Some(w) = model.wall(layers.wall) else { return none() };
-    let Some((base, top)) = crate::wall_top::wall_span(model, w) else { return none() };
+    let Some((base, line)) = top_line(model, w) else { return none() };
     let split = w.split.as_ref().map(|s| s.height);
     let (from, to) = match layers.part {
-        WallPart::Whole => (0.0, top - base),
-        WallPart::Below => (0.0, split.unwrap_or(top - base)),
-        WallPart::Above => (split.unwrap_or(0.0), top - base),
+        WallPart::Whole => (0.0, f64::INFINITY),
+        WallPart::Below => (0.0, split.unwrap_or(f64::INFINITY)),
+        WallPart::Above => (split.unwrap_or(0.0), f64::INFINITY),
     };
-    let len = layers.path.length();
-    let line =
-        crate::wall_top::roof_top_polyline(model, w, base, top).unwrap_or_else(|| vec![Vec2::new(0.0, top - base), Vec2::new(len, top - base)]);
     let holes: Vec<Hole> = model.openings_on(w.id).into_iter().filter(|o| o.kind != OpeningKind::Niche).filter_map(Hole::of).collect();
-    let areas = layers.pieces.iter().enumerate().map(|(l, pieces)| {
-        pieces
-            .iter()
-            .map(|p| {
-                let (u0, u1) = ((p.outer.0 + p.inner.0) / 2.0, (p.outer.1 + p.inner.1) / 2.0);
-                let width = layers.ty.layers.get(l).map_or(0.0, |l| l.thickness);
-                // On a curved wall an outer layer is longer than an inner one.
-                let stretch = if u1 - u0 > EPS && width > EPS { polygon_area(&layers.ring(l, p)) / width / (u1 - u0) } else { 0.0 };
-                stretch * net_area(&line, (u0, u1), (from, to), &holes)
-            })
-            .sum()
+    let area = |l: usize, p: &LayerPiece, v: (f64, f64)| {
+        let v = (v.0.max(from), v.1.min(to));
+        let (u0, u1) = ((p.outer.0 + p.inner.0) / 2.0, (p.outer.1 + p.inner.1) / 2.0);
+        let width = layers.ty.layers.get(l).map_or(0.0, |l| l.thickness);
+        if v.1 <= v.0 || u1 - u0 <= EPS || width <= EPS {
+            return 0.0;
+        }
+        // On a curved wall an outer layer is longer than an inner one.
+        polygon_area(&layers.ring(l, p)) / width / (u1 - u0) * net_area(&line, (u0, u1), v, &holes)
+    };
+    let beside = |l: usize, n: &Notch| {
+        let Some(other) = model.wall(n.by) else { return 0.0 };
+        let at = layers.path.point((n.piece.outer.0 + n.piece.outer.1) / 2.0, 0.0);
+        let Some((a, b)) = passes(model, w, other, at) else { return 0.0 };
+        area(l, &n.piece, (0.0, a - base)) + area(l, &n.piece, (b - base, f64::INFINITY))
+    };
+    let whole = layers.pieces.iter().enumerate().map(|(l, pieces)| pieces.iter().map(|p| area(l, p, (from, to))).sum::<f64>());
+    let notches = layers.notches.iter().enumerate().map(|(l, all)| all.iter().map(|n| beside(l, n)).sum::<f64>());
+    whole.zip(notches).map(|(a, b)| a + b).collect()
+}
+
+/// The height at `x` of the line `top`, points along a wall that rise in `x`.
+fn height_on(top: &[Vec2], x: f64) -> f64 {
+    let over = top.windows(2).find_map(|w| match w {
+        [a, b] if x >= a.x && x <= b.x && b.x - a.x > EPS => Some(a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)),
+        _ => None,
     });
-    areas.collect()
+    over.or_else(|| if top.first().is_some_and(|p| x < p.x) { top.first() } else { top.last() }.map(|p| p.y)).unwrap_or(0.0)
 }
 
 /// A hole in a wall, along it and up from its bottom (m).
@@ -747,13 +893,6 @@ pub fn net_area(top: &[Vec2], u: (f64, f64), v: (f64, f64), holes: &[Hole]) -> f
     }
     at.retain(|x| *x >= u.0 && *x <= u.1);
     at.sort_by(f64::total_cmp);
-    let height = |x: f64| -> f64 {
-        let over = top.windows(2).find_map(|w| match w {
-            [a, b] if x >= a.x && x <= b.x && b.x - a.x > EPS => Some(a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)),
-            _ => None,
-        });
-        over.or_else(|| top.last().map(|p| p.y)).unwrap_or(0.0)
-    };
     at.windows(2)
         .filter_map(|w| match w {
             [a, b] if b - a > EPS => Some((*a, *b)),
@@ -762,7 +901,7 @@ pub fn net_area(top: &[Vec2], u: (f64, f64), v: (f64, f64), holes: &[Hole]) -> f
         .map(|(a, b)| {
             // In between everything is straight, so the middle says it all.
             let mid = (a + b) / 2.0;
-            let high = height(mid).min(v.1);
+            let high = height_on(top, mid).min(v.1);
             let mut spans: Vec<(f64, f64)> =
                 holes.iter().filter(|h| h.u.0 < mid && h.u.1 > mid).map(|h| (h.v.0.max(v.0), h.v.1.min(high))).filter(|s| s.1 > s.0).collect();
             spans.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -921,6 +1060,90 @@ mod tests {
             assert!((covered(&all) - whole).abs() < 1e-9, "{} is not {whole}", covered(&all));
             assert!(of(&all, two).pieces.iter().all(|p| p.len() == 1));
         }
+    }
+
+    /// Two walls that end on one from its two sides, at the same place, are two Ts.
+    #[test]
+    fn walls_that_end_on_both_sides_of_one_each_end_on_it() {
+        let mut m = model();
+        let host = wall(&mut m, "Part", (0.0, 0.0), (6.0, 0.0), false);
+        let up = wall(&mut m, "Part", (3.0, 0.0), (3.0, 3.0), false);
+        let down = wall(&mut m, "Part", (3.0, -3.0), (3.0, 0.0), false);
+        let all = wall_layers(&m, false);
+        let whole = 6.0 * 0.115 + 2.0 * (3.0 - 0.0575) * 0.115;
+        assert!((covered(&all) - whole).abs() < 1e-9, "{} is not {whole}", covered(&all));
+        // The studs of the host go through, those of the others end on them.
+        spans(of(&all, host), 1, &[(0.0, 6.0)]);
+        assert_eq!(of(&all, host).pieces.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 2]);
+        assert!((of(&all, up).pieces[1][0].outer.0 - 0.0445).abs() < 1e-9);
+        assert!((of(&all, down).pieces[1][0].outer.1 - (3.0 - 0.0445)).abs() < 1e-9);
+        // On a wall without layers they end at its faces.
+        m.walls[0].wall_type = "Interior".into();
+        let all = wall_layers(&m, false);
+        assert!((of(&all, up).pieces[1][0].outer.0 - 0.0575).abs() < 1e-9);
+        assert!((covered(&all) - 2.0 * (3.0 - 0.0575) * 0.115).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_crossing_drawn_as_four_walls_is_a_crossing() {
+        let mut m = model();
+        for end in [(3.0, 0.0), (0.0, 3.0), (-3.0, 0.0), (0.0, -3.0)] {
+            wall(&mut m, "Part", (0.0, 0.0), end, false);
+        }
+        let all = wall_layers(&m, false);
+        let whole = 6.0 * 0.115 + 2.0 * (3.0 - 0.0575) * 0.115;
+        assert!((covered(&all) - whole).abs() < 1e-9, "{} is not {whole}", covered(&all));
+        assert!((of(&all, ArchId(1)).pieces[1][0].outer.0 - 0.0445).abs() < 1e-9);
+    }
+
+    /// Worked out by hand: a wall 1 m high that ends on one of 2.4 m takes 0.089 m of its board out up to 1 m.
+    #[test]
+    fn over_a_lower_wall_the_layers_go_on() {
+        let mut m = model();
+        let host = wall(&mut m, "Part", (0.0, 0.0), (6.0, 0.0), false);
+        let low = wall(&mut m, "Part", (3.0, 0.0), (3.0, 3.0), false);
+        m.walls[1].height = 1.0;
+        let all = wall_layers(&m, false);
+        let areas = net_areas(&m, of(&all, host));
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        // The type's outside is on the right of an inside wall: its last layer is on the left, where the other wall is.
+        assert!(near(areas[0], 14.4) && near(areas[1], 14.4) && near(areas[2], 14.4 - 0.089), "{areas:?}");
+        assert!(near(net_areas(&m, of(&all, low))[1], 3.0 - 0.0445));
+        m.walls[1].height = 2.4;
+        let all = wall_layers(&m, false);
+        assert!(near(net_areas(&m, of(&all, host))[2], 14.4 - 0.089 * 2.4));
+    }
+
+    /// Worked out by hand: under a roof that rises 0.5 in 1 from 2.4 m over the outer faces, a wall across it goes up to the
+    /// underside: the gable by the roof of its own, the inside wall because its rooms have a ceiling that follows the roof.
+    #[test]
+    fn a_gable_and_a_wall_under_a_sloped_ceiling_have_their_triangle() {
+        use cadcraft_doc::arch::{Roof, RoofDirective, Room};
+        let mut m = model();
+        house(&mut m, "Part");
+        (m.walls[1].roof_directive, m.walls[3].roof_directive) = (RoofDirective::Gable, RoofDirective::Gable);
+        m.walls.iter_mut().for_each(|w| w.height = 2.4);
+        let inside = wall(&mut m, "Part", (3.0, 0.0), (3.0, 4.0), false);
+        m.walls[4].height = 2.4;
+        let h = 0.0575;
+        for (x0, x1) in [(h, 3.0 - h), (3.0 + h, 6.0 - h)] {
+            let polygon = vec![Vec2::new(x0, h), Vec2::new(x1, h), Vec2::new(x1, 4.0 - h), Vec2::new(x0, 4.0 - h)];
+            m.push_room(Room { polygon, flat_ceiling: false, ..Room::default() });
+        }
+        let seed = Roof { pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.2, ..Roof::default() };
+        let roof = crate::roof::build_roof(&m, 0, &seed).unwrap();
+        m.push_roof(roof);
+        let all = wall_layers(&m, false);
+        // From y = -e to y = 4 + e it is 2.4 m, and over that 0.5 for each metre from the nearer outer face.
+        let by_hand = |e: f64| (4.0 + 2.0 * e) * 2.4 + 0.5 * ((2.0 + h).powi(2) - (h - e).powi(2));
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        let gable = net_areas(&m, of(&all, ArchId(1)));
+        // The outer board goes from outer face to outer face at its outside and 0.013 less at its inside: 0.051 in the middle.
+        assert!(near(gable[1], by_hand(0.0)), "{} is not {}", gable[1], by_hand(0.0));
+        assert!(near(gable[0], by_hand(0.051)), "{} is not {}", gable[0], by_hand(0.051));
+        // The studs of the inside wall end on those of the outside ones, 0.0445 from their lines.
+        let studs = net_areas(&m, of(&all, inside))[1];
+        assert!(near(studs, by_hand(-0.0445)), "{studs} is not {}", by_hand(-0.0445));
     }
 
     /// There are more places where walls end than there are walls.

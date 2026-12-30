@@ -77,10 +77,16 @@ fn named(s: &Session, p: &Value) -> Result<Vec<ArchId>> {
     if let Some(id) = ids.iter().find(|id| doc.arch.wall(**id).is_none()) {
         return Err(bad(CMD, format!("unknown wall `{}`", wall_label(*id))));
     }
-    if doc.layer("A-WALL").is_some_and(|l| l.locked) {
-        return Err(bad(CMD, "layer A-WALL is locked"));
-    }
+    unlocked(CMD, s)?;
     Ok(ids)
+}
+
+/// Refuse to change walls while their layer is locked.
+pub(super) fn unlocked(cmd: &str, s: &Session) -> Result<()> {
+    if s.doc()?.layer("A-WALL").is_some_and(|l| l.locked) {
+        return Err(bad(cmd, "layer A-WALL is locked"));
+    }
+    Ok(())
 }
 
 /// What one call changes; a field left out stays as it is on each wall.
@@ -278,6 +284,7 @@ pub(super) fn follow_types(cmd: &str, m: &mut ArchModel, before: &ArchModel, ids
         // What is in the wall keeps its place in the house.
         let along = (start - w.start).dot(was.normalized());
         m.openings.iter_mut().filter(|o| o.host == w.id).for_each(|o| o.offset -= along);
+        m.electrical.iter_mut().filter(|e| e.wall == w.id).for_each(|e| e.offset -= along);
         (w.start, w.end) = (start, end);
     }
     let changed: Vec<ArchId> = m.walls.iter().zip(&before.walls).filter(|(a, b)| a != b).map(|(a, _)| a.id).collect();
@@ -300,6 +307,15 @@ pub(super) fn follow_types(cmd: &str, m: &mut ArchModel, before: &ArchModel, ids
     for o in m.openings.iter().filter(|o| changed.contains(&o.host)) {
         if let (Err(why), Some(Ok(()))) = (fits(m, o), before.openings.iter().find(|b| b.id == o.id).map(|b| fits(before, b))) {
             return Err(bad(cmd, format!("o{} would no longer fit {}: {why}", o.id.0, wall_label(o.host))));
+        }
+    }
+    for e in m.electrical.iter().filter(|e| changed.contains(&e.wall)) {
+        let on = |m: &ArchModel, at: f64| m.wall(e.wall).is_some_and(|w| at >= 0.0 && at <= w.length());
+        if !on(m, e.offset) && before.electrical.iter().find(|b| b.id == e.id).is_some_and(|b| on(before, b.offset)) {
+            return Err(bad(
+                cmd,
+                format!("{} would no longer be on {}: move it first", cadcraft_doc::arch::electrical_label(e.id), wall_label(e.wall)),
+            ));
         }
     }
     Ok(shifted.kept)

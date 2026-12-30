@@ -1328,14 +1328,20 @@ A drawing lists the installed catalogs its library items come from, so that whoe
   part has the thickness of the lower one and must be at least as thick. One step of depth only, so no type is below itself.
 - **Faces** (`arch3d::wall_faces`): a face of a layer whose material can be shown is a mesh `wall-face:<material key>` of its own.
   A finish or a paint of the wall goes before it. `arch::paint::layer_shown` says the same to the painter and `arch.inspect`.
-- **Areas**: `wall_layers::net_areas` answers what each layer covers without the openings, corners and tops included. A list of
-  materials can take its rows from it (`arch.inspect {"wallLayers": true}` shows them).
+- **Areas**: `wall_layers::net_areas` answers what each layer covers without the openings, up to the top the roof or a sloped
+  ceiling gives the wall, corners included. A list of materials can take its rows from it (`arch.inspect {"wallLayers": true}`
+  shows them). Where another wall passes through a layer it leaves a `Notch`; `passes` says up to which height, and over that
+  the layer goes on, in areas and in sections.
 - **Catalog and clipboard**: an item of kind `wallType` holds the type and the one below it. Walls go on the clipboard with their
   openings, outlets, types and materials (`cmd::arch::wall_clip`) in the arch part of `ClipSource::defs`; the text for other
   programs has none of them. A type of the same name that differs comes in under a new name.
-- Not done: layers of a wall turn no corner into an opening (they end at its rough edge); layers of the trapezoid over a wall
-  under a sloped ceiling have their area but no section of their own at the slope; a layer set in IFC has no offset
-  (`IfcMaterialLayerSetUsage`), as the body is a mesh; no R-value goes into IFC, as its unit is not known; no heat calculation.
+- **Who asks how often**: `outer_side` keeps the footprints of the last drawing it was asked about, since a dimension asks for
+  one wall at a time.
+- Not done: layers turn no corner into an opening (they end at its rough edge); three walls that end at one place with no two
+  of them in line and alike, and walls that end on or cross a curved one, keep the ends of the joined walls, so their layers
+  can overlap a little there; the studs of a wall on a lower one of concrete are not laid out; a layer set in IFC has no
+  offset (`IfcMaterialLayerSetUsage`), as the body is a mesh; no R-value goes into IFC, as its unit is not known; no heat
+  calculation.
 
 ## The 3D view loads beside the window
 

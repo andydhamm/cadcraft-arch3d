@@ -160,6 +160,12 @@ impl ArchModel {
         for w in &mut walls {
             let mut as_typed = w.clone();
             self.follow_type(&mut as_typed);
+            // What is below its type would end over the wall: then it has none.
+            let over = as_typed.split.as_ref().is_some_and(|s| s.height + super::MIN_PONY > as_typed.height + 1e-9);
+            if let Some(t) = self.wall_ruler(&as_typed).filter(|t| over && t.below.is_some()) {
+                (as_typed.split, as_typed.thickness) = (None, t.total());
+                as_typed.layers = t.layers.iter().map(|l| (l.label().to_string(), l.thickness)).collect();
+            }
             if (as_typed.thickness - w.thickness).abs() > 1e-9 || as_typed.split != w.split || as_typed.layers != w.layers {
                 messages.push(format!("{}: made as thick as its type `{}`", w.id, w.wall_type));
                 *w = as_typed;

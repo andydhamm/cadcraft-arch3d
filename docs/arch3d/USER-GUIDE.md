@@ -495,7 +495,8 @@ type follow: their rooms, dimensions, floors and studs too. One step back undoes
 - **Dimensions to** the surface, the main layer or the middle of the wall.
 - **Side that stays** is the face that keeps its place when the type gets thicker.
 - **Stud size** and **stud spacing** go before those of the house. What a single wall is given goes before both.
-- **Type below** another type up to a height, as for a wall on a low masonry one. It must be at least as thick.
+- **Type below** another type up to a height, as for a wall on a low masonry one. It must be at least as thick. Where its
+  main layer is of concrete, or is not where the studs over it stand, the framing leaves the wall out and says so.
 - **R-values** are what you type in, and are only added up. The program does no heat calculation.
 - **Add to User Catalog** keeps a type for other drawings, **Get From User Catalog** brings it in. A wall that you copy and
   paste into another drawing brings its type along.

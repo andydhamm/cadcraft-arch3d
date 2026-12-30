@@ -215,6 +215,13 @@ fn what_a_file_says_wrong_is_put_right_once() {
     let messages = m.validate();
     assert!(messages.iter().any(|t| t.contains("`Plinth`")) && messages.iter().any(|t| t.contains("`Pony`")), "{messages:?}");
     assert!(m.walls.iter().all(|w| w.thickness.is_finite()) && m.validate().is_empty());
+    // What is below ends over the top of the wall: there is none.
+    let mut high = model();
+    let pony = high.types.iter_mut().find(|t| t.name == "Pony").unwrap();
+    pony.below = Some(BelowPart { wall_type: "Plinth".into(), height: 50.0 });
+    high.push_wall(Wall { split: Some(WallSplit { height: 50.0, upper: "Pony".into(), upper_thickness: 0.3 }), ..wall("Pony", 0.35) });
+    assert!(!high.validate().is_empty());
+    assert!(high.walls[0].split.is_none() && near(high.walls[0].thickness, 0.3) && high.validate().is_empty());
     m.types.push(veneer());
     assert!(m.validate().iter().any(|t| t.contains("another type of that name")));
     assert!(m.ruling_type("Veneer").is_some());

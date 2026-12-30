@@ -165,6 +165,7 @@ fn what_makes_no_sense_is_refused_and_changes_nothing() {
         ("walltype", layer("thickness", json!("0.1")), "layer 2"),
         ("walltype", layer("function", json!("stud")), "layer 2"),
         ("walltype", layer("material", json!("")), "layer 2"),
+        ("walltype", layer("name", json!("a\nb")), "can't be shown"),
         ("walltype", layer("fill", json!("NOPE")), "layer 2"),
         ("walltype", layer("material", json!("item:material:no-such")), "no-such"),
         ("walltype.edit", json!({"name": "Mine"}), "give what to change"),
@@ -238,6 +239,61 @@ fn copies_and_mirrored_walls_keep_their_layers_outside_out() {
         let far = |i: usize| row.rings(i).iter().flatten().map(|p| (*p - middle).x.abs().max((*p - middle).y.abs() + 1.0)).fold(0.0, f64::max);
         assert!(far(0) > far(1) && far(1) > far(2), "{}: {} {} {}", w.id, far(0), far(1), far(2));
     }
+}
+
+#[test]
+fn outlets_and_doors_keep_their_places() {
+    let mut s = house("outside");
+    go(&mut s, "wall", json!({"points": [[3, 0], [3, 4]], "type": "Interior", "height": 2.4}));
+    for (wall, offset) in [("w0", 1.5), ("w4", 1.0)] {
+        go(&mut s, "outlet", json!({"kind": "duplex", "wall": wall, "offset": offset, "side": "left"}));
+    }
+    go(&mut s, "door", json!({"wall": "w0", "offset": 4.0, "width": 0.9, "height": 2.05}));
+    let at = |m: &ArchModel| -> Vec<(f64, f64)> {
+        let on = |id: ArchId, u: f64| m.wall(id).map(|w| w.start + (w.end - w.start).normalized() * u).unwrap();
+        let along = |id: ArchId, u: f64| (on(id, u).x, on(id, u).y);
+        // Along the south wall x says where, along the partition y.
+        vec![
+            along(m.electrical[0].wall, m.electrical[0].offset),
+            along(m.electrical[1].wall, m.electrical[1].offset),
+            along(m.openings[0].host, m.openings[0].offset),
+        ]
+    };
+    let was = at(&arch(&s));
+    go(&mut s, "walltype.edit", json!({"name": "Mine", "layers": thicker()}));
+    let now = at(&arch(&s));
+    assert!((was[0].0 - now[0].0).abs() < 1e-9 && (was[1].1 - now[1].1).abs() < 1e-9 && (was[2].0 - now[2].0).abs() < 1e-9, "{was:?} {now:?}");
+}
+
+#[test]
+fn studs_do_not_go_down_through_a_wall_of_another_kind() {
+    let mut s = Session::new();
+    go(&mut s, "walltype", json!({"name": "Footing", "layers": [{"material": "concrete", "thickness": 0.3, "function": "structure"}]}));
+    go(&mut s, "walltype", json!({"name": "Thick", "layers": [{"material": "wood", "thickness": 0.3, "function": "structure"}]}));
+    let framed = |s: &mut Session, below: Value| {
+        go(s, "walltype.edit", json!({"name": "Mine", "below": below}));
+        go(s, "framing", json!({}))["notFramed"].clone()
+    };
+    go(&mut s, "walltype", json!({"name": "Mine", "layers": layers()}));
+    go(&mut s, "wall", json!({"points": [[0, 0], [4, 0]], "type": "Mine", "exterior": true, "height": 2.4}));
+    assert_eq!(framed(&mut s, Value::Null), json!([]));
+    assert_eq!(framed(&mut s, json!({"type": "Footing", "height": 0.8})), json!([{"id": "w0", "reason": "concrete"}]));
+    assert_eq!(framed(&mut s, json!({"type": "Thick", "height": 0.8})), json!([]));
+    // Studs that are not where those over them stand.
+    let brick =
+        json!([{"material": "brick", "thickness": 0.2, "function": "finish"}, {"material": "wood", "thickness": 0.1, "function": "structure"}]);
+    go(&mut s, "walltype", json!({"name": "Faced", "layers": brick}));
+    assert_eq!(framed(&mut s, json!({"type": "Faced", "height": 0.8})), json!([{"id": "w0", "reason": "below"}]));
+}
+
+#[test]
+fn a_locked_layer_keeps_its_walls() {
+    let mut s = house("outside");
+    go(&mut s, "walltype", json!({"name": "Spare", "layers": layers()}));
+    go(&mut s, "layer.set", json!({"name": "A-WALL", "locked": true}));
+    let e = no(&mut s, "walltype.edit", json!({"name": "Mine", "layers": thicker()}));
+    assert!(e.contains("locked"), "{e}");
+    go(&mut s, "walltype.edit", json!({"name": "Spare", "layers": thicker()}));
 }
 
 #[test]

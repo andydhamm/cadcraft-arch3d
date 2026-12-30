@@ -197,8 +197,8 @@ impl WallLayer {
             return Err(format!("layer {n}: `thickness` must be from {least} to {most} m"));
         }
         checked_name(&format!("layer {n}: `material`"), &self.material)?;
-        if self.name.chars().count() > MAX_TYPE_NAME {
-            return Err(format!("layer {n}: `name` is longer than {MAX_TYPE_NAME} characters"));
+        if !self.name.trim().is_empty() {
+            checked_name(&format!("layer {n}: `name`"), &self.name)?;
         }
         if let Some(fill) = &self.fill
             && fill != NO_FILL

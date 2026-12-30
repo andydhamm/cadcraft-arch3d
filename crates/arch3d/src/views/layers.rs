@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use cadcraft_arch::join::share_level;
-use cadcraft_arch::wall_layers::{fill_of, wall_layers};
+use cadcraft_arch::wall_layers::{fill_of, passes, wall_layers};
 use cadcraft_doc::arch::{ArchKind, ViewRing, WallPart};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::Vec2;
@@ -19,6 +19,8 @@ const REST: f64 = 1e-4;
 /// A layer where the plane goes through it: from where to where across the sheet, and from where to where up it.
 struct Strip {
     wall: ArchId,
+    /// The place in the plan.
+    at: Vec2,
     layer: u32,
     material: String,
     fill: String,
@@ -58,8 +60,14 @@ pub(super) fn split_rings(model: &ArchModel, view: &OrthoView, plane: &Plane, ri
                 continue;
             }
             // The outer lines are the wall's own, whatever the solid was rounded to.
+            let mut v = s.v;
+            if let Some(other) = model.wall(s.wall).filter(|_| s.wall != ring.object) {
+                // A lower one goes in no higher than it is.
+                let Some((a, b)) = passes(model, w, other, s.at) else { continue };
+                v = (v.0.max(a), v.1.min(b));
+            }
             let u = (if s.u.0 < lo + REST { f64::NEG_INFINITY } else { s.u.0 }, if s.u.1 > hi - REST { f64::INFINITY } else { s.u.1 });
-            for mut points in clip(&ring.points, u, s.v) {
+            for mut points in clip(&ring.points, u, v) {
                 snap(&mut points, (lo, hi), s.u);
                 let (layer, fill) = (Some(s.layer), s.fill.clone());
                 out.push(ViewRing { object: s.wall, material: s.material.clone(), points, layer, fill, ..ring.clone() });
@@ -104,22 +112,27 @@ fn strips(model: &ArchModel, view: &OrthoView, plane: &Plane) -> Vec<Strip> {
             WallPart::Above => (split, f64::INFINITY),
         };
         for (i, layer) in l.ty.layers.iter().enumerate() {
-            for ring in l.rings(i) {
-                let mut at: Vec<f64> = Vec::new();
+            let mut add = |ring: &[Vec2], v: (f64, f64)| {
+                if v.1 - v.0 < LEAST {
+                    return;
+                }
+                let mut at: Vec<(f64, Vec2)> = Vec::new();
                 for (k, a) in ring.iter().enumerate() {
                     let Some(b) = ring.get((k + 1) % ring.len()) else { continue };
                     let (p, q) = (off(*a), off(*b));
                     if (p >= 0.0) != (q >= 0.0) {
-                        at.push(across(a.lerp(*b, p / (p - q))));
+                        let c = a.lerp(*b, p / (p - q));
+                        at.push((across(c), c));
                     }
                 }
-                at.sort_by(f64::total_cmp);
+                at.sort_by(|a, b| a.0.total_cmp(&b.0));
                 for u in at.chunks_exact(2) {
-                    if let [a, b] = u
+                    if let [(a, p), (b, q)] = u
                         && b - a > LEAST
                     {
                         out.push(Strip {
                             wall: l.wall,
+                            at: p.mid(*q),
                             layer: u32::try_from(i + 1).unwrap_or(u32::MAX),
                             material: layer.material.clone(),
                             fill: fill_of(l.ty, i).to_string(),
@@ -127,6 +140,18 @@ fn strips(model: &ArchModel, view: &OrthoView, plane: &Plane) -> Vec<Strip> {
                             v,
                         });
                     }
+                }
+            };
+            for ring in l.rings(i) {
+                add(&ring, v);
+            }
+            // Over a lower wall that ends on this one, and under one that starts higher up, the layer goes on.
+            for n in l.notches.get(i).into_iter().flatten() {
+                let ring = l.ring(i, &n.piece);
+                let Some(at) = ring.first() else { continue };
+                if let Some((from, to)) = model.wall(n.by).and_then(|o| passes(model, w, o, *at)) {
+                    add(&ring, (v.0, v.1.min(from)));
+                    add(&ring, (v.0.max(to), v.1));
                 }
             }
         }

@@ -11,7 +11,7 @@ use cadcraft_doc::arch::{
 use serde_json::{Map, Value, json};
 
 use super::paint::with_materials;
-use super::wall_edit::{change_walls, follow_types};
+use super::wall_edit::{change_walls, follow_types, unlocked};
 use crate::cmd::{CommandSpec, bad};
 use crate::{EngineError, Result, Session};
 
@@ -328,6 +328,9 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         *slot = t;
     }
     let ids: Vec<ArchId> = base.walls_of_type(&name).iter().map(|w| w.id).collect();
+    if !ids.is_empty() {
+        unlocked(EDIT, s)?;
+    }
     let grown = change_walls(s, None, |m| {
         *m = base;
         follow_types(EDIT, m, &before, &ids)

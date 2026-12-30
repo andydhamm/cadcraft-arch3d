@@ -78,6 +78,22 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("wall.edit", json!({"thickness": 0.25})),
         ("wall.split", json!({"id": "w4", "height": 1.0, "upper": "glass", "lower": "interior"})),
         ("wall.split", json!({"id": "w4", "at": [3, 4]})),
+        (
+            "walltype",
+            json!({"name": "New", "layers": [
+                {"material": "brick", "thickness": 0.09, "function": "finish"},
+                {"material": "wood", "thickness": 0.14, "function": "structure"},
+            ]}),
+        ),
+        ("walltype.edit", json!({"name": "Mine", "studSpacing": 0.6})),
+        (
+            "walltype.edit",
+            json!({"name": "Mine", "below": {"type": "Low", "height": 0.8}, "layers": [{"material": "wood", "thickness": 0.14, "function": "structure"}]}),
+        ),
+        ("walltype.add", json!({"item": "user:my-wall"})),
+        ("walltype.delete", json!({"name": "Mine"})),
+        ("walltype.list", json!({})),
+        ("walltype.use", json!({"name": "Mine"})),
         ("arch.wall.stretch", json!({"id": "w4", "end": "end", "to": [5, 4]})),
         ("arch.wall.move", json!({"id": "w4", "distance": 0.1})),
         ("arch.wall.move", json!({"id": "w4", "distance": 0.1})),
@@ -336,6 +352,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("library.local", json!({"path": temp().join("none").display().to_string(), "license": "CC0-1.0"})),
         ("library.local", json!({"path": models(), "license": "CC0-1.0", "category": "Furniture"})),
         ("library.add", json!({"objects": ["f0"], "name": "My chair"})),
+        ("library.add", json!({"kind": "wallType", "objects": ["Mine"], "name": "Another wall"})),
         ("library.copy", json!({"item": "fixture:toilet"})),
         ("library.edit", json!({"item": "user:fixture-toilet"})),
         ("library.edit", json!({"item": "user:material-marble", "material": {"pattern": {"grout": {}}}})),
@@ -626,6 +643,9 @@ fn session() -> Session {
         set_render_hooks(hooks);
     });
     let mut s = house();
+    for (name, thickness) in [("Mine", 0.2), ("Low", 0.3)] {
+        s.execute("walltype", &json!({"name": name, "layers": [{"material": "wood", "thickness": thickness, "function": "structure"}]})).unwrap();
+    }
     fill_library(&mut s);
     s
 }
@@ -655,6 +675,7 @@ fn fill_library(s: &mut Session) {
     for item in ["fixture:toilet", "material-marble", "device:duplex", "own:pull-knob-32", "hardware:door-entry-lever", "light-pendant", "armchair"] {
         s.execute("library.copy", &json!({"item": item})).unwrap_or_else(|e| panic!("{item}: {e}"));
     }
+    s.execute("library.add", &json!({"kind": "wallType", "objects": ["Mine"], "name": "My wall"})).unwrap();
     s.execute("library.delete", &json!({"item": "user:armchair"})).unwrap();
     s.execute("library.filter", &json!({"name": "kept"})).unwrap();
     copy(&now, &kept);

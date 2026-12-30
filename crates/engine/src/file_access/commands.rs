@@ -278,6 +278,7 @@ pub const NO_FILES: &[&str] = &[
     "wall.split",
     "walltype",
     "walltype.edit",
+    "walltype.add",
     "walltype.delete",
     "walltype.list",
     "walltype.use",
