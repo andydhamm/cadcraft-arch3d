@@ -38,7 +38,7 @@ pub(super) fn layered_walls(model: &ArchModel) -> BTreeSet<ArchId> {
 
 /// `rings` with each cut through a wall that has layers in its strips; the others are as they were.
 pub(super) fn split_rings(model: &ArchModel, view: &OrthoView, plane: &Plane, rings: Vec<ViewRing>) -> Vec<ViewRing> {
-    if !model.has_ruling_types() || !rings.iter().any(|r| is_wall(r)) {
+    if !model.has_ruling_types() || !rings.iter().any(is_wall) {
         return rings;
     }
     let strips = strips(model, view, plane);
