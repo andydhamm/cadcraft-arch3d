@@ -264,7 +264,9 @@ impl ArchModel {
                 place!(self, walls, push_wall, id, copy, |w: &mut super::Wall| {
                     by.wall(w);
                     if by.mirror {
-                        super::frame_edits::reverse(&mut w.framing.edits, long);
+                        if let Some(f) = w.framing.as_mut() {
+                            super::frame_edits::reverse(&mut f.edits, long);
+                        }
                     }
                 })
             }
@@ -283,14 +285,16 @@ impl ArchModel {
                 })?;
                 if copy {
                     if let Some(w) = self.walls.iter_mut().find(|w| w.id == host) {
-                        for edit in w.framing.edits.iter_mut() {
-                            super::frame_edits::each_place_mut(edit, |p| {
-                                if let super::frame_edits::EditPlace::Opening { opening, .. } = p {
-                                    if *opening == id {
-                                        *opening = new_id;
+                        if let Some(f) = w.framing.as_mut() {
+                            for edit in f.edits.iter_mut() {
+                                super::frame_edits::each_place_mut(edit, |p| {
+                                    if let super::frame_edits::EditPlace::Opening { opening, .. } = p {
+                                        if *opening == id {
+                                            *opening = new_id;
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }
                         }
                     }
                 }
@@ -330,7 +334,9 @@ impl ArchModel {
             "roof" => place!(self, roofs, push_roof, id, copy, |r: &mut super::Roof| {
                 by.roof(r);
                 r.framing.iter_mut().flat_map(|f| &mut f.planes).for_each(|p| by.at(&mut p.at));
-                super::frame_edits::map_points(&mut r.framing.edits, |p| by.m.apply(p));
+                if let Some(f) = r.framing.as_mut() {
+                    super::frame_edits::map_points(&mut f.edits, |p| by.m.apply(p));
+                }
                 r.hand_edited = !r.manual;
                 let onto = |w: Option<ArchId>| w.and_then(|w| if copy { new("wall", w) } else { Some(w) });
                 r.planes.iter_mut().for_each(|p| p.eave_wall = onto(p.eave_wall));
@@ -586,7 +592,7 @@ mod tests {
         let mut model = ArchModel::default();
         let wall_id = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Default::default() });
         let opening_id = model.push_opening(Opening { host: wall_id, offset: 5.0, ..Default::default() });
-        model.walls[0].framing.edits.push(frame_edits::MemberEdit::Change {
+        model.walls[0].framing.as_mut().expect("wall framing").edits.push(frame_edits::MemberEdit::Change {
             on: frame_edits::PieceRef {
                 role: "stud".into(),
                 place: frame_edits::EditPlace::Opening { opening: opening_id, side: frame_edits::EditSide::Left },
@@ -596,7 +602,7 @@ mod tests {
             size: None,
         });
 
-        let m = cadcraft_geom::Mat3::scale(Vec2::new(-1.0, 1.0));
+        let m = cadcraft_geom::Mat3::scale(-1.0, 1.0);
         let placing = Placing::new(&m).expect("placing");
         let objs = vec![("wall", wall_id), ("opening", opening_id)];
         let placed = model.transform_objects(&objs, &placing, true);
@@ -604,8 +610,8 @@ mod tests {
         let new_wall_id = placed.of("wall", wall_id).expect("new wall");
         let new_opening_id = placed.of("opening", opening_id).expect("new opening");
         let new_wall = model.wall(new_wall_id).expect("new wall");
-        assert_eq!(new_wall.framing.edits.len(), 1);
-        if let frame_edits::MemberEdit::Change { on, .. } = &new_wall.framing.edits[0] {
+        assert_eq!(new_wall.framing.as_ref().expect("wall framing").edits.len(), 1);
+        if let frame_edits::MemberEdit::Change { on, .. } = &new_wall.framing.as_ref().expect("wall framing").edits[0] {
             if let frame_edits::EditPlace::Opening { opening, side } = &on.place {
                 assert_eq!(*opening, new_opening_id);
                 assert_eq!(*side, frame_edits::EditSide::Right);
