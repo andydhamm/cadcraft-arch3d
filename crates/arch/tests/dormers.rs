@@ -216,13 +216,23 @@ fn the_rafters_stop_at_headers_round_a_skylight_and_a_dormer() {
             a.x < hi.x - 1e-6 && c.x > lo.x + 1e-6 && a.y < hi.y - 1e-6 && c.y > lo.y + 1e-6
         };
         assert!(whole.iter().any(|b| overlap(b, lo, hi)));
-        let through: Vec<&Board> = boards.iter().filter(|b| b.part != "ridge" && overlap(b, lo, hi)).collect();
+        // The hole of a gable dormer narrows as it goes up: boards along its edges, and rafters on them, stand in the box
+        // round it and not in the hole itself.
+        let grid = (0..60).flat_map(|i| (0..60).map(move |k| (f64::from(i) + 0.5, f64::from(k) + 0.5)));
+        let points: Vec<Vec2> = grid.map(|(i, k)| v(lo.x + (hi.x - lo.x) * i / 60.0, lo.y + (hi.y - lo.y) * k / 60.0)).collect();
+        let holed: Vec<Vec2> = points.into_iter().filter(|p| cadcraft_geom::point_in_polygon(&hole, *p)).collect();
+        let into = |b: &Board| holed.iter().any(|p| cadcraft_geom::point_in_polygon(&b.ring, *p));
+        let slanted = kind == DormerKind::Gable;
+        let through: Vec<&Board> = boards.iter().filter(|b| b.part != "ridge" && if slanted { into(b) } else { overlap(b, lo, hi) }).collect();
         assert!(through.is_empty(), "{kind:?}: {through:?}");
         let count = |part: &str| boards.iter().filter(|b| b.part == part).count();
-        assert_eq!((count("header"), count("trimmer")), (2, 2), "{kind:?}");
+        assert_eq!((count("header"), count("trimmer")), (4, 4), "{kind:?}: two boards on every side");
         for h in boards.iter().filter(|b| b.part == "header") {
             let (a, b) = box_of(&h.ring);
-            assert!(near(a.x, lo.x) && near(b.x, hi.x) && (near(a.y, hi.y) || near(b.y, lo.y)), "{kind:?}: {a:?} {b:?}");
+            let w = b.y - a.y;
+            let above = near(a.y, hi.y) || near(a.y, hi.y + w);
+            let below = near(b.y, lo.y) || near(b.y, lo.y - w);
+            assert!(near(a.x, lo.x) && near(b.x, hi.x) && (above || below), "{kind:?}: {a:?} {b:?}");
         }
         // Below the hole and above it the rafters stand where they stood.
         let feet = |boards: &[Board]| boards.iter().filter(|b| b.part == "rafter" && box_of(&b.ring).0.y < 0.0).count();

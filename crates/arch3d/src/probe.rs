@@ -52,6 +52,7 @@ fn framing_part(material: &str) -> Option<&'static str> {
             MemberRole::Ledger => "ledger",
             _ => "joist",
         },
+        Framed::Ceiling => "ceiling",
         Framed::Roof => "roof",
     })
 }

@@ -129,6 +129,29 @@ pub(super) fn level_top(i: &WallIn, (a, b): (f64, f64)) -> Option<f64> {
     (z.0 == z.1 && all.all(|t| t.z == z)).then_some(z.0)
 }
 
+/// The tops of the plates of the wall of `i` seen from above, each with the plane it lies in, z = a x + b y + c.
+pub(super) fn crowns(i: &WallIn) -> Vec<(Vec<Vec2>, [f64; 3])> {
+    let wall = &i.wall;
+    let dir = (wall.end - wall.start).normalized();
+    let (v0, v1) = i.across;
+    let mut out = Vec::new();
+    for run in pieces(i.runs.from, i.runs.to, &i.runs.cuts) {
+        for t in tops(i, i.runs.from, i.runs.to) {
+            let u = (t.u.0.max(run.0), t.u.1.min(run.1));
+            if u.1 - u.0 > 1e-3 {
+                let at = |u: f64, v: f64| wall.start + dir * u + dir.perp() * v;
+                let slant = |here: bool, by: (f64, f64)| if here { by } else { (0.0, 0.0) };
+                let start = slant((u.0 - i.runs.from).abs() < 1e-6, i.runs.slants[0]);
+                let end = slant((u.1 - i.runs.to).abs() < 1e-6, i.runs.slants[1]);
+                let rise = if (t.z.1 - t.z.0).abs() < 1e-9 { 0.0 } else { t.slope() };
+                let plane = [dir.x * rise, dir.y * rise, t.at(t.u.0) - rise * (wall.start.dot(dir) + t.u.0)];
+                out.push((vec![at(u.0 - start.0, v0), at(u.1 + end.0, v0), at(u.1 + end.1, v1), at(u.0 - start.1, v1)], plane));
+            }
+        }
+    }
+    out
+}
+
 /// Plates on top of the studs of `wall`.
 pub(super) fn top_plates(wall: &Wall) -> u32 {
     super::own(wall).and_then(|f| f.top_plates).unwrap_or(2)

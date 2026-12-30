@@ -129,7 +129,13 @@ cut, plain = by_id(reply_with(rr, 'views')['views'], 'v0', 'the views'), by_id(b
 inside = [r for r in cut['rings'] if r['material'].startswith('frame-')]
 if len(inside) < 8 or not all(r['hollow'] for r in inside) or any(r['kind'] == 'wall' and not r['hollow'] for r in cut['rings']):
     fail(f"the walls are outlines with the cut members inside: {len(inside)} members, {[r['material'] for r in cut['rings'] if not r['hollow']][:5]}")
-if any(r['hollow'] for r in plain['rings']) or cut['extent'] != plain['extent']:
+# As large as without its frame, but for the notice under it: a line of 2.5 mm of text at 1:50.
+low = plain['extent'][1] - 0.25
+said = [l for l in cut['labels'] if l['text'] == "Drawing aid. Sizes are not calculated."]
+if len(said) != 1 or any('calculated' in l['text'] for l in plain['labels']):
+    fail("the section with its frame says once that nothing is calculated, the other one does not")
+same = [cut['extent'][k] == plain['extent'][k] for k in (0, 2, 3)] + [abs(cut['extent'][1] - low) < 1e-6]
+if any(r['hollow'] for r in plain['rings']) or not all(same):
     fail("the same section, and without framing it is solid")
 print("ok: a section with framing shows the cut members inside the outline of the finish")
 

@@ -306,6 +306,7 @@ impl ArchModel {
             }
             "roof" => place!(self, roofs, push_roof, id, copy, |r: &mut super::Roof| {
                 by.roof(r);
+                r.framing.iter_mut().flat_map(|f| &mut f.planes).for_each(|p| by.at(&mut p.at));
                 r.hand_edited = !r.manual;
                 let onto = |w: Option<ArchId>| w.and_then(|w| if copy { new("wall", w) } else { Some(w) });
                 r.planes.iter_mut().for_each(|p| p.eave_wall = onto(p.eave_wall));
@@ -412,7 +413,9 @@ impl ArchModel {
                 c.direction = c.direction.map(|a| by.degrees(a).rem_euclid(180.0));
             }
             if let Some(f) = &mut r.framing {
-                f.joist_direction = f.joist_direction.map(|a| by.degrees(a).rem_euclid(180.0));
+                for way in [&mut f.joist_direction, &mut f.ceiling_joist_direction] {
+                    *way = way.map(|a| by.degrees(a).rem_euclid(180.0));
+                }
             }
         });
         if open {

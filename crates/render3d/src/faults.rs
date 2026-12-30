@@ -58,6 +58,25 @@ pub(crate) fn attempt<T>(device: &wgpu::Device, work: impl FnOnce() -> Result<T,
     }
 }
 
+/// The most that [`room`] counts.
+pub(crate) const MUCH_ROOM: usize = 64;
+
+/// How many pieces of 64 MB the card has memory for at this moment, up to [`MUCH_ROOM`]. That takes no time worth a word:
+/// nothing is written to them.
+pub(crate) fn room(device: &wgpu::Device) -> usize {
+    let mut held = Vec::new();
+    while held.len() < MUCH_ROOM {
+        let watch = Watch::on(device);
+        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
+        let piece = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 64 << 20, usage, mapped_at_creation: false });
+        if watch.end().is_some() {
+            break;
+        }
+        held.push(piece);
+    }
+    held.len()
+}
+
 /// The first of `pieces`, largest first, that `work` has the memory for.
 pub(crate) fn as_large_as_fits<P, T>(pieces: impl IntoIterator<Item = P>, mut work: impl FnMut(P) -> Result<T, Fault>) -> Result<T, Fault> {
     let mut why = Fault::Memory;
