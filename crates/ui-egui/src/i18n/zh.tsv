@@ -1721,6 +1721,51 @@ menu	View	视图
 	Dimensions and Schedules	尺寸与明细表
 	Views and Sheets	视图与图纸
 	Walls	墙体
+	Layer {n}: {what}	第 {n} 层：{what}
+	Wall layer	墙层
+	Layer thickness	层厚度
+	Filled	实心填充
+	Air gap	空气层
+	As the house	同整栋房屋
+	Board	板材
+	By function	按功能
+	Delete Wall Type	删除墙类型
+	Dimensions to	标注到
+	Draw Walls of This Type	绘制此类型的墙
+	Draw With Wall Type	用墙类型绘制
+	Edit Wall Type	编辑墙类型
+	Finish	饰面
+	Function	功能
+	Get From User Catalog	从用户目录获取
+	Give It to the Selected Walls	应用到所选墙
+	Insert After	在后面插入
+	Insert Before	在前面插入
+	Inside	内侧
+	Insulation	保温层
+	List Wall Types	列出墙类型
+	Main layer	主层
+	Middle	中间
+	Move to Inside	向内移动
+	Move to Outside	向外移动
+	My wall	我的墙
+	New Wall Type	新建墙类型
+	Outside	外侧
+	R-value	R 值
+	R-value of all layers: {r}	所有层的 R 值：{r}
+	Section from outside to inside: {layers}	由外到内的剖面：{layers}
+	Sheathing	覆面板
+	Side that stays	保持不动的一侧
+	Structure	结构层
+	Surface	表面
+	This drawing has no wall types yet. Press New to make one.	此图形还没有墙类型。按“新建”创建一个。
+	Total thickness: {total}	总厚度：{total}
+	Type below	下部类型
+	Up to height	至高度
+	User catalog	用户目录
+	Wall Type From User Catalog	用户目录中的墙类型
+	Wall Types	墙类型
+	Wall Types...	墙类型...
+	Walls of this type have thicknesses of their own until you change it here.	在此处更改之前，此类型的墙各有自己的厚度。
 	Doors and Windows	门窗
 	Rooms and Levels	房间和楼层
 	Kitchen and Bath	厨房和浴室

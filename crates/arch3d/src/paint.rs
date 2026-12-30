@@ -210,7 +210,8 @@ fn unpainted_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) 
     let from_scene = |name: String| scene.and_then(|s| s.materials.get(&name)).cloned();
     let found = match surface {
         Surface::WallSide { .. } | Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::Roof(_) => {
-            cadcraft_arch::room_finish::unpainted_finish(model, surface).map(finish_def)
+            let layer = cadcraft_arch::paint::layer_shown(model, surface).map(|m| ref_def(model, &m));
+            layer.or_else(|| cadcraft_arch::room_finish::unpainted_finish(model, surface).map(finish_def))
         }
         Surface::Furnishing { furnishing, part } => model.furnishings.iter().find(|f| f.id == *furnishing).and_then(|f| {
             let part = usize::try_from(*part).ok()?;
@@ -274,7 +275,10 @@ pub(crate) fn pictured(model: &ArchModel, m: &MaterialRef) -> Option<Option<bool
 fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
     let grain = match &paint.material {
         Some(m) => pictured(model, m)?,
-        None => cadcraft_arch::room_finish::unpainted_finish(model, surface).map(|_| None)?,
+        None => match cadcraft_arch::paint::layer_shown(model, surface) {
+            Some(m) => pictured(model, &m)?,
+            None => cadcraft_arch::room_finish::unpainted_finish(model, surface).map(|_| None)?,
+        },
     };
     let boards = |up: bool| grain.map_or(Lay::Faces, |picture_up| Lay::Boards { up, picture_up });
     Some(match surface {

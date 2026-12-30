@@ -115,6 +115,7 @@ mod view3d_panel;
 mod view3d_see;
 pub mod viewcube;
 pub mod vpscale;
+pub mod wall_types;
 pub mod wblock;
 mod window_edges;
 
@@ -546,6 +547,8 @@ pub struct CadApp {
     pub save_loss: Option<save_loss::Pending>,
     /// The catalogs the open drawings need ([`catalogs`]).
     pub catalogs: catalogs::State,
+    /// What the Wall Types window shows.
+    pub wall_types: wall_types::State,
     /// The picture being rendered ([`picture`]).
     pub picture: picture::State,
     /// The loss the user last agreed to, so saving again doesn't ask again ([`save_loss`]).
@@ -714,6 +717,7 @@ impl CadApp {
             closing: None,
             save_loss: None,
             catalogs: catalogs::State::default(),
+            wall_types: wall_types::State::default(),
             picture: picture::State::default(),
             save_loss_accepted: None,
             save_changed: None,

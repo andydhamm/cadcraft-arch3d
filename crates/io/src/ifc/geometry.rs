@@ -201,6 +201,7 @@ mod tests {
     #[test]
     fn materials_map_to_their_objects_kind() {
         assert_eq!(kind_of("wall"), "wall");
+        assert_eq!(kind_of("wall-face:finish:brick"), "wall");
         assert_eq!(kind_of("window-glass"), "opening");
         assert_eq!(kind_of("door-leaf"), "opening");
         assert_eq!(kind_of("plant-trunk"), "plant");

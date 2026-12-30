@@ -27,12 +27,12 @@ const NAMED: usize = 12;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(NEW, "New Wall Type", |s, p| with_layers(NEW, s, p, run_new)).menu(&["Architecture", "Walls", "New Wall Type"]),
-        CommandSpec::new(EDIT, "Edit Wall Type", |s, p| with_layers(EDIT, s, p, run_edit)).menu(&["Architecture", "Walls", "Edit Wall Type"]),
-        CommandSpec::new(ADD, "Wall Type From User Catalog", run_add).menu(&["Architecture", "Walls", "Wall Type From User Catalog"]),
-        CommandSpec::new(DELETE, "Delete Wall Type", run_delete).menu(&["Architecture", "Walls", "Delete Wall Type"]),
-        CommandSpec::new(LIST, "List Wall Types", run_list).menu(&["Architecture", "Walls", "List Wall Types"]),
-        CommandSpec::new(USE, "Draw With Wall Type", run_use).menu(&["Architecture", "Walls", "Draw With Wall Type"]),
+        CommandSpec::new(NEW, "New Wall Type", |s, p| with_layers(NEW, s, p, run_new)).menu(&["Architecture", "Walls", "Wall Types", "New Wall Type"]),
+        CommandSpec::new(EDIT, "Edit Wall Type", |s, p| with_layers(EDIT, s, p, run_edit)).menu(&["Architecture", "Walls", "Wall Types", "Edit Wall Type"]),
+        CommandSpec::new(ADD, "Wall Type From User Catalog", run_add).menu(&["Architecture", "Walls", "Wall Types", "Wall Type From User Catalog"]),
+        CommandSpec::new(DELETE, "Delete Wall Type", run_delete).menu(&["Architecture", "Walls", "Wall Types", "Delete Wall Type"]),
+        CommandSpec::new(LIST, "List Wall Types", run_list).menu(&["Architecture", "Walls", "Wall Types", "List Wall Types"]),
+        CommandSpec::new(USE, "Draw With Wall Type", run_use).menu(&["Architecture", "Walls", "Wall Types", "Draw With Wall Type"]),
     ]
 }
 

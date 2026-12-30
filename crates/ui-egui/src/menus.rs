@@ -265,6 +265,9 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
         app.ui.dialog = Some(crate::catalogs::DIALOG.into());
         return Some(Ok(Value::Null));
     }
+    if let Some(r) = crate::wall_types::route(app, id, params) {
+        return Some(r);
+    }
     // The tool picked or typed runs the engine's dry run and opens its review; JSON calls get the reply.
     if id == "archdetect" && params.is_null() {
         return Some(crate::archdetect_review::start_tool(app));

@@ -74,7 +74,7 @@ fn ground_lines(ring: &[Vec2], square: f64, least: f64) -> Vec<Vec<Vec2>> {
 }
 
 /// The strokes of the hatch pattern `name` inside `ring`, the largest distance between its lines being `square` metres.
-pub(crate) fn pattern_strokes(name: &str, ring: &[Vec2], square: f64) -> Vec<Vec<Vec2>> {
+pub fn pattern_strokes(name: &str, ring: &[Vec2], square: f64) -> Vec<Vec<Vec2>> {
     let Some(pattern) = cadcraft_doc::library::pattern(name) else { return Vec::new() };
     let size = |v: f64| v.is_finite() && v > 0.0;
     let own = pattern.lines.iter().map(|l| l.delta.1.abs()).fold(0.0, f64::max);
