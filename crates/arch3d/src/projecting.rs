@@ -520,97 +520,13 @@ mod tests {
     fn a_host_wall_with_a_non_finite_thickness_builds_nothing() {
         let (o, w) = (bay_window(), wall());
         for thickness in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let hostile = Wall { thickness, ..w };
+            let hostile = Wall { thickness, ..w.clone() };
             assert!(projecting_meshes(&o, Some(&hostile), &spec(), 0.0, None).is_empty(), "a thickness of {thickness} builds nothing");
         }
         // A wall whose thickness is only huge still builds a finite unit, and a zero-thickness wall
         // puts its ends on its own centre plane.
         for thickness in [1e6f64, 0.0] {
-            let meshes = projecting_meshes(&o, Some(&Wall { thickness, ..w }), &spec(), 0.0, None);
-            assert!(!meshes.is_empty(), "a thickness of {thickness} still builds");
-            for m in &meshes {
-                assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
-            }
-        }
-    }
-
-    /// Every solid a projection builds is a closed prism under the opening's own id, for a bay, a
-    /// box and a bow alike: the cache, the pick and the exports read their owner from that id, and
-    /// nothing of the projection may carry another object's number or leave an open solid behind.
-    #[test]
-    fn every_projection_solid_is_closed_and_carries_the_openings_id() {
-        let specs = [
-            spec(),
-            ProjectionSpec { depth: 0.5, side_angle: 90.0, ..ProjectionSpec::default() },
-            ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 5, ..ProjectionSpec::default() },
-        ];
-        for spec in specs {
-            let (o, w) = (bay_window(), wall());
-            let meshes = projecting_meshes(&o, Some(&w), &spec, 0.0, None);
-            assert!(!meshes.is_empty(), "the projection builds solids");
-            for m in &meshes {
-                assert!(!m.positions.is_empty(), "{} is empty", m.material);
-                assert_eq!(m.object, o.id, "{} carries another object's id", m.material);
-                assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
-                assert!(m.is_manifold(), "{} is not a closed solid", m.material);
-            }
-        }
-    }
-
-    /// A projecting window whose two ends coincide (an opening of no width, or one at a point) builds
-    /// nothing rather than a chain of coincident points, and a huge depth stays finite.
-    #[test]
-    fn a_coincident_end_or_a_huge_depth_never_builds_a_poisoned_projection() {
-        let zero = Opening { width: 0.0, ..bay_window() };
-        assert!(projecting_meshes(&zero, Some(&wall()), &spec(), 0.0, None).is_empty(), "an opening of no width projects nothing");
-        let huge = projecting_meshes(&bay_window(), Some(&wall()), &ProjectionSpec { depth: 1e9, ..spec() }, 0.0, None);
-        assert!(!huge.is_empty(), "a bay of an enormous depth still builds");
-        for m in &huge {
-            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
-        }
-    }
-
-    /// The projection follows the base of the span it is built in: every solid stands `base` higher,
-    /// the seat board's top is the sill above it and the head board's top the head, so a window on a
-    /// sunken floor keeps its boards under it. A head at or below the sill leaves nothing to build.
-    #[test]
-    fn the_projection_solids_follow_the_base_of_their_span() {
-        let (o, w) = (bay_window(), wall());
-        let up = 0.75;
-        let meshes = projecting_meshes(&o, Some(&w), &spec(), up, None);
-        assert!(!meshes.is_empty(), "the projection builds on a raised base");
-        let span = |material: &str| {
-            let m = meshes.iter().find(|m| m.material == material).unwrap_or_else(|| panic!("no {material} mesh"));
-            let z = m.positions.iter().map(|p| p[2] as f64);
-            (z.clone().fold(f64::MAX, f64::min), z.fold(f64::MIN, f64::max))
-        };
-        let seat = span("window-seat");
-        assert!((seat.0 - (up + o.sill - SEAT_T)).abs() < 1e-4, "the seat board's bottom {}", seat.0);
-        assert!((seat.1 - (up + o.sill)).abs() < 1e-4, "the seat board's top {}", seat.1);
-        let head = span("window-headboard");
-        assert!((head.1 - (up + o.sill + o.height)).abs() < 1e-4, "the head board's top {}", head.1);
-        // The sill stands under the seat board at the same base.
-        let sill = span("window-sill");
-        assert!(sill.0 < seat.0 && sill.1 <= seat.0 + 1e-9, "the sill is under the seat board");
-        // A unit with no head above its sill builds nothing at all.
-        let flat = Opening { height: 0.0, ..bay_window() };
-        assert!(projecting_meshes(&flat, Some(&w), &spec(), up, None).is_empty(), "no head above the sill");
-    }
-
-    /// A host wall with a non-finite thickness leaves the projection's ends nowhere to stand: the
-    /// chain's points are then not finite, so `projecting_meshes` answers nothing rather than a mesh
-    /// of non-finite vertices.
-    #[test]
-    fn a_host_wall_with_a_non_finite_thickness_builds_nothing() {
-        let (o, w) = (bay_window(), wall());
-        for thickness in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let hostile = Wall { thickness, ..w };
-            assert!(projecting_meshes(&o, Some(&hostile), &spec(), 0.0, None).is_empty(), "a thickness of {thickness} builds nothing");
-        }
-        // A wall whose thickness is only huge still builds a finite unit, and a zero-thickness wall
-        // puts its ends on its own centre plane.
-        for thickness in [1e6f64, 0.0] {
-            let meshes = projecting_meshes(&o, Some(&Wall { thickness, ..w }), &spec(), 0.0, None);
+            let meshes = projecting_meshes(&o, Some(&Wall { thickness, ..w.clone() }), &spec(), 0.0, None);
             assert!(!meshes.is_empty(), "a thickness of {thickness} still builds");
             for m in &meshes {
                 assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
