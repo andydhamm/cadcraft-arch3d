@@ -259,6 +259,9 @@ fn generate_with(model: &ArchModel, scene: &Scene3d, frames: &Frames, view: &Arc
         let mut labels = tags::tag_labels(model, view, &ov, &g.lines);
         labels.sort_by(|x, y| x.kind.cmp(&y.kind).then(x.object.cmp(&y.object)).then_with(|| x.text.cmp(&y.text)));
         g.labels = labels;
+        if view.framing && !interior && cadcraft_arch::frame::settings(model).is_some() {
+            framing::notice(&mut g, view);
+        }
     }
     g
 }

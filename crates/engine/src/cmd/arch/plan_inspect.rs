@@ -123,7 +123,7 @@ pub(crate) fn inspect_plan(d: &Drawing, p: &Value, out: &mut JsonMap<String, Val
         annotate(m, view, level)
     };
     if parts.any() {
-        let frame = framing_plan(m, &HouseFrame::make(m, None), level, parts);
+        let frame = framing_plan(m, &HouseFrame::make(m, None), level, parts.in_units_of(d));
         a.lines.extend(frame.lines);
         a.labels.extend(frame.labels);
         a.fills.extend(frame.fills);

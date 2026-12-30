@@ -87,6 +87,9 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 
 | Command | Name | Aliases |
 |---|---|---|
+| `roof.framing` | Roof Framing |  |
+| `framing.ceilings` | Ceiling Framing Plan (Framing) |  |
+| `framing.roofs` | Roof Framing Plan (Framing) |  |
 | `roofauto` | Roof Automatic (Roof) | `ra` |
 | `roofplane` | Roof Plane (Roof) | `rp` |
 | `roofplane.edit` | Edit Roof Plane (Roof) |  |

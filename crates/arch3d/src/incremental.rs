@@ -614,6 +614,8 @@ struct RoomIn {
     frame: Option<Members>,
     /// Whether its ceiling is left out because the frame of what is over it shows.
     open: bool,
+    /// Whether its ceiling is there though its floor shows its frame.
+    keeps: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1080,13 +1082,18 @@ impl Sections {
                         paints,
                         frame,
                         open,
+                        keeps: house.keeps_ceiling(model, room),
                     },
                 )
             })
             .collect();
         let rooms = parts_with(pr, room_items, |i| {
             if let Some(members) = &i.frame {
-                return (laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, members)), Vec::new());
+                let mut out = laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, members));
+                if i.keeps {
+                    out.extend(painted(model, crate::ceiling::ceiling_meshes(&i.ceiling)));
+                }
+                return (out, Vec::new());
             }
             let mut out = Vec::new();
             if i.room.room_type != RoomType::Deck {
@@ -1101,7 +1108,7 @@ impl Sections {
                     crate::finish::room_floor(m, &i.room)
                 }));
             }
-            if i.open {
+            if i.open && !i.keeps {
                 return (painted(model, out), Vec::new());
             }
             out.extend(crate::ceiling::ceiling_meshes(&i.ceiling));
@@ -1120,7 +1127,7 @@ impl Sections {
                 let mut ends = cadcraft_arch::roof_storeys::faces_over_storeys(model, roof);
                 let wall = if shaped || !ends.is_empty() { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
                 let mut covered = roof.clone();
-                let open = frame::planes_shown(model, roof);
+                let open = house.planes_shown(model, roof);
                 for i in &open {
                     if let Some(p) = covered.planes.get_mut(*i) {
                         p.ring.clear();
@@ -1298,6 +1305,7 @@ impl Sections {
 
         let mut board_items = crate::boards::inputs(model, &house);
         board_items.extend(crate::boards::loose_floors(model, &house));
+        board_items.extend(crate::boards::ceilings(model, &house));
         board_items.extend(crate::boards::concrete(model, &house, true));
         let boards = parts(pbd, board_items, |i| laid(model, crate::boards::meshes(i)));
 

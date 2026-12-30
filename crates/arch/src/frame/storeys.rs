@@ -34,6 +34,50 @@ pub(super) struct Cap {
     level: u32,
 }
 
+impl Cap {
+    pub(super) fn new(u: (f64, f64), z: f64, level: u32) -> Cap {
+        Cap { u, z, level }
+    }
+
+    pub(super) fn stretch(&self) -> (f64, f64) {
+        self.u
+    }
+
+    pub(super) fn height(&self) -> f64 {
+        self.z
+    }
+
+    /// Its height when it is over the stretch `u`.
+    pub(super) fn over(&self, u: (f64, f64)) -> Option<f64> {
+        (self.u.0 < u.1 - 0.02 && self.u.1 > u.0 + 0.02).then_some(self.z)
+    }
+
+    /// The stretch it is over when it is at the height `z`.
+    pub(super) fn at(&self, z: f64, near: f64) -> Option<(f64, f64)> {
+        ((self.z - z).abs() < near).then_some(self.u)
+    }
+
+    /// Leaves of `own` at every place the lowest.
+    pub(super) fn part(own: &mut Vec<Cap>) {
+        own.sort_by(|a, b| a.z.total_cmp(&b.z).then(a.u.0.total_cmp(&b.u.0)));
+        let mut left: Vec<Cap> = Vec::with_capacity(own.len());
+        for c in own.iter() {
+            let taken: Vec<(f64, f64)> = left.iter().filter(|o| o.z < c.z).map(|o| o.u).collect();
+            left.extend(without(vec![c.u], &taken).into_iter().map(|u| Cap { u, ..*c }));
+        }
+        *own = left;
+    }
+
+    /// `own` as far as none of `there` is over them, with those.
+    pub(super) fn beside(own: Vec<Cap>, there: &[Cap], len: f64) -> Vec<Cap> {
+        let taken: Vec<(f64, f64)> = there.iter().map(|c| c.u).collect();
+        let free = own.into_iter().flat_map(|c| without(vec![c.u], &taken).into_iter().map(move |u| Cap { u, ..c })).collect();
+        let mut out = joined(free, len);
+        out.extend(there);
+        out
+    }
+}
+
 /// The top of a wall that ends at `top`, at its lowest from `a` to `b`.
 pub(super) fn lowest(caps: &[Cap], top: f64, (a, b): (f64, f64)) -> f64 {
     caps.iter().filter(|c| c.u.0 < b && c.u.1 > a).map(|c| c.z).fold(top, f64::min)

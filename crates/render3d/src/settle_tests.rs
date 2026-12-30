@@ -622,6 +622,80 @@ fn a_card_that_is_full_for_a_while_ends_with_the_whole_picture() {
     }
 }
 
+/// A frame of `scene` on a card whose `part` finds no memory: whether that was tried, and whether the view waits for more.
+fn tries(off: &mut Offscreen, scene: &Arc<Scene3d>, keys: (u64, u64), part: Option<&'static str>) -> (bool, bool) {
+    let (l, eye) = (lighting(), camera().eye());
+    off.full_at = part;
+    let s = off.settle(scene, keys, true, &l, MeterView::of(&camera(), SIZE, &l));
+    let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
+    let opts = RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() };
+    off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &opts);
+    (off.full_at.take().is_none() && part.is_some(), !s.whole || off.lacks_details(Style::Shaded))
+}
+
+/// A card that stays full is asked at longer and longer pauses, though models arrive meanwhile. All that time the view says
+/// the same and waits for nothing. Once there is room it draws everything.
+#[test]
+fn a_card_that_stays_full_is_asked_less_and_less() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    for (part, threads) in [("light", false), ("picture", false), ("light", true)] {
+        let Some(mut off) = beside(threads) else { return };
+        for _ in 0..3 {
+            tries(&mut off, &scene, (1, 1), None);
+        }
+        let (start, mut asked, mut key) = (Instant::now(), 0, 1);
+        while !tries(&mut off, &scene, (1, 1), Some(part)).0 {}
+        while start.elapsed() < Duration::from_millis(4500) {
+            // The drawing with one model more.
+            key += u64::from(start.elapsed().as_secs() + 1 > key);
+            let (tried, waits) = tries(&mut off, &scene, (key, 1), Some(part));
+            asked += usize::from(tried);
+            assert!(off.problem().is_some_and(|w| w.contains("no memory")), "{part}: it says something else");
+            assert!(!waits, "{part}: it waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!((1..=3).contains(&asked), "{part}, threads {threads}: asked {asked} times");
+        let start = Instant::now();
+        while off.problem().is_some() {
+            assert!(start.elapsed() < Duration::from_secs(9), "{part}: it never comes back");
+            tries(&mut off, &scene, (key, 1), None);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(off.read_rgba().unwrap() == fresh(&scene), "{part}");
+        // Another drawing has its own turn, in steps.
+        let mut other = house();
+        other.symbols.insert("c".into(), symbol("c", [200, 40, 20], 1.3));
+        place(&mut other, "c", [3.0, 3.0], 10.0);
+        assert!(!settle(&mut off, &Arc::new(Scene3d::build(&other)), 9).whole);
+    }
+}
+
+/// Trying a scene again keeps the window waiting: while the card has no more room than at the last try, that is left out.
+#[test]
+fn a_full_card_is_not_tried_before_it_has_more_room() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let Some(mut off) = beside(false) else { return };
+    off.room = Some(3);
+    let until = |off: &mut Offscreen, part, most: u64| {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(most) {
+            if tries(off, &scene, (1, 1), part).0 || off.problem().is_none() {
+                return Some(start.elapsed().as_millis());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    };
+    while !tries(&mut off, &scene, (1, 1), Some("light")).0 {}
+    assert!(until(&mut off, Some("light"), 3000).is_some(), "nobody knows yet what room it needs");
+    let uploads = off.uploads();
+    assert_eq!((until(&mut off, Some("light"), 3500), off.uploads()), (None, uploads), "as full as before");
+    let pause = off.try_again_in().unwrap();
+    assert!(off.problem().is_some() && pause > Duration::from_secs(2), "the pause grows all the same: {pause:?}");
+    off.room = Some(4);
+    assert!(until(&mut off, None, 6000).is_some() && off.read_rgba().unwrap() == fresh(&scene));
+}
+
 /// What the scenes no longer show leaves the card.
 #[test]
 fn the_card_holds_no_more_than_the_scene() {

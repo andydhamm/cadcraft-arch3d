@@ -535,6 +535,18 @@ impl Built {
         rings.map(|(ring, z)| self.plane(&ring, z)).collect()
     }
 
+    /// The room under its roof, how high that is at least, and the outline of its front wall; `None` for a skylight.
+    pub fn room(&self) -> Option<(&[Vec2], f64, Vec<Vec2>)> {
+        self.front.as_ref()?;
+        let planes = self.ceiling_planes();
+        let low = planes.iter().flat_map(|p| p.ring.iter().filter_map(|q| crate::ceiling::underside_z_of(p, *q))).fold(f64::INFINITY, f64::min);
+        let inside: Vec<Vec2> = self.inside.iter().map(|p| self.frame.local(*p)).collect();
+        let ((left, right), front) = (span(&inside, |p| p.x), span(&inside, |p| p.y).0);
+        let out = front - self.wall_thickness;
+        let wall = [(left, out), (right, out), (right, front), (left, front)].map(|(u, v)| Vec2::new(u, v));
+        low.is_finite().then(|| (self.inside.as_slice(), low, self.frame.ring(&wall)))
+    }
+
     /// The lines the dormer draws in plan: its eaves and rakes, its ridge and hips, and the valleys where
     /// its roof meets the main one. A skylight draws its frame.
     pub fn lines(&self) -> Vec<RoofEdge> {

@@ -66,7 +66,9 @@ fn a_section_has_the_finish_as_an_outline_and_the_cut_members_inside_it() {
     let mut m = house();
     let plain = made(&mut m, section(false, 8.4));
     let g = made(&mut m, section(true, 8.4));
-    assert_eq!(g.extent, plain.extent);
+    // As large, but for the line of text under it.
+    let [x0, low, x1, y1] = plain.extent;
+    assert!((g.extent[1] - low + 0.25).abs() < 1e-6 && [g.extent[0], g.extent[2], g.extent[3]] == [x0, x1, y1], "{:?}", g.extent);
     let (members, finish): (Vec<_>, Vec<_>) = g.rings.iter().partition(|r| r.material.starts_with("frame-"));
     // The same finish but for the piece that closes the wall over the window, and only what has no frame is still filled.
     assert_eq!(finish.len(), plain.rings.len() - 1);
@@ -87,6 +89,21 @@ fn a_section_has_the_finish_as_an_outline_and_the_cut_members_inside_it() {
     // A stud just beyond the cut stands between the plates of the back wall.
     let back = |l: &&cadcraft_doc::arch::ViewLine| (l.a[0] - l.b[0]).abs() < 1e-6 && (l.b[1] - l.a[1]).abs() > 2.0 && l.kind == ArchKind::Wall;
     assert!(g.lines.iter().filter(back).count() > plain.lines.iter().filter(back).count());
+}
+
+/// Under the drawing, inside its box, and not in one of the finished house.
+#[test]
+fn a_view_with_framing_says_that_no_size_is_calculated() {
+    let mut m = house();
+    for (v, plain) in [(view(true), view(false)), (section(true, 2.0), section(false, 2.0))] {
+        let g = made(&mut m, v);
+        let said: Vec<_> = g.labels.iter().filter(|l| l.text == NOTICE).collect();
+        assert_eq!(said.len(), 1);
+        let low = g.lines.iter().flat_map(|l| [l.a[1], l.b[1]]).fold(f64::MAX, f64::min);
+        assert!(said[0].at[1] + said[0].height / 2.0 < low && said[0].at[1] - said[0].height / 2.0 >= g.extent[1] - 1e-9);
+        let bare = made(&mut m, plain);
+        assert!(!bare.labels.iter().any(|l| l.text == NOTICE));
+    }
 }
 
 #[test]

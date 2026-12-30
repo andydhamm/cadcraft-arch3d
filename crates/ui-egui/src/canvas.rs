@@ -2024,7 +2024,7 @@ fn arch_click(app: &mut CadApp, raw: Vec2, shift: bool) -> bool {
     if cadcraft_engine::select::pick_in(doc, &app.session.space(), app.session.viewport_frozen(), raw, ap).is_some() {
         return false;
     }
-    let hit = press::arch_pick(&doc.arch, raw, ap);
+    let hit = crate::palettes::framing_fields::pick(doc, raw, ap).or_else(|| press::arch_pick(&doc.arch, raw, ap));
     let mut sel = app.session.selection();
     let Some(h) = hit else {
         if !shift && sel.iter().any(|&h| cadcraft_doc::arch::is_arch_handle(h)) {

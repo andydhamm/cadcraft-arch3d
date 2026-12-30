@@ -486,12 +486,12 @@ pub struct Pane3d {
 /// card takes half a minute for a picture, and the largest models take their threads as long.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// How far the view was, since when, and the frames since.
+/// How far the view was, how long frames were drawn since without getting further, and the last one of them.
 #[derive(Debug)]
 struct Still {
     at: (usize, u64),
-    since: web_time::Instant,
-    frames: u32,
+    waited: std::time::Duration,
+    last: web_time::Instant,
 }
 
 /// Pictures of the view and the frames since the first of them.
@@ -1474,7 +1474,7 @@ impl Pane3d {
         self.loader = Some(Loader::new(wake, threads));
     }
 
-    /// A frame begins: whether the view was drawn in the last one says whether anything goes onto the card.
+    /// A frame begins, once for each: whether the view was drawn in the last one says whether anything goes onto the card.
     pub(crate) fn begin_frame(&mut self) {
         // A view that has no place in the window is given to no renderer: that is waited for in vain.
         self.unseen_frames = if self.unseen() { self.unseen_frames + 1 } else { 0 };
@@ -1499,10 +1499,11 @@ impl Pane3d {
         let now = self.loading().map(|l| (l.here, lock_final(&self.finalize).arrived));
         let last = self.still.take().filter(|s| Some(s.at) == now);
         let Some(at) = now else { return };
-        let mut still = last.unwrap_or_else(|| Still { at, since: web_time::Instant::now(), frames: 0 });
-        still.frames += 1;
-        // A window that was hidden shows in its first frames what came meanwhile.
-        if still.frames > 4 && still.since.elapsed() > self.patience {
+        let mut still = last.unwrap_or_else(|| Still { at, waited: Default::default(), last: web_time::Instant::now() });
+        // While a window is hidden it draws no frames: that is no time in which the view gets no further.
+        still.waited += still.last.elapsed().min(self.patience / 12);
+        still.last = web_time::Instant::now();
+        if still.waited >= self.patience {
             return self.finish_loading();
         }
         self.still = Some(still);
@@ -5067,6 +5068,72 @@ pub(crate) mod tests {
         more.furnishings[0].at[1] += 0.5;
         step(&mut pane, &mut rig, (1, 2), &more);
         assert!(pane.loading().is_some());
+    }
+
+    /// A window that is hidden while the view loads is given its time when it shows again.
+    #[test]
+    fn a_window_that_was_hidden_does_not_give_up() {
+        let m = garden(9);
+        let Some((device, queue)) = test_device() else { return };
+        let mut rig = Rig::new(device, queue, SMALL);
+        let mut pane = slow_pane(true);
+        pane.loader.as_ref().unwrap().hold();
+        for _ in 0..30 {
+            step(&mut pane, &mut rig, (1, 1), &m);
+        }
+        pane.rest();
+        pane.patience = std::time::Duration::from_secs(3);
+        for _ in 0..3 {
+            (0..2).for_each(|_| step(&mut pane, &mut rig, (1, 1), &m));
+            std::thread::sleep(std::time::Duration::from_millis(3100));
+        }
+        (0..2).for_each(|_| step(&mut pane, &mut rig, (1, 1), &m));
+        assert!(pane.given_up == 0 && pane.loading().is_some(), "it counted the time without frames");
+    }
+
+    /// In the window a finished picture that waits says so until it is begun, and a view that gets no further ends.
+    #[test]
+    fn the_window_knows_that_the_view_still_lacks_something() {
+        let mut session = Session::default();
+        session.execute("wall", &json!({"points": [[0.0, 0.0], [4.0, 0.0]], "thickness": 0.2, "height": 2.4})).expect("wall");
+        let mut app = app_with_3d(session);
+        app.pane3d.available = true;
+        app.pane3d.loader = slow_pane(true).loader;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1600.0, 900.0))
+            .with_context_setup(crate::framework::install_headless)
+            .build_ui_state(
+                |ui, app: &mut crate::CadApp| {
+                    app.logic(&ui.ctx().clone());
+                    app.ui(ui);
+                },
+                app,
+            );
+        h.run_steps(3);
+        let more = h.state().pane3d.controls.iter().find(|(name, _)| name == "More").expect("the menu").1.center();
+        h.hover_at(more);
+        h.run_steps(1);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton { pos: more, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+            h.run_steps(1);
+        }
+        h.run_steps(2);
+        assert!(h.query_by_label("Finalize Render").is_some(), "the menu is open");
+        // The renderer said that pictures are missing.
+        let mut state = lock_final(&h.state().pane3d.finalize);
+        (state.lacks, state.request) = (Some(0), true);
+        drop(state);
+        for _ in 0..4 {
+            h.run_steps(1);
+            assert!(h.query_by_label("Waiting for the 3D view").is_some() && h.query_by_label("Finalize Render").is_none());
+        }
+        h.state_mut().pane3d.patience = std::time::Duration::from_millis(1);
+        let gave_up = (0..60).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            h.run_steps(1);
+            h.state().pane3d.given_up > 0
+        });
+        assert!(gave_up, "it waits for ever");
     }
 
     /// A finished picture that was asked for while one drawing loads is not made of another.

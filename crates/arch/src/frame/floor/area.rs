@@ -8,7 +8,7 @@ use cadcraft_geom::{Polyline, Vec2, point_in_polygon};
 use crate::join::polygon_area;
 
 /// Edges that turn by less than this go on in one another, as the sine of the angle.
-pub(super) const STRAIGHT: f64 = 0.02;
+pub(in crate::frame) const STRAIGHT: f64 = 0.02;
 /// Edges that turn by less than this meet far from their corner when one of them is moved further than the other, as a
 /// sine, and how far away is too far, by the length of the shorter one.
 const SLIGHT: f64 = 0.3;
@@ -28,7 +28,7 @@ const CUT_OFF: f64 = 0.1;
 /// The shortest edge with a board along it (m).
 const LEAST_EDGE: f64 = 0.03;
 /// The shortest board (m).
-pub(super) const SHORTEST: f64 = 0.05;
+pub(in crate::frame) const SHORTEST: f64 = 0.05;
 
 /// What stands along an edge of a floor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub(in crate::frame) enum Along {
 
 /// An edge of a floor, the floor on its left.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Edge {
+pub(in crate::frame) struct Edge {
     pub a: Vec2,
     pub b: Vec2,
     pub along: Along,
@@ -61,13 +61,13 @@ impl Edge {
 }
 
 /// The edges of `ring`, each from its corner to the next.
-pub(super) fn sides(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+pub(in crate::frame) fn sides(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
     ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
 }
 
 /// `ring` (counter-clockwise) with its edge `i` drawn in by `by[i]`, or out where that is below zero; beside every
 /// corner the edge that starts there, `None` for a step between two edges in one line. `None` when nothing is left.
-pub(super) fn inset(ring: &[Vec2], by: &[f64]) -> Option<Vec<(Vec2, Option<usize>)>> {
+pub(in crate::frame) fn inset(ring: &[Vec2], by: &[f64]) -> Option<Vec<(Vec2, Option<usize>)>> {
     let n = ring.len();
     if n < 3 || by.len() != n || !by.iter().all(|d| d.is_finite()) || !ring.iter().all(|p| p.is_finite()) {
         return None;
@@ -100,7 +100,7 @@ pub(super) fn inset(ring: &[Vec2], by: &[f64]) -> Option<Vec<(Vec2, Option<usize
 
 /// `ring` (counter-clockwise) with its side `i` moved out by `out[i]`. A slot between two sides that nearly meet then,
 /// round something that stands in the ring, is filled. `None` where that fails.
-pub(super) fn spread(ring: &[Vec2], out: &[f64]) -> Option<Vec<Vec2>> {
+pub(in crate::frame) fn spread(ring: &[Vec2], out: &[f64]) -> Option<Vec<Vec2>> {
     if ring.len() < 3 || out.len() != ring.len() || !out.iter().all(|d| d.is_finite()) || !ring.iter().all(|p| p.is_finite()) {
         return None;
     }
@@ -147,7 +147,7 @@ pub(super) fn spread(ring: &[Vec2], out: &[f64]) -> Option<Vec<Vec2>> {
 }
 
 /// A piece of floor: its outline counter-clockwise, then its holes clockwise.
-pub(super) type Rings = Vec<Vec<Vec2>>;
+pub(in crate::frame) type Rings = Vec<Vec<Vec2>>;
 
 fn turned(mut ring: Vec<Vec2>, left: bool) -> Vec<Vec2> {
     if (polygon_area(&ring) > 0.0) != left {
@@ -157,7 +157,7 @@ fn turned(mut ring: Vec<Vec2>, left: bool) -> Vec<Vec2> {
 }
 
 /// `a` and `b` joined, cut out of one another or what they have in common, piece by piece; `None` where that fails.
-pub(super) fn combined(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Option<Vec<Rings>> {
+pub(in crate::frame) fn combined(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Option<Vec<Rings>> {
     let line = |rings: &[Vec<Vec2>]| rings.iter().map(|r| Polyline::from_points(r, true)).collect::<Vec<_>>();
     let loops = boolean_regions(&line(a), &line(b), op).ok()?;
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
@@ -195,7 +195,7 @@ pub(super) fn combined(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Option<V
 
 /// `pieces` without `hole`; where its edges are too near others to be cut it is taken a little larger. `None` where that
 /// fails too.
-pub(super) fn without(pieces: Vec<Rings>, hole: &[Vec2]) -> Option<Vec<Rings>> {
+pub(in crate::frame) fn without(pieces: Vec<Rings>, hole: &[Vec2]) -> Option<Vec<Rings>> {
     let cut = |piece: &Rings| {
         let whole = std::iter::once(Some(hole.to_vec())).chain([1e-3, 3e-3].map(|by| spread(hole, &vec![by; hole.len()])));
         whole.flatten().find_map(|h| combined(piece, &[h], BoolOp::Subtract))
@@ -205,7 +205,7 @@ pub(super) fn without(pieces: Vec<Rings>, hole: &[Vec2]) -> Option<Vec<Rings>> {
 
 /// A board that lies along an edge, as deep into the floor as `deep`; 0 where there is none.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Band {
+pub(in crate::frame) struct Band {
     pub a: Vec2,
     pub b: Vec2,
     pub deep: f64,
@@ -256,7 +256,7 @@ impl Band {
 }
 
 /// The board of the edge `k` of the closed ring `bands` between `from` and `to` into the floor.
-pub(super) fn along_edge(bands: &[Band], k: usize, (from, to): (f64, f64)) -> Option<Vec<Vec2>> {
+pub(in crate::frame) fn along_edge(bands: &[Band], k: usize, (from, to): (f64, f64)) -> Option<Vec<Vec2>> {
     let n = bands.len();
     let me = bands.get(k).filter(|b| b.deep > 0.0)?;
     let (dir, len) = (me.dir(), me.a.dist(me.b));
@@ -293,7 +293,7 @@ fn stretch(shape: impl Iterator<Item = (Vec2, Vec2)>, d: Vec2, (lo, hi): (f64, f
 
 /// What is free along a line in a floor, and whether a joist rests on something at both its ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Gap {
+pub(in crate::frame) struct Gap {
     pub from: f64,
     pub to: f64,
     pub held: [bool; 2],
@@ -307,9 +307,11 @@ impl Gap {
 
 /// A floor while it is laid out: its edges, and what stands in it already.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Plan {
+pub(in crate::frame) struct Plan {
     pub edges: Vec<Edge>,
     pub taken: Vec<(Vec<Vec2>, bool)>,
+    /// What a board that is moved to lap beside another one must not run into.
+    pub avoid: Vec<Vec<Vec2>>,
 }
 
 impl Plan {

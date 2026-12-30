@@ -1477,6 +1477,9 @@ pub struct Roof {
     /// What dresses its edges.
     #[serde(default, skip_serializing_if = "RoofTrim::is_plain")]
     pub trim: RoofTrim,
+    /// Where its rafters differ from the house's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<Box<RoofFraming>>,
 }
 
 /// An architectural stair.
@@ -1675,6 +1678,7 @@ impl Default for Roof {
             covering: None,
             shape: RoofShape::default(),
             trim: RoofTrim::default(),
+            framing: None,
         }
     }
 }

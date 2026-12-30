@@ -107,6 +107,12 @@ impl ArchModel {
                 drop(super::room_label(r.id), "framing", e);
             }
         }
+        for r in &mut self.roofs {
+            if let Some(Err(e)) = r.framing.as_ref().map(|f| f.check()) {
+                r.framing = None;
+                drop(super::roof_label(r.id), "framing", e);
+            }
+        }
     }
 
     /// The render look (reset when invalid) and the sun angles (invalid, repeated and extra ones dropped).

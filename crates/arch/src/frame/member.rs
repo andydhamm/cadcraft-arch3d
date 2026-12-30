@@ -17,6 +17,8 @@ pub enum Framed {
     Floor,
     /// The floor of a level without rooms.
     Level,
+    /// The flat ceiling of a room under a roof.
+    Ceiling,
     Roof,
 }
 
@@ -36,7 +38,7 @@ impl Host {
     pub fn label(self) -> String {
         match self.framed {
             Framed::Wall => wall_label(self.id),
-            Framed::Floor => room_label(self.id),
+            Framed::Floor | Framed::Ceiling => room_label(self.id),
             Framed::Level => format!("level{}", self.id.0),
             Framed::Roof => roof_label(self.id),
         }
@@ -71,6 +73,14 @@ pub enum MemberRole {
     /// A board lying on concrete or on a beam, under the joists.
     SillPlate,
     Rafter,
+    /// A rafter out past the gable wall, held by lookouts.
+    FlyRafter,
+    /// A level piece over a gable wall that carries the fly rafter.
+    Lookout,
+    /// A board across the ends of the rafters, behind the fascia.
+    SubFascia,
+    /// A piece across the house that holds two rafters together at their feet.
+    Tie,
     Ridge,
     Hip,
     Valley,
@@ -78,7 +88,7 @@ pub enum MemberRole {
 }
 
 /// Every role in its part of the house, with the word the names of its meshes end in.
-const PARTS: [(Framed, MemberRole, &str); 32] = [
+const PARTS: [(Framed, MemberRole, &str); 46] = [
     (Framed::Wall, MemberRole::Stud, "stud"),
     (Framed::Wall, MemberRole::Corner, "corner"),
     (Framed::Wall, MemberRole::Backing, "backing"),
@@ -104,7 +114,21 @@ const PARTS: [(Framed, MemberRole, &str); 32] = [
     (Framed::Level, MemberRole::Blocking, "level-blocking"),
     (Framed::Level, MemberRole::Ledger, "level-ledger"),
     (Framed::Level, MemberRole::SillPlate, "level-sill-plate"),
+    (Framed::Ceiling, MemberRole::Joist, "ceiling-joist"),
+    (Framed::Ceiling, MemberRole::Rim, "ceiling-rim"),
+    (Framed::Ceiling, MemberRole::Ledger, "ceiling-ledger"),
+    (Framed::Ceiling, MemberRole::Trimmer, "ceiling-trimmer"),
+    (Framed::Ceiling, MemberRole::Header, "ceiling-header"),
+    (Framed::Ceiling, MemberRole::Blocking, "ceiling-blocking"),
     (Framed::Roof, MemberRole::Rafter, "rafter"),
+    (Framed::Roof, MemberRole::FlyRafter, "fly-rafter"),
+    (Framed::Roof, MemberRole::Lookout, "lookout"),
+    (Framed::Roof, MemberRole::SubFascia, "sub-fascia"),
+    (Framed::Roof, MemberRole::Tie, "tie"),
+    (Framed::Roof, MemberRole::Ledger, "roof-ledger"),
+    (Framed::Roof, MemberRole::Rim, "roof-rim"),
+    (Framed::Roof, MemberRole::Stud, "roof-stud"),
+    (Framed::Roof, MemberRole::Plate, "roof-plate"),
     (Framed::Roof, MemberRole::Trimmer, "roof-trimmer"),
     (Framed::Roof, MemberRole::Header, "roof-header"),
     (Framed::Roof, MemberRole::Ridge, "ridge"),
@@ -144,6 +168,10 @@ impl MemberRole {
             MemberRole::Ledger => "ledger",
             MemberRole::SillPlate => "sillPlate",
             MemberRole::Rafter => "rafter",
+            MemberRole::FlyRafter => "flyRafter",
+            MemberRole::Lookout => "lookout",
+            MemberRole::SubFascia => "subFascia",
+            MemberRole::Tie => "tie",
             MemberRole::Ridge => "ridge",
             MemberRole::Hip => "hip",
             MemberRole::Valley => "valley",
@@ -161,9 +189,12 @@ impl MemberRole {
             MemberRole::Trimmer if framed != Framed::Wall => "MEMBER",
             MemberRole::Trimmer => "STUD",
             MemberRole::Plate | MemberRole::SillPlate => "PLATE",
-            MemberRole::Rafter => "RAFTER",
+            MemberRole::Rafter | MemberRole::FlyRafter => "RAFTER",
             MemberRole::Purlin => "PURLIN",
             MemberRole::Blocking
+            | MemberRole::Lookout
+            | MemberRole::SubFascia
+            | MemberRole::Tie
             | MemberRole::Sill
             | MemberRole::Header
             | MemberRole::Filler
@@ -271,6 +302,19 @@ impl Note {
     }
 }
 
+/// Something about the frame of a roof or of a ceiling under one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoofNote {
+    pub of: Host,
+    pub text: String,
+}
+
+impl RoofNote {
+    pub(super) fn new(of: Host, text: String) -> RoofNote {
+        RoofNote { of, text }
+    }
+}
+
 /// What stands round an opening, however much was asked for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fitted {
@@ -336,6 +380,16 @@ impl Laid {
         *count += 1;
         let board = Board { part: role.part(self.host.framed), ..board };
         self.out.push(Member { key, size, length: length_of(&board), board });
+    }
+
+    /// What was laid from the member `from` on.
+    pub(super) fn since(&mut self, from: usize) -> &mut [Member] {
+        self.out.get_mut(from..).unwrap_or_default()
+    }
+
+    /// All of it, to leave some out.
+    pub(super) fn all(&mut self) -> &mut Vec<Member> {
+        &mut self.out
     }
 
     pub(super) fn done(self) -> Vec<Member> {

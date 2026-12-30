@@ -72,7 +72,7 @@ fn parts_on(d: &Drawing, plotting: bool) -> FrameParts {
     if cadcraft_arch::frame::settings(&d.arch).is_none() && !framing_open(d) {
         return FrameParts::default();
     }
-    FrameParts::of_open(&d.arch, |name| d.layer(name).is_some_and(|l| l.on && !l.frozen && (!plotting || l.plot)))
+    FrameParts::of_open(&d.arch, |name| d.layer(name).is_some_and(|l| l.on && !l.frozen && (!plotting || l.plot))).in_units_of(d)
 }
 
 /// Whether the plan draws walls as thin lines: in a framing plan, and wherever their studs show in them.
