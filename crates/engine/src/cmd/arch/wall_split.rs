@@ -199,11 +199,13 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
     }
     let moved: Vec<usize> = model.openings.iter().enumerate().filter(|(_, o)| o.host == id && o.offset > along).map(|(i, _)| i).collect();
     let split_pt = wall.start.lerp(wall.end, along / len);
-    let (first_edits, second_edits) = cadcraft_doc::arch::frame_edits::split(wall.framing.edits.clone(), along);
+    let (first_edits, second_edits) = cadcraft_doc::arch::frame_edits::split(wall.framing.as_ref().map_or(Vec::new(), |f| f.edits.clone()), along);
     let mut second = wall.clone();
     second.start = split_pt;
     second.join_start = cadcraft_doc::arch::JoinKind::Butt;
-    second.framing.edits = second_edits;
+    if let Some(f) = second.framing.as_mut() {
+        f.edits = second_edits;
+    }
     if let (Some(_), Some(t)) = (pony, model.ruling_type(&wall.wall_type).filter(|t| t.below.is_some())) {
         return Err(bad("wall.split", format!("the type `{}` has a type below it already: cut the wall without `height`", t.name)));
     }
@@ -215,7 +217,9 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
     if let Some(first) = model.walls.get_mut(index) {
         first.end = split_pt;
         first.join_end = cadcraft_doc::arch::JoinKind::Butt;
-        first.framing.edits = first_edits;
+        if let Some(f) = first.framing.as_mut() {
+            f.edits = first_edits;
+        }
     }
     for i in moved {
         if let Some(o) = model.openings.get_mut(i) {
@@ -944,7 +948,7 @@ mod tests {
         {
             let d = s.doc_mut().expect("doc");
             let wall = d.arch.walls.get_mut(0).expect("w0");
-            wall.framing.edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Remove {
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Remove {
                 on: cadcraft_doc::arch::frame_edits::PieceRef {
                     role: "stud".into(),
                     place: cadcraft_doc::arch::frame_edits::EditPlace::Along(2.0),
@@ -963,9 +967,9 @@ mod tests {
         assert_eq!(d.arch.walls.len(), 2);
         let first = d.arch.walls.get(0).expect("w0");
         let second = d.arch.walls.get(1).expect("w1");
-        assert_eq!(first.framing.edits.len(), 1);
-        assert_eq!(second.framing.edits.len(), 1);
-        if let cadcraft_doc::arch::frame_edits::MemberEdit::Add { at, .. } = &second.framing.edits[0] {
+        assert_eq!(first.framing.as_ref().expect("framing").edits.len(), 1);
+        assert_eq!(second.framing.as_ref().expect("framing").edits.len(), 1);
+        if let cadcraft_doc::arch::frame_edits::MemberEdit::Add { at, .. } = &second.framing.as_ref().expect("framing").edits[0] {
             assert_eq!(*at, cadcraft_doc::arch::frame_edits::EditPlace::Along(2.0));
         } else {
             panic!("expected Add edit on second wall");
