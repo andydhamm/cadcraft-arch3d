@@ -3344,9 +3344,14 @@ fn section_07_rules_catch_each_regression() {
     s[eye]["expect"]["equals"] = json!(0);
     caught("a loose camera expectation", with_steps_07(&section, s), "below-ground eye height");
 
-    // The slab kind is no longer proved.
+    // The slab kind is no longer proved: the kind expect of the *second* foundation read is
+    // dropped, so the stem read stays proved and only the slab proof goes.
     let mut s = steps.clone();
-    let kind = expect_index(&s, "/reply/foundations/0/kind", "equals").expect("a foundation kind expect");
+    let reads: Vec<usize> = steps.iter().enumerate().filter(|(_, st)| is_foundation_inspect_07(st) && !is_setup_07(st)).map(|(i, _)| i).collect();
+    let second = *reads.get(1).expect("the second foundation read");
+    let kind = (second + 1..s.len())
+        .find(|&j| s[j].get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/foundations/0/kind"))
+        .expect("the slab kind expect");
     s.remove(kind);
     caught("a dropped slab proof", with_steps_07(&section, s), "does not prove one slab foundation");
 
