@@ -346,6 +346,7 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
     Ok(Place::Along(number(text)?))
 }
 
+impl Place {
     /// Where it is, as it is written after the `@` of a piece's name.
     pub fn word(self) -> String {
         match self {
