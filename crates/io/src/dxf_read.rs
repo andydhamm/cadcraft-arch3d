@@ -482,6 +482,8 @@ fn read_budgeted(
     }
     rx.check()?;
     crate::dxf_raw::read(&secs, &mut d, &rx.records_of.take().unwrap_or_default());
+    // The tables know their legends by the data `dxf_raw` has just given back.
+    cadcraft_arch::legend::draw_symbols(&mut d);
     if let Some(text) = older_styles {
         let f = std::sync::Arc::make_mut(&mut d.foreign);
         if text.trim() == crate::dxf_ext::OLDER_STYLES_LISTED {

@@ -263,6 +263,8 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             ScheduleKind::Electrical => electrical_rows(model, s),
             ScheduleKind::Fixture => fixture_rows(model, s),
             ScheduleKind::Sheet => sheet_rows(model, s),
+            // What a view shows is a matter of the drawing's layers: `crate::legend::rows_in` makes these rows.
+            ScheduleKind::Legend => Vec::new(),
         }
     };
     rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
@@ -645,8 +647,8 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
         ScheduleKind::Door => door_list(model, s),
         ScheduleKind::Window => window_list(model, s),
         ScheduleKind::Cabinet => cabinet_list(model, s),
-        // Rooms, devices, fixtures and sheets have no type mark to group by.
-        ScheduleKind::Room | ScheduleKind::Electrical | ScheduleKind::Fixture | ScheduleKind::Sheet => return Vec::new(),
+        // Rooms, devices, fixtures, sheets and symbols have no type mark to group by.
+        ScheduleKind::Room | ScheduleKind::Electrical | ScheduleKind::Fixture | ScheduleKind::Sheet | ScheduleKind::Legend => return Vec::new(),
     };
     rows_from_items(items, &s.columns)
 }
@@ -661,6 +663,7 @@ pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "ports", "height", "level"],
         ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height", "level"],
         ScheduleKind::Sheet => &["number", "title", "size", "count"],
+        ScheduleKind::Legend => &["symbol", "code", "name", "count"],
     }
 }
 
@@ -674,6 +677,7 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "height"],
         ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height"],
         ScheduleKind::Sheet => &["number", "title"],
+        ScheduleKind::Legend => &["symbol", "name"],
     }
 }
 
@@ -718,6 +722,8 @@ pub fn column_title(key: &str) -> &'static str {
         "ports" => "Ports",
         "title" => "Title",
         "size" => "Size",
+        "symbol" => "Symbol",
+        "code" => "Code",
         _ => "",
     }
 }

@@ -43,10 +43,39 @@ pub(crate) fn schedule_section(app: &mut CadApp, ui: &mut egui::Ui, selection: &
                 }
             });
         });
+        legend_view_row(app, ui, &id);
         ui.add_space(2.0);
         ui.painter().hline(ui.max_rect().x_range().shrink(6.0), ui.cursor().min.y, egui::Stroke::new(1.0, t.border));
     });
     true
+}
+
+/// The plan view whose symbols a legend shows; nothing for another kind of schedule.
+fn legend_view_row(app: &mut CadApp, ui: &mut egui::Ui, id: &str) {
+    use cadcraft_doc::arch::{ScheduleKind, parse_schedule_label};
+    let Ok(d) = app.session.doc() else { return };
+    let Some(legend) = parse_schedule_label(id).and_then(|id| d.arch.schedule(id)).filter(|s| s.kind == ScheduleKind::Legend) else { return };
+    let (now, names) = (legend.view.clone(), d.arch.plan_views.iter().map(|v| v.name.clone()).collect::<Vec<_>>());
+    let mut picked = None;
+    row(ui, "Symbols of", |ui| {
+        let whole = crate::i18n::t("Whole plan");
+        let shown = now.clone().unwrap_or_else(|| whole.to_string());
+        let combo = egui::ComboBox::from_id_salt("legend-view").selected_text(shown.as_str()).show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_none(), whole).clicked() {
+                picked = Some("all".to_string());
+            }
+            for name in &names {
+                if ui.selectable_label(now.as_ref() == Some(name), name).clicked() {
+                    picked = Some(name.clone());
+                }
+            }
+        });
+        let label = crate::i18n::t("Symbols of").to_string();
+        combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{label}: {shown}")));
+    });
+    if let Some(view) = picked {
+        let _ = app.run("schedule.edit", json!({ "id": id, "view": view }));
+    }
 }
 
 /// Shows the Plan View label checkboxes for the active plan-view tab, if there is one.

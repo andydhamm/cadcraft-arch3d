@@ -1456,7 +1456,7 @@ finals out of a full run. The photoreal finals take much longer than everything 
 ## Schedules and labels
 
 A schedule is a live TABLE in the drawing, linked to a `Schedule` record by id (`sc0`, `sc1`, …). The kinds are
-`door`, `window`, `cabinet`, `room`, `electrical`, `fixture` and `sheet`. A `sheet` schedule is the sheet index: the
+`door`, `window`, `cabinet`, `room`, `electrical`, `fixture`, `sheet` and `legend`. A `sheet` schedule is the sheet index: the
 number and title of every sheet, kept up to date. `schedule {"kind": "door", "at": [x, y]}` places one on `A-ANNO-SCHD`; its
 rows are recomputed after every command that changes the model, so a resized door moves into its group at once.
 Identical items share one number: doors (and garage doors and cased openings) group by kind, style, width and height;
@@ -1464,6 +1464,12 @@ windows by style, width, height and sill; cabinets by kind, width, depth, height
 their floor, wall and ceiling finishes. Numbers are `D01`, `W01`, `C01`, … in order of each group's lowest id, derived
 on every read, never stored. `opening.edit {"id", "width"?, "height"?, "sill"?, "style"?}` resizes an opening and
 re-validates it against the placement limits.
+
+A `legend` shows each electrical and plan symbol a plan view uses, once, with its name: `schedule {"kind": "legend",
+"view": "Electrical"}`. Without `view` it goes by the open plan view, with `"view": "all"` by the whole plan. The drawing in
+its `symbol` column has the lines of the symbol in the plan; an export to CSV has the symbol's code there. The rows follow the
+plan like those of every schedule: with the last three-way switch its row is gone. A plan view that a legend shows can be
+renamed but not deleted.
 
 The numbers also draw in the plan: a plan view whose `labels.numbers` is on (Working, Floor Plan, Kitchen & Bath)
 puts each door, window and cabinet number beside it on `A-DOOR-IDEN`, `A-GLAZ-IDEN` and `A-FLOR-CASE-IDEN`, and every

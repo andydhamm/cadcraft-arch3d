@@ -78,6 +78,8 @@ pub enum ScheduleKind {
     Fixture,
     /// The sheets of the set: a sheet index.
     Sheet,
+    /// The symbols a plan view shows, each once.
+    Legend,
 }
 
 impl ScheduleKind {
@@ -91,6 +93,7 @@ impl ScheduleKind {
             ScheduleKind::Electrical => "electrical",
             ScheduleKind::Fixture => "fixture",
             ScheduleKind::Sheet => "sheet",
+            ScheduleKind::Legend => "legend",
         }
     }
 
@@ -104,6 +107,7 @@ impl ScheduleKind {
             "electrical" => Some(ScheduleKind::Electrical),
             "fixture" => Some(ScheduleKind::Fixture),
             "sheet" => Some(ScheduleKind::Sheet),
+            "legend" => Some(ScheduleKind::Legend),
             _ => None,
         }
     }
@@ -167,6 +171,9 @@ pub struct Schedule {
     /// How the rows are grouped.
     #[serde(default, skip_serializing_if = "is_none_group")]
     pub group: ScheduleGroup,
+    /// The plan view a legend explains; `None` is the whole plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
     /// Insertion point of the TABLE in model space.
     pub at: [f64; 2],
 }

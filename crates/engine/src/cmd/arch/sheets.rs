@@ -1140,15 +1140,16 @@ pub(crate) fn prune_sheets(s: &mut Session) {
     }
 }
 
-/// Keep the viewports that show a sheet index as large as the index, which grows with every sheet, the one it is
-/// on included. The top left corner stays on the paper, and the view's title stays under it.
+/// Keep the viewports that show a sheet index or a legend as large as it is: an index grows with every sheet, the one
+/// it is on included, and a legend with every new symbol. The top left corner stays on the paper, and the view's title stays under it.
 pub(crate) fn fit_index_views(s: &mut Session) {
     let Ok(d) = s.doc() else { return };
     let mut fits: Vec<(String, u32, Bounds2, [f64; 2], [f64; 2])> = Vec::new();
     for sheet in &d.arch.sheets {
         for v in &sheet.views {
             let SheetSource::Schedule { id } = &v.source else { continue };
-            let index = d.arch.schedule(*id).is_some_and(|x| x.kind == cadcraft_doc::arch::ScheduleKind::Sheet);
+            use cadcraft_doc::arch::ScheduleKind;
+            let index = d.arch.schedule(*id).is_some_and(|x| matches!(x.kind, ScheduleKind::Sheet | ScheduleKind::Legend));
             let frame = if index && v.scale > 0.0 { frame_of(d, &v.source) } else { Bounds2::EMPTY };
             if frame.is_empty() {
                 continue;

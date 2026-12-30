@@ -352,9 +352,17 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
     }
     // Texts at their alignment point inside the margins.
     for a in &anchors {
-        let Some(cell) = t.cells.get(a.row).and_then(|row| row.get(a.col)).filter(|c| !c.text.is_empty()) else { continue };
+        let Some(cell) = t.cells.get(a.row).and_then(|row| row.get(a.col)) else { continue };
         let Some(cs) = styles.get(a.style) else { continue };
         let (x0, x1, y0, y1) = (x_at(a.col), x_at(a.col + a.cols), y_at(a.row), y_at(a.row + a.rows));
+        if let Some(drawing) = &cell.drawing {
+            let room = Vec2::new(x1 - x0 - 2.0 * cs.margin_h, y1 - y0 - 2.0 * cs.margin_v);
+            draw_cell(&mut g, drawing, p((x0 + x1) / 2.0, (y0 + y1) / 2.0), room);
+            continue;
+        }
+        if cell.text.is_empty() {
+            continue;
+        }
         let attach = cs.align.clamp(1, 9);
         let x = match (attach - 1) % 3 {
             0 => x0 + cs.margin_h,
@@ -383,6 +391,25 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
         });
     }
     g
+}
+
+/// The lines of a cell's drawing around `center`, as large as `room` lets them be.
+fn draw_cell(g: &mut TableGeom, drawing: &cadcraft_doc::CellDrawing, center: Vec2, room: Vec2) {
+    let size = drawing.size();
+    let k = [(room.x, size.x), (room.y, size.y)].iter().filter(|(_, s)| *s > 1e-9).map(|(r, s)| r / s).fold(f64::INFINITY, f64::min);
+    if !k.is_finite() || k <= 0.0 {
+        return;
+    }
+    for l in &drawing.lines {
+        for s in l.windows(2) {
+            if let [a, b] = s {
+                let (a, b) = (center + *a * k, center + *b * k);
+                if a.is_finite() && b.is_finite() {
+                    g.lines.push(TableLine { a, b, color: Color::ByBlock, lineweight: Lineweight::ByBlock });
+                }
+            }
+        }
+    }
 }
 
 /// A cell style colour as drawn: ByBlock / ByLayer take the table's colour.

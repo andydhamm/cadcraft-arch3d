@@ -2,6 +2,7 @@
 //! schedules with their rows, `{"sheets": true}` the sheets with their viewports, images and
 //! title blocks, and the sheet set. Read-only.
 
+use cadcraft_doc::arch::ScheduleKind;
 use cadcraft_doc::arch::sheet::{LINK_SCHEDULE, LINK_SHEET_IMAGE, LINK_SHEET_VIEW, LINK_TITLE, read_link, schedule_label};
 use cadcraft_doc::{Drawing, Entity, EntityKind, EntityStore};
 use serde_json::{Map as JsonMap, Value, json};
@@ -36,11 +37,8 @@ pub(crate) fn inspect_schedules(d: &Drawing, p: &Value, out: &mut JsonMap<String
                 .iter()
                 .find(|(r, k, _, e)| r == LINK_SCHEDULE && *k == label && matches!(e.kind, EntityKind::Table(_)))
                 .map(|l| l.3.handle.hex());
-            let rows: Vec<Value> = cadcraft_arch::schedule::rows(&d.arch, s)
-                .iter()
-                .map(|r| json!({"number": r.number, "count": r.count, "members": r.members, "cells": r.cells}))
-                .collect();
-            json!({
+            let rows = super::schedule::rows_json(&cadcraft_arch::legend::rows_in(d, s));
+            let mut out = json!({
                 "id": label,
                 "name": s.name,
                 "kind": s.kind.key(),
@@ -48,7 +46,11 @@ pub(crate) fn inspect_schedules(d: &Drawing, p: &Value, out: &mut JsonMap<String
                 "level": s.level,
                 "table": table,
                 "rows": rows,
-            })
+            });
+            if s.kind == ScheduleKind::Legend {
+                out["view"] = json!(s.view);
+            }
+            out
         })
         .collect();
     out.insert("schedules".to_string(), Value::Array(list));

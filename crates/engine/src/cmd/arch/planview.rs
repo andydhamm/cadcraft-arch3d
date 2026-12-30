@@ -616,6 +616,9 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
             *t = view.name.clone();
         }
     }
+    for name in d.arch.schedules.iter_mut().filter_map(|x| x.view.as_mut()).filter(|n| same_name(n, &old_name)) {
+        *name = view.name.clone();
+    }
     if was_active {
         d.arch.active_plan_view = Some(view.name.clone());
         apply_plan_view(d, &view);
@@ -651,6 +654,10 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
         .position(|v| same_name(&v.name, &name))
         .ok_or_else(|| bad(CMD, format!("`name`: no plan view `{}`", name.trim())))?;
     let deleted = d.arch.plan_views.get(index).map(|v| v.name.clone()).unwrap_or_default();
+    if let Some(legend) = d.arch.schedules.iter().find(|x| x.view.as_deref().is_some_and(|n| same_name(n, &deleted))) {
+        let (name, id) = (&legend.name, legend.id.0);
+        return Err(bad(CMD, format!("the legend `{name}` (sc{id}) shows the symbols of `{deleted}`: delete it or give it another view first")));
+    }
     let d = s.doc_mut()?;
     let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &deleted));
     d.arch.plan_views.remove(index);

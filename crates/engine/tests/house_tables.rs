@@ -452,6 +452,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("schedule", json!({"kind": "door", "at": [20, 20]})),
         ("schedule.edit", json!({"id": "sc0"})),
         ("schedule.delete", json!({"id": "sc0"})),
+        ("schedule", json!({"kind": "legend", "view": "all", "at": [20, 20]})),
         ("project.info", json!({"name": "House"})),
         ("dimauto", json!({})),
         ("dimdrive", json!({"dimension": dimension(), "value": 2.5, "object": "o0"})),

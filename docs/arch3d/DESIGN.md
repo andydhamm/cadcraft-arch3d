@@ -1358,3 +1358,26 @@ in a test, a render, an export and Render This Picture build and draw the comple
   own in the scene, would be free, and that is another scene format.
 - Open: a frame still waits for the graphics card. A house of eight million triangles takes a small card longer than a tenth of a
   second for each new group. The first list of the 2D plan is made in the frame.
+
+## Phase 45: sheets and ready-made rooms
+
+What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
+
+### The legend (A1)
+
+- A legend is a schedule (`ScheduleKind::Legend`), so it is placed, refreshed, undone, put on a sheet and exported like the
+  others. `Schedule.view` names the plan view it explains; `None` is the whole plan.
+- `cadcraft_arch::legend::rows_in(&Drawing, &Schedule)` makes the rows of every schedule. A legend needs the drawing and not
+  only the model, because what a view shows is a matter of layers: they are taken as a sheet takes them, as they were before a
+  plan view was opened and then by the view's rules.
+- **One symbol, one row.** Devices have a row for each kind (and one more for decorator plates, which are drawn with an extra
+  line), lights one for each shape, openings one for each way to be drawn: a fixed, a hung and a sliding window look the same
+  in the plan and share `Window`. Stairs have `up` and `down`. The order is fixed.
+- **The lines are the plan's own.** The first object of a kind is put into a wall along x and given to the same symbol maker
+  the plan uses, so a legend can't differ from the plan, and always lies the same way.
+- **Cells with lines.** `TableCell::drawing` (`CellDrawing`, polylines around the origin with a longer side of 1) is drawn in
+  place of the cell's text by `render::table`, for the window, plots and the block in a DXF. The text stays and is the
+  symbol's code: that is what CSV, and another program that builds the table anew, will show. A DXF table can't hold our
+  lines, so the reader draws them again (`legend::draw_symbols`).
+- A plan view that a legend shows can't be deleted, and a renamed one takes its legends along.
+- Not in a legend: outlines of furniture, plants and fixtures, callouts of sections and elevations, the north arrow.

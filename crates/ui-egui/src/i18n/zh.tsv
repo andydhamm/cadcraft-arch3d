@@ -2150,3 +2150,6 @@ menu	View	视图
 	The 3D view did not get any further. What was missing was drawn at once.	三维视图没有继续加载。缺少的部分已一次性绘制。
 	Waiting for the 3D view	正在等待三维视图
 	A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.	三维视图的一部分无法在后台生成。从现在起，窗口可能会短暂停顿。
+	Legend	图例
+	Symbols of	符号来自
+	Whole plan	整个平面图
