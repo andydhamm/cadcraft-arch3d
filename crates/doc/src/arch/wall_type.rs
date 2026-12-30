@@ -353,7 +353,11 @@ impl ArchModel {
         let fits = |t: &WallType, thickness: f64| (t.total() - thickness).abs() < 1e-6;
         let own = self.ruling_type(&w.wall_type);
         let Some(split) = &w.split else {
-            return own.filter(|t| fits(t, w.thickness)).map(|ty| LayeredPart { part: WallPart::Whole, ty, from: 0.0, to: None }).into_iter().collect();
+            return own
+                .filter(|t| fits(t, w.thickness))
+                .map(|ty| LayeredPart { part: WallPart::Whole, ty, from: 0.0, to: None })
+                .into_iter()
+                .collect();
         };
         // The type of a pony wall is that of its upper part; one split by hand has the lower one's.
         let (low, high) = match own.and_then(|t| self.type_below(t).map(|(b, _)| (b, t))) {
@@ -452,7 +456,10 @@ impl ArchModel {
             return Err(format!("unknown wall type `{}` below `{}`", below.wall_type, t.name));
         };
         if !b.rules {
-            return Err(format!("the walls of `{}` have thicknesses of their own: change it once, or make a type of your own, to put it below `{}`", b.name, t.name));
+            return Err(format!(
+                "the walls of `{}` have thicknesses of their own: change it once, or make a type of your own, to put it below `{}`",
+                b.name, t.name
+            ));
         }
         if b.below.is_some() {
             return Err(format!("`{}` has a type below it itself, so it can't be below `{}`", b.name, t.name));
@@ -461,7 +468,13 @@ impl ArchModel {
             return Err(format!("`{}` is below `{}`, so it can't have a type below it", t.name, over.name));
         }
         if b.total() + SAME < t.total() {
-            return Err(format!("`{}` is {:.3} m thick: the part below must be at least as thick as `{}`, {:.3} m", b.name, b.total(), t.name, t.total()));
+            return Err(format!(
+                "`{}` is {:.3} m thick: the part below must be at least as thick as `{}`, {:.3} m",
+                b.name,
+                b.total(),
+                t.name,
+                t.total()
+            ));
         }
         Ok(())
     }
@@ -481,3 +494,6 @@ impl WallLayer {
         if self.name.trim().is_empty() { &self.material } else { &self.name }
     }
 }
+
+#[cfg(test)]
+mod tests;

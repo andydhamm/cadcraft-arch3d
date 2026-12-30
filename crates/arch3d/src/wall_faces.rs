@@ -1,8 +1,8 @@
 //! The faces of a wall whose type rules it: each shows the material of the layer that is outermost there, unless the wall
 //! has a finish or a paint of its own.
 
-use cadcraft_doc::arch::paint::Side;
 use cadcraft_arch::wall_layers::layer_material;
+use cadcraft_doc::arch::paint::Side;
 use cadcraft_doc::arch::{MaterialRef, Wall, WallPart};
 use cadcraft_doc::{ArchId, ArchModel};
 
@@ -77,4 +77,69 @@ pub fn layer_at(model: &ArchModel, id: ArchId, n: f64, up: f64) -> Option<(Strin
     let offs = ArchModel::boundary_offsets(part.ty, outer);
     let at = offs.windows(2).position(|b| matches!(b, [a, c] if n >= a.min(*c) - 1e-9 && n <= a.max(*c) + 1e-9))?;
     Some((part.ty.name.clone(), at + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use crate::Scene3d;
+    use cadcraft_doc::arch::{LayerFunction, WallLayer, WallType};
+    use cadcraft_geom::Vec2;
+
+    /// One wall 4 m long, brick outside, a word that is no material inside.
+    fn model() -> ArchModel {
+        let layer = |material: &str, thickness: f64, function| WallLayer {
+            material: material.into(),
+            thickness,
+            function: Some(function),
+            ..WallLayer::default()
+        };
+        let mut m = ArchModel::default();
+        m.types.push(WallType {
+            name: "Mine".into(),
+            layers: vec![
+                layer("brick", 0.1, LayerFunction::Finish),
+                layer("wood", 0.14, LayerFunction::Structure),
+                layer("plaster of some kind", 0.02, LayerFunction::Board),
+            ],
+            rules: true,
+            ..WallType::default()
+        });
+        let mut w = Wall { wall_type: "Mine".into(), ..Wall::new(Vec2::ZERO, Vec2::new(4.0, 0.0), 0.2) };
+        m.follow_type(&mut w);
+        m.push_wall(w);
+        m
+    }
+
+    fn materials(m: &ArchModel) -> Vec<String> {
+        Scene3d::build(m).meshes.iter().map(|m| m.material.clone()).collect()
+    }
+
+    #[test]
+    fn the_outer_layer_is_a_face_of_its_own() {
+        let m = model();
+        let scene = Scene3d::build(&m);
+        let brick = scene.meshes.iter().find(|m| m.material == "wall-face:finish:brick").unwrap();
+        // All of it on the outer face, the right one.
+        assert!(brick.positions.iter().all(|p| (p[1] + 0.13).abs() < 1e-5), "{:?}", brick.positions);
+        assert_eq!(faces(&m, &m.walls[0]).len(), 1);
+    }
+
+    #[test]
+    fn a_finish_of_the_wall_goes_before_its_layers() {
+        let mut m = model();
+        m.walls[0].finish = Some(cadcraft_doc::arch::Finish::Concrete);
+        assert!(!materials(&m).iter().any(|k| k.starts_with(FACE)), "{:?}", materials(&m));
+    }
+
+    #[test]
+    fn a_point_in_a_wall_has_its_layer() {
+        let m = model();
+        let id = m.walls[0].id;
+        let at = |n: f64| layer_at(&m, id, n, 1.0).map(|(_, i)| i);
+        assert_eq!([at(-0.1), at(0.0), at(0.12), at(0.2)], [Some(1), Some(2), Some(3), None]);
+        assert!(layer_at(&ArchModel::default(), id, 0.0, 1.0).is_none());
+    }
 }

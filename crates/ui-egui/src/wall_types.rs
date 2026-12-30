@@ -291,7 +291,9 @@ fn one_type(
         }
     });
     if !w.rules {
-        ui.label(RichText::new(crate::tl!("Walls of this type have thicknesses of their own until you change it here.")).color(Tokens::get().text_dim));
+        ui.label(
+            RichText::new(crate::tl!("Walls of this type have thicknesses of their own until you change it here.")).color(Tokens::get().text_dim),
+        );
     }
 }
 
@@ -306,7 +308,9 @@ fn picture(ui: &mut egui::Ui, w: &WallType, chosen: usize) -> Option<usize> {
     let t = Tokens::get();
     let (all, resp) = ui.allocate_exact_size(vec2(ui.available_width(), PICTURE), Sense::click());
     let said: Vec<String> = w.layers.iter().enumerate().map(|(i, l)| format!("{} {}", i + 1, l.label())).collect();
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, crate::tf!("Section from outside to inside: {layers}", layers = said.join(", "))));
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Image, true, crate::tf!("Section from outside to inside: {layers}", layers = said.join(", ")))
+    });
     let p = ui.painter_at(all);
     p.rect_filled(all, 3.0, t.field);
     let total = w.total();
@@ -366,7 +370,14 @@ fn layer_table(ui: &mut egui::Ui, w: &WallType, (id, length): Show<'_>, state: &
     };
     egui::ScrollArea::vertical().id_salt("wall_type_layers").max_height(210.0).auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new("wall_type_grid").num_columns(6).spacing([6.0, 4.0]).show(ui, |ui| {
-            for head in [crate::tl!("Wall layer"), crate::tl!("Material"), crate::tl!("Function"), crate::tl!("Layer thickness"), crate::tl!("Pattern"), crate::tl!("R-value")] {
+            for head in [
+                crate::tl!("Wall layer"),
+                crate::tl!("Material"),
+                crate::tl!("Function"),
+                crate::tl!("Layer thickness"),
+                crate::tl!("Pattern"),
+                crate::tl!("R-value"),
+            ] {
                 ui.label(RichText::new(head).color(Tokens::get().text_dim));
             }
             ui.end_row();

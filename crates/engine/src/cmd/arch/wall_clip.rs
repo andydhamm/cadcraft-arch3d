@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadcraft_doc::arch::{ArchId, ArchModel, MAX_ELECTRICAL, MAX_OPENINGS, MAX_TYPE_NAME, MAX_WALL_TYPES, MAX_WALLS, MaterialRef, WallType, arch_object, object_handle};
+use cadcraft_doc::arch::{
+    ArchId, ArchModel, MAX_ELECTRICAL, MAX_OPENINGS, MAX_TYPE_NAME, MAX_WALL_TYPES, MAX_WALLS, MaterialRef, WallType, arch_object, object_handle,
+};
 use cadcraft_doc::{Drawing, EntityKind, Handle, Line};
 use cadcraft_geom::{Mat3, Vec2};
 
@@ -178,7 +180,8 @@ fn storeys(m: &ArchModel, part: &ArchModel) -> std::result::Result<BTreeMap<u32,
             Some(first) => ours.get(first + up).copied(),
             None => None,
         };
-        let why = || format!("the copied walls reach {up} storeys up, and there are fewer over the current one: add a level, or make a lower one current");
+        let why =
+            || format!("the copied walls reach {up} storeys up, and there are fewer over the current one: add a level, or make a lower one current");
         out.insert(i, to.ok_or_else(why)?);
     }
     Ok(out)

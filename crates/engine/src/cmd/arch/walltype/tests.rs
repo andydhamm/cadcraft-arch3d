@@ -1,0 +1,252 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+use cadcraft_doc::arch::Wall;
+
+/// Finish 0.1, studs 0.14, drywall 0.02, together 0.26.
+fn layers() -> Value {
+    json!([
+        {"material": "brick", "thickness": 0.1, "function": "finish"},
+        {"material": "wood", "thickness": 0.14, "function": "structure"},
+        {"material": "drywall", "thickness": 0.02, "function": "board"},
+    ])
+}
+
+fn go(s: &mut Session, cmd: &str, p: Value) -> Value {
+    s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e:?}"))
+}
+
+/// What the refusal of the command says; it must leave the drawing as it was, with no step to take back.
+fn no(s: &mut Session, cmd: &str, p: Value) -> String {
+    let before = s.doc().unwrap().arch.clone();
+    let e = s.execute(cmd, &p).expect_err(&format!("{cmd} {p} should be refused")).to_string();
+    assert!(before == s.doc().unwrap().arch, "{cmd} {p} is refused and still changed the drawing");
+    e
+}
+
+fn arch(s: &Session) -> ArchModel {
+    s.doc().unwrap().arch.clone()
+}
+
+/// A house of 6 by 4 m, counter-clockwise, its four walls of the type `Mine`.
+fn house(reference: &str) -> Session {
+    let mut s = Session::new();
+    go(&mut s, "walltype", json!({"name": "Mine", "layers": layers(), "reference": reference}));
+    go(&mut s, "wall", json!({"points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true, "type": "Mine", "exterior": true, "height": 2.4}));
+    s
+}
+
+fn thicker() -> Value {
+    let mut l = layers();
+    l[0]["thickness"] = json!(0.2);
+    l
+}
+
+fn ends(m: &ArchModel) -> Vec<[f64; 4]> {
+    m.walls.iter().map(|w| [w.start.x, w.start.y, w.end.x, w.end.y]).collect()
+}
+
+fn close(a: &[[f64; 4]], b: &[[f64; 4]]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.iter().zip(b).all(|(p, q)| (p - q).abs() < 1e-9))
+}
+
+#[test]
+fn the_side_that_stays_stays_and_one_step_takes_it_back() {
+    // 0.1 m more: the lines move by half of it, away from the side that stays.
+    for (reference, d) in [("outside", 0.05), ("inside", -0.05), ("center", 0.0)] {
+        let mut s = house(reference);
+        let before = arch(&s);
+        let r = go(&mut s, "walltype.edit", json!({"name": "Mine", "layers": thicker()}));
+        assert_eq!((r["walls"].as_array().unwrap().len(), r["grownBothWays"].as_array().unwrap().len()), (4, 0), "{reference}: {r}");
+        let after = arch(&s);
+        assert!(after.walls.iter().all(|w| (w.thickness - 0.36).abs() < 1e-9), "{reference}");
+        let want = [[d, d, 6.0 - d, d], [6.0 - d, d, 6.0 - d, 4.0 - d], [6.0 - d, 4.0 - d, d, 4.0 - d], [d, 4.0 - d, d, d]];
+        assert!(close(&ends(&after), &want), "{reference}: {:?}", ends(&after));
+        go(&mut s, "undo", json!({}));
+        assert!(arch(&s) == before, "{reference}: undo");
+        go(&mut s, "redo", json!({}));
+        assert!(arch(&s) == after, "{reference}: redo");
+    }
+}
+
+#[test]
+fn curved_walls_and_walls_split_in_height_follow_too() {
+    let mut s = Session::new();
+    go(&mut s, "walltype", json!({"name": "Mine", "layers": layers(), "reference": "inside"}));
+    go(&mut s, "walltype", json!({"name": "Low", "layers": [{"material": "concrete", "thickness": 0.3, "function": "structure"}]}));
+    go(&mut s, "wall", json!({"points": [[0, 0], [4, 0]], "arc": {"through": [2.0, -1.0]}, "type": "Mine", "height": 2.4}));
+    go(&mut s, "wall", json!({"points": [[0, 6], [4, 6]], "type": "Mine", "height": 2.4}));
+    go(&mut s, "walltype.edit", json!({"name": "Mine", "below": {"type": "Low", "height": 0.5}}));
+    let m = arch(&s);
+    for w in &m.walls {
+        let split = w.split.as_ref().unwrap();
+        assert!((w.thickness - 0.3).abs() < 1e-9 && (split.upper_thickness - 0.26).abs() < 1e-9 && split.upper == "Mine", "{}", w.id);
+        assert_eq!(m.layered_parts(w).len(), 2);
+    }
+    assert!(m.walls[0].curve.is_some());
+    go(&mut s, "walltype.edit", json!({"name": "Mine", "below": null}));
+    assert!(arch(&s).walls.iter().all(|w| w.split.is_none() && (w.thickness - 0.26).abs() < 1e-9));
+}
+
+#[test]
+fn a_wall_of_a_type_takes_no_thickness_of_its_own() {
+    let mut s = house("outside");
+    for (cmd, p) in
+        [("wall", json!({"points": [[0, 8], [4, 8]], "type": "Mine", "thickness": 0.3})), ("wall.edit", json!({"id": "w0", "thickness": 0.3}))]
+    {
+        let e = no(&mut s, cmd, p);
+        assert!(e.contains("Mine") && e.contains("0.26"), "{e}");
+    }
+    // The same thickness says nothing else, and another type sets it free.
+    go(&mut s, "wall.edit", json!({"id": "w0", "thickness": 0.26}));
+    go(&mut s, "wall.edit", json!({"id": "w0", "type": "Interior", "thickness": 0.12}));
+    assert!((arch(&s).walls[0].thickness - 0.12).abs() < 1e-9);
+}
+
+#[test]
+fn a_type_the_program_has_rules_once_it_is_changed() {
+    let mut s = Session::new();
+    go(&mut s, "wall", json!({"points": [[0, 0], [4, 0]], "type": "Interior", "thickness": 0.2}));
+    assert!((arch(&s).walls[0].thickness - 0.2).abs() < 1e-9);
+    let r = go(&mut s, "walltype.edit", json!({"name": "interior", "studSpacing": 0.6}));
+    assert_eq!(r["type"]["name"], "Interior");
+    assert_eq!((r["walls"][0]["id"].as_str(), r["walls"][0]["was"].as_f64()), (Some("w0"), Some(0.2)), "{r}");
+    assert!((arch(&s).walls[0].thickness - 0.1).abs() < 1e-9);
+}
+
+#[test]
+fn a_new_name_goes_everywhere() {
+    let mut s = house("outside");
+    go(&mut s, "walltype", json!({"name": "Over", "layers": layers(), "below": {"type": "mine", "height": 0.5}}));
+    go(&mut s, "wall.edit", json!({"id": "w1", "type": "Exterior", "thickness": 0.3}));
+    go(&mut s, "wall.split", json!({"id": "w1", "height": 1.0, "upper": "Mine", "lowerThickness": 0.3}));
+    go(&mut s, "walltype.use", json!({"name": "Mine"}));
+    go(&mut s, "walltype.edit", json!({"name": "Mine", "newName": "Yours"}));
+    let m = arch(&s);
+    assert!(m.wall_type("Mine").is_none() && m.walls.iter().filter(|w| w.wall_type == "Yours").count() == 3);
+    assert_eq!(m.wall_type("Over").unwrap().below.as_ref().unwrap().wall_type, "Yours");
+    assert_eq!(m.walls[1].split.as_ref().map(|s| s.upper.as_str()), Some("Yours"));
+    assert_eq!(drawn_type(&m).as_deref(), Some("Yours"));
+}
+
+#[test]
+fn what_makes_no_sense_is_refused_and_changes_nothing() {
+    let mut s = house("outside");
+    go(&mut s, "walltype", json!({"name": "Over", "layers": layers(), "below": {"type": "Mine", "height": 0.5}}));
+    let with = |k: &str, v: Value| {
+        let mut p = json!({"name": "New", "layers": layers()});
+        p[k] = v;
+        p
+    };
+    let layer = |k: &str, v: Value| {
+        let mut l = layers();
+        l[1][k] = v;
+        with("layers", l)
+    };
+    for (cmd, p, says) in [
+        ("walltype", json!({}), "`name`"),
+        ("walltype", json!({"name": "New"}), "`layers`"),
+        ("walltype", with("layers", json!("brick")), "`layers`"),
+        ("walltype", with("layers", json!([])), "at least one layer"),
+        ("walltype", with("layers", json!([7])), "layer 1"),
+        ("walltype", with("name", json!("MINE")), "already"),
+        ("walltype", with("name", json!("Glass")), "Glass"),
+        ("walltype", with("mainLayer", json!(4)), "`mainLayer`"),
+        ("walltype", with("mainLayer", json!(-1)), "`mainLayer`"),
+        ("walltype", with("mainLayer", json!(1.5)), "`mainLayer`"),
+        ("walltype", with("dimensionTo", json!("stud")), "`dimensionTo`"),
+        ("walltype", with("reference", json!("left")), "`reference`"),
+        ("walltype", with("studSize", json!("9x99x9")), "`studSize`"),
+        ("walltype", with("studSpacing", json!(0)), "`studSpacing`"),
+        ("walltype", with("below", json!("Mine")), "`below`"),
+        ("walltype", with("below", json!({"type": "Over", "height": 0.5})), "Over"),
+        ("walltype", with("thick", json!(0.3)), "thick"),
+        ("walltype", layer("thickness", json!(1e300)), "layer 2"),
+        ("walltype", layer("thickness", json!("0.1")), "layer 2"),
+        ("walltype", layer("function", json!("stud")), "layer 2"),
+        ("walltype", layer("material", json!("")), "layer 2"),
+        ("walltype", layer("fill", json!("NOPE")), "layer 2"),
+        ("walltype", layer("material", json!("item:material:no-such")), "no-such"),
+        ("walltype.edit", json!({"name": "Mine"}), "give what to change"),
+        ("walltype.edit", json!({"name": "No such", "studSpacing": 0.6}), "No such"),
+        ("walltype.edit", json!({"name": "Glass", "studSpacing": 0.6}), "Glass"),
+        ("walltype.edit", json!({"name": "Interior", "newName": "Mein"}), "keeps its name"),
+        ("walltype.edit", json!({"name": "Mine", "newName": "Over"}), "already"),
+        ("walltype.edit", json!({"name": "Mine", "layers": [{"material": "a", "thickness": 0.1, "function": "structure"}]}), "Over"),
+        ("wall.split", json!({"id": "w0", "height": 1.0, "upper": "mine"}), "from bottom to top"),
+        ("walltype.delete", json!({"name": "Mine"}), "w0, w1, w2, w3"),
+        ("walltype.delete", json!({"name": "Interior"}), "Interior"),
+        ("walltype.use", json!({"name": "Glass"}), "Glass"),
+        ("walltype.use", json!({}), "`name`"),
+        ("walltype.add", json!({"item": "material:stone-granite"}), "not a wall type"),
+    ] {
+        let e = no(&mut s, cmd, p.clone());
+        assert!(e.contains(says), "{cmd} {p}: `{e}` should say `{says}`");
+    }
+}
+
+#[test]
+fn a_type_below_another_stays_until_it_is_taken_off() {
+    let mut s = Session::new();
+    go(&mut s, "walltype", json!({"name": "Low", "layers": layers()}));
+    go(&mut s, "walltype", json!({"name": "Over", "layers": layers(), "below": {"type": "Low", "height": 0.5}}));
+    assert!(no(&mut s, "walltype.delete", json!({"name": "Low"})).contains("Over"));
+    go(&mut s, "walltype.edit", json!({"name": "Over", "below": null}));
+    go(&mut s, "walltype.use", json!({"name": "Low"}));
+    assert_eq!(go(&mut s, "walltype.delete", json!({"name": "low"}))["deleted"], "Low");
+    assert!(drawn_type(&arch(&s)).is_none());
+}
+
+#[test]
+fn a_material_of_the_library_comes_along_with_its_layer() {
+    let mut s = Session::new();
+    let mut l = layers();
+    l[0]["material"] = json!("item:material:stone-granite");
+    let r = go(&mut s, "walltype", json!({"name": "Stone", "layers": l}));
+    let m = arch(&s);
+    assert!(m.materials.contains_key("material:stone-granite"), "{:?}", m.materials.keys());
+    assert_eq!(r["type"]["layers"][0]["material"], "item:material:stone-granite");
+    assert!(!r["type"]["layers"][0]["name"].as_str().unwrap().is_empty());
+    go(&mut s, "undo", json!({}));
+    assert!(arch(&s).materials.is_empty());
+}
+
+#[test]
+fn copies_and_mirrored_walls_keep_their_layers_outside_out() {
+    let mut s = house("outside");
+    let handles = |m: &ArchModel| m.walls.iter().filter_map(|w| cadcraft_doc::arch::object_handle("wall", w.id)).map(|h| h.0).collect::<Vec<_>>();
+    let all = handles(&arch(&s));
+    go(&mut s, "copy", json!({"handles": all, "from": [0, 0], "to": [20, 0]}));
+    go(&mut s, "mirror", json!({"handles": all, "p1": [-2, 0], "p2": [-2, 1]}));
+    let m = arch(&s);
+    assert_eq!(m.walls.len(), 12);
+    let rows = cadcraft_arch::wall_layers::wall_layers(&m, false);
+    assert_eq!(rows.len(), 12);
+    for row in rows {
+        // The brick is on the face that is away from the middle of its house.
+        let w = m.wall(row.wall).unwrap();
+        let of = |w: &Wall| {
+            if w.start.x > 10.0 {
+                23.0
+            } else if w.start.x.min(w.end.x) < -1.0 {
+                -7.0
+            } else {
+                3.0
+            }
+        };
+        let middle = cadcraft_geom::Vec2::new(of(w), 2.0);
+        let far = |i: usize| row.rings(i).iter().flatten().map(|p| (*p - middle).x.abs().max((*p - middle).y.abs() + 1.0)).fold(0.0, f64::max);
+        assert!(far(0) > far(1) && far(1) > far(2), "{}: {} {} {}", w.id, far(0), far(1), far(2));
+    }
+}
+
+#[test]
+fn a_saved_drawing_opens_with_its_types() {
+    let mut s = house("inside");
+    go(&mut s, "walltype", json!({"name": "Over", "layers": thicker(), "mainLayer": 1, "dimensionTo": "mainLayer", "studSize": "2x6"}));
+    // What a file holds of the house (check 03 saves and opens a whole drawing).
+    let text = serde_json::to_string(&arch(&s)).unwrap();
+    let mut back: ArchModel = serde_json::from_str(&text).unwrap();
+    assert!(back.validate().is_empty());
+    assert_eq!((&back.types, &back.walls), (&arch(&s).types, &arch(&s).walls));
+}

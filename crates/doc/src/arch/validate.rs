@@ -131,16 +131,29 @@ impl ArchModel {
         if !self.has_ruling_types() {
             return;
         }
-        let mut seen = std::collections::HashSet::new();
-        for i in 0..self.types.len() {
-            let Some(t) = self.types.get(i) else { continue };
-            let again = !seen.insert(t.name.trim().to_lowercase());
-            let wrong = if again { Err("there is another type of that name".to_string()) } else { self.check_type(t) };
-            if let Err(why) = wrong.and_then(|()| if t.rules && super::is_glass_type(&t.name) { Err("glass has no layers".into()) } else { Ok(()) })
-                && let Some(t) = self.types.get_mut(i).filter(|t| t.rules)
-            {
-                messages.push(format!("wall type `{}`: {why}; its walls keep their own thickness", t.name));
-                (t.rules, t.below) = (false, None);
+        // A second time for the types over one that turned out wrong.
+        for _ in 0..2 {
+            let mut seen = std::collections::HashSet::new();
+            let mut ruling = 0;
+            for i in 0..self.types.len() {
+                let Some(t) = self.types.get(i) else { continue };
+                let again = !seen.insert(t.name.trim().to_lowercase());
+                if !t.rules {
+                    continue;
+                }
+                ruling += 1;
+                let wrong = match () {
+                    () if again => Err("there is another type of that name".to_string()),
+                    () if ruling > super::MAX_WALL_TYPES => Err(format!("there are more than {} types with layers", super::MAX_WALL_TYPES)),
+                    () if super::is_glass_type(&t.name) => Err("glass has no layers".to_string()),
+                    () => self.check_type(t),
+                };
+                if let Err(why) = wrong
+                    && let Some(t) = self.types.get_mut(i)
+                {
+                    messages.push(format!("wall type `{}`: {why}; its walls keep their own thickness", t.name));
+                    (t.rules, t.below) = (false, None);
+                }
             }
         }
         let mut walls = std::mem::take(&mut self.walls);

@@ -150,17 +150,21 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option
     let shapes = cadcraft_arch::join::solve_joins(&d.arch);
     let solved: BTreeMap<ArchId, &Vec<Vec2>> = shapes.iter().map(|s| (s.id, &s.polygon)).collect();
     // With their framing shown the walls stay thin.
-    let layers = if thin || !crate::arch_layers::any(d) { Vec::new() } else { crate::arch_layers::plan_layers(&d.arch) };
+    let layers = if thin || !crate::arch_layers::any(d) { BTreeMap::new() } else { crate::arch_layers::plan_layers(&d.arch) };
     for wall in &d.arch.walls {
         if !wall_on_shown_level(d, wall) {
             continue;
         }
         if let Some(plan) = WallPlan::of(wall) {
-            let of = crate::arch_layers::layers_of(&layers, wall.id);
-            let layered = of.is_some_and(|l| crate::arch_layers::push_plan_layers(list, arch_handle(wall.id), &ink, l, transparency, scale));
+            let layered =
+                layers.get(&wall.id).is_some_and(|l| crate::arch_layers::push_plan_layers(list, arch_handle(wall.id), &ink, l, transparency, scale));
             let fill = if layered {
                 None
-            } else if thin { crate::arch_framing::shade(d, house, wall, plotting) } else { Some(ink) };
+            } else if thin {
+                crate::arch_framing::shade(d, house, wall, plotting)
+            } else {
+                Some(ink)
+            };
             push_wall(d, list, &plan, solved.get(&wall.id).copied(), (&ink, fill.as_ref()), transparency);
         }
     }

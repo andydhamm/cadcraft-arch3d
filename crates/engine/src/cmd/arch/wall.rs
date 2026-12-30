@@ -88,7 +88,17 @@ pub struct WallM {
 
 impl Default for WallM {
     fn default() -> Self {
-        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, own_type: None, num_target: None, curving: None, committed: 0 }
+        Self {
+            pts: Vec::new(),
+            base: None,
+            thickness: None,
+            height: None,
+            exterior: true,
+            own_type: None,
+            num_target: None,
+            curving: None,
+            committed: 0,
+        }
     }
 }
 

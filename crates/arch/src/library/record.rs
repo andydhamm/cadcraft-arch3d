@@ -712,6 +712,7 @@ mod tests {
             device: Some(settings::DeviceSettings::default()),
             hardware: Some(settings::HardwareSettings::default()),
             light: Some(settings::LightSettings::default()),
+            wall_types: vec![cadcraft_doc::arch::glass_wall_type()],
             of: Some("device:duplex".into()),
             redistributable: redistributable("MIT"),
         };
@@ -744,12 +745,13 @@ mod tests {
             "device",
             "hardware",
             "light",
+            "wallTypes",
             "of",
             "redistributable",
         ] {
             assert!(json.get(key).is_some(), "{key} is missing: {json}");
         }
-        for key in ["symbol_type", "read_only", "normal_map", "door_type", "window_type"] {
+        for key in ["symbol_type", "read_only", "normal_map", "door_type", "window_type", "wall_types"] {
             assert!(json.get(key).is_none(), "{key} is snake_case: {json}");
         }
         let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();

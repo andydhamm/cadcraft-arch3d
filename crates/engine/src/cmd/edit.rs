@@ -491,8 +491,7 @@ fn copy_to_clip(s: &mut Session, hs: &[Handle], base: Option<Vec2>) -> Result<us
     let ents: Vec<Entity> = hs.iter().filter(|h| seen.insert(**h)).filter_map(|h| d.entity(*h).map(|e| (**e).clone())).collect();
     let d = s.pick_doc()?;
     let mut cache = BlockBoundsCache::default();
-    let b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&entity_bounds_cached(&d, e, 0, &mut cache)));
-    let mut b = b;
+    let mut b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&entity_bounds_cached(&d, e, 0, &mut cache)));
     let house = wall_clip::part_of(&s.doc()?.arch, &wall_clip::walls_of(s.doc()?, hs));
     if let Some(at) = wall_clip::corner(&house) {
         b.add(at);
@@ -584,10 +583,9 @@ fn run_cutbase(s: &mut Session, p: &Value) -> Result<Value> {
 /// Paste the clipboard moved by `offset` (the clipboard brings the layers, styles and blocks its
 /// objects need). The command line says how many objects could not be moved ([`not_moved`]).
 fn paste(s: &mut Session, offset: Vec2) -> Result<Vec<Handle>> {
-    let before = s.doc()?.clone();
-    let walls = match clipboard::walls(s) {
-        Some(d) => wall_clip::paste(s, &d.arch, offset)?,
-        None => Vec::new(),
+    let (before, walls) = match clipboard::walls(s) {
+        Some(d) => (Some(s.doc()?.clone()), wall_clip::paste(s, &d.arch, offset)?),
+        None => (None, Vec::new()),
     };
     if s.clipboard.is_empty() {
         s.set_selection(walls.clone());
@@ -597,7 +595,7 @@ fn paste(s: &mut Session, offset: Vec2) -> Result<Vec<Handle>> {
         Ok(pasted) => pasted,
         Err(e) => {
             // All of it or nothing.
-            if !walls.is_empty() {
+            if let Some(before) = before {
                 *s.doc_mut()? = before;
             }
             return Err(e);

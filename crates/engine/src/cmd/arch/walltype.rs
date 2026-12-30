@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, BelowPart, CONCRETE_WALL_TYPE, DimensionTo, LayerFunction, LumberSize, MAX_WALL_LAYERS, MAX_WALL_TYPES, MaterialRef, RefSide, Side, WallLayer, WallType, is_builtin_wall_type,
-    is_glass_type, wall_label,
+    ArchId, ArchModel, BelowPart, CONCRETE_WALL_TYPE, DimensionTo, LayerFunction, LumberSize, MAX_WALL_LAYERS, MAX_WALL_TYPES, MaterialRef, RefSide,
+    Side, WallLayer, WallType, is_builtin_wall_type, is_glass_type, wall_label,
 };
 use serde_json::{Map, Value, json};
 
@@ -27,8 +27,18 @@ const NAMED: usize = 12;
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(NEW, "New Wall Type", |s, p| with_layers(NEW, s, p, run_new)).menu(&["Architecture", "Walls", "Wall Types", "New Wall Type"]),
-        CommandSpec::new(EDIT, "Edit Wall Type", |s, p| with_layers(EDIT, s, p, run_edit)).menu(&["Architecture", "Walls", "Wall Types", "Edit Wall Type"]),
+        CommandSpec::new(NEW, "New Wall Type", |s, p| with_layers(NEW, s, p, run_new)).menu(&[
+            "Architecture",
+            "Walls",
+            "Wall Types",
+            "New Wall Type",
+        ]),
+        CommandSpec::new(EDIT, "Edit Wall Type", |s, p| with_layers(EDIT, s, p, run_edit)).menu(&[
+            "Architecture",
+            "Walls",
+            "Wall Types",
+            "Edit Wall Type",
+        ]),
         CommandSpec::new(ADD, "Wall Type From User Catalog", run_add).menu(&["Architecture", "Walls", "Wall Types", "Wall Type From User Catalog"]),
         CommandSpec::new(DELETE, "Delete Wall Type", run_delete).menu(&["Architecture", "Walls", "Wall Types", "Delete Wall Type"]),
         CommandSpec::new(LIST, "List Wall Types", run_list).menu(&["Architecture", "Walls", "Wall Types", "List Wall Types"]),
@@ -65,7 +75,9 @@ fn layer_of(cmd: &str, n: usize, v: &Value) -> Result<WallLayer> {
         name: text("name")?.unwrap_or_default(),
         thickness: number("thickness")?.ok_or_else(|| bad(cmd, format!("layer {n}: `thickness` is required, in metres")))?,
         material: text("material")?.ok_or_else(|| bad(cmd, format!("layer {n}: `material` is required")))?,
-        function: Some(LayerFunction::from_key(&function).ok_or_else(|| bad(cmd, format!("layer {n}: unknown function `{function}`: {}", functions())))?),
+        function: Some(
+            LayerFunction::from_key(&function).ok_or_else(|| bad(cmd, format!("layer {n}: unknown function `{function}`: {}", functions())))?,
+        ),
         fill: text("fill")?,
         line: number("line")?,
         r_value: number("rValue")?,
@@ -244,7 +256,15 @@ fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
             let has = s.doc()?.arch.wall_type(&b.name).cloned();
             match has {
                 Some(has) if has == *b => {}
-                Some(has) => return Err(bad(ADD, format!("this drawing has another wall type `{}`, and `{name}` has one of that name below it: rename the one here first", has.name))),
+                Some(has) => {
+                    return Err(bad(
+                        ADD,
+                        format!(
+                            "this drawing has another wall type `{}`, and `{name}` has one of that name below it: rename the one here first",
+                            has.name
+                        ),
+                    ));
+                }
                 None => with_layers(NEW, s, &as_call(b, &b.name), run_new).map(|_| ())?,
             }
         } else if let Some(o) = call.as_object_mut() {
@@ -458,9 +478,11 @@ fn layer_rows(m: &ArchModel) -> Vec<Value> {
                 "netArea": areas.get(i), "polygons": w.rings(i).into_iter().map(pts).collect::<Vec<_>>(),
             })
         });
-        let boundaries = w.offsets.iter().enumerate().map(|(k, n)| {
-            json!({ "boundary": k, "offset": n, "lines": w.boundary_lines(k).into_iter().map(pts).collect::<Vec<_>>() })
-        });
+        let boundaries = w
+            .offsets
+            .iter()
+            .enumerate()
+            .map(|(k, n)| json!({ "boundary": k, "offset": n, "lines": w.boundary_lines(k).into_iter().map(pts).collect::<Vec<_>>() }));
         json!({
             "wall": wall_label(w.wall), "type": w.ty.name, "part": w.part.key(),
             "layers": layers.collect::<Vec<_>>(), "boundaries": boundaries.collect::<Vec<_>>(),
@@ -484,3 +506,6 @@ pub(super) fn shifts(before: &ArchModel, after: &ArchModel, ids: &[ArchId]) -> B
     };
     ids.iter().filter_map(of).collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -121,11 +121,18 @@ mod tests {
     #[test]
     fn layers_go_out_as_one_set_for_each_type_and_both_parts_of_a_split_wall_as_constituents() {
         use cadcraft_doc::arch::{BelowPart, LayerFunction, WallLayer, WallType};
-        let layer = |material: &str, thickness, function| WallLayer { material: material.into(), thickness, function: Some(function), ..Default::default() };
+        let layer =
+            |material: &str, thickness, function| WallLayer { material: material.into(), thickness, function: Some(function), ..Default::default() };
         let mut m = ArchModel::default();
-        let studs = vec![layer("brick", 0.09, LayerFunction::Finish), layer("air", 0.02, LayerFunction::Air), layer("wood", 0.09, LayerFunction::Structure)];
+        let studs =
+            vec![layer("brick", 0.09, LayerFunction::Finish), layer("air", 0.02, LayerFunction::Air), layer("wood", 0.09, LayerFunction::Structure)];
         m.types.push(WallType { name: "Mine".into(), layers: studs.clone(), rules: true, ..Default::default() });
-        m.types.push(WallType { name: "Base".into(), layers: vec![layer("concrete", 0.3, LayerFunction::Structure)], rules: true, ..Default::default() });
+        m.types.push(WallType {
+            name: "Base".into(),
+            layers: vec![layer("concrete", 0.3, LayerFunction::Structure)],
+            rules: true,
+            ..Default::default()
+        });
         let below = Some(BelowPart { wall_type: "Base".into(), height: 0.8 });
         m.types.push(WallType { name: "On a base".into(), layers: studs, rules: true, below, ..Default::default() });
         for (y, name) in [(0.0, "Mine"), (2.0, "Mine"), (4.0, "On a base"), (6.0, "Exterior")] {

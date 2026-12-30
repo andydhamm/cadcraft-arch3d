@@ -130,8 +130,8 @@ pub fn wall_layers(model: &ArchModel, openings: bool) -> Vec<WallLayers<'_>> {
         let shapes = solve_joins(&upper);
         let high = solve(model, &upper, &shapes, &sides, openings, |w| of(w, true).or_else(|| w.split.is_none().then(|| of(w, false))?));
         out.extend(high.into_iter().filter(|l| l.part == WallPart::Above));
-        let place = |id: ArchId| model.walls.iter().position(|w| w.id == id);
-        out.sort_by_key(|l| (place(l.wall), l.part));
+        let place: std::collections::HashMap<ArchId, usize> = model.walls.iter().enumerate().map(|(i, w)| (w.id, i)).collect();
+        out.sort_by_key(|l| (place.get(&l.wall).copied(), l.part));
     }
     out
 }
@@ -695,7 +695,8 @@ pub fn net_areas(model: &ArchModel, layers: &WallLayers<'_>) -> Vec<f64> {
         WallPart::Above => (split.unwrap_or(0.0), top - base),
     };
     let len = layers.path.length();
-    let line = crate::wall_top::roof_top_polyline(model, w, base, top).unwrap_or_else(|| vec![Vec2::new(0.0, top - base), Vec2::new(len, top - base)]);
+    let line =
+        crate::wall_top::roof_top_polyline(model, w, base, top).unwrap_or_else(|| vec![Vec2::new(0.0, top - base), Vec2::new(len, top - base)]);
     let holes: Vec<Hole> = model.openings_on(w.id).into_iter().filter(|o| o.kind != OpeningKind::Niche).filter_map(Hole::of).collect();
     let areas = layers.pieces.iter().enumerate().map(|(l, pieces)| {
         pieces
@@ -740,7 +741,9 @@ pub fn net_area(top: &[Vec2], u: (f64, f64), v: (f64, f64), holes: &[Hole]) -> f
     for w in top.windows(2) {
         let [a, b] = w else { continue };
         let rise = b.y - a.y;
-        at.extend(levels.iter().filter(|_| rise.abs() > EPS).map(|z| (z - a.y) / rise).filter(|t| (0.0..=1.0).contains(t)).map(|t| a.x + (b.x - a.x) * t));
+        at.extend(
+            levels.iter().filter(|_| rise.abs() > EPS).map(|z| (z - a.y) / rise).filter(|t| (0.0..=1.0).contains(t)).map(|t| a.x + (b.x - a.x) * t),
+        );
     }
     at.retain(|x| *x >= u.0 && *x <= u.1);
     at.sort_by(f64::total_cmp);
@@ -775,14 +778,16 @@ pub fn net_area(top: &[Vec2], u: (f64, f64), v: (f64, f64), holes: &[Hole]) -> f
 
 /// How each layer is filled where a plan or a section shows it, by its number from 0.
 pub fn fill_of(ty: &WallType, layer: usize) -> &str {
-    ty.layers.get(layer).map_or(cadcraft_doc::arch::NO_FILL, |l| if l.role() == LayerFunction::Air { cadcraft_doc::arch::NO_FILL } else { l.filling() })
+    ty.layers
+        .get(layer)
+        .map_or(cadcraft_doc::arch::NO_FILL, |l| if l.role() == LayerFunction::Air { cadcraft_doc::arch::NO_FILL } else { l.filling() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadcraft_doc::arch::{BelowPart, WallLayer};
     use cadcraft_doc::Opening;
+    use cadcraft_doc::arch::{BelowPart, WallLayer};
 
     fn layer(thickness: f64, function: LayerFunction) -> WallLayer {
         WallLayer { material: function.key().into(), thickness, function: Some(function), ..WallLayer::default() }
@@ -975,7 +980,10 @@ mod tests {
     fn a_pony_wall_has_the_layers_of_both_parts() {
         let mut m = model();
         m.types.push(ty("Base", &[(0.2, Structure)]));
-        m.types.push(WallType { below: Some(BelowPart { wall_type: "Base".into(), height: 0.9 }), ..ty("On a base", &[(0.09, Structure), (0.013, Board)]) });
+        m.types.push(WallType {
+            below: Some(BelowPart { wall_type: "Base".into(), height: 0.9 }),
+            ..ty("On a base", &[(0.09, Structure), (0.013, Board)])
+        });
         let id = wall(&mut m, "On a base", (0.0, 0.0), (4.0, 0.0), true);
         let w = m.wall(id).unwrap();
         assert!((w.thickness - 0.2).abs() < 1e-12 && w.split.as_ref().is_some_and(|s| (s.upper_thickness - 0.103).abs() < 1e-12));

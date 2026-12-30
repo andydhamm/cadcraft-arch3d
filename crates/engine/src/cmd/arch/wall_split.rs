@@ -114,6 +114,9 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(t) = under(&lower.0) {
                 return Err(bad("wall.split", format!("`{}` has a type below it itself and can't be the lower part", t.name)));
             }
+            if doc.arch.ruling_type(&lower.0).is_some_and(|t| t.name.eq_ignore_ascii_case(&upper.0)) {
+                return Err(bad("wall.split", format!("{id} would be `{}` from bottom to top: give another type for one of its parts", upper.0)));
+            }
             let given = |key: &str| p.get(key).and_then(Value::as_f64);
             super::wall_edit::ruled_thickness("wall.split", &doc.arch, &lower.0, given("lowerThickness"), "the lower part")?;
             if let Some(t) = doc.arch.ruling_type(&upper.0)

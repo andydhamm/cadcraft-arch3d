@@ -185,13 +185,7 @@ pub(crate) fn section_view_behind(scene: &Scene3d, plane: &Plane, up: [f64; 3], 
 
 /// The same, where the cuts through the parts of each wall in `whole` are put together to rings: such a wall is a mesh for
 /// each material it shows, and none of them is closed by itself.
-pub(crate) fn section_view_whole(
-    scene: &Scene3d,
-    plane: &Plane,
-    up: [f64; 3],
-    before: Before,
-    whole: &BTreeSet<ArchId>,
-) -> Option<SectionView> {
+pub(crate) fn section_view_whole(scene: &Scene3d, plane: &Plane, up: [f64; 3], before: Before, whole: &BTreeSet<ArchId>) -> Option<SectionView> {
     let view = OrthoView::new(plane.normal(), up)?;
     let mut cut = section_cut(scene, plane, &view);
     if !whole.is_empty() {

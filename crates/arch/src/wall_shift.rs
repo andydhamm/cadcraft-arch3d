@@ -108,7 +108,13 @@ fn chains(model: &ArchModel, graph: &WallGraph, want: &BTreeMap<ArchId, f64>) ->
         let dir = (w.end - w.start).normalized();
         let by = if w.is_curved() { 0.0 } else { want.get(&w.id).copied().unwrap_or(0.0) };
         let asked = want.get(&w.id).is_some_and(|v| v.abs() > SAME);
-        let c = out.entry(root(&mut group, i)).or_insert_with(|| Chain { walls: Vec::new(), at: w.start, dir, by: if dir.dot(dir) > 0.0 { by } else { 0.0 }, wanted: false });
+        let c = out.entry(root(&mut group, i)).or_insert_with(|| Chain {
+            walls: Vec::new(),
+            at: w.start,
+            dir,
+            by: if dir.dot(dir) > 0.0 { by } else { 0.0 },
+            wanted: false,
+        });
         // The same way to the left of the first wall's line, or none goes.
         let same = if c.dir.dot(dir) < 0.0 { -by } else { by };
         if (c.by - same).abs() > SAME {

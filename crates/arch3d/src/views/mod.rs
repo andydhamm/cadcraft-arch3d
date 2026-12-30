@@ -8,10 +8,10 @@
 //! identical geometry.
 
 pub mod framing;
-mod layers;
 pub(crate) mod indicators;
 pub(crate) mod interior;
 pub(crate) mod interior_dims;
+mod layers;
 pub mod notes;
 pub(crate) mod patterns;
 pub(crate) mod tags;
