@@ -465,6 +465,46 @@ mod tests {
         assert!((roof.0 - (o.sill + o.height + ROOF_ABOVE_HEAD)).abs() < 1e-4, "the roof's bottom is 0.1 m above the head: {}", roof.0);
     }
 
+    /// The sill band follows the panels' own lines and sits under the seat board: one band per panel
+    /// of the projection (twelve triangles each, a closed prism), its top exactly on the seat
+    /// board's bottom, and its bottom [`SILL_T`] under that. The spec's "a sill 0.03 thick outside
+    /// under the panels" reads off the meshes the builder makes, not off their names.
+    #[test]
+    fn the_projection_sill_band_follows_its_panels_under_the_seat_board() {
+        let (o, w) = (bay_window(), wall());
+        let meshes = projecting_meshes(&o, Some(&w), &spec(), 0.0, None);
+        let span = |material: &str| {
+            let m = meshes.iter().find(|m| m.material == material).unwrap_or_else(|| panic!("no {material} mesh"));
+            let z = m.positions.iter().map(|p| p[2] as f64);
+            (z.clone().fold(f64::MAX, f64::min), z.fold(f64::MIN, f64::max))
+        };
+        let sill = span("window-sill");
+        let seat = span("window-seat");
+        assert!((sill.1 - seat.0).abs() < 1e-4, "the sill's top is not the seat board's bottom: {} vs {}", sill.1, seat.0);
+        assert!((sill.0 - (seat.0 - SILL_T)).abs() < 1e-4, "the sill is not {} m thick: {}", SILL_T, sill.0);
+
+        let (s0, e0) = projection_ends(&o, &w);
+        let panels = projection_panels(&spec(), s0, e0).expect("the projection's panels");
+        let sill_mesh = meshes.iter().find(|m| m.material == "window-sill").expect("the sill");
+        assert_eq!(sill_mesh.triangle_count(), panels.len() * 12, "one closed band per panel, none over the wall face");
+        for m in &meshes {
+            assert!(m.is_manifold(), "{} is not a closed solid", m.material);
+        }
+    }
+
+    /// A projection whose depth is smaller than the geometry's own tolerance draws no chain, so the
+    /// builder answers nothing rather than a ring of coincident points: a depth that is no depth to
+    /// draw leaves the wall's hole as the whole unit and builds no seat board, sill band or roof.
+    #[test]
+    fn a_projection_of_a_depth_below_the_tolerance_builds_nothing() {
+        let (o, w) = (bay_window(), wall());
+        for depth in [0.0f64, -1e-12, 1e-12, f64::NAN, f64::NEG_INFINITY] {
+            let spec = ProjectionSpec { depth, ..spec() };
+            assert!(projection_chain(&spec, Vec2::ZERO, Vec2::new(1.0, 0.0)).is_none(), "the depth {depth} draws a chain");
+            assert!(projecting_meshes(&o, Some(&w), &spec, 0.0, None).is_empty(), "the depth {depth} builds solids");
+        }
+    }
+
     #[test]
     fn projection_roof_material_carries_a_trimmed_finish() {
         assert_eq!(roof_material(None), PLAIN_ROOF);

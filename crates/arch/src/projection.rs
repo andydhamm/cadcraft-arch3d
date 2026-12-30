@@ -426,6 +426,47 @@ mod tests {
         assert!(validate_projection(&ProjectionSpec { depth: 1e6, ..box_spec }, a, b).is_ok(), "a box stands square to the wall whatever its depth");
     }
 
+    /// The panels are exactly the sides of the plan outline: one panel per side of the chain, each
+    /// sharing its two points with it, for a bay, a box and a bow alike. Both the plan drawing and
+    /// the 3D builder read these, so a chain that and a panel list that disagreed would put the bay
+    /// in a plan and the same bay in 3D on different lines.
+    #[test]
+    fn the_projection_panels_are_the_sides_of_its_chain() {
+        let (a, b) = ends();
+        for spec in [
+            ProjectionSpec { depth: 0.6, side_angle: 60.0, ..ProjectionSpec::default() },
+            ProjectionSpec { depth: 0.5, side_angle: 90.0, ..ProjectionSpec::default() },
+            ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 4 },
+        ] {
+            let chain = projection_chain(&spec, a, b).expect("a projecting unit draws a chain");
+            let panels = projection_panels(&spec, a, b).expect("its chain has panels");
+            assert_eq!(panels.len() + 1, chain.len(), "{spec:?}: one panel per side of the chain");
+            for (i, (s, e)) in panels.iter().enumerate() {
+                assert!((*s - chain[i]).len() < 1e-9, "{spec:?}: panel {i} does not start on the chain's point {}", i);
+                assert!((*e - chain[i + 1]).len() < 1e-9, "{spec:?}: panel {i} does not end on the chain's point {}", i + 1);
+            }
+        }
+    }
+
+    /// A unit drawn at enormous coordinates keeps its own ends and still draws its panels: the arc
+    /// and the side runs are worked out from differences, so no absolute coordinate can poison the
+    /// ring or the panels the plan and the 3D builder read.
+    #[test]
+    fn a_projection_at_huge_coordinates_keeps_its_ends_and_draws_its_panels() {
+        let a = Vec2::new(1e15, 1e15);
+        let b = Vec2::new(1e15 + 1.2, 1e15);
+        for spec in
+            [ProjectionSpec { depth: 0.6, side_angle: 60.0, ..ProjectionSpec::default() }, ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 3 }]
+        {
+            let chain = projection_chain(&spec, a, b).expect("a unit at 1e15 draws a chain");
+            assert!(chain.iter().all(|p| p.is_finite()), "{spec:?}: the chain carries a non-finite point");
+            assert!((chain.first().copied().unwrap_or(a) - a).len() < 1e-9 && (chain.last().copied().unwrap_or(b) - b).len() < 1e-9);
+            let panels = projection_panels(&spec, a, b).expect("its chain has panels");
+            assert!(panels.iter().flat_map(|&(s, e)| [s, e]).all(|p| p.is_finite()), "{spec:?}: a panel carries a non-finite point");
+            assert!(panels.iter().all(|&(s, e)| (e - s).len() > EPS), "{spec:?}: a panel of no length is drawn");
+        }
+    }
+
     #[test]
     fn a_huge_bay_depth_is_refused_by_its_centre_panel_rule() {
         let (a, b) = ends();
