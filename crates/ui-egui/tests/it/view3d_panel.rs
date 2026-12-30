@@ -109,3 +109,69 @@ fn view3d_floats_and_redocks_through_ui_dock() {
     docking::validate(&back).unwrap();
     assert!(in_frame(back.layout(), Panel::View3d));
 }
+
+/// `UiState.showThreeD` is a real mirrored switch through `ui.set`: an invalid value leaves the
+/// dock alone, while true and false open and close the View3d panel on the next frame.
+#[test]
+fn show3d_flag_set_through_set_ui_state_syncs_the_dock() {
+    let mut h = harness(1600.0, 900.0);
+    let bad = json!({"showThreeD": "yes"}).as_object().expect("object patch").clone();
+    assert!(h.state_mut().set_ui_state(&bad).is_err());
+    assert!(!h.state().ui.show_three_d);
+    h.run_steps(2);
+    assert!(!h.state().ui.docking.layout().contains(&Panel::View3d));
+
+    let patch = json!({"showThreeD": true}).as_object().expect("object patch").clone();
+    h.state_mut().set_ui_state(&patch).unwrap();
+    h.run_steps(2);
+    assert!(h.state().ui.show_three_d);
+    assert!(in_frame(h.state().ui.docking.layout(), Panel::View3d));
+
+    let patch = json!({"showThreeD": false}).as_object().expect("object patch").clone();
+    h.state_mut().set_ui_state(&patch).unwrap();
+    h.run_steps(2);
+    assert!(!h.state().ui.show_three_d);
+    assert!(!h.state().ui.docking.layout().contains(&Panel::View3d));
+}
+
+/// Opening a new drawing keeps the 3D panel open and mirrored, even though the new drawing starts
+/// without arch objects.
+#[test]
+fn view3d_panel_stays_open_across_a_new_drawing() {
+    let mut h = harness(1600.0, 900.0);
+    h.state_mut().run("ui.show3d", json!({"on": true})).unwrap();
+    h.run_steps(3);
+    assert!(h.state().ui.docking.layout().contains(&Panel::View3d));
+
+    h.state_mut().run("new", json!({})).unwrap();
+    h.run_steps(3);
+    assert!(h.state().ui.show_three_d);
+    assert!(h.state().ui.docking.layout().contains(&Panel::View3d));
+    assert!(h.state().canvas.rect.is_some());
+}
+
+/// Closing the panel and saving/loading the workspace keeps the View3d hidden, validates, and the
+/// next open returns it beside the plan rather than into a palette dock column.
+#[test]
+fn view3d_hidden_state_round_trips_and_opens_again_beside_the_plan() {
+    let mut h = harness(1600.0, 900.0);
+    h.state_mut().run("ui.show3d", json!({"on": true})).unwrap();
+    h.run_steps(3);
+    h.state_mut().run("ui.dock", json!({"operation": "close", "panel": "view3d"})).unwrap();
+    h.run_steps(3);
+
+    let saved = serde_json::to_value(h.state().ui.docking.clone()).unwrap();
+    let back: docking::Workspace = serde_json::from_value(saved).unwrap();
+    docking::validate(&back).unwrap();
+    assert!(!back.layout().contains(&Panel::View3d));
+    h.state_mut().ui.docking = back;
+
+    h.state_mut().run("ui.dock", json!({"operation": "open", "panel": "view3d"})).unwrap();
+    h.run_steps(3);
+    let layout = h.state().ui.docking.layout();
+    assert!(h.state().ui.show_three_d);
+    assert!(in_frame(layout, Panel::View3d));
+    let plan = h.state().canvas.rect.expect("the plan has a rect");
+    let view = h.state().pane3d.last_rect().expect("the 3D view has a rect");
+    assert!(plan.max.x <= view.min.x + 1.0, "{plan:?} is not left of {view:?}");
+}
