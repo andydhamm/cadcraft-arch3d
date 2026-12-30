@@ -124,20 +124,7 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             mat if mat.starts_with("sym:") => format!("furnishing-f{}", m.object.0),
             mat if mat.starts_with("pull:") => format!("cabinet-cb{}-pull", m.object.0),
             mat if mat.starts_with("paint:") => paint_node_name(mat, m.object),
-            "roof" => {
-                let plane = match roof_planes.entry(m.object.0) {
-                    Entry::Occupied(mut e) => {
-                        let i = *e.get();
-                        *e.get_mut() += 1;
-                        i
-                    }
-                    Entry::Vacant(_) => {
-                        roof_planes.insert(m.object.0, 1);
-                        0
-                    }
-                };
-                format!("roof-r{}p{}", m.object.0, plane)
-            }
+            "roof" => format!("roof-r{}p{}", m.object.0, next_index(&mut roof_planes, m.object.0)),
             "fascia" => format!("roof-r{}-fascia", m.object.0),
             "fascia-cap" => format!("roof-r{}-cap-{}", m.object.0, next_index(&mut roof_caps, m.object.0)),
             mat if mat.starts_with("fascia-dormer") => {
@@ -169,10 +156,7 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             // The outer layers of a wall, each face of each part by itself.
             mat if mat.starts_with("wall-face:") => format!("wall-{}-face-{}", m.object, next_index(&mut wall_faces, m.object.0)),
             mat if mat.starts_with("roof-") && finish_of(mat).is_some() => {
-                let plane = roof_planes.entry(m.object.0).or_insert(0);
-                let i = *plane;
-                *plane += 1;
-                format!("roof-r{}p{}", m.object.0, i)
+                format!("roof-r{}p{}", m.object.0, next_index(&mut roof_planes, m.object.0))
             }
             mat if mat.starts_with("floor-") && finish_of(mat).is_some() => format!("floor-r{}", m.object.0),
             "stair" => format!("stair-s{}", m.object.0),
