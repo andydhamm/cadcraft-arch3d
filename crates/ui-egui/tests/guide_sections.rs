@@ -3104,11 +3104,12 @@ fn has_expect_07(expects: &[&serde_json::Map<String, Value>], at: &str, op: &str
     expects.iter().copied().any(|e| e.get("at").and_then(Value::as_str) == Some(at) && e.get(op) == Some(want))
 }
 
-/// Whether `expects` prove a foundation row: count, kind and four walls.
+/// Whether `expects` prove a foundation row: the count (written as an integer or a float), the kind
+/// by its name, and four walls.
 fn proves_foundation_07(expects: &[&serde_json::Map<String, Value>], count: f64, kind: &str) -> bool {
-    has_expect_07(expects, "/reply/foundations", "len", &json!(count))
-        && has_expect_07(expects, "/reply/foundations/0/kind", "equals", &json!(kind))
-        && has_expect_07(expects, "/reply/foundations/0/walls", "len", &json!(4))
+    expect_value_07(expects, "/reply/foundations", "len").is_some_and(|v| is_number_07(Some(v), count))
+        && expect_value_07(expects, "/reply/foundations/0/kind", "equals").is_some_and(|v| v.as_str() == Some(kind))
+        && expect_value_07(expects, "/reply/foundations/0/walls", "len").is_some_and(|v| is_number_07(Some(v), 4.0))
 }
 
 /// Whether step `i` is a tool click whose next step reads `ui.inspect` and whose second-next
@@ -3377,6 +3378,40 @@ fn section_07_reads_the_foundation_outside_setup_only() {
     assert_eq!(section_07_breaks(&with_steps_07(&section, stripped)), Vec::<String>::new(), "a setup read without the flag reads the same");
 }
 
+/// A foundation proof reads its count as a number, written as an integer or as a float, and its kind
+/// by its name; another count, another kind, a hostile value or no walls row is no proof, never a
+/// panic.
+#[test]
+fn a_foundation_proof_reads_the_count_as_a_number_and_the_kind_by_name() {
+    let rows = |count: Value, kind: Value| -> Vec<Value> {
+        vec![
+            json!({"expect": {"at": "/reply/foundations", "len": count}}),
+            json!({"expect": {"at": "/reply/foundations/0/kind", "equals": kind}}),
+            json!({"expect": {"at": "/reply/foundations/0/walls", "len": 4}}),
+        ]
+    };
+    // The first step is not an expect, so `expects_after_07` reads the rows below it.
+    let lead = |steps: &[Value]| {
+        let mut all = vec![json!({"key": "Enter"})];
+        all.extend(steps.iter().cloned());
+        expects_after_07(&all, 0)
+    };
+    assert!(proves_foundation_07(&lead(&rows(json!(1), json!("stem"))), 1.0, "stem"), "an integer count is a proof");
+    assert!(proves_foundation_07(&lead(&rows(json!(1.0), json!("stem"))), 1.0, "stem"), "a float count is the same proof");
+    assert!(!proves_foundation_07(&lead(&rows(json!(1), json!("slab"))), 1.0, "stem"), "another kind is no proof");
+    assert!(!proves_foundation_07(&lead(&rows(json!(2), json!("stem"))), 1.0, "stem"), "another count is no proof");
+    let no_walls =
+        vec![json!({"expect": {"at": "/reply/foundations", "len": 1}}), json!({"expect": {"at": "/reply/foundations/0/kind", "equals": "stem"}})];
+    assert!(!proves_foundation_07(&lead(&no_walls), 1.0, "stem"), "a proof names the walls");
+    let hostile = vec![
+        json!({"expect": {"at": "/reply/foundations", "len": null}}),
+        json!({"expect": {"at": "/reply/foundations/0/kind", "equals": 7}}),
+        json!({"expect": {"at": "/reply/foundations/0/walls", "len": "4"}}),
+    ];
+    assert!(!proves_foundation_07(&lead(&hostile), 1.0, "stem"), "a hostile value is no proof");
+    let _ = expects_after_07(&[json!(null), json!({"expect": null}), json!({"expect": 7})], 0);
+}
+
 /// Two foundation reads outside setup are still required, and one of them removed is named.
 #[test]
 fn section_07_needs_two_foundation_reads_outside_setup() {
@@ -3398,8 +3433,10 @@ fn section_07_reads_the_camera_outside_setup_only() {
     let steps = section_steps(&section);
     let read = steps.iter().enumerate().filter(|(_, s)| is_camera_inspect_07(s)).map(|(i, _)| i).next().expect("a camera read");
     assert!(!is_setup_07(&steps[read]), "the camera read the section teaches is outside setup");
+    // The extra read goes in among the setup steps, so the start the spec gives is untouched.
     let mut setup = steps.clone();
-    setup.insert(0, json!({"run": "arch.inspect", "params": {"cameras": true}, "setup": true}));
+    setup.insert(5, json!({"run": "arch.inspect", "params": {"cameras": true}, "setup": true}));
+    assert!(is_setup_07(&setup[5]), "the camera read this test adds is a setup step");
     assert_eq!(section_07_breaks(&with_steps_07(&section, setup)), Vec::<String>::new(), "a setup camera read proves nothing");
     let mut loosened = steps.clone();
     let eye = expect_index(&loosened, "/reply/cameras/0/eyeHeight", "equals").expect("the eye height expect");
