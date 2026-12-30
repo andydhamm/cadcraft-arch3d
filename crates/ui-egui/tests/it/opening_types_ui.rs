@@ -739,6 +739,67 @@ fn the_door_tool_does_not_show_window_decoded_rows() {
     assert_eq!(h.query_all_by_label("Sashes").count(), 0, "a window mark shows no door-tool sashes row");
 }
 
+/// A window mark's decoded rows are shown for the window tool, and a door's rows are not mixed in.
+#[test]
+fn the_window_tool_shows_the_decoded_rows_of_its_mark() {
+    let mut app = app_with_house();
+    app.start("window");
+    let mut h = harness(app);
+    type_mark(&mut h, "W20201");
+
+    for label in ["Operation", "Projection", "Sashes"] {
+        assert!(h.query_all_by_label(label).count() >= 1, "the decoded {label} row is present");
+    }
+    assert_eq!(h.query_all_by_label("Leaves").count(), 0, "a window has no leaf row");
+    assert_eq!(h.query_all_by_label("Leaf").count(), 0, "a window has no slab leaf row");
+}
+
+/// A hostile mark is kept as text in the field, shows no decoded rows, and is refused by the command
+/// at the wall click rather than guessed into an object type.
+#[test]
+fn an_unreadable_mark_shows_no_decoded_rows_and_is_kept_as_typed() {
+    let mark = "D12X101";
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, mark);
+
+    assert!(h.query_all_by_value(mark).count() > 0, "the field keeps the mark as typed");
+    for label in ["Operation", "Leaves", "Leaf", "Projection", "Sashes"] {
+        assert_eq!(h.query_all_by_label(label).count(), 0, "an unreadable mark decodes to no {label} row");
+    }
+
+    {
+        let session = &mut h.state_mut().session;
+        let _ = session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))]));
+        let _ = session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string()));
+    }
+    let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    assert_eq!(openings, 0, "an unreadable mark places no door");
+}
+
+/// A huge mark is still ordinary text in the field, still decodes to nothing, and the command refuses
+/// it without crashing or placing an opening.
+#[test]
+fn a_huge_mark_is_kept_as_text_and_refused_without_crashing() {
+    let mark = format!("D0{}", "9".repeat(1000));
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, &mark);
+
+    assert!(h.query_all_by_value(&mark).count() > 0, "the huge mark is kept as text");
+    assert_eq!(h.query_all_by_label("Operation").count(), 0, "a huge malformed mark decodes to no rows");
+
+    {
+        let session = &mut h.state_mut().session;
+        let _ = session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))]));
+        let _ = session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string()));
+    }
+    let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    assert_eq!(openings, 0, "a huge malformed mark places nothing");
+}
+
 /// The garage-door tool is one of the three tools with the Type section and its Mark field.
 #[test]
 fn the_garage_door_tool_shows_a_type_section() {
