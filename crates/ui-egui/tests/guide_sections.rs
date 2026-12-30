@@ -464,6 +464,9 @@ fn section_breaks(name: &str, section: &Value, out: Option<&Path>) -> Vec<String
     if name == SECTION_08 {
         breaks.extend(section_08_breaks(section));
     }
+    if name == SECTION_07 {
+        breaks.extend(section_07_breaks(section));
+    }
     breaks.extend(replay_breaks(section, out));
     breaks
 }
@@ -3029,6 +3032,446 @@ fn section_01_json_round_trip_preserves_the_phase_24_invariants() {
     );
     for name in ["room-detected", "gable-roof", "finished-house"] {
         assert!(steps.iter().any(|st| step_kind(st) == Some("shot".to_owned()) && text_of(st, "shot") == name), "no shot {name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Harden `p24-guide-07-foundations`: section 07 gives a square house a foundation, looks at it
+// from below ground with a saved-camera height handle, then changes the kind. The generic rules
+// and the replay prove the steps run; these pin what the phase-24 spec asks of this section: the
+// standard setup, no command for the taught work, the Foundation and Camera tool clicks proved
+// running, the depth value, the below-ground camera expectations and the foundation expects.
+// ---------------------------------------------------------------------------
+
+/// The folder of section 07.
+const SECTION_07: &str = "07-foundations";
+/// The reference the phase-24 spec gave section 07, word for word.
+const SECTION_07_REFERENCE: &str = "Chief Architect X18 Reference Manual: Foundations (CHIEF-REFERENCE.md section 7.1)";
+/// The corners of the standard 8 m house the spec gives every section's setup.
+const SECTION_07_CORNERS: [[f64; 2]; 4] = [[8.0, 5.0], [16.0, 5.0], [16.0, 13.0], [8.0, 13.0]];
+/// Commands that do what section 07 teaches through the interface: no step may run one.
+const SECTION_07_TAUGHT_COMMANDS: [&str; 6] = ["foundation", "camera", "render", "render.photo", "plot", "exportpdf"];
+
+/// Whether `v` holds the finite number `want`, written as an integer or a float.
+fn is_number_07(v: Option<&Value>, want: f64) -> bool {
+    v.and_then(Value::as_f64).is_some_and(|x| x == want)
+}
+
+/// Whether `step` is a setup step.
+fn is_setup_07(step: &Value) -> bool {
+    step.get("setup") == Some(&Value::Bool(true))
+}
+
+/// Whether `step` runs `wall` with the standard house's params: its four corners, closed, 0.2 m
+/// thick and exterior.
+fn is_standard_house_07(step: &Value) -> bool {
+    let params = step.get("params").cloned().unwrap_or_default();
+    let points = params.get("points").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let same_corners = points.len() == SECTION_07_CORNERS.len()
+        && points
+            .iter()
+            .zip(SECTION_07_CORNERS)
+            .all(|(point, [x, y])| point.as_array().is_some_and(|xy| xy.len() == 2 && is_number_07(xy.first(), x) && is_number_07(xy.get(1), y)));
+    text_of(step, "run") == "wall"
+        && same_corners
+        && params.get("closed") == Some(&Value::Bool(true))
+        && is_number_07(params.get("thickness"), 0.2)
+        && params.get("exterior") == Some(&Value::Bool(true))
+}
+
+/// Whether `step` reads `arch.inspect` with the foundations flag.
+fn is_foundation_inspect_07(step: &Value) -> bool {
+    text_of(step, "run") == "arch.inspect" && step.get("params").and_then(|p| p.get("foundations")) == Some(&Value::Bool(true))
+}
+
+/// Whether `step` reads `arch.inspect` with the cameras flag.
+fn is_camera_inspect_07(step: &Value) -> bool {
+    text_of(step, "run") == "arch.inspect" && step.get("params").and_then(|p| p.get("cameras")) == Some(&Value::Bool(true))
+}
+
+/// The `expect` objects right after step `i`, in order.
+fn expects_after_07(steps: &[Value], i: usize) -> Vec<&serde_json::Map<String, Value>> {
+    steps
+        .iter()
+        .skip(i.saturating_add(1))
+        .take_while(|s| step_kind(s).as_deref() == Some("expect"))
+        .filter_map(|s| s.get("expect").and_then(Value::as_object))
+        .collect()
+}
+
+/// Whether `expects` contains the test `op` with `want` at pointer `at`.
+fn has_expect_07(expects: &[&serde_json::Map<String, Value>], at: &str, op: &str, want: &Value) -> bool {
+    expects.iter().copied().any(|e| e.get("at").and_then(Value::as_str) == Some(at) && e.get(op) == Some(want))
+}
+
+/// The value of `op` in the first of `expects` that checks pointer `at` with it.
+fn expect_value_07<'a>(expects: &[&'a serde_json::Map<String, Value>], at: &str, op: &str) -> Option<&'a Value> {
+    expects.iter().copied().find(|e| e.get("at").and_then(Value::as_str) == Some(at) && e.contains_key(op)).and_then(|e| e.get(op))
+}
+
+/// Whether `expects` prove a foundation row: the count (written as an integer or a float), the kind
+/// by its name, and four walls.
+fn proves_foundation_07(expects: &[&serde_json::Map<String, Value>], count: f64, kind: &str) -> bool {
+    expect_value_07(expects, "/reply/foundations", "len").is_some_and(|v| is_number_07(Some(v), count))
+        && expect_value_07(expects, "/reply/foundations/0/kind", "equals").is_some_and(|v| v.as_str() == Some(kind))
+        && expect_value_07(expects, "/reply/foundations/0/walls", "len").is_some_and(|v| is_number_07(Some(v), 4.0))
+}
+
+/// Whether step `i` is a tool click whose next step reads `ui.inspect` and whose second-next
+/// expects that the named command is running.
+fn tool_click_is_proved_07(steps: &[Value], i: usize, command: &str) -> bool {
+    steps.get(i + 1).is_some_and(|s| step_kind(s).as_deref() == Some("inspect") && s.get("inspect") == Some(&Value::Bool(true)))
+        && steps
+            .get(i + 2)
+            .and_then(|s| s.get("expect"))
+            .is_some_and(|e| e.get("at").and_then(Value::as_str) == Some("/reply/session/running") && e.get("equals") == Some(&json!(command)))
+}
+
+/// Whether a height drag moves the camera down.
+fn has_negative_height_drag_07(step: &Value) -> bool {
+    step.get("drag").and_then(Value::as_object).is_some_and(|drag| drag.get("handle").and_then(Value::as_str) == Some("height"))
+        && step
+            .get("by")
+            .and_then(Value::as_array)
+            .and_then(|by| by.first())
+            .and_then(Value::as_array)
+            .and_then(|xy| xy.get(1))
+            .and_then(Value::as_f64)
+            .is_some_and(|dy| dy < 0.0)
+}
+
+/// The index of the shot named `name`, or None.
+fn shot_index_07(section: &Value, name: &str) -> Option<usize> {
+    section_steps(section).iter().position(|s| step_kind(s).as_deref() == Some("shot") && text_of(s, "shot") == name)
+}
+
+/// Whether a see of `target` sits between the shot before `shot` and `shot`.
+fn sees_target_before_shot_07(steps: &[Value], shot: usize, target: &str) -> bool {
+    let from = steps[..shot].iter().rposition(|s| step_kind(s).as_deref() == Some("shot")).map_or(0, |i| i + 1);
+    steps[from..shot].iter().any(|s| s.get("see").and_then(Value::as_str) == Some(target))
+}
+
+/// Why section 07 does not hold to its phase-24 spec; empty when it does. Reads the section only,
+/// so any value a section file can carry is answered with problems, never a panic.
+fn section_07_breaks(section: &Value) -> Vec<String> {
+    let steps = section_steps(section);
+    let mut breaks = Vec::new();
+    if text_of(section, "reference") != SECTION_07_REFERENCE {
+        breaks.push(format!("the reference is not the one the spec gives: {SECTION_07_REFERENCE:?}"));
+    }
+    if text_of(section, "start").chars().count() < 20 || !text_of(section, "start").contains("8 m square house") {
+        breaks.push("start must say the reader begins with the spec's 8 m square house".to_owned());
+    }
+
+    let escape = |i: usize| steps.get(i).is_some_and(|s| is_setup_07(s) && step_kind(s).as_deref() == Some("key") && text_of(s, "key") == "Escape");
+    let starts = steps.first().is_some_and(|s| is_setup_07(s) && text_of(s, "run") == "home.new") && escape(1) && escape(2);
+    if !starts {
+        breaks.push("the setup does not start with home.new and two Escape keys".to_owned());
+    }
+    if !steps.iter().any(is_standard_house_07) {
+        breaks.push("the setup does not draw the spec's 8 m house".to_owned());
+    }
+
+    for step in &steps {
+        for (id, _) in commands_of(step) {
+            if SECTION_07_TAUGHT_COMMANDS.contains(&id.as_str()) {
+                let place = if is_setup_07(step) { "setup" } else { "a step" };
+                breaks.push(format!("{place} runs {id} instead of using the interface"));
+            }
+        }
+    }
+
+    let foundation = label_step_indices(&steps, "Foundation").into_iter().filter(|&i| !is_setup_07(&steps[i])).collect::<Vec<_>>();
+    if foundation.len() < 2 {
+        breaks.push(format!("the section clicks Foundation {} time(s), not at least 2", foundation.len()));
+    }
+    for (n, &i) in foundation.iter().enumerate() {
+        if !tool_click_is_proved_07(&steps, i, "foundation") {
+            breaks.push(format!("Foundation click {} is not followed by an inspect and an expect that foundation is running", n + 1));
+        }
+    }
+    let camera = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            step_kind(s).as_deref() == Some("label")
+                && text_of(s, "label") == "Camera"
+                && s.get("in").and_then(Value::as_str) == Some("Tool Sets")
+                && !is_setup_07(s)
+        })
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    if camera.is_empty() {
+        breaks.push("the section does not click the Camera tool from the tool set".to_owned());
+    }
+    for &i in &camera {
+        if !tool_click_is_proved_07(&steps, i, "camera") {
+            breaks.push("Camera tool click is not followed by an inspect and an expect that camera is running".to_owned());
+        }
+    }
+
+    for name in ["Stem", "Slab", "Depth"] {
+        if label_step_indices(&steps, name).is_empty() {
+            breaks.push(format!("the section never clicks {name}"));
+        }
+    }
+    for &i in &label_step_indices(&steps, "Depth") {
+        let typed = (i + 1..steps.len().min(i + 6)).find(|&j| step_kind(&steps[j]).as_deref() == Some("text"));
+        let value = typed.and_then(|j| steps[j].get("text")).and_then(Value::as_str);
+        if !value.is_some_and(|t| t.trim().parse::<f64>().is_ok()) {
+            breaks.push("the Depth keyword is not followed by a text step typing a number".to_owned());
+        }
+    }
+
+    // The reads the section teaches are the ones outside setup: a setup read of the model before
+    // the tool runs proves nothing about the foundation the tool makes.
+    let foundation_inspections =
+        steps.iter().enumerate().filter(|(_, s)| is_foundation_inspect_07(s) && !is_setup_07(s)).map(|(i, _)| i).collect::<Vec<_>>();
+    if foundation_inspections.len() < 2 {
+        breaks.push(format!("the section reads foundations {} time(s), not at least 2", foundation_inspections.len()));
+    }
+    if let Some(&i) = foundation_inspections.first() {
+        if !proves_foundation_07(&expects_after_07(&steps, i), 1.0, "stem") {
+            breaks.push("the first foundation read does not prove one stem foundation under four walls".to_owned());
+        }
+    }
+    if let Some(&i) = foundation_inspections.get(1) {
+        if !proves_foundation_07(&expects_after_07(&steps, i), 1.0, "slab") {
+            breaks.push("the second foundation read does not prove one slab foundation under four walls".to_owned());
+        }
+    }
+
+    let camera_inspections = steps.iter().enumerate().filter(|(_, s)| is_camera_inspect_07(s) && !is_setup_07(s)).map(|(i, _)| i).collect::<Vec<_>>();
+    if let Some(&i) = camera_inspections.first() {
+        let expects = expects_after_07(&steps, i);
+        if !has_expect_07(&expects, "/reply/cameras/0/eyeHeight", "equals", &json!(-0.6))
+            || !has_expect_07(&expects, "/reply/cameras/0/target/2", "equals", &json!(-0.6))
+        {
+            breaks.push("the camera read does not prove the below-ground eye height and target height".to_owned());
+        }
+    }
+
+    let drags = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.get("drag").is_some_and(|d| !d.is_boolean()) && !is_setup_07(s))
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    if drags.is_empty() || !drags.iter().any(|&i| has_negative_height_drag_07(&steps[i])) {
+        breaks.push("the section does not drag the camera height handle downward".to_owned());
+    }
+
+    for name in ["stem-foundation", "from-below", "slab-foundation"] {
+        match shot_index_07(section, name) {
+            Some(shot) if sees_target_before_shot_07(&steps, shot, "fd0") => {}
+            _ => breaks.push(format!("the shot {name:?} is not preceded by a see of fd0")),
+        }
+    }
+    breaks
+}
+
+/// Section 07, read from disk.
+fn read_section_07() -> Value {
+    read_section(Path::new(SECTIONS).join(SECTION_07)).expect("read 07-foundations/section.json")
+}
+
+/// Section 07 with its steps replaced by `steps`.
+fn with_steps_07(section: &Value, steps: Vec<Value>) -> Value {
+    let mut changed = section.clone();
+    changed["steps"] = Value::Array(steps);
+    changed
+}
+
+#[test]
+fn section_07_follows_its_phase_24_spec() {
+    let section = read_section_07();
+    assert_eq!(section_07_breaks(&section), Vec::<String>::new(), "section 07 breaks its phase-24 spec");
+    let steps = section_steps(&section);
+    let foundation = label_step_indices(&steps, "Foundation").into_iter().filter(|&i| !is_setup_07(&steps[i])).collect::<Vec<_>>();
+    assert_eq!(foundation.len(), 2, "two Foundation clicks outside setup");
+    assert!(tool_click_is_proved_07(&steps, foundation[0], "foundation"));
+    assert!(tool_click_is_proved_07(&steps, foundation[1], "foundation"));
+    assert!(steps.iter().flat_map(commands_of).all(|(id, _)| !SECTION_07_TAUGHT_COMMANDS.contains(&id.as_str())));
+}
+
+#[test]
+fn section_07_json_round_trip_keeps_its_phase_24_invariants() {
+    let path = Path::new(SECTIONS).join(SECTION_07).join("section.json");
+    let raw = std::fs::read_to_string(&path).expect("read section 07 text");
+    let again: Value = serde_json::from_str(&raw).expect("section 07 text reparses");
+    assert_eq!(again, read_section_07(), "a round trip changed section 07");
+    let written = serde_json::to_string_pretty(&again).expect("section 07 writes back");
+    let back: Value = serde_json::from_str(&written).expect("the written section 07 reparses");
+    assert_eq!(back, again, "writing section 07 out and back changed it");
+    assert_eq!(section_07_breaks(&back), Vec::<String>::new(), "the round trip broke a phase-24 invariant");
+}
+
+#[test]
+fn section_07_rules_catch_each_regression() {
+    let section = read_section_07();
+    let steps = section_steps(&section);
+    let foundation = label_step_indices(&steps, "Foundation");
+    let camera = steps
+        .iter()
+        .position(|s| {
+            step_kind(s).as_deref() == Some("label") && text_of(s, "label") == "Camera" && s.get("in").and_then(Value::as_str) == Some("Tool Sets")
+        })
+        .expect("the Camera tool click");
+    let height_drag = steps.iter().position(|s| s.get("drag").is_some_and(|d| !d.is_boolean())).expect("the height drag");
+    let caught = |what: &str, changed: Value, phrase: &str| {
+        let breaks = section_07_breaks(&changed);
+        assert!(breaks.iter().any(|b| b.contains(phrase)), "{what}: expected a problem with {phrase:?}, got {breaks:?}");
+    };
+
+    // A typed command does the interface's job.
+    let mut s = steps.clone();
+    s.insert(3, json!({"run": "foundation", "params": {"kind": "stem"}, "setup": true}));
+    caught("a foundation command in setup", with_steps_07(&section, s), "setup runs foundation");
+
+    // A changed start is refused.
+    let mut s = steps.clone();
+    let _start: Vec<Value> = s.splice(0..3, [json!({"label": "New Home Plan", "setup": true})]).collect();
+    caught("a changed start", with_steps_07(&section, s), "home.new and two Escape keys");
+
+    // The Camera tool click no longer proves it started.
+    let mut s = steps.clone();
+    s.remove(camera + 1);
+    caught("a dropped camera proof", with_steps_07(&section, s), "Camera tool click is not followed");
+
+    // The below-ground camera expectation is loosened.
+    let mut s = steps.clone();
+    let eye = expect_index(&s, "/reply/cameras/0/eyeHeight", "equals").expect("the eye height expect");
+    s[eye]["expect"]["equals"] = json!(0);
+    caught("a loose camera expectation", with_steps_07(&section, s), "below-ground eye height");
+
+    // The slab kind is no longer proved: the kind expect of the *second* foundation read is
+    // dropped, so the stem read stays proved and only the slab proof goes.
+    let mut s = steps.clone();
+    let reads: Vec<usize> = steps.iter().enumerate().filter(|(_, st)| is_foundation_inspect_07(st) && !is_setup_07(st)).map(|(i, _)| i).collect();
+    let second = *reads.get(1).expect("the second foundation read");
+    let kind = (second + 1..s.len())
+        .find(|&j| s[j].get("expect").and_then(|e| e.get("at")).and_then(Value::as_str) == Some("/reply/foundations/0/kind"))
+        .expect("the slab kind expect");
+    s.remove(kind);
+    caught("a dropped slab proof", with_steps_07(&section, s), "does not prove one slab foundation");
+
+    // The height handle becomes some other handle.
+    let mut s = steps.clone();
+    s[height_drag]["drag"] = json!({"handle": "start"});
+    caught("another handle", with_steps_07(&section, s), "camera height handle");
+
+    // The first foundation shot no longer sees the foundation.
+    let mut s = steps.clone();
+    let shot = shot_index_07(&section, "stem-foundation").expect("the stem foundation shot");
+    let see = s[..shot].iter().rposition(|s| s.get("see").and_then(Value::as_str) == Some("fd0")).expect("the fd0 see");
+    s.remove(see);
+    caught("a missing foundation see", with_steps_07(&section, s), "stem-foundation");
+
+    // Another reference.
+    let mut changed = section.clone();
+    changed["reference"] = json!("Some other manual");
+    caught("another reference", changed, "reference");
+}
+
+/// The foundation reads a section teaches are the ones outside setup: a setup read of the model
+/// before the Foundation tool runs proves no foundation, and taking the flag off it changes
+/// nothing in what the section proves.
+#[test]
+fn section_07_reads_the_foundation_outside_setup_only() {
+    let section = read_section_07();
+    assert_eq!(section_07_breaks(&section), Vec::<String>::new(), "section 07 breaks its phase-24 spec");
+    let steps = section_steps(&section);
+    let setup_read = steps.iter().position(|s| is_setup_07(s) && is_foundation_inspect_07(s)).expect("a setup read of the foundations");
+    assert!(!is_foundation_inspect_07(&steps[setup_read]) || is_setup_07(&steps[setup_read]));
+    let mut stripped = steps.clone();
+    stripped[setup_read]["params"] = json!({"walls": true});
+    assert_eq!(section_07_breaks(&with_steps_07(&section, stripped)), Vec::<String>::new(), "a setup read without the flag reads the same");
+}
+
+/// A foundation proof reads its count as a number, written as an integer or as a float, and its kind
+/// by its name; another count, another kind, a hostile value or no walls row is no proof, never a
+/// panic.
+#[test]
+fn a_foundation_proof_reads_the_count_as_a_number_and_the_kind_by_name() {
+    let rows = |count: Value, kind: Value| -> Vec<Value> {
+        vec![
+            json!({"expect": {"at": "/reply/foundations", "len": count}}),
+            json!({"expect": {"at": "/reply/foundations/0/kind", "equals": kind}}),
+            json!({"expect": {"at": "/reply/foundations/0/walls", "len": 4}}),
+        ]
+    };
+    // The first step is not an expect, so `expects_after_07` reads the rows below it.
+    let proved = |steps: &[Value], count: f64, kind: &str| {
+        let mut all = vec![json!({"key": "Enter"})];
+        all.extend(steps.iter().cloned());
+        proves_foundation_07(&expects_after_07(&all, 0), count, kind)
+    };
+    assert!(proved(&rows(json!(1), json!("stem")), 1.0, "stem"), "an integer count is a proof");
+    assert!(proved(&rows(json!(1.0), json!("stem")), 1.0, "stem"), "a float count is the same proof");
+    assert!(!proved(&rows(json!(1), json!("slab")), 1.0, "stem"), "another kind is no proof");
+    assert!(!proved(&rows(json!(2), json!("stem")), 1.0, "stem"), "another count is no proof");
+    let no_walls =
+        vec![json!({"expect": {"at": "/reply/foundations", "len": 1}}), json!({"expect": {"at": "/reply/foundations/0/kind", "equals": "stem"}})];
+    assert!(!proved(&no_walls, 1.0, "stem"), "a proof names the walls");
+    let hostile = vec![
+        json!({"expect": {"at": "/reply/foundations", "len": null}}),
+        json!({"expect": {"at": "/reply/foundations/0/kind", "equals": 7}}),
+        json!({"expect": {"at": "/reply/foundations/0/walls", "len": "4"}}),
+    ];
+    assert!(!proved(&hostile, 1.0, "stem"), "a hostile value is no proof");
+    let _ = expects_after_07(&[json!(null), json!({"expect": null}), json!({"expect": 7})], 0);
+}
+
+/// Two foundation reads outside setup are still required, and one of them removed is named.
+#[test]
+fn section_07_needs_two_foundation_reads_outside_setup() {
+    let section = read_section_07();
+    let steps = section_steps(&section);
+    let reads: Vec<usize> = steps.iter().enumerate().filter(|(_, s)| is_foundation_inspect_07(s) && !is_setup_07(s)).map(|(i, _)| i).collect();
+    assert!(reads.len() >= 2, "section 07 reads the foundations twice outside setup: {reads:?}");
+    let mut fewer = steps.clone();
+    fewer.remove(reads[1]);
+    let breaks = section_07_breaks(&with_steps_07(&section, fewer));
+    assert!(breaks.iter().any(|b| b.contains("foundations 1 time(s)")), "{breaks:?}");
+}
+
+/// The camera read a section teaches is the one outside setup, and a loosened below-ground
+/// expectation is caught whatever the setup holds.
+#[test]
+fn section_07_reads_the_camera_outside_setup_only() {
+    let section = read_section_07();
+    let steps = section_steps(&section);
+    let read = steps.iter().enumerate().filter(|(_, s)| is_camera_inspect_07(s)).map(|(i, _)| i).next().expect("a camera read");
+    assert!(!is_setup_07(&steps[read]), "the camera read the section teaches is outside setup");
+    // The extra read goes in among the setup steps, so the start the spec gives is untouched.
+    let mut setup = steps.clone();
+    setup.insert(5, json!({"run": "arch.inspect", "params": {"cameras": true}, "setup": true}));
+    assert!(is_setup_07(&setup[5]), "the camera read this test adds is a setup step");
+    assert_eq!(section_07_breaks(&with_steps_07(&section, setup)), Vec::<String>::new(), "a setup camera read proves nothing");
+    let mut loosened = steps.clone();
+    let eye = expect_index(&loosened, "/reply/cameras/0/eyeHeight", "equals").expect("the eye height expect");
+    loosened[eye]["expect"]["equals"] = json!(0);
+    let breaks = section_07_breaks(&with_steps_07(&section, loosened));
+    assert!(breaks.iter().any(|b| b.contains("below-ground eye height")), "{breaks:?}");
+}
+
+#[test]
+fn section_07_rules_answer_hostile_sections_with_problems() {
+    let hostile = [
+        Value::Null,
+        json!([]),
+        json!({}),
+        json!({"steps": null}),
+        json!({"steps": "steps"}),
+        json!({"reference": 7, "start": 9, "steps": [null, 1, "a", {}, [], {"label": null}]}),
+        json!({"steps": [{"run": "foundation", "params": {}}]}),
+        json!({"steps": [{"run": "arch.inspect", "params": {"foundations": 1}}]}),
+        json!({"steps": [{"drag": {"handle": "height"}, "by": [[0, 1e308]], "say": "Drag it."}]}),
+        json!({"steps": [{"drag": null}, {"text": "1.2", "say": "Type it."}, {"run": "camera", "params": {}}]}),
+    ];
+    for section in hostile {
+        let breaks = section_07_breaks(&section);
+        assert!(!breaks.is_empty(), "a hostile section passed: {section}");
     }
 }
 
