@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 08:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 08:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 0 of 1 segments merged**
 
@@ -43,12 +43,12 @@ Updated 2026-12-30 08:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | done | — | 10.8 h so far |
+| 33 | Framing: the count, and changes by hand | done | — | 11.0 h so far |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
 | 37 | The materials list, with costs | planned | — | — |
-| 38 | Wall types of your own | planned | — | — |
+| 38 | Wall types of your own | done | — | — |
 | 39 | Remodelling: existing, to be demolished, new | planned | — | — |
 | 40 | House details | planned | — | — |
 | 41 | Light that bounces, indoors, in the live 3D view | planned | — | — |
@@ -97,7 +97,7 @@ Updated 2026-12-30 08:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2204 |
 | qwen4-mac2 | qwen4 | idle | 9 |
-| qwen4-ws1 | qwen4 | merging | 635 |
+| qwen4-ws1 | qwen4 | idle | 635 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | gate | 276 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1794 |
