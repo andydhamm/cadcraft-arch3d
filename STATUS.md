@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 03:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 0 of 1 segments merged**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 03:30 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | done | — | 6.0 h so far |
+| 33 | Framing: the count, and changes by hand | done | — | 6.3 h so far |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
