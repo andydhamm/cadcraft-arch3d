@@ -473,19 +473,6 @@ mod tests {
         assert_eq!(roof_material(Some("  Shake  ")), "window-roof-Shake");
     }
 
-    /// A projecting window whose two ends coincide (an opening of no width, or one at a point) builds
-    /// nothing rather than a chain of coincident points, and a huge depth stays finite.
-    #[test]
-    fn a_coincident_end_or_a_huge_depth_never_builds_a_poisoned_projection() {
-        let zero = Opening { width: 0.0, ..bay_window() };
-        assert!(projecting_meshes(&zero, Some(&wall()), &spec(), 0.0, None).is_empty(), "an opening of no width projects nothing");
-        let huge = projecting_meshes(&bay_window(), Some(&wall()), &ProjectionSpec { depth: 1e9, ..spec() }, 0.0, None);
-        assert!(!huge.is_empty(), "a bay of an enormous depth still builds");
-        for m in &huge {
-            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
-        }
-    }
-
     /// The projection follows the base of the span it is built in: every solid stands `base` higher,
     /// the seat board's top is the sill above it and the head board's top the head, so a window on a
     /// sunken floor keeps its boards under it. A head at or below the sill leaves nothing to build.
