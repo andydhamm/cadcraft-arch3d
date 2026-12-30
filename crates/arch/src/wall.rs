@@ -512,8 +512,8 @@ mod tests {
         let length = w.start.dist(w.end);
         for (name, pts) in &polys {
             // Each band is as long as the wall and as wide as its layer.
-            assert!((pts[0] - pts[1]).len().abs_diff(length) < 1e-9, "band {name} length");
-            assert!((pts[1] - pts[2]).len().abs_diff(length) < 1e-9, "band {name} other length");
+            assert!(((pts[0] - pts[1]).len() - length).abs() < 1e-9, "band {name} length");
+            assert!(((pts[1] - pts[2]).len() - length).abs() < 1e-9, "band {name} other length");
         }
         for i in 0..polys.len() - 1 {
             let a = polys[i].1[3];
@@ -547,7 +547,7 @@ mod tests {
         assert!((widths[1] - 1.5).abs() < 1e-9, "band b width {}", widths[1]);
         for (name, pts) in &polys {
             for p in pts {
-                assert!((p - w.start).dot(perp) <= 1e-9, "band {name} point {p:?} is past the outer face");
+                assert!((*p - w.start).dot(perp) <= 1e-9, "band {name} point {p:?} is past the outer face");
             }
         }
     }
