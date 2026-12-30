@@ -3103,6 +3103,67 @@ mod tests {
         assert_eq!(o.hinge, Hinge::Right);
         assert_eq!(o.swing, Swing::Out);
     }
+
+    /// A mark far longer than the codec holds is kept by the machine exactly as it was typed, places
+    /// nothing (the command refuses it) and leaves the tool running: decision 12, refuse and never
+    /// clamp, and the refusal reaches the session rather than ending the tool.
+    #[test]
+    fn a_huge_mark_places_nothing_and_keeps_the_tool_running() {
+        let mut s = session_with_wall();
+        let mark = format!("D0{}", "9".repeat(1000));
+        s.start("door").expect("start");
+        s.input(Input::Pick(vec![cadcraft_doc::arch_handle(ArchId(0))])).expect("pick");
+        s.input(Input::Text("Mark".into())).expect("mark keyword");
+        s.input(Input::Text(mark)).expect("the huge mark");
+        // The offset finishes the machine, which hands the mark to `door`; that refuses it.
+        let _ = s.input(Input::Text("3.0".into()));
+        assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refused mark places nothing");
+        assert!(s.current_prompt().is_some(), "the refusal leaves the tool running");
+    }
+
+    /// A mark with nothing in it is not a mark at all: the machine keeps no mark, and the tool places
+    /// the plain opening of its kind.
+    #[test]
+    fn a_whitespace_mark_is_kept_as_no_mark_and_the_plain_opening_places() {
+        let mut s = session_with_wall();
+        s.start("door").expect("start");
+        s.input(Input::Pick(vec![cadcraft_doc::arch_handle(ArchId(0))])).expect("pick");
+        s.input(Input::Text("Mark".into())).expect("mark keyword");
+        s.input(Input::Text("   ".into())).expect("a whitespace mark");
+        s.input(Input::Text("3.0".into())).expect("offset");
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "the plain door places");
+        assert_eq!(s.doc().expect("doc").arch.openings[0].style, "hinged", "and nothing of the type was asked for");
+    }
+
+    /// The path the interface reaches: `set_mark` keeps what was typed, and a mark with nothing in it
+    /// is no mark, so the machine sends none.
+    #[test]
+    fn set_mark_keeps_what_was_typed_and_clears_on_nothing() {
+        let mut m = OpeningM::new(OpeningKind::Door);
+        assert_eq!(m.mark(), None, "a fresh machine carries no mark");
+        m.set_mark(Some("D112101".into()));
+        assert_eq!(m.mark(), Some("D112101"), "the mark is kept as it was typed, never decoded here");
+        m.set_mark(Some("  ".into()));
+        assert_eq!(m.mark(), None, "a mark with nothing in it is no mark");
+        m.set_mark(None);
+        assert_eq!(m.mark(), None);
+        m.set_mark(Some("W20201".into()));
+        assert_eq!(m.mark(), Some("W20201"), "a window mark is kept by the same machine");
+    }
+
+    /// An offset that is not a number — `nan`, `inf`, a word — is no answer: the tool keeps running,
+    /// nothing is placed and no value is clamped into a number.
+    #[test]
+    fn an_offset_that_is_no_number_keeps_the_tool_running_and_places_nothing() {
+        for text in ["nan", "inf", "-inf", "three"] {
+            let mut s = session_with_wall();
+            s.start("window").expect("start");
+            s.input(Input::Pick(vec![cadcraft_doc::arch_handle(ArchId(0))])).expect("pick");
+            let _ = s.input(Input::Text(text.into()));
+            assert!(s.doc().expect("doc").arch.openings.is_empty(), "`{text}` places nothing");
+            assert!(s.current_prompt().is_some(), "`{text}` leaves the tool running");
+        }
+    }
 }
 
 #[cfg(test)]

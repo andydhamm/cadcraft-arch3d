@@ -705,3 +705,138 @@ fn a_cabinet_edit_of_no_such_object_is_refused() {
     assert!(s.execute("cabinet.edit", &json!({ "id": "cb0", "width": 0.9 })).is_ok(), "the placed cabinet edits");
     assert_eq!(openings(&s), 0, "casework is not an opening");
 }
+
+/// A window tool carries its typed window mark through to the command, and the placed opening
+/// reports the mark and the decoded sashes.
+#[test]
+fn the_window_tool_places_a_typed_window_mark() {
+    let mut app = app_with_house();
+    app.start("window");
+    let mut h = harness(app);
+    type_mark(&mut h, "W20201");
+    {
+        let session = &mut h.state_mut().session;
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string())).expect("offset");
+    }
+    let rows =
+        h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().expect("openings array").clone();
+    assert_eq!(rows.len(), 1, "the window tool placed one opening");
+    assert_eq!(rows[0]["mark"], json!("W20201"), "the window carries the typed mark");
+    assert_eq!(rows[0]["sashes"], json!(2), "the decoded mark reaches the placed window");
+}
+
+/// The door tool still has one Mark field, but a window mark is not decoded as door rows while the
+/// door tool runs. The command refuses that mismatch later; the Tool Sets must not imply otherwise.
+#[test]
+fn the_door_tool_does_not_show_window_decoded_rows() {
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, "W20201");
+    assert_eq!(h.query_all_by_label("Mark").count(), 1, "the Mark field is still there");
+    assert_eq!(h.query_all_by_label("Projection").count(), 0, "a window mark shows no door-tool projection row");
+    assert_eq!(h.query_all_by_label("Sashes").count(), 0, "a window mark shows no door-tool sashes row");
+}
+
+/// A window mark's decoded rows are shown for the window tool, and a door's rows are not mixed in.
+#[test]
+fn the_window_tool_shows_the_decoded_rows_of_its_mark() {
+    let mut app = app_with_house();
+    app.start("window");
+    let mut h = harness(app);
+    type_mark(&mut h, "W20201");
+
+    for label in ["Operation", "Projection", "Sashes"] {
+        assert!(h.query_all_by_label(label).count() >= 1, "the decoded {label} row is present");
+    }
+    assert_eq!(h.query_all_by_label("Leaves").count(), 0, "a window has no leaf row");
+    assert_eq!(h.query_all_by_label("Leaf").count(), 0, "a window has no slab leaf row");
+}
+
+/// A hostile mark is kept as text in the field, shows no decoded rows, and is refused by the command
+/// at the wall click rather than guessed into an object type.
+#[test]
+fn an_unreadable_mark_shows_no_decoded_rows_and_is_kept_as_typed() {
+    let mark = "D12X101";
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, mark);
+
+    assert!(h.query_all_by_value(mark).count() > 0, "the field keeps the mark as typed");
+    for label in ["Operation", "Leaves", "Leaf", "Projection", "Sashes"] {
+        assert_eq!(h.query_all_by_label(label).count(), 0, "an unreadable mark decodes to no {label} row");
+    }
+
+    {
+        let session = &mut h.state_mut().session;
+        let _ = session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))]));
+        let _ = session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string()));
+    }
+    let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    assert_eq!(openings, 0, "an unreadable mark places no door");
+}
+
+/// A huge mark is still ordinary text in the field, still decodes to nothing, and the command refuses
+/// it without crashing or placing an opening. The length here is far beyond the codec's own seven
+/// digits; the 1000-digit case is exercised on the machine itself in the engine crate, where nothing
+/// is typed through a text field.
+#[test]
+fn a_huge_mark_is_kept_as_text_and_refused_without_crashing() {
+    let mark = format!("D0{}", "9".repeat(40));
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    type_mark(&mut h, &mark);
+
+    assert!(h.query_all_by_value(&mark).count() > 0, "the huge mark is kept as text");
+    assert_eq!(h.query_all_by_label("Operation").count(), 0, "a huge malformed mark decodes to no rows");
+
+    {
+        let session = &mut h.state_mut().session;
+        let _ = session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))]));
+        let _ = session.input(cadcraft_engine::prompt::Input::Text("3.0".to_string()));
+    }
+    let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+    assert_eq!(openings, 0, "a huge malformed mark places nothing");
+}
+
+/// The garage-door tool is one of the three tools with the Type section and its Mark field.
+#[test]
+fn the_garage_door_tool_shows_a_type_section() {
+    let mut app = app_with_house();
+    app.start("garagedoor");
+    let texts = tool_sets(&mut app);
+    assert!(texts.iter().any(|t| t == "Type"), "the Type section is there; painted: {texts:?}");
+    assert!(texts.iter().any(|t| t == "Mark"), "the Mark field is there; painted: {texts:?}");
+}
+
+/// An offset the wall cannot hold — before its start, at its start where a 0.9 m door does not fit,
+/// and an absurd one — is refused with the command's own sentence, places nothing and leaves the tool
+/// running, exactly as the JSON path does (decision 12: refuse, never clamp).
+#[test]
+fn an_offset_the_wall_cannot_hold_is_refused_and_the_tool_keeps_running() {
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    for offset in ["-3.0", "0", "11.0", "99.0"] {
+        let session = &mut h.state_mut().session;
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        let _ = session.input(cadcraft_engine::prompt::Input::Text(offset.to_string()));
+        let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+        assert_eq!(openings, 0, "the offset {offset} places nothing");
+        assert!(h.state().session.current_prompt().is_some(), "the refusal of {offset} leaves the tool running");
+    }
+}
+
+/// A cased opening is an opening tool, but not one of the three tools the Type section is for; it
+/// keeps the Tool Sets free of a Mark field that its command does not accept.
+#[test]
+fn the_cased_opening_tool_shows_no_type_section() {
+    let mut app = app_with_house();
+    app.start("casedopening");
+    let texts = tool_sets(&mut app);
+    assert!(!texts.iter().any(|t| t == "Type"), "a cased opening shows no Type section; painted: {texts:?}");
+    assert!(!texts.iter().any(|t| t == "Mark"), "a cased opening shows no Mark field; painted: {texts:?}");
+}

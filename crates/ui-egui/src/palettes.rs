@@ -403,20 +403,25 @@ fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     (buf, refusal)
 }
 
-/// What `mark` decodes into, for the section's read-only rows.
-fn decoded_rows(mark: &str) -> Option<Vec<(String, String)>> {
+/// What the running opening tool's `mark` decodes into, for the section's read-only rows.
+///
+/// A door tool never shows window rows, and a window tool never shows door rows: the command may
+/// refuse the mark later, but the decoded rows must not suggest that the wrong kind of object is
+/// being placed now.
+fn decoded_rows(command: Option<&str>, mark: &str) -> Option<Vec<(String, String)>> {
     use cadcraft_doc::arch::opening_type::{ParsedMark, parse_mark};
-    match parse_mark(mark).ok()? {
-        ParsedMark::Door { ty, .. } => Some(vec![
+    match (command, parse_mark(mark).ok()?) {
+        (Some("door") | Some("garagedoor"), ParsedMark::Door { ty, .. }) => Some(vec![
             ("Operation".to_string(), ty.operation.name().to_string()),
             ("Leaves".to_string(), ty.leaves.to_string()),
             ("Leaf".to_string(), ty.leaf.name().to_string()),
         ]),
-        ParsedMark::Window { ty } => Some(vec![
+        (Some("window"), ParsedMark::Window { ty }) => Some(vec![
             ("Operation".to_string(), ty.operation.name().to_string()),
             ("Projection".to_string(), ty.projection.name().to_string()),
             ("Sashes".to_string(), ty.sashes.to_string()),
         ]),
+        _ => None,
     }
 }
 
@@ -428,8 +433,9 @@ pub fn opening_type_section(app: &mut CadApp, ui: &mut egui::Ui) {
         return;
     }
     section_header(ui, "Type");
+    let command = app.session.active_command_id().map(str::to_string);
     let (mark, refusal) = mark_field(ui, app);
-    for (label, value) in decoded_rows(mark.trim()).unwrap_or_default() {
+    for (label, value) in decoded_rows(command.as_deref(), mark.trim()).unwrap_or_default() {
         prop_row(ui, &label, |ui| {
             value_box(ui, &value, false, true);
         });
