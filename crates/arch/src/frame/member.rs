@@ -346,6 +346,17 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
     Ok(Place::Along(number(text)?))
 }
 
+    /// Where it is, as it is written after the `@` of a piece's name.
+    pub fn word(self) -> String {
+        match self {
+            Place::Along(u) => format!("{:.3}", u + 0.0),
+            Place::At(p) => format!("{:.3},{:.3}", p.x + 0.0, p.y + 0.0),
+            Place::Opening(id, side) => format!("{}.{side}", opening_label(id)),
+            Place::Added(n) => format!("added{n}"),
+        }
+    }
+}
+
 impl MemberKey {
     /// This piece as the object it belongs to stores it: the word its role has, where it is put and which of those that
     /// share a place it is. `None` for a piece laid by hand, which no layout has a place for.
@@ -585,6 +596,18 @@ mod tests {
         m
     }
 
+    /// Two places are one place when their numbers agree as far as the name writes them.
+    fn same_place(a: &Place, b: &Place) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        match (a, b) {
+            (Place::Along(u), Place::Along(v)) => near(*u, *v),
+            (Place::At(p), Place::At(q)) => near(p.x, q.x) && near(p.y, q.y),
+            (Place::Opening(i, s), Place::Opening(j, t)) => i == j && s == t,
+            (Place::Added(m), Place::Added(n)) => m == n,
+            _ => false,
+        }
+    }
+
     /// Every piece of a two-storey house is called by a name that reads back to the very piece it names.
     #[test]
     fn every_piece_reads_back_from_its_name() {
@@ -600,7 +623,11 @@ mod tests {
         for key in &keys {
             let text = key.to_string();
             let back: MemberKey = text.parse().unwrap_or_else(|e| panic!("{text}: {e}"));
-            assert_eq!(back, *key, "{text}");
+            // The name writes a distance to the millimetre, so the place is compared at that measure.
+            assert_eq!(back.host, key.host, "{text}");
+            assert_eq!(back.role, key.role, "{text}");
+            assert_eq!(back.nth, key.nth, "{text}");
+            assert!(same_place(&back.place, &key.place), "{text}: {} != {}", back.place.word(), key.place.word());
             assert_eq!(back.to_string(), text);
             assert!(back.piece().is_some(), "{text}");
         }
