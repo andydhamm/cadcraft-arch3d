@@ -1523,12 +1523,11 @@ A camera picture on a sheet can carry numbers, with a list of what they mean bes
 (Architecture > Dimensions and Schedules), click a place on the picture and type the text; go on with the next one, or press Enter. With **Object** the note hangs on
 the wall, opening, room, cabinet or fixture you click. In a script:
 
-```sh
-cargo run -q -p cadcraft-cli -- run --file house.dxf \
-  --cmd 'view.note {"sheet":"A5","text":"Oiled oak","at":[0.2,0.3]}' \
-  --cmd 'view.note {"sheet":"A5","text":"Drawers","attach":{"object":"cb0","corner":"center"}}' \
-  --cmd 'view.note.delete {"sheet":"A5","id":"n0"}' \
-  --cmd 'sheet.picture {"sheet":"A5","width":200,"pixels":[1600,900]}'
+```text
+view.note {"sheet":"A5","text":"Oiled oak","at":[0.2,0.3]}
+view.note {"sheet":"A5","text":"Drawers","attach":{"object":"cb0","corner":"center"}}
+view.note.delete {"sheet":"A5","id":"n0"}
+sheet.picture {"sheet":"A5","width":200,"pixels":[1600,900]}
 ```
 
 `at` runs from 0 to 1 from the picture's lower left corner; `picture` is the view's number when a sheet has more than one.
