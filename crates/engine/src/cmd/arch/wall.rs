@@ -26,7 +26,7 @@ use super::level_ref::given_level;
 use cadcraft_arch::Wall;
 use cadcraft_arch::join::solve_joins;
 use cadcraft_doc::arch::curve::{MAX_SWEEP, OvalArc};
-use cadcraft_doc::{Handle, Layer, arch::MIN_WALL_THICKNESS};
+use cadcraft_doc::{ArchModel, Handle, Layer, arch::MIN_WALL_THICKNESS};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -527,6 +527,41 @@ fn wall_points(p: &Value) -> Result<(Vec<Vec2>, Option<OvalArc>)> {
     Ok((pts, arc))
 }
 
+/// The type of a new wall under the name the drawing gives it. A wall that is `bare`, having no layers, takes no type of the
+/// drawing's own; another one is as thick as its type.
+fn own_type_of(arch: &ArchModel, given: Option<&str>, name: String, thickness: f64, bare: Option<&str>) -> Result<String> {
+    if let Some(what) = bare {
+        return match given.and_then(|t| arch.ruling_type(t)) {
+            Some(t) => Err(bad("wall", format!("{what} has no layers, so it can't be of the type `{}`", t.name))),
+            None => Ok(name),
+        };
+    }
+    super::wall_edit::ruled_thickness("wall", arch, &name, Some(thickness), "the wall")?;
+    Ok(arch.ruling_type(&name).map_or(name, |t| t.name.clone()))
+}
+
+/// How thick a wall is that says nothing of it: as its type, as a glass wall, or as the everyday outside or inside one.
+fn usual_thickness(arch: &ArchModel, given: Option<&str>, exterior: bool, retaining: bool) -> f64 {
+    let named = given.unwrap_or(if exterior { "exterior" } else { "interior" });
+    if let Some(t) = arch.ruling_type(named).filter(|_| !retaining) {
+        return arch.type_below(t).map_or_else(|| t.total(), |(b, _)| b.total());
+    }
+    match (given.is_some_and(|t| t.eq_ignore_ascii_case("glass")), exterior) {
+        (true, _) => cadcraft_doc::arch::GLASS_THICKNESS,
+        (_, true) => super::DEFAULT_EXT_THICKNESS,
+        _ => super::DEFAULT_INT_THICKNESS,
+    }
+}
+
+/// Refuses a wall that ends no more than 0.1 m over what its type has below it.
+fn fits_over(arch: &ArchModel, wall_type: &str, height: f64, bare: Option<&str>) -> Result<()> {
+    let below = arch.ruling_type(wall_type).filter(|_| bare.is_none()).and_then(|t| t.below.as_ref());
+    match below.filter(|b| height < b.height + 0.1) {
+        Some(b) => Err(bad("wall", format!("`height` must be at least 0.1 m over what is below its type, {:.3} m", b.height))),
+        None => Ok(()),
+    }
+}
+
 fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let (pts, arc) = wall_points(p)?;
 
@@ -602,18 +637,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
                 t
             }
             None if has_thickness => return Err(bad("wall", "`thickness` must be a positive finite number")),
-            None => {
-                let named = type_str.as_deref().unwrap_or(if exterior { "exterior" } else { "interior" });
-                if let Some(t) = d_read.arch.ruling_type(named).filter(|_| !retaining) {
-                    d_read.arch.type_below(t).map_or_else(|| t.total(), |(b, _)| b.total())
-                } else if type_str.as_deref().map(str::to_ascii_lowercase).as_deref() == Some("glass") {
-                    cadcraft_doc::arch::GLASS_THICKNESS
-                } else if exterior {
-                    super::DEFAULT_EXT_THICKNESS
-                } else {
-                    super::DEFAULT_INT_THICKNESS
-                }
-            }
+            None => usual_thickness(&d_read.arch, type_str.as_deref(), exterior, retaining),
         }
     };
 
@@ -630,13 +654,8 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let wall_type = if wall_type.eq_ignore_ascii_case("glass") { "Glass".to_string() } else { wall_type };
     let wall_type_lower = wall_type.to_ascii_lowercase();
     // A wall as thick as its type's layers: any other thickness is another type's.
-    let bare = divider || retaining;
-    if let Some(t) = type_str.as_deref().and_then(|t| d_read.arch.ruling_type(t)).filter(|_| bare) {
-        let what = if divider { "a room divider" } else { "a retaining wall" };
-        return Err(bad("wall", format!("{what} has no layers, so it can't be of the type `{}`", t.name)));
-    }
-    let wall_type = d_read.arch.ruling_type(&wall_type).filter(|_| !bare).map_or(wall_type, |t| t.name.clone());
-    super::wall_edit::ruled_thickness("wall", &d_read.arch, &wall_type, Some(thickness).filter(|_| !bare), "the wall")?;
+    let bare = divider.then_some("a room divider").or(retaining.then_some("a retaining wall"));
+    let wall_type = own_type_of(&d_read.arch, type_str.as_deref(), wall_type, thickness, bare)?;
 
     // Level: from param, or the first level in the model when absent
     let base_level_idx = given_level("wall", "level", &d_read.arch, p)?.unwrap_or(0);
@@ -694,9 +713,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("wall", format!("too many walls in model ({} + {} > {})", d_read.arch.walls.len(), new_segment_count, MAX_WALLS)));
     }
 
-    if let Some(below) = d_read.arch.ruling_type(&wall_type).filter(|_| !bare).and_then(|t| t.below.as_ref()).filter(|b| height < b.height + 0.1) {
-        return Err(bad("wall", format!("`height` must be at least 0.1 m over what is below its type, {:.3} m", below.height)));
-    }
+    fits_over(&d_read.arch, &wall_type, height, bare)?;
 
     // Check segment lengths
     for i in 0..new_segment_count {
