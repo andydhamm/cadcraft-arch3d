@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 /// What the checks send on purpose, or what only looks like a command.
 const MEANT: &[(&str, &str)] = &[
+    ("arch.inspect", "count"),
     ("close", "nearClip"),
     ("door", "swingAngle"),
     ("door", "topShape"),

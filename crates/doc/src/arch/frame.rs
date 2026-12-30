@@ -5,7 +5,7 @@
 //! time they are built.
 
 use super::timber::within;
-use super::{LumberSize, LumberStandard};
+use super::{LumberSize, LumberStandard, MemberEdit, edits_checked};
 use cadcraft_geom::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -380,13 +380,17 @@ pub struct WallFraming {
     /// Whether its studs run on through the floor over it, up to the top of the wall that stands on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub balloon: Option<bool>,
+    /// What was changed here by hand, laid on last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<MemberEdit>,
 }
 
 impl WallFraming {
     pub fn check(&self) -> Result<(), String> {
         self.stud.as_ref().map_or(Ok(()), |s| s.check("studSize"))?;
         self.stud_spacing.map_or(Ok(()), |v| spacing("studSpacing", v))?;
-        counted("topPlates", self.top_plates, 1..=3)
+        counted("topPlates", self.top_plates, 1..=3)?;
+        edits_checked(&self.edits)
     }
 }
 
@@ -412,6 +416,9 @@ pub struct RoomFraming {
     pub ceiling_joist: Option<LumberSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ceiling_joist_spacing: Option<f64>,
+    /// What was changed here by hand, laid on last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<MemberEdit>,
 }
 
 impl RoomFraming {
@@ -427,7 +434,7 @@ impl RoomFraming {
         for (name, v) in [("joistSpacing", self.joist_spacing), ("ceilingJoistSpacing", self.ceiling_joist_spacing)] {
             v.map_or(Ok(()), |v| spacing(name, v))?;
         }
-        Ok(())
+        edits_checked(&self.edits)
     }
 
     /// Whether the joists under the floor differ, and not only those over the ceiling.
@@ -470,6 +477,9 @@ pub struct RoofFraming {
     pub ties: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub planes: Vec<PlaneFraming>,
+    /// What was changed here by hand, laid on last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<MemberEdit>,
 }
 
 impl RoofFraming {
@@ -485,7 +495,7 @@ impl RoofFraming {
         if self.planes.len() > MAX_FRAMED_PLANES || !self.planes.iter().all(|p| p.at.is_finite()) {
             return Err(format!("at most {MAX_FRAMED_PLANES} slopes of a roof can have rafters of their own, each at a finite point"));
         }
-        Ok(())
+        edits_checked(&self.edits)
     }
 }
 
