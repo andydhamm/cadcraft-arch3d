@@ -582,4 +582,28 @@ mod tests {
             assert!((off - w.thickness / 2.0).abs() < 1e-9, "a projection end is not on the exterior face: {p:?}");
         }
     }
+
+    /// A projection whose side angle is no angle still builds: the plan geometry it reads draws the
+    /// square form, so the panels, their glass, the boards and the roof are all closed finite solids
+    /// under the opening's own id, and nothing reaches into the wall.
+    #[test]
+    fn a_projection_of_a_no_angle_builds_closed_solids() {
+        for angle in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let spec = ProjectionSpec { depth: 0.5, side_angle: angle, ..ProjectionSpec::default() };
+            let meshes = projecting_meshes(&bay_window(), Some(&wall()), &spec, 0.0, None);
+            let materials: Vec<&str> = meshes.iter().map(|m| m.material.as_str()).collect();
+            assert!(!meshes.is_empty(), "the angle {angle:?} builds nothing");
+            for want in ["window-frame", "window-glass", "window-seat", "window-headboard", "window-sill", "window-roof"] {
+                assert!(materials.contains(&want), "the angle {angle:?}: no {want} mesh, got {materials:?}");
+            }
+            for m in &meshes {
+                assert!(crate::mesh_is_finite(m), "the angle {angle:?}: {} has a non-finite vertex", m.material);
+                assert!(m.is_manifold(), "the angle {angle:?}: {} is not a closed solid", m.material);
+                assert_eq!(m.object, bay_window().id, "the angle {angle:?}: {} carries another object's id", m.material);
+                for p in m.positions.iter() {
+                    assert!((p[1] as f64).abs() > 1e-6, "the angle {angle:?}: {} sits on the wall's centre plane", m.material);
+                }
+            }
+        }
+    }
 }

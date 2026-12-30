@@ -62,7 +62,10 @@ pub fn projection_chain(spec: &ProjectionSpec, a: Vec2, b: Vec2) -> Option<Vec<V
     }
     let n = outward_normal(a, b)?;
     let along = (b - a).normalized();
-    let chain = match ProjectionShape::of(spec.side_angle) {
+    // A side angle that is no angle cannot say which shape was asked for, so the plan draws the
+    // square form (no run along the wall) rather than an arc of a poisoned angle.
+    let shape = if spec.side_angle.is_finite() { ProjectionShape::of(spec.side_angle) } else { ProjectionShape::Angled };
+    let chain = match shape {
         ProjectionShape::Bow => {
             let panels = spec.panels.clamp(2, MAX_BOW_PANELS);
             arc_chain(spec.depth, panels, a, b, n)?
@@ -70,10 +73,10 @@ pub fn projection_chain(spec: &ProjectionSpec, a: Vec2, b: Vec2) -> Option<Vec<V
         ProjectionShape::Square | ProjectionShape::Angled => {
             // A side panel's run along the wall is `depth / tan(angle)`; at 90 degrees the panels
             // are square to the wall and there is no run at all.
-            let run = match ProjectionShape::of(spec.side_angle) {
+            let run = match shape {
                 ProjectionShape::Square => 0.0,
                 _ => {
-                    let angle = ProjectionShape::of(spec.side_angle).radians(spec.side_angle);
+                    let angle = shape.radians(spec.side_angle);
                     let raw = if !(angle.is_finite() && angle.tan().is_finite() && angle.tan().abs() > EPS) { 0.0 } else { spec.depth / angle.tan() };
                     // A bay whose requested run crosses the span would make a self-intersecting ring.
                     // The command refuses it, but the builder still needs a closed solid, so keep the
@@ -481,6 +484,38 @@ mod tests {
             assert!((chain[1].x - a.x).abs() < 1e-9 && (chain[2].x - b.x).abs() < 1e-9, "depth {depth}");
             assert!((chain[1].y - depth).abs() < 1e-9 && (chain[2].y - depth).abs() < 1e-9, "depth {depth}");
             assert_eq!(projection_panels(&spec, a, b).expect("a box has panels").len(), 3, "depth {depth}");
+        }
+    }
+
+    /// An angle below every angle is not a bow: `side_angle <= 1e-6` would have taken it for an arc,
+    /// so the plan draws the square form instead — three panels, two of them one depth out and in
+    /// line with the opening's own ends.
+    #[test]
+    fn a_negative_infinite_side_angle_draws_the_square_form_not_an_arc() {
+        let (a, b) = ends();
+        let spec = ProjectionSpec { depth: 0.5, side_angle: f64::NEG_INFINITY, ..ProjectionSpec::default() };
+        let chain = projection_chain(&spec, a, b).expect("a no-angle chain");
+        assert_eq!(chain.len(), 4, "a square form is two outer corners and the opening's two ends");
+        assert!((chain[1].y - 0.5).abs() < 1e-9 && (chain[2].y - 0.5).abs() < 1e-9, "the outer corners are one depth out");
+        assert!((chain[1].x - a.x).abs() < 1e-9 && (chain[2].x - b.x).abs() < 1e-9, "a no angle runs no distance along the wall");
+        assert_eq!(projection_panels(&spec, a, b).expect("its panels").len(), 3, "a no angle is not split into an arc");
+    }
+
+    /// Every side angle that is no angle draws the same chain: the two infinities and NaN agree with
+    /// each other and with the box, so a hostile angle cannot change what the plan and the 3D
+    /// builder read.
+    #[test]
+    fn every_side_angle_that_is_no_angle_draws_the_same_square_chain() {
+        let (a, b) = ends();
+        let box_chain = projection_chain(&ProjectionSpec { depth: 0.5, side_angle: 90.0, ..ProjectionSpec::default() }, a, b);
+        for angle in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let chain = projection_chain(&ProjectionSpec { depth: 0.5, side_angle: angle, ..ProjectionSpec::default() }, a, b);
+            assert_eq!(chain, box_chain, "the angle {angle:?} draws another chain");
+            assert!(chain.is_some_and(|c| c.iter().all(|p| p.is_finite())), "the angle {angle:?} poisons the ring");
+        }
+        // The refusal is the command's, whatever the angle.
+        for angle in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(validate_projection(&ProjectionSpec { depth: 0.5, side_angle: angle, ..ProjectionSpec::default() }, a, b).is_err());
         }
     }
 }
