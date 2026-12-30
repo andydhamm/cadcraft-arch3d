@@ -315,6 +315,7 @@ fn place_record(s: &mut Session, item: &ItemRecord, req: &Request, m: Option<&Ma
         ItemKind::Finish | ItemKind::Material => Err(bad(PLACE, "a material is painted: use paint.material")),
         ItemKind::Device | ItemKind::Hardware => Err(bad(PLACE, "placing a device or hardware item is not available yet")),
         ItemKind::Molding => Err(bad(PLACE, "a molding is applied with room.moldings, moldingline or a cabinet's crown")),
+        ItemKind::WallType => Err(bad(PLACE, "a wall type is brought into the drawing with walltype.add")),
         ItemKind::Group => crate::library::user::place_group(s, item, Vec2::new(req.at[0], req.at[1]), req.rotation.unwrap_or(0.0)),
     }
 }

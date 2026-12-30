@@ -16,7 +16,7 @@ use std::sync::Arc;
 use super::blocks::wblock::relink;
 use super::merge::Renames;
 
-use cadcraft_doc::{Block, Drawing, Entity, EntityKind, HVal, Handle};
+use cadcraft_doc::{ArchModel, Block, Drawing, Entity, EntityKind, HVal, Handle};
 use cadcraft_geom::{Mat3, Vec2};
 
 use super::xdata_links::{follow, follow_in_blocks};
@@ -40,8 +40,9 @@ pub struct ClipSource {
     pub serial: u64,
 }
 
-/// Put copies of `ents` from the active drawing on the clipboard, with `base` as base point.
-pub(crate) fn copy(s: &mut Session, ents: Vec<Entity>, base: Vec2) -> Result<()> {
+/// Put copies of `ents` and of the `house` (walls with what goes along with them) from the active drawing on the
+/// clipboard, with `base` as base point.
+pub(crate) fn copy(s: &mut Session, ents: Vec<Entity>, house: ArchModel, base: Vec2) -> Result<()> {
     let uid = s.state()?.uid;
     let src = s.doc()?;
     // The layers go along as the sheet showed the objects, not as a plan view made them.
@@ -60,6 +61,7 @@ pub(crate) fn copy(s: &mut Session, ents: Vec<Entity>, base: Vec2) -> Result<()>
         return Err(bad("copyclip", format!("room labels cannot be copied with block names differing only by case; rename block \"{name}\" first")));
     }
     super::blocks::roomtag::check_copy(s.doc()?, "copyclip", &ents)?;
+    defs.arch = house;
     set(s, ents, base, defs, Some(uid));
     Ok(())
 }
@@ -74,7 +76,7 @@ fn set(s: &mut Session, ents: Vec<Entity>, base: Vec2, defs: Drawing, uid: Optio
 /// Enabled check of PASTECLIP and PASTEBLOCK: something to paste.
 pub(crate) fn has_clip(s: &Session) -> std::result::Result<(), String> {
     has_doc(s)?;
-    if s.clipboard.is_empty() { Err("the clipboard is empty".into()) } else { Ok(()) }
+    if is_empty(s) { Err("the clipboard is empty".into()) } else { Ok(()) }
 }
 
 /// Enabled check of PASTEORIG: as in AutoCAD, it pastes objects copied from another drawing.
@@ -84,6 +86,16 @@ pub(crate) fn can_paste_orig(s: &Session) -> std::result::Result<(), String> {
         return Err("the clipboard holds objects from this drawing; Paste to Original Coordinates pastes into another drawing".into());
     }
     Ok(())
+}
+
+/// The walls on the clipboard, with what goes along with them.
+pub(crate) fn walls(s: &Session) -> Option<Arc<Drawing>> {
+    s.clipboard_source.as_ref().map(|c| &c.defs).filter(|d| !d.arch.walls.is_empty()).cloned()
+}
+
+/// Whether there is nothing to paste: no objects and no walls.
+pub fn is_empty(s: &Session) -> bool {
+    s.clipboard.is_empty() && walls(s).is_none()
 }
 
 /// Whether the clipboard was copied from the active drawing.
@@ -159,7 +171,8 @@ fn still_named<'a>(
 pub(crate) fn paste_block(s: &mut Session, at: Vec2) -> Result<Handle> {
     let ents = &s.clipboard;
     if ents.is_empty() {
-        return Err(bad("pasteblock", "the clipboard is empty"));
+        let walls = "walls cannot be pasted as a block: use Paste";
+        return Err(bad("pasteblock", if is_empty(s) { "the clipboard is empty" } else { walls }));
     }
     let base = s.clipboard_base;
     let (mut d, renames, in_blocks) = paste_definitions(s, "pasteblock")?;
@@ -194,7 +207,7 @@ pub(crate) fn paste_block(s: &mut Session, at: Vec2) -> Result<Handle> {
 /// The clipboard as DXF text (base point in `$INSBASE`), for the system clipboard. `None` when
 /// it is empty, very large, or this build has no DXF writer.
 pub fn system_text(s: &Session) -> Option<String> {
-    if s.clipboard.is_empty() || s.clipboard.len() > MAX_SYSTEM_OBJECTS {
+    if is_empty(s) || s.clipboard.len() > MAX_SYSTEM_OBJECTS {
         return None;
     }
     let hooks = super::file::io()?;
@@ -202,6 +215,7 @@ pub fn system_text(s: &Session) -> Option<String> {
     let (renames, mut links) = match &s.clipboard_source {
         Some(c) => {
             d.header = c.defs.header.clone();
+            d.arch = c.defs.arch.clone();
             merge(&mut d, &c.defs, &s.clipboard)
         }
         None => Default::default(),
@@ -256,7 +270,7 @@ pub fn load_system_text(s: &mut Session, text: &str) -> bool {
     }
     let Some(hooks) = super::file::io() else { return false };
     let Ok(mut src) = (hooks.read)(text.as_bytes(), "clipboard.dxf") else { return false };
-    if src.model.is_empty() || src.model.len() > MAX_SYSTEM_OBJECTS {
+    if (src.model.is_empty() && src.arch.walls.is_empty()) || src.model.len() > MAX_SYSTEM_OBJECTS {
         return false;
     }
     // The pictures of OLE objects are not in the text: they are read from the objects, as when a file is opened.
@@ -271,7 +285,10 @@ pub fn load_system_text(s: &mut Session, text: &str) -> bool {
 
     let ents: Vec<Entity> = src.model.iter().map(|e| (**e).clone()).collect();
     let base = src.header.point("INSBASE").map(|p| p.xy()).filter(|p| p.is_finite()).unwrap_or(Vec2::ZERO);
-    let defs = defs_for(&src, &ents);
+    let mut defs = defs_for(&src, &ents);
+    // Only what goes along with walls, as a copy here has it.
+    let walls: Vec<_> = src.arch.walls.iter().map(|w| w.id).collect();
+    defs.arch = super::arch::wall_clip::part_of(&src.arch, &walls);
     set(s, ents, base, defs, None);
     true
 }

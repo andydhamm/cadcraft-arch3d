@@ -14,6 +14,7 @@ mod arch_electrical;
 mod arch_foundation;
 mod arch_framing;
 mod arch_furnishing;
+mod arch_layers;
 mod arch_light;
 mod arch_molding;
 mod arch_plan;
@@ -46,6 +47,8 @@ use cadcraft_geom::{Bounds2, Mat3, Polyline, Vec2};
 use pen::Pen;
 
 pub use arch::{arch_handle, build_arch};
+pub use arch_layers::fitted_extents;
+pub use arch_views::pattern_strokes;
 pub use dim::{
     ArrowGeom, Arrowhead, DimGeometry, DimText, LineRole, TextColorRun, arrow, arrowhead, dimension_geometry, dimension_geometry_in,
     dimension_geometry_with, format_linear_value,

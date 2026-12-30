@@ -709,6 +709,9 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, h: Handle, lunits: i6
     if obj.fields.iter().any(|f| f.command.is_none()) {
         ui.label(crate::tl!("Fields without an edit command are shown read-only."));
     }
+    if obj.title == "Wall" && ui.button(crate::tl!("Wall Types...")).clicked() {
+        crate::wall_types::open(app, obj.fields.iter().find(|f| f.key == "type").and_then(|f| f.value.as_str()));
+    }
     if let Some((cmd, params)) = call
         && let Err(e) = app.run(cmd, params)
     {

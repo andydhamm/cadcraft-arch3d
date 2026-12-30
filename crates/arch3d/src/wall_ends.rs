@@ -38,6 +38,12 @@ impl Ends {
         (mix(self.start), mix(self.end))
     }
 
+    /// The ends of a wall as thick as this one, `left` left of it in the same corners.
+    pub(crate) fn beside(self, left: f64) -> Ends {
+        let ((right_start, right_end), (left_start, left_end)) = (self.at(left - self.half), self.at(left + self.half));
+        Ends { start: (right_start, left_start), end: (right_end, left_end), ..self }
+    }
+
     /// `u`, a place along the profile, `off` left of the centre line: the profile's ends go to the wall's, and what
     /// would lie past them is held there.
     fn moved(&self, u: f64, off: f64) -> f64 {

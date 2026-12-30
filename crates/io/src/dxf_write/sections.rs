@@ -541,7 +541,7 @@ fn write_entities(w: &mut W, d: &Drawing, ms_br: &str, ps_brs: &[(String, String
             }
             w.t.extend(tags);
         };
-        for tags in crate::dxf_arch::proxy_polylines(&d.arch) {
+        for tags in crate::dxf_arch::proxy_polylines(&d.arch).into_iter().chain(crate::dxf_arch::proxy_layer_lines(&d.arch)) {
             proxy("LWPOLYLINE", crate::dxf_arch::ARCH_PROXY_LAYER, tags);
         }
         for (layer, tags) in crate::dxf_arch::proxy_opening_polylines(&d.arch) {

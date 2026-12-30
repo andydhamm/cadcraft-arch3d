@@ -108,6 +108,23 @@ fn accept_all_creates_the_confident_candidates_in_one_undo_step() {
     assert_eq!(s.undo().expect("undo"), None, "everything was one undo step");
 }
 
+/// Found walls whose type rules its walls are as thick as that at once: opening the drawing again would make them so.
+#[test]
+fn found_walls_are_as_thick_as_a_type_that_rules_them() {
+    let mut s = two_rooms(1.0, 6);
+    for name in ["Exterior", "Interior"] {
+        s.execute("walltype.edit", &json!({"name": name, "reference": "center"})).expect("the type rules");
+    }
+    let before = s.doc().expect("doc").arch.clone();
+    let r = s.execute("archdetect", &json!({"accept": "all"})).expect("detect");
+    let mut m = s.doc().expect("doc").arch.clone();
+    assert!(!m.walls.is_empty() && !arr(&r, "asTheirType").is_empty(), "{r}");
+    assert!(m.walls.iter().all(|w| m.layered_parts(w).len() == 1), "{r}");
+    assert!(m.validate().is_empty(), "opening it again changes nothing");
+    s.undo().expect("undo");
+    assert!(s.doc().expect("doc").arch == before);
+}
+
 #[test]
 fn accepting_in_millimetres_converts_the_drawing() {
     let mut s = two_rooms(1000.0, 4);

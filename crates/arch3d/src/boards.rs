@@ -336,12 +336,13 @@ fn push_quad(mesh: &mut Mesh, c: [[f64; 3]; 4]) {
 }
 
 /// What the names of the parts with materials of their own start with.
-const OURS: [&str; 10] = ["column", "girder", "frame-", "wall-cast", "window-", "door-", "garage-", "wall-trim", "wainscot", "ceiling-beam"];
+const OURS: [&str; 11] =
+    ["column", "girder", "frame-", "wall-cast", "wall-face", "window-", "door-", "garage-", "wall-trim", "wainscot", "ceiling-beam"];
 
 /// Whether `part`, the name of a mesh up to its material, has UVs along its grain. The plain post, beam and
-/// window frame are laid out by `paint`.
+/// window frame are laid out by `paint`, and so is the face of a wall's layer.
 pub(crate) fn is_ours(part: &str) -> bool {
-    !matches!(part, "column" | "girder")
+    !matches!(part, "column" | "girder" | crate::wall_faces::FACE)
         && (part.contains("-trim-") || OURS.iter().filter(|p| !p.ends_with('-') || **p == "frame-").any(|p| part.starts_with(p)))
 }
 

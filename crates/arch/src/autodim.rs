@@ -4,7 +4,7 @@
 //! of the exterior walls (centre-line ends widened by half the thickness), so the rows do not change
 //! with the winding or the order of the walls.
 
-use cadcraft_doc::arch::{AutoRowKind, MAX_AUTO_DIMS_PER_LEVEL, OpeningKind, arch_handle, opening_handle};
+use cadcraft_doc::arch::{AutoRowKind, DimensionTo, MAX_AUTO_DIMS_PER_LEVEL, OpeningKind, Side, arch_handle, opening_handle};
 use cadcraft_doc::{ArchFeature, ArchModel, Handle, Wall};
 use cadcraft_geom::Vec2;
 
@@ -54,9 +54,34 @@ struct W<'a> {
     wall: &'a Wall,
     dir: Vec2,
     t: f64,
+    /// Where a dimension of it measures to, left of its line, when that is not its faces: its left and its right line, and
+    /// how far that is past its ends.
+    to: Option<(f64, f64, f64)>,
 }
 
-fn usable(wall: &Wall) -> Option<W<'_>> {
+impl W<'_> {
+    /// How far left and right of its line a dimension measures to.
+    fn lines(&self) -> (f64, f64) {
+        self.to.map_or((self.t / 2.0, -self.t / 2.0), |(left, right, _)| (left, right))
+    }
+
+    /// How far a dimension measures past an end of the wall, along it.
+    fn past(&self) -> f64 {
+        self.to.map_or(self.t / 2.0, |(_, _, past)| past)
+    }
+
+    /// How far a dimension measures past the wall's line or its ends in the direction `dir`, an axis.
+    fn reach(&self, dir: Vec2) -> f64 {
+        let across = self.dir.perp().dot(dir);
+        match self.to {
+            Some((left, right, _)) if across.abs() > 1.0 - EPS => (left * across).max(right * across),
+            Some((.., past)) if across.abs() <= EPS => past,
+            _ => self.t / 2.0,
+        }
+    }
+}
+
+fn usable<'a>(model: &ArchModel, wall: &'a Wall) -> Option<W<'a>> {
     if !wall.start.is_finite() || !wall.end.is_finite() || !wall.thickness.is_finite() {
         return None;
     }
@@ -65,7 +90,13 @@ fn usable(wall: &Wall) -> Option<W<'_>> {
     if !len.is_finite() || len <= 1e-9 {
         return None;
     }
-    Some(W { wall, dir: d / len, t: wall.thickness })
+    let to = model.framed_part(wall).filter(|t| t.dimension_to != DimensionTo::Surface).map(|_| {
+        let (left, right) = crate::wall_layers::measured(model, wall);
+        // At a corner the other wall's line is on the outer side.
+        let past = if crate::outer_side::outer_side(model, wall) == Side::Right { -right } else { left };
+        (left, right, past)
+    });
+    Some(W { wall, dir: d / len, t: wall.thickness, to })
 }
 
 fn cross(a: Vec2, b: Vec2) -> f64 {
@@ -98,7 +129,7 @@ fn extreme(model: &ArchModel, ws: &[W], dir: Vec2, normal: Vec2, bound: f64, max
     let mut best: Option<(bool, u32, usize, usize)> = None;
     for (wi, w) in ws.iter().enumerate() {
         for i in 0..2 {
-            let c = end_of(w, i).dot(dir) + if max { w.t / 2.0 } else { -w.t / 2.0 };
+            let c = end_of(w, i).dot(dir) + if max { w.reach(dir) } else { -w.reach(-dir) };
             if (c - bound).abs() > 1e-9 {
                 continue;
             }
@@ -124,19 +155,19 @@ fn extreme(model: &ArchModel, ws: &[W], dir: Vec2, normal: Vec2, bound: f64, max
     let e = end_of(w, i);
     if !not_perp {
         let perp = w.dir.perp();
-        let half = w.t / 2.0;
-        let left = (e + perp * half).dot(dir);
-        let right = (e - perp * half).dot(dir);
+        let (l, r) = w.lines();
+        let left = (e + perp * l).dot(dir);
+        let right = (e + perp * r).dot(dir);
         let use_left = if max { left >= right } else { left <= right };
         return Some(if use_left {
-            point(model, w, ArchFeature::LeftFace, e + perp * half)
+            point(model, w, ArchFeature::LeftFace, e + perp * l)
         } else {
-            point(model, w, ArchFeature::RightFace, e - perp * half)
+            point(model, w, ArchFeature::RightFace, e + perp * r)
         });
     }
     if cross(w.dir, dir).abs() <= EPS {
         let out = if i == 0 { -w.dir } else { w.dir };
-        return Some(point(model, w, ArchFeature::Centre, e + out * (w.t / 2.0)));
+        return Some(point(model, w, ArchFeature::Centre, e + out * w.past()));
     }
     Some(point(model, w, ArchFeature::Centre, e))
 }
@@ -168,20 +199,20 @@ fn merge(mut pts: Vec<Ranked>, dir: Vec2) -> Vec<AutoPoint> {
 /// The rows of the exterior of `level`, in the order south, east, north, west; within a side
 /// openings, walls, overall. `kinds` empty means all three.
 pub fn exterior_rows(model: &ArchModel, level: u32, kinds: &[AutoRowKind]) -> Vec<AutoRow> {
-    let all: Vec<W> = model.walls.iter().filter(|w| w.base_level == level).filter_map(usable).collect();
-    let ext: Vec<W> = all.iter().filter(|w| w.wall.exterior).map(|w| W { wall: w.wall, dir: w.dir, t: w.t }).collect();
+    let all: Vec<W> = model.walls.iter().filter(|w| w.base_level == level).filter_map(|w| usable(model, w)).collect();
+    let ext: Vec<W> = all.iter().filter(|w| w.wall.exterior).map(|w| W { wall: w.wall, dir: w.dir, t: w.t, to: w.to }).collect();
     if ext.is_empty() {
         return Vec::new();
     }
     let (mut x0, mut x1, mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
     for w in &ext {
-        let h = w.t / 2.0;
+        let (x, y) = (Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
         for i in 0..2 {
             let e = end_of(w, i);
-            x0 = x0.min(e.x - h);
-            x1 = x1.max(e.x + h);
-            y0 = y0.min(e.y - h);
-            y1 = y1.max(e.y + h);
+            x0 = x0.min(e.x - w.reach(-x));
+            x1 = x1.max(e.x + w.reach(x));
+            y0 = y0.min(e.y - w.reach(-y));
+            y1 = y1.max(e.y + w.reach(y));
         }
     }
     if ![x0, x1, y0, y1].iter().all(|v| v.is_finite()) {
@@ -252,9 +283,9 @@ pub fn exterior_rows(model: &ArchModel, level: u32, kinds: &[AutoRowKind]) -> Ve
                 let p = match found {
                     Some((pw, pe)) => {
                         let perp = pw.dir.perp();
-                        let half = pw.t / 2.0;
-                        let l = pe + perp * half;
-                        let r = pe - perp * half;
+                        let (left, right) = pw.lines();
+                        let l = pe + perp * left;
+                        let r = pe + perp * right;
                         if (l.dot(dir) - mid).abs() >= (r.dot(dir) - mid).abs() {
                             point(model, pw, ArchFeature::LeftFace, l)
                         } else {
