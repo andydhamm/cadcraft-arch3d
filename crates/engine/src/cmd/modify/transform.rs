@@ -5,6 +5,7 @@ use cadcraft_doc::arch::{
 use cadcraft_doc::{Drawing, EntityKind, MText};
 use cadcraft_geom::{Vec2, Vec3};
 
+use super::mirror_attribs::{justified_left, keep_readable, turned_over_by};
 use super::{Entity, Handle, Mat3, Result, Session, Value, bad, bool_or, erase_kept, f64_req, json, point_param, point_req, targets};
 
 // ---------------- core operations ----------------
@@ -33,9 +34,12 @@ pub(crate) fn all_or_nothing<T>(s: &mut Session, f: impl FnOnce(&mut Session) ->
 /// [`transform_entities`] without the command line note about the objects left out, for a caller
 /// that makes several copies of the same objects and says it once ([`say_skipped`]).
 pub(crate) fn transform_entities_quiet(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
-    let spans = mirror_spans(s.doc()?, hs, m);
-    // Of the callers, only grip MIRROR reflects.
-    apply_transform(s, hs, m, copy, |e| transform_reading_forward(&mut e.kind, m, spans.get(&e.handle).copied()))
+    let pairs = clip_pairs(s, hs);
+    let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
+    apply_transform(s, hs, m, copy, |e| {
+        // Of the callers, only grip MIRROR reflects.
+        transform_reading_forward(&mut e.kind, m, sizes.get(&e.handle));
+    })
 }
 
 /// The shared transform for an entity list: split off furnishings (arch data, edited in the
@@ -77,48 +81,15 @@ fn transform_each(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: im
         out.extend(framing::apply(s, &framing, m, copy)?);
     }
     out.extend(placed.made.iter().filter(|(was, _)| building.names(*was)).filter_map(|(_, (kind, id))| object_handle(kind, *id)));
-    if furnishings.is_empty() {
-        return Ok(out);
-    }
-    // The angle of m's x axis, and whether m mirrors (then the image of the x axis is at twice the mirror line's angle).
-    let turn = m.rotation().to_degrees();
-    let mirror = m.is_mirroring();
-    let d = s.doc_mut()?;
-    let mut hosts: Vec<(ArchId, ArchId, FurnishingHost)> = Vec::new();
-    for (_, id) in furnishings {
-        let Some(f) = d.arch.furnishing(id).cloned() else { continue };
-        let p = m.apply(Vec2::new(f.at[0], f.at[1]));
-        let at = [p.x, p.y];
-        let rotation = norm_degrees(if mirror { turn - f.rotation } else { f.rotation + turn });
-        let mirrored = f.mirrored != mirror;
-        if copy {
-            let fresh = Furnishing { at, rotation, mirrored, host: FurnishingHost::None, ..f.clone() };
-            let paints: Vec<_> = d
-                .arch
-                .paints
-                .iter()
-                .filter_map(|(key, paint)| match Surface::parse(key)? {
-                    Surface::Furnishing { furnishing, part } if furnishing == id => Some((part, paint.clone())),
-                    _ => None,
-                })
-                .collect();
-            let nid = d.arch.push_furnishing(fresh);
-            hosts.push((id, nid, f.host));
-            for (part, paint) in paints {
-                d.arch.paints.insert(Surface::Furnishing { furnishing: nid, part }.key(), paint);
-            }
-            out.push(furnishing_handle(nid));
-        } else if let Some(f) = d.arch.furnishing_mut(id) {
-            hosts.push((id, id, f.host.clone()));
-            f.at = at;
-            f.rotation = rotation;
-            f.mirrored = mirrored;
-            f.host = FurnishingHost::None;
-            out.push(furnishing_handle(id));
+    if !furnishings.is_empty() {
+        let (handles, hosts) = moved_furnishings(s, &furnishings, m, copy)?;
+        out.extend(handles);
+        if !out.is_empty() {
+            let mut d = s.doc_mut()?;
+            building::keep_hosts(&mut d.arch, &hosts, &placed);
+            d.touch_arch();
         }
     }
-    building::keep_hosts(&mut d.arch, &hosts, &placed);
-    d.touch_arch();
     Ok(out)
 }
 
@@ -142,6 +113,58 @@ fn room_for_furnishings(s: &Session, more: usize) -> Result<()> {
         return Err(bad("copy", format!("at most {MAX_FURNISHINGS} furnishings are allowed")));
     }
     Ok(())
+}
+
+/// Move or copy the furnishings `furnishings` holds by `m`: their place, rotation and mirrored
+/// flag, with their host cleared (a moved copy has no host of its own), and their paints carried
+/// over to the copy. Also, for each, the furnishing, the one it became and the host it was on
+/// before, which [`building::keep_hosts`] puts back on what went with it.
+fn moved_furnishings(
+    s: &mut Session,
+    furnishings: &[(Handle, ArchId)],
+    m: &Mat3,
+    copy: bool,
+) -> Result<(Vec<Handle>, Vec<(ArchId, ArchId, FurnishingHost)>)> {
+    // The angle of m's x axis, and whether m mirrors (then the image of the x axis is at twice
+    // the mirror line's angle).
+    let turn = m.rotation().to_degrees();
+    let mirror = m.is_mirroring();
+    let mut out = Vec::new();
+    let mut hosts = Vec::new();
+    let d = s.doc_mut()?;
+    for (_, id) in furnishings {
+        let Some(f) = d.arch.furnishing(*id).cloned() else { continue };
+        let p = m.apply(Vec2::new(f.at[0], f.at[1]));
+        let at = [p.x, p.y];
+        let rotation = norm_degrees(if mirror { turn - f.rotation } else { f.rotation + turn });
+        let mirrored = f.mirrored != mirror;
+        if copy {
+            let fresh = Furnishing { at, rotation, mirrored, host: FurnishingHost::None, ..f.clone() };
+            let paints: Vec<_> = d
+                .arch
+                .paints
+                .iter()
+                .filter_map(|(key, paint)| match Surface::parse(key)? {
+                    Surface::Furnishing { furnishing, part } if furnishing == *id => Some((part, paint.clone())),
+                    _ => None,
+                })
+                .collect();
+            let nid = d.arch.push_furnishing(fresh);
+            hosts.push((*id, nid, f.host.clone()));
+            out.push(furnishing_handle(nid));
+            for (part, paint) in paints {
+                d.arch.paints.insert(Surface::Furnishing { furnishing: nid, part }.key(), paint);
+            }
+        } else if let Some(f) = d.arch.furnishing_mut(*id) {
+            let host = std::mem::replace(&mut f.host, FurnishingHost::None);
+            f.at = at;
+            f.rotation = rotation;
+            f.mirrored = mirrored;
+            hosts.push((*id, *id, host));
+            out.push(furnishing_handle(*id));
+        }
+    }
+    Ok((out, hosts))
 }
 
 /// `deg` in [0, 360); 0 when not finite.
@@ -276,13 +299,13 @@ pub(crate) fn coupled_count(s: &Session, hs: &[Handle]) -> usize {
 /// MIRROR's default hatch policy retains the fill direction while reflecting its boundary.
 /// Keep this in the command layer: a reflection of an entire inserted block still transforms
 /// all of its contents, rather than applying the policy for individually selected hatches.
-pub(super) fn mirror_kind(k: &mut EntityKind, m: &Mat3, span: Option<f64>) {
+pub(super) fn mirror_kind(k: &mut EntityKind, m: &Mat3, size: Option<&MirrorSize>) {
     // The file-defined line families are part of the hatch's fill direction too, so keep them.
     let retained = match k {
         EntityKind::Hatch(h) => Some((h.angle, h.gradient.as_ref().map(|g| g.angle), std::mem::take(&mut h.pattern_lines))),
         _ => None,
     };
-    transform_reading_forward(k, m, span);
+    transform_reading_forward(k, m, size);
     if let (EntityKind::Hatch(h), Some((angle, gradient_angle, pattern_lines))) = (k, retained) {
         h.angle = angle;
         h.pattern_lines = pattern_lines;
@@ -295,24 +318,60 @@ pub(super) fn mirror_kind(k: &mut EntityKind, m: &Mat3, span: Option<f64>) {
 /// `k` moved by `m` as MIRROR and grip MIRROR move an object: MTEXT has no backwards or
 /// upside-down flags, so a reflection keeps its angle and it reads forward like a TEXT (#1169).
 /// A reflected block reference is another matter: its contents turn with it (EXPLODE), so this
-/// belongs to the commands and not to `EntityKind::transform`. `span` is the width of an MTEXT's
-/// columns as laid out ([`mtext_span`]), for the box shift of [`keep_mirrored_mtext_box`].
-pub(crate) fn transform_reading_forward(k: &mut EntityKind, m: &Mat3, span: Option<f64>) {
-    let angle = match k {
-        EntityKind::MText(t) if m.is_mirroring() => Some(t.rotation),
+/// belongs to the commands and not to `EntityKind::transform`. The reference's own attributes stay
+/// readable where that puts them (#4395). `size` is what [`mirror_size`] measured of `k`.
+pub(crate) fn transform_reading_forward(k: &mut EntityKind, m: &Mat3, size: Option<&MirrorSize>) {
+    if !m.is_mirroring() {
+        return k.transform(m);
+    }
+    match k {
+        EntityKind::MText(t) => {
+            let angle = t.rotation;
+            k.transform(m);
+            if let EntityKind::MText(t) = k {
+                t.rotation = angle;
+                let span = if let Some(MirrorSize::Columns(w)) = size { Some(*w) } else { None };
+                keep_mirrored_mtext_box(t, m, span);
+            }
+        }
+        EntityKind::Insert(i) if !i.attribs.is_empty() => {
+            let was = i.attribs.clone();
+            k.transform(m);
+            if let (EntityKind::Insert(i), Some(MirrorSize::Attribs(sizes))) = (k, size) {
+                for ((a, was), (by, justified_left)) in i.attribs.iter_mut().zip(&was).zip(sizes) {
+                    keep_readable(a, was, m, *by, *justified_left);
+                }
+            }
+        }
+        _ => k.transform(m),
+    }
+}
+
+/// What a reflection has to know of an object's text as it is laid out.
+pub(crate) enum MirrorSize {
+    /// The width of an MTEXT's columns ([`mtext_span`]), for [`keep_mirrored_mtext_box`].
+    Columns(f64),
+    /// [`turned_over_by`] and [`justified_left`] of each attribute of a block reference.
+    Attribs(Vec<(f64, bool)>),
+}
+
+/// The [`MirrorSize`] of `k`, for the reflection `m` to be given to [`transform_reading_forward`];
+/// `None` for other objects and other transforms, which lay nothing out.
+pub(crate) fn mirror_size(d: &Drawing, k: &EntityKind, m: &Mat3) -> Option<MirrorSize> {
+    match k {
+        _ if !m.is_mirroring() => None,
+        EntityKind::MText(_) => mtext_span(d, k).map(MirrorSize::Columns),
+        EntityKind::Insert(i) if !i.attribs.is_empty() => {
+            Some(MirrorSize::Attribs(i.attribs.iter().map(|a| (turned_over_by(d, &a.text), justified_left(d, a))).collect()))
+        }
         _ => None,
-    };
-    k.transform(m);
-    if let (EntityKind::MText(t), Some(angle)) = (k, angle) {
-        t.rotation = angle;
-        keep_mirrored_mtext_box(t, m, span);
     }
 }
 
 /// The width an MTEXT with columns spans, as it is laid out: dynamic columns make as many columns
 /// as the text needs, which the column count does not know. `None` for other objects and for an
 /// MTEXT without columns, which spans its defined width.
-pub(crate) fn mtext_span(d: &Drawing, k: &EntityKind) -> Option<f64> {
+fn mtext_span(d: &Drawing, k: &EntityKind) -> Option<f64> {
     let EntityKind::MText(t) = k else { return None };
     let columns = t.columns.as_ref()?;
     // The width does not depend on the angle, so lay the text out unturned: its column boxes are
@@ -325,13 +384,16 @@ pub(crate) fn mtext_span(d: &Drawing, k: &EntityKind) -> Option<f64> {
     Some(if lo <= hi { hi - lo } else { columns.total_width(t.width) })
 }
 
-/// The [`mtext_span`] of each MTEXT among `hs` that a reflection `m` moves, by handle. Read before
-/// an edit takes the drawing for writing, for the edit's closure to look up.
-pub(crate) fn mirror_spans(d: &Drawing, hs: &[Handle], m: &Mat3) -> std::collections::HashMap<Handle, f64> {
+/// The [`mirror_size`] of each object among `hs`, and of the partners `pairs` couples to them
+/// (a viewport's boundary, which a malformed file may make a block reference), that a reflection `m`
+/// moves, by handle. Read before an edit takes the drawing for writing, for the edit's closure to
+/// look up.
+fn mirror_sizes(d: &Drawing, hs: &[Handle], pairs: &[(Handle, Handle)], m: &Mat3) -> std::collections::HashMap<Handle, MirrorSize> {
     if !m.is_mirroring() {
         return std::collections::HashMap::new();
     }
-    hs.iter().filter_map(|h| Some((*h, mtext_span(d, &d.entity(*h)?.kind)?))).collect()
+    let partners = pairs.iter().flat_map(|(vp, clip)| [*vp, *clip]);
+    hs.iter().copied().chain(partners).filter_map(|h| Some((h, mirror_size(d, &d.entity(h)?.kind, m)?))).collect()
 }
 
 /// After MIRROR's matrix `m` moved `t` and its angle was kept: when the mirror line crosses the
@@ -370,8 +432,9 @@ fn keep_mirrored_mtext_box(t: &mut MText, m: &Mat3, span: Option<f64>) {
 /// Furnishings are arch data, not entities, so they are split off and edited in the same
 /// command (its one undo step), like the move/copy/rotate paths.
 pub(super) fn mirror_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
-    let spans = mirror_spans(s.doc()?, hs, m);
-    let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m, spans.get(&e.handle).copied()))?;
+    let pairs = clip_pairs(s, hs);
+    let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
+    let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m, sizes.get(&e.handle)))?;
     say_skipped(s, hs, copy);
     Ok(done)
 }
