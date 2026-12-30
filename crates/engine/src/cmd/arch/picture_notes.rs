@@ -503,6 +503,9 @@ fn put(
 
 /// Take over what was done to numbers by hand, mark the notes whose object is gone, and draw what changed.
 pub(crate) fn refresh(s: &mut Session, before: Option<&Arc<Drawing>>) {
+    if let Some(before) = before {
+        keep_cameras(s, before);
+    }
     let Ok(d) = s.doc() else { return };
     let mut changed: Vec<(String, u32, Option<Vec<ViewNote>>)> = Vec::new();
     for sheet in &d.arch.sheets {
@@ -546,6 +549,39 @@ pub(crate) fn refresh(s: &mut Session, before: Option<&Arc<Drawing>>) {
             v.notes = notes;
         }
         let _ = draw(d, &sheet, number);
+    }
+}
+
+/// A picture whose camera was changed or deleted remembers the one it was taken with. As long as the saved camera is that
+/// one nothing is written, so a drawing whose cameras stay as they are is saved as it always was.
+fn keep_cameras(s: &mut Session, before: &Drawing) {
+    let Ok(d) = s.doc() else { return };
+    if d.arch.cameras == before.arch.cameras {
+        return;
+    }
+    let mut old: Vec<(String, u32, Camera3d)> = Vec::new();
+    for sheet in &d.arch.sheets {
+        let Some(was) = before.arch.sheet(&sheet.name) else { continue };
+        for v in pictures(&sheet.views).filter(|v| v.taken.is_none()) {
+            let name = v.source.name();
+            let name = name.trim();
+            // A picture made again by this very command is of the camera as it is now.
+            let same = was.views.iter().any(|w| w.number == v.number && w.source == v.source && w.taken.is_none())
+                && drawn(before, &sheet.name, v.number).image.map(|(h, _)| h) == drawn(d, &sheet.name, v.number).image.map(|(h, _)| h);
+            let Some(camera) = before.arch.camera_by_name(name).filter(|_| same) else { continue };
+            if d.arch.camera_by_name(name) != Some(camera) {
+                old.push((sheet.name.clone(), v.number, camera.clone()));
+            }
+        }
+    }
+    if old.is_empty() {
+        return;
+    }
+    let Ok(d) = s.doc_mut() else { return };
+    for (sheet, number, camera) in old {
+        if let Some(v) = view_mut(d, &sheet, number) {
+            v.taken = Some(Box::new(camera));
+        }
     }
 }
 
@@ -650,7 +686,7 @@ fn remake(s: &mut Session, p: &Value) -> Result<Value> {
     let notes = if old.notes.is_empty() { Vec::new() } else { follow(&d.arch, &old, &camera, pixels)? };
     let mut view = old.clone();
     view.source = SheetSource::Camera { name: name.clone(), width, pixels };
-    (view.at, view.size, view.notes, view.taken) = (at, [width, height], notes, Some(Box::new(camera)));
+    (view.at, view.size, view.notes, view.taken) = (at, [width, height], notes, None);
     let d = s.doc_mut()?;
     if let Some((h, _)) = now.image {
         d.remove_entity(h);
@@ -992,5 +1028,25 @@ mod tests {
         run(&mut s, "sheet.edit", json!({"name": "P7", "remove": [1]}));
         let left = s.doc().unwrap().layout("P7").unwrap().entities.iter().filter_map(|e| read_link(&e.common.xdata)).map(|l| l.0).collect::<Vec<_>>();
         assert!(!left.iter().any(|r| r == LINK_PICTURE_NOTE || r == LINK_PICTURE_LIST), "{left:?}");
+    }
+
+    #[test]
+    fn a_picture_remembers_its_camera_only_once_that_one_changes() {
+        let mut s = sheet();
+        assert!(view(&s).taken.is_none(), "the saved camera is the one it was taken with");
+        let was = s.doc().unwrap().arch.camera_by_name("Kitchen").unwrap().clone();
+        run(&mut s, "cabinet", json!({"kind": "base", "at": [4.0, 3.0]}));
+        assert!(view(&s).taken.is_none());
+        run(&mut s, "camera.edit", json!({"name": "Kitchen", "eye": [1.0, 1.0], "eyeHeight": 1.5, "target": [3.0, 4.0, 1.1], "fov": 50}));
+        assert_eq!(view(&s).taken.as_deref(), Some(&was));
+        run(&mut s, "camera.edit", json!({"name": "Kitchen", "eye": [5.0, 1.0], "eyeHeight": 1.5, "target": [3.0, 4.0, 1.1], "fov": 50}));
+        assert_eq!(view(&s).taken.as_deref(), Some(&was), "still the first");
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert!(view(&s).taken.is_none(), "undone together with the camera");
+        assert_eq!(s.doc().unwrap().arch.camera_by_name("Kitchen"), Some(&was));
+        run(&mut s, "camera.edit", json!({"name": "Kitchen", "eye": [1.0, 1.0], "eyeHeight": 1.5, "target": [3.0, 4.0, 1.1], "fov": 50}));
+        run(&mut s, "sheet.picture", json!({"sheet": "P1", "picture": 1}));
+        assert!(view(&s).taken.is_none(), "made again with the camera as it is");
     }
 }

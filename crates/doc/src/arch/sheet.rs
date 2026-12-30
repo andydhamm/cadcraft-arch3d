@@ -298,7 +298,7 @@ pub struct SheetView {
     /// The id of the next note.
     #[serde(skip_serializing_if = "is_zero_id")]
     pub next_note_id: u32,
-    /// The camera a camera image was taken with. The saved one can have moved since.
+    /// The camera a camera image was taken with, once the saved one is no longer that.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub taken: Option<Box<super::Camera3d>>,
 }

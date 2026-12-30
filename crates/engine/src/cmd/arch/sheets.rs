@@ -531,9 +531,8 @@ fn apply_views(s: &mut Session, layout: &str, sheet: &str, placed: &[Placed]) ->
     let unit = paper_unit(s.doc()?);
     let mut out = Vec::with_capacity(placed.len());
     for p in placed {
-        let mut sv = p.record();
-        if let SheetSource::Camera { name, .. } = &p.nv.source {
-            sv.taken = s.doc()?.arch.camera_by_name(name.trim()).cloned().map(Box::new);
+        let sv = p.record();
+        if matches!(p.nv.source, SheetSource::Camera { .. }) {
             super::sheet_camera::place_camera_image(s, layout, sheet, &sv)?;
         } else {
             let rect = Bounds2::new(p.rect.min * (1.0 / unit), p.rect.max * (1.0 / unit));
