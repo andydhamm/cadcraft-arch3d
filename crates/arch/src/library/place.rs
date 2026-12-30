@@ -816,4 +816,40 @@ mod tests {
         assert_eq!(base_cabinet_under(&m, 0, [1e9 + 0.3, 0.3]), Some(ArchId(0)));
         assert_eq!(base_cabinet_under(&m, 0, [1e9 + 0.7, 0.3]), None);
     }
+
+    /// Rule 3 names the cabinet a cut-out item is hosted by, and that cabinet is the one
+    /// [`base_cabinet_under`] calls the sink base at the point the item is placed: the two answers
+    /// are the same one, which is what makes a cut-out sink mark its cabinet.
+    #[test]
+    fn a_cutout_item_names_the_cabinet_the_sink_base_rule_names() {
+        let m = model_with(vec![cab(0, 0.0), cab(1, 1.2)]);
+        let (at, _, _, host) = placed(place(&m, &sink_req([0.1, 0.2])));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(0) });
+        assert_eq!(base_cabinet_under(&m, 0, at), Some(ArchId(0)));
+    }
+
+    /// A cut-out item over a base cabinet of another level is hosted by none and stands at the
+    /// counter's own height, and no cabinet is named under its point on that level.
+    #[test]
+    fn a_cutout_item_over_a_cabinet_of_another_level_names_none() {
+        let mut m = model_with(vec![cab(0, 0.0)]);
+        m.cabinets[0].level = 1;
+        let mut r = sink_req([0.1, 0.2]);
+        r.level = 1;
+        let (at, _, el, host) = placed(place(&m, &r));
+        assert_eq!(host, FurnishingHost::None);
+        assert_eq!((at, el), ([0.1, 0.2], COUNTER_HEIGHT));
+        assert_eq!(base_cabinet_under(&m, 1, at), None);
+    }
+
+    /// A cut-out item at a huge coordinate finds no cabinet, still stands at the counter's own
+    /// height and names no cabinet under its point: the search must not overflow or wrap.
+    #[test]
+    fn a_cutout_item_at_a_huge_coordinate_stands_at_counter_height() {
+        let m = model_with(vec![cab(0, 1e9)]);
+        let at = [1e9 + 5.0, 1e9 + 0.3];
+        let (got, _, el, host) = placed(place(&m, &sink_req(at)));
+        assert_eq!((got, el, host), (at, COUNTER_HEIGHT, FurnishingHost::None));
+        assert_eq!(base_cabinet_under(&m, 0, at), None);
+    }
 }
