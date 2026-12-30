@@ -6813,4 +6813,25 @@ mod tests {
         assert!(window["styleNumber"].is_number(), "window styleNumber must be a number: {window:?}");
         assert!(!window["styleNumber"].is_string(), "window styleNumber must not be a string");
     }
+
+    /// The cabinet rows carry `sinkBase` and `mark` from both inspect paths, and reading them leaves
+    /// the drawing alone: two inspects agree exactly and the arch revision does not move.
+    #[test]
+    fn inspect_cabinet_rows_report_the_sink_base_read_only() {
+        let mut s = session_with(|m| {
+            let mut c = kitchen_cabinet();
+            c.id = ArchId(0);
+            c.position = Vec2::new(1.0, 0.5);
+            c.sink_base = true;
+            m.push_cabinet(c);
+        });
+        let before = s.doc().map(|d| d.arch_revision).unwrap_or(0);
+        let v = exec(&mut s, "arch.inspect", &json!({ "cabinets": true }));
+        let row = &v["cabinets"][0];
+        assert_eq!(row["sinkBase"], json!(true), "{row}");
+        assert!(row["mark"].as_str().is_some_and(|m| m.starts_with("SB")), "a sink base is coded SB: {row}");
+        let again = exec(&mut s, "arch.inspect", &json!({ "cabinets": true }));
+        assert_eq!(v["cabinets"], again["cabinets"], "the rows must be deterministic");
+        assert_eq!(s.doc().map(|d| d.arch_revision).unwrap_or(0), before, "arch.inspect must not bump the revision");
+    }
 }
