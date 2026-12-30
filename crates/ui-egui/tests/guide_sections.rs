@@ -3217,7 +3217,10 @@ fn section_07_breaks(section: &Value) -> Vec<String> {
         }
     }
 
-    let foundation_inspections = steps.iter().enumerate().filter(|(_, s)| is_foundation_inspect_07(s)).map(|(i, _)| i).collect::<Vec<_>>();
+    // The reads the section teaches are the ones outside setup: a setup read of the model before
+    // the tool runs proves nothing about the foundation the tool makes.
+    let foundation_inspections =
+        steps.iter().enumerate().filter(|(_, s)| is_foundation_inspect_07(s) && !is_setup_07(s)).map(|(i, _)| i).collect::<Vec<_>>();
     if foundation_inspections.len() < 2 {
         breaks.push(format!("the section reads foundations {} time(s), not at least 2", foundation_inspections.len()));
     }
@@ -3232,7 +3235,7 @@ fn section_07_breaks(section: &Value) -> Vec<String> {
         }
     }
 
-    let camera_inspections = steps.iter().enumerate().filter(|(_, s)| is_camera_inspect_07(s)).map(|(i, _)| i).collect::<Vec<_>>();
+    let camera_inspections = steps.iter().enumerate().filter(|(_, s)| is_camera_inspect_07(s) && !is_setup_07(s)).map(|(i, _)| i).collect::<Vec<_>>();
     if let Some(&i) = camera_inspections.first() {
         let expects = expects_after_07(&steps, i);
         if !has_expect_07(&expects, "/reply/cameras/0/eyeHeight", "equals", &json!(-0.6))
@@ -3357,6 +3360,52 @@ fn section_07_rules_catch_each_regression() {
     let mut changed = section.clone();
     changed["reference"] = json!("Some other manual");
     caught("another reference", changed, "reference");
+}
+
+/// The foundation reads a section teaches are the ones outside setup: a setup read of the model
+/// before the Foundation tool runs proves no foundation, and taking the flag off it changes
+/// nothing in what the section proves.
+#[test]
+fn section_07_reads_the_foundation_outside_setup_only() {
+    let section = read_section_07();
+    assert_eq!(section_07_breaks(&section), Vec::<String>::new(), "section 07 breaks its phase-24 spec");
+    let steps = section_steps(&section);
+    let setup_read = steps.iter().position(|s| is_setup_07(s) && is_foundation_inspect_07(s)).expect("a setup read of the foundations");
+    assert!(!is_foundation_inspect_07(&steps[setup_read]) || is_setup_07(&steps[setup_read]));
+    let mut stripped = steps.clone();
+    stripped[setup_read]["params"] = json!({"walls": true});
+    assert_eq!(section_07_breaks(&with_steps_07(&section, stripped)), Vec::<String>::new(), "a setup read without the flag reads the same");
+}
+
+/// Two foundation reads outside setup are still required, and one of them removed is named.
+#[test]
+fn section_07_needs_two_foundation_reads_outside_setup() {
+    let section = read_section_07();
+    let steps = section_steps(&section);
+    let reads: Vec<usize> = steps.iter().enumerate().filter(|(_, s)| is_foundation_inspect_07(s) && !is_setup_07(s)).map(|(i, _)| i).collect();
+    assert!(reads.len() >= 2, "section 07 reads the foundations twice outside setup: {reads:?}");
+    let mut fewer = steps.clone();
+    fewer.remove(reads[1]);
+    let breaks = section_07_breaks(&with_steps_07(&section, fewer));
+    assert!(breaks.iter().any(|b| b.contains("foundations 1 time(s)")), "{breaks:?}");
+}
+
+/// The camera read a section teaches is the one outside setup, and a loosened below-ground
+/// expectation is caught whatever the setup holds.
+#[test]
+fn section_07_reads_the_camera_outside_setup_only() {
+    let section = read_section_07();
+    let steps = section_steps(&section);
+    let read = steps.iter().enumerate().filter(|(_, s)| is_camera_inspect_07(s)).map(|(i, _)| i).next().expect("a camera read");
+    assert!(!is_setup_07(&steps[read]), "the camera read the section teaches is outside setup");
+    let mut setup = steps.clone();
+    setup.insert(0, json!({"run": "arch.inspect", "params": {"cameras": true}, "setup": true}));
+    assert_eq!(section_07_breaks(&with_steps_07(&section, setup)), Vec::<String>::new(), "a setup camera read proves nothing");
+    let mut loosened = steps.clone();
+    let eye = expect_index(&loosened, "/reply/cameras/0/eyeHeight", "equals").expect("the eye height expect");
+    loosened[eye]["expect"]["equals"] = json!(0);
+    let breaks = section_07_breaks(&with_steps_07(&section, loosened));
+    assert!(breaks.iter().any(|b| b.contains("below-ground eye height")), "{breaks:?}");
 }
 
 #[test]
