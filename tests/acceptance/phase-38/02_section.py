@@ -44,4 +44,37 @@ rr = wt_go(WT_HOUSE + [cmd('section', {"from": [2, -1], "to": [4, 1], "look": [-
 got = {s[0]: s for s in strips(rr, 'w0', "a slanting section")}
 for k, l in enumerate(WT_VENEER, 1):
     near(got[k][3] - got[k][2], l['thickness'] * math.sqrt(2), WT_TOL, f"layer {k} cut at 45 degrees")
+
+# A partition that ends on w0 goes with its studs through the board and the insulation of w0. A cut along its middle shows
+# those two only over a partition that is lower, and under none of them twice; the cut area says so too.
+def cut(cmds, line, wall, what):
+    v = reply_with(wt_go(cmds + [cmd('section', dict(line, at=[0, -40])), cmd('arch.inspect', {"views": True})], what), 'views')['views'][0]
+    out = []
+    for r in v['rings']:
+        if r.get('id') == wall:
+            zs = [p[1] for p in r['points']]
+            out.append((r.get('layer'), round(min(zs), 3), round(max(zs), 3)))
+    return sorted(out, key=str)
+
+
+INTO = {"from": [3, -2], "to": [3, 1], "look": [1, 0]}
+for high, want in ((2.4, []), (1.0, [(5, 1.0, 2.4), (6, 1.0, 2.4)])):
+    got = cut(WT_HOUSE + [cmd('wall', {"points": [[3, 0], [3, 4]], "type": "Partition", "height": high})], INTO, 'w0', f"a partition {high} m high")
+    if got != [(n, 0.0, 2.4) for n in (1, 2, 3, 4)] + want:
+        fail(f"w0 where a partition {high} m high ends on it: {got}")
+BASE = [cmd('walltype', {"name": "Base", "layers": [{"material": "concrete", "thickness": 0.35, "function": "structure"}]}),
+        cmd('walltype.edit', {"name": "Brick veneer", "below": {"type": "Base", "height": 0.8}})]
+got = cut(WT_HOUSE + BASE, INTO, 'w0', "a two-part wall")
+if got != sorted([(1, 0.0, 0.8)] + [(n, 0.8, 2.4) for n in range(1, 7)], key=str):
+    fail(f"the lower part has its own layer only: {got}")
+print("ok: no layer twice, none below what it stands on")
+
+# An inside wall under a sloped ceiling has its layers as well.
+SLOPED = [cmd('wall', {"points": [[0, 1.3], [6, 1.3]], "type": "Partition", "height": 2.4}), cmd('roomdetect', {}), cmd('roofauto', {"style": "gable", "pitch": 8}),
+          cmd('room.edit', {"id": "r0", "flatCeiling": False}), cmd('room.edit', {"id": "r1", "flatCeiling": False})]
+for x in (1, 2.2):
+    got = cut(WT_HOUSE + SLOPED, {"from": [x, -2], "to": [x, 6], "look": [1, 0]}, 'w4', "under a sloped ceiling")
+    if [g[:2] for g in got] != [(1, 0.0), (2, 0.0), (3, 0.0)] or min(g[2] for g in got) < 2.399:
+        fail(f"the three layers of w4 at x = {x}: {got}")
+print("ok: layers under a sloped ceiling")
 print("PASS 02")

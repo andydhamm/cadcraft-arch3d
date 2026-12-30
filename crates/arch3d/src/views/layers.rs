@@ -113,7 +113,8 @@ fn strips(model: &ArchModel, view: &OrthoView, plane: &Plane) -> Vec<Strip> {
         };
         for (i, layer) in l.ty.layers.iter().enumerate() {
             let mut add = |ring: &[Vec2], v: (f64, f64)| {
-                if v.1 - v.0 < LEAST {
+                // Compared, not subtracted: "as far as the wall goes" is infinite, and infinity less infinity is no number.
+                if v.1 <= v.0 + LEAST {
                     return;
                 }
                 let mut at: Vec<(f64, Vec2)> = Vec::new();

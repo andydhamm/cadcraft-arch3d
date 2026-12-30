@@ -210,28 +210,37 @@ fn close_walls(cut: &mut SectionCut, whole: &BTreeSet<ArchId>) {
     let (mut open, mut rest): (Vec<Line2>, Vec<Line2>) = std::mem::take(&mut cut.lines).into_iter().partition(ours);
     let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < SAME_END && (a[1] - b[1]).abs() < SAME_END;
     while let Some(first) = open.pop() {
-        let mut used = vec![first];
-        let mut points = vec![first.a, first.b];
-        let mut closed = false;
-        while let Some(end) = points.last().copied() {
-            if used.len() > 2 && near(end, first.a) {
-                closed = true;
-                break;
+        // The way walked so far: each line with the point it leads to, from `points[0]`.
+        let (mut points, mut way) = (vec![first.a, first.b], vec![first]);
+        while let (Some(&end), Some(last)) = (points.last(), way.last()) {
+            // Not straight back along a line that is there twice: the top of the wall and the foot of the gable on it.
+            let back = |l: &Line2| (near(l.a, last.a) && near(l.b, last.b)) || (near(l.a, last.b) && near(l.b, last.a));
+            let next = open.iter().position(|l| l.object == last.object && (near(l.a, end) || near(l.b, end)) && !back(l));
+            let Some(l) = next.map(|i| open.swap_remove(i)) else {
+                // A way that ends nowhere, as up the side of a gable whose top is not cut: back to where another one goes on.
+                rest.extend(way.pop());
+                points.pop();
+                continue;
+            };
+            let to = if near(l.a, end) { l.b } else { l.a };
+            way.push(l);
+            let Some(k) = points.iter().position(|p| near(*p, to)) else {
+                points.push(to);
+                continue;
+            };
+            // Round: what was walked since is a ring, and the way goes on from where it began.
+            let (mut ring, lines) = (points.split_off(k), way.split_off(k));
+            points.push(to);
+            let area = ring_area(&ring);
+            match lines.first() {
+                Some(l) if area.is_finite() && area.abs() > 1e-12 => {
+                    if area < 0.0 {
+                        ring.reverse();
+                    }
+                    cut.rings.push(CutRing::new(ArchKind::Wall, l.object, "wall", ring));
+                }
+                _ => rest.extend(lines),
             }
-            let next = open.iter().position(|l| l.object == first.object && (near(l.a, end) || near(l.b, end)));
-            let Some(l) = next.map(|i| open.swap_remove(i)) else { break };
-            points.push(if near(l.a, end) { l.b } else { l.a });
-            used.push(l);
-        }
-        points.pop();
-        let area = ring_area(&points);
-        if closed && area.is_finite() && area.abs() > 1e-12 {
-            if area < 0.0 {
-                points.reverse();
-            }
-            cut.rings.push(CutRing::new(ArchKind::Wall, first.object, "wall", points));
-        } else {
-            rest.append(&mut used);
         }
     }
     cut.lines = rest;
