@@ -34,9 +34,10 @@ pub(crate) fn all_or_nothing<T>(s: &mut Session, f: impl FnOnce(&mut Session) ->
 /// [`transform_entities`] without the command line note about the objects left out, for a caller
 /// that makes several copies of the same objects and says it once ([`say_skipped`]).
 pub(crate) fn transform_entities_quiet(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
+    let pairs = clip_pairs(s, hs);
+    let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
     apply_transform(s, hs, m, copy, |e| {
         // Of the callers, only grip MIRROR reflects.
-        let sizes = mirror_sizes(s.doc()?, &[], &[], m);
         transform_reading_forward(&mut e.kind, m, sizes.get(&e.handle));
     })
 }
