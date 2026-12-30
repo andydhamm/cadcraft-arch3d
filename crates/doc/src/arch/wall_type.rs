@@ -338,10 +338,8 @@ impl WallType {
             return Err(format!("the layers are {:.4} m thick together: a wall must be more than {MIN_TOTAL} m", self.total()));
         }
         self.stud.as_ref().map_or(Ok(()), |s| s.check("studSize"))?;
-        if let Some(v) = self.stud_spacing {
-            if !(v.is_finite() && (0.1..=5.0).contains(&v)) {
-                return Err("`studSpacing` must be from 0.1 to 5 m".into());
-            }
+        if self.stud_spacing.is_some_and(|v| !(0.1..=5.0).contains(&v)) {
+            return Err("`studSpacing` must be from 0.1 to 5 m".into());
         }
         if let Some(below) = &self.below {
             if below.wall_type.trim().eq_ignore_ascii_case(self.name.trim()) {

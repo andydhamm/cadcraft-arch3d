@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, MAX_ELECTRICAL, MAX_OPENINGS, MAX_TYPE_NAME, MAX_WALL_TYPES, MAX_WALLS, MaterialRef, WallType, arch_object, object_handle,
+    ArchId, ArchModel, MAX_ELECTRICAL, MAX_OPENINGS, MAX_TYPE_NAME, MAX_WALL_TYPES, MAX_WALLS, WallType, arch_object, object_handle,
 };
 use cadcraft_doc::{Drawing, EntityKind, Handle, Line};
 use cadcraft_geom::{Mat3, Vec2};

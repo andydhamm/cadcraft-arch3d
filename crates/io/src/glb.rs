@@ -110,6 +110,19 @@ fn finish_roughness(f: Finish) -> f64 {
     }
 }
 
+/// Whether a mesh of the material `mat` is the finish of a wall or an outer layer of its type.
+fn is_wall_side(mat: &str) -> bool {
+    mat.starts_with("wall-face:") || (mat.starts_with("wall-") && finish_of(mat).is_some())
+}
+
+/// The name of such a mesh; the outer layers are counted, each face of each part by itself.
+fn wall_side_name(m: &Mesh, faces: &mut HashMap<u32, u32>) -> String {
+    if finish_of(&m.material).is_some() {
+        return format!("wall-{}-exterior", m.object);
+    }
+    format!("wall-{}-face-{}", m.object, next_index(faces, m.object.0))
+}
+
 /// One node name per written mesh (those with vertices), in scene order, shared with the OBJ
 /// writer. Roof planes are numbered in scene order: `roof-r{n}p0`, `roof-r{n}p1`, ...
 pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
@@ -152,9 +165,7 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             "footing" => format!("footing-fd{}-{}", m.object.0, next_index(&mut foundation_footings, m.object.0)),
             "slab" => format!("slab-r{}", m.object.0),
             "ceiling-layer" => format!("ceiling-r{}-layer", m.object.0),
-            mat if mat.starts_with("wall-") && finish_of(mat).is_some() => format!("wall-{}-exterior", m.object),
-            // The outer layers of a wall, each face of each part by itself.
-            mat if mat.starts_with("wall-face:") => format!("wall-{}-face-{}", m.object, next_index(&mut wall_faces, m.object.0)),
+            mat if is_wall_side(mat) => wall_side_name(m, &mut wall_faces),
             mat if mat.starts_with("roof-") && finish_of(mat).is_some() => {
                 format!("roof-r{}p{}", m.object.0, next_index(&mut roof_planes, m.object.0))
             }

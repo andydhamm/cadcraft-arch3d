@@ -69,7 +69,7 @@ fn perform(app: &mut CadApp, a: Act) {
     for (cmd, params) in a.run {
         if let Err(e) = app.run(cmd, params) {
             // Without the name of the command: the window has no commands in it.
-            app.wall_types.refused = e.rsplit_once("`: ").map_or(e.clone(), |_| e.splitn(2, "`: ").nth(1).unwrap_or(&e).to_string());
+            app.wall_types.refused = e.split_once("`: ").map_or(e.as_str(), |(_, why)| why).to_string();
             return;
         }
     }
