@@ -556,7 +556,8 @@ pub(crate) fn refresh(s: &mut Session, before: Option<&Arc<Drawing>>) {
 /// one nothing is written, so a drawing whose cameras stay as they are is saved as it always was.
 fn keep_cameras(s: &mut Session, before: &Drawing) {
     let Ok(d) = s.doc() else { return };
-    if d.arch.cameras == before.arch.cameras {
+    // With a level that comes or goes the cameras are renumbered and moved together with the house.
+    if d.arch.cameras == before.arch.cameras || d.arch.levels.len() != before.arch.levels.len() {
         return;
     }
     let mut old: Vec<(String, u32, Camera3d)> = Vec::new();
@@ -623,8 +624,9 @@ pub(crate) fn copy_sheet(d: &mut Drawing, from: &str, to: &str) {
         })
         .collect();
     for (h, role, n, path) in linked {
+        let _ = d.modify_entity(h, |e| cadcraft_doc::arch::set_link(&mut e.common.xdata, &role, to, n));
         // An image of its own: made again on one sheet it does not change on the other.
-        let own = path.map(|p| (super::sheet_camera::image_name(to, n), p)).filter(|(new, _)| d.rasters.get(new).is_none());
+        let own = path.map(|p| (super::sheet_camera::own_image_name(d, to, n), p));
         if let Some((new, old)) = &own {
             if let Some(r) = d.rasters.get(old).cloned() {
                 d.rasters.insert(new, r);
@@ -636,9 +638,9 @@ pub(crate) fn copy_sheet(d: &mut Drawing, from: &str, to: &str) {
                 d.arch.store_sheet_image(new, data, &used);
             }
         }
+        let Some((new, _)) = own else { continue };
         let _ = d.modify_entity(h, |e| {
-            cadcraft_doc::arch::set_link(&mut e.common.xdata, &role, to, n);
-            if let (EntityKind::Image(i), Some((new, _))) = (&mut e.kind, own) {
+            if let EntityKind::Image(i) = &mut e.kind {
                 i.path = new.clone();
                 i.name = new;
             }
@@ -687,12 +689,17 @@ fn remake(s: &mut Session, p: &Value) -> Result<Value> {
     let mut view = old.clone();
     view.source = SheetSource::Camera { name: name.clone(), width, pixels };
     (view.at, view.size, view.notes, view.taken) = (at, [width, height], notes, None);
-    let d = s.doc_mut()?;
-    if let Some((h, _)) = now.image {
-        d.remove_entity(h);
-    }
     super::sheet_camera::place_camera_image(s, &sheet, &sheet, &view)?;
     let d = s.doc_mut()?;
+    if let Some((h, _)) = now.image {
+        // The new image takes the place of the old one in the drawing order: the numbers stay on top of it.
+        let link = |e: &&Arc<Entity>| read_link(&e.common.xdata).is_some_and(|(r, k, n)| r == LINK_SHEET_IMAGE && k == sheet && n == view.number);
+        let new = d.layout(&sheet).and_then(|l| l.entities.iter().find(|e| e.handle != h && link(e))).map(|e| (e.handle, e.kind.clone()));
+        if let Some((new, kind)) = new {
+            d.remove_entity(new);
+            d.modify_entity(h, |e| e.kind = kind)?;
+        }
+    }
     let title = |e: &Entity| read_link(&e.common.xdata).is_some_and(|(r, k, n)| r == LINK_VIEW_TITLE && k == sheet && n == view.number);
     let titles: Vec<Handle> = d.layout(&sheet).map(|l| l.entities.iter().filter(|e| title(e)).map(|e| e.handle).collect()).unwrap_or_default();
     let step = (at[1] - height / 2.0) / unit - bounds.map_or((old.at[1] - old.size[1] / 2.0) / unit, |b| b.min.y);
@@ -718,7 +725,9 @@ fn follow(m: &ArchModel, old: &SheetView, camera: &Camera3d, pixels: [u32; 2]) -
     // The camera of a picture from an older drawing isn't known: it is taken to be where it was.
     let was = taken_of(m, CMD, old)?;
     let turned = was.picture.camera != new.picture.camera;
-    let scene = (turned || old.notes.iter().any(|n| n.attach.is_some())).then(|| new.scene(m));
+    let scene = old.notes.iter().any(|n| n.attach.is_some()).then(|| new.scene(m));
+    // What a free note is about is what the old camera saw there, with what that one cut away.
+    let seen_then = turned.then(|| was.scene(m));
     let ratio = |p: [u32; 2]| f64::from(p[0]) / f64::from(p[1]);
     let stretch = ratio(was.picture.pixels) / ratio(new.picture.pixels);
     let follow = |n: &ViewNote| {
@@ -728,7 +737,7 @@ fn follow(m: &ArchModel, old: &SheetView, camera: &Camera3d, pixels: [u32; 2]) -
                 n.offset[0] *= stretch;
                 corner_in(&new, scene, a).map(|c| [c[0] + n.offset[0], c[1] + n.offset[1]])
             }
-            _ => was.picture.same_subject(n.at, &new.picture, |o, d| scene.as_ref().and_then(|x| was.hit(x, o, d)).map(|h| h.distance)),
+            _ => was.picture.same_subject(n.at, &new.picture, |o, d| seen_then.as_ref().and_then(|x| was.hit(x, o, d)).map(|h| h.distance)),
         };
         // An object that is not to be seen, or a subject beside the picture: the note keeps its place and says so.
         let seen = |at: &[f64; 2]| n.attach.is_some() || at.iter().all(|x| (-1e-6..=1.0 + 1e-6).contains(x));
@@ -1048,5 +1057,55 @@ mod tests {
         run(&mut s, "camera.edit", json!({"name": "Kitchen", "eye": [1.0, 1.0], "eyeHeight": 1.5, "target": [3.0, 4.0, 1.1], "fov": 50}));
         run(&mut s, "sheet.picture", json!({"sheet": "P1", "picture": 1}));
         assert!(view(&s).taken.is_none(), "made again with the camera as it is");
+    }
+
+    fn order(s: &Session, sheet: &str) -> Vec<&'static str> {
+        let kind = |e: &Arc<Entity>| match read_link(&e.common.xdata)?.0.as_str() {
+            LINK_SHEET_IMAGE => Some("image"),
+            LINK_PICTURE_NOTE => Some("number"),
+            _ => None,
+        };
+        s.doc().unwrap().layout(sheet).unwrap().entities.iter().filter_map(kind).collect()
+    }
+
+    fn image_path(s: &Session, sheet: &str) -> String {
+        let l = s.doc().unwrap().layout(sheet).unwrap();
+        l.entities.iter().find_map(|e| if let EntityKind::Image(i) = &e.kind { Some(i.path.clone()) } else { None }).unwrap()
+    }
+
+    #[test]
+    fn a_picture_made_again_stays_under_its_numbers() {
+        let mut s = sheet();
+        run(&mut s, "view.note", json!({"sheet": "P1", "text": "A", "at": [0.5, 0.5]}));
+        run(&mut s, "sheet.picture", json!({"sheet": "P1", "width": 150}));
+        assert_eq!(order(&s, "P1"), ["image", "number"], "drawn over the numbers it would hide them on paper");
+        assert!((view(&s).size[0] - 150.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_copied_sheet_has_an_image_of_its_own_whatever_the_names() {
+        let mut s = sheet();
+        for (from, to) in [("P1", "\u{41a}\u{43e}\u{43f}\u{456}\u{44f}"), ("P1", "\u{41f}\u{43b}\u{430}\u{43d}"), ("P1", "P1!")] {
+            run(&mut s, "layout.copy", json!({"from": from, "to": to}));
+        }
+        let names: Vec<String> = s.doc().unwrap().arch.sheets.iter().map(|x| x.name.clone()).collect();
+        assert_eq!(names.len(), 4);
+        for n in &names {
+            run(&mut s, "sheet.picture", json!({"sheet": n}));
+        }
+        let paths: std::collections::BTreeSet<String> = names.iter().map(|n| image_path(&s, n)).collect();
+        assert_eq!(paths.len(), 4, "{paths:?}");
+        let d = s.doc().unwrap();
+        assert!(paths.iter().all(|p| d.rasters.get(p).is_some() && d.arch.sheet_images.contains_key(p)), "{paths:?}");
+    }
+
+    #[test]
+    fn a_level_put_below_changes_no_picture() {
+        let mut s = sheet();
+        run(&mut s, "level", json!({"above": 0}));
+        run(&mut s, "camera.edit", json!({"name": "Kitchen", "fov": 60}));
+        let was = view(&s).taken.unwrap();
+        run(&mut s, "level.delete", json!({"level": 1}));
+        assert_eq!(view(&s).taken.unwrap(), was);
     }
 }

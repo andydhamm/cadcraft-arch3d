@@ -128,6 +128,19 @@ fn counters(m: &ArchModel, room: &Room) -> Vec<String> {
     m.countertops.iter().filter(there).map(|c| cadcraft_doc::arch::countertop_label(c.id)).collect()
 }
 
+/// The counters in a room as what is in the way, down to the floor, in triangles: a counter goes around corners.
+fn tops(m: &ArchModel, room: &Room) -> Vec<Taken> {
+    let ids = counters(m, room);
+    let mut out = Vec::new();
+    for c in m.countertops.iter().filter(|c| ids.contains(&cadcraft_doc::arch::countertop_label(c.id))) {
+        for t in cadcraft_arch3d::planar::region_triangles(&c.polygon, &[]) {
+            let what = format!("the counter {}", cadcraft_doc::arch::countertop_label(c.id));
+            out.push(Taken { outline: t.to_vec(), band: [0.0, c.top], what });
+        }
+    }
+    out
+}
+
 fn height_of(d: &Drawing, room: &Room) -> f64 {
     let level = d.arch.level(room.level);
     cadcraft_arch::area::effective_ceiling(room, level).filter(|h| h.is_finite()).unwrap_or(f64::INFINITY)
@@ -184,8 +197,9 @@ fn furnish(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc()?;
     let there = standing(&d.arch, &room);
     let label = room_label(room.id);
+    let mut there: Vec<Taken> = there.into_iter().map(|x| x.2).collect();
+    there.extend(tops(&d.arch, &room));
     let full = !there.is_empty();
-    let there = there.into_iter().map(|x| x.2).collect();
     let fit = fit(&d.arch, &room, &set, &solids, height_of(d, &room), there, ask).map_err(|why| {
         let hint = if full { ". The room has furniture: `replace` takes it away first" } else { "" };
         bad(CMD, format!("{} does not go into room {label}: {why}{hint}", set.name))
@@ -390,6 +404,30 @@ mod tests {
             assert_eq!(r["leftOut"], json!([]), "{}", x.id);
             assert_eq!(r["placed"].as_array().unwrap().len(), x.pieces.len(), "{}", x.id);
             assert!(r["placed"].as_array().unwrap().iter().all(|p| p["id"] != ""), "{r}");
+        }
+    }
+
+    #[test]
+    fn a_counter_that_stands_alone_is_in_the_way() {
+        let mut s = room(6.0, 5.0);
+        run(&mut s, "countertop", json!({"polygon": [[2.0, 1.5], [4.0, 1.5], [4.0, 3.5], [2.0, 3.5]], "top": 0.9, "thickness": 0.04}));
+        let before = s.doc().unwrap().arch.cabinets.len();
+        for set in sets() {
+            let undo = s.state().unwrap().undo.len();
+            if s.execute(CMD, &json!({"room": "r0", "set": set.id})).is_err() {
+                continue;
+            }
+            let d = s.doc().unwrap();
+            let r = d.arch.room(cadcraft_doc::ArchId(0)).unwrap().clone();
+            let counter = [[2.0, 1.5], [4.0, 1.5], [4.0, 3.5], [2.0, 3.5]].map(|p| Vec2::new(p[0], p[1]));
+            for (_, id, t) in standing(&d.arch, &r) {
+                let apart = cadcraft_arch::room_sets::overlap(&t.outline, &counter) < 0.011 || t.band[0] > 0.9 - 1e-6;
+                assert!(apart, "{}: {id} {t:?}", set.id);
+            }
+            while s.state().unwrap().undo.len() > undo {
+                s.undo().unwrap();
+            }
+            assert_eq!(s.doc().unwrap().arch.cabinets.len(), before);
         }
     }
 }

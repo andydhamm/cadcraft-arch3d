@@ -54,6 +54,10 @@ impl ArchModel {
             v.reference.iter_mut().for_each(|r| f(&mut r.level));
         }
         for v in self.sheets.iter_mut().flat_map(|s| &mut s.views) {
+            if let Some(c) = &mut v.taken {
+                c.level.iter_mut().for_each(&mut *f);
+                c.saved.iter_mut().filter_map(|s| s.level.as_mut()).for_each(&mut *f);
+            }
             if let SheetSource::Plan { level: Some(level), .. } = &mut v.source {
                 f(level);
             }
@@ -244,6 +248,9 @@ impl ArchModel {
         self.auto_dims.retain(|x| x.level != index);
         self.schedules.retain(|x| x.level != Some(index));
         self.views.retain(|x| x.level != Some(index));
+        // A legend of a plan that goes has nothing left to list.
+        let plans: Vec<String> = self.plan_views.iter().filter(|x| x.level == Some(index)).map(|x| x.name.trim().to_lowercase()).collect();
+        self.schedules.retain(|x| x.view.as_ref().is_none_or(|v| !plans.contains(&v.trim().to_lowercase())));
         self.plan_views.retain(|x| x.level != Some(index));
         let cameras: Vec<String> = self.cameras.iter().filter(|c| c.level == Some(index)).map(|c| c.name.clone()).collect();
         cameras.iter().for_each(|name| drop(self.remove_camera(name)));

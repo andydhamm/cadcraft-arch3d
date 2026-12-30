@@ -612,6 +612,16 @@ impl ArchModel {
 
     /// The sheets: invalid, repeated and extra ones are dropped.
     fn repair_sheets(&mut self, messages: &mut Vec<String>) {
+        for v in self.sheets.iter_mut().flat_map(|s| &mut s.views) {
+            // The link of a number has room for ids up to this.
+            if v.notes.iter().any(|n| n.id > super::sheet::MAX_LINKED) {
+                (0..).zip(&mut v.notes).for_each(|(i, n)| n.id = i);
+                v.next_note_id = 0;
+            }
+            if let Some(max) = v.notes.iter().map(|n| n.id).max() {
+                v.next_note_id = v.next_note_id.max(max.saturating_add(1));
+            }
+        }
         let level_count = self.levels.len();
         let before = self.sheets.len();
         let mut seen_names = std::collections::BTreeSet::new();
@@ -642,5 +652,30 @@ mod tests {
         let said = m.validate().iter().filter(|t| t.contains("floor height")).count();
         assert_eq!(said, 2);
         assert_eq!(m.rooms.iter().map(|r| r.floor_height).collect::<Vec<_>>(), [Some(0.3), Some(-0.4), None, Some(2.8), None]);
+    }
+
+    #[test]
+    fn damaged_note_ids_are_put_right_and_the_sheet_stays() {
+        use crate::arch::{Sheet, SheetSource, SheetView, ViewNote};
+        let note = |id| ViewNote { id, text: "x".into(), at: [0.5, 0.5], height: 4.0, layer: "A-NOTE".into(), ..ViewNote::default() };
+        let made = |ids: &[u32], next| {
+            let source = SheetSource::Camera { name: "c".into(), width: 100.0, pixels: [200, 100] };
+            let view = SheetView {
+                number: 1,
+                source,
+                size: [100.0, 50.0],
+                notes: ids.iter().map(|i| note(*i)).collect(),
+                next_note_id: next,
+                ..SheetView::default()
+            };
+            let sheet = Sheet { name: "P1".into(), number: "1".into(), views: vec![view], ..Sheet::default() };
+            let mut m = ArchModel { sheets: vec![sheet], ..ArchModel::default() };
+            m.validate();
+            let v = m.sheets.first().unwrap().views[0].clone();
+            (v.notes.iter().map(|n| n.id).collect::<Vec<_>>(), v.next_note_id)
+        };
+        assert_eq!(made(&[0], 0), (vec![0], 1));
+        assert_eq!(made(&[3, 1], 7), (vec![3, 1], 7), "a sound one stays as it is");
+        assert_eq!(made(&[70_000, 2], 70_001), (vec![0, 1], 2));
     }
 }

@@ -266,9 +266,12 @@ fn largest(room: &Room) -> Option<(Rect, bool)> {
         return None;
     }
     let local: Vec<Vec2> = ring.iter().map(|p| Vec2::new((*p - a).dot(x), (*p - a).dot(y))).collect();
-    let square = local.iter().zip(local.iter().cycle().skip(1)).all(|(p, q)| (p.x - q.x).abs() < 1e-3 || (p.y - q.y).abs() < 1e-3);
+    let holes: Vec<Vec<Vec2>> = room.holes.iter().map(|h| h.iter().map(|p| Vec2::new((*p - a).dot(x), (*p - a).dot(y))).collect()).collect();
+    let straight = |r: &Vec<Vec2>| r.iter().zip(r.iter().cycle().skip(1)).all(|(p, q)| (p.x - q.x).abs() < 1e-3 || (p.y - q.y).abs() < 1e-3);
+    let square = straight(&local) && holes.iter().all(straight);
     let ticks = |of: fn(&Vec2) -> f64| {
-        let mut t: Vec<f64> = local.iter().map(of).collect();
+        // A side of the rectangle runs along a wall of the room or of what stands free in it.
+        let mut t: Vec<f64> = local.iter().chain(holes.iter().flatten().filter(|p| p.is_finite())).map(of).collect();
         let (lo, hi) = t.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(*v), h.max(*v)));
         if !square || t.len() > 40 {
             if t.len() > SAMPLES {
@@ -281,7 +284,6 @@ fn largest(room: &Room) -> Option<(Rect, bool)> {
         t
     };
     let (xs, ys) = (ticks(|p| p.x), ticks(|p| p.y));
-    let holes: Vec<Vec<Vec2>> = room.holes.iter().map(|h| h.iter().map(|p| Vec2::new((*p - a).dot(x), (*p - a).dot(y))).collect()).collect();
     let mut best: Option<([f64; 4], f64)> = None;
     for (i, &x0) in xs.iter().enumerate() {
         for &x1 in xs.iter().skip(i + 1) {
@@ -626,5 +628,18 @@ mod tests {
         let tiny = room(&[[0.0, 0.0], [1.5, 0.0], [1.5, 1.5], [0.0, 1.5]]);
         let e = fit(&ArchModel::default(), &tiny, s, &sizes, 2.4, Vec::new(), Asked::default()).unwrap_err();
         assert!(e.contains("bed does not fit"), "{e}");
+    }
+
+    #[test]
+    fn a_room_with_something_free_in_the_middle_is_furnished_beside_it() {
+        let hole = |x: f64, y: f64| [[x, y], [x, y + 1.0], [x + 1.0, y + 1.0], [x + 1.0, y]].map(|p| Vec2::new(p[0], p[1])).to_vec();
+        let mut r = room(&[[0.0, 0.0], [9.0, 0.0], [9.0, 5.0], [0.0, 5.0]]);
+        r.holes = vec![hole(4.0, 2.0)];
+        let s = set("bedroom-single").unwrap();
+        let f = fit(&ArchModel::default(), &r, s, &solids(s), 2.4, Vec::new(), Asked::default()).unwrap();
+        assert!(f.part && !f.placed.is_empty());
+        for x in &f.placed {
+            assert!(overlap(&x.outline(), &r.holes[0]) < 1e-6, "{x:?}");
+        }
     }
 }
