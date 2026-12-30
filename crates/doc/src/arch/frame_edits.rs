@@ -291,10 +291,10 @@ mod tests {
     #[test]
     fn edits_round_trip_and_an_empty_list_writes_nothing() {
         // A framing with no changes by hand writes no `edits`, as every drawing before this one did.
-        for framing in [WallFraming::default(), RoomFraming::default(), RoofFraming::default()] {
-            let json = serde_json::to_value(&framing).expect("json");
-            assert!(json.get("edits").is_none(), "an empty list is written: {json}");
-        }
+        let writes_none = |json: serde_json::Value| assert!(json.get("edits").is_none(), "an empty list is written: {json}");
+        writes_none(serde_json::to_value(WallFraming::default()).expect("json"));
+        writes_none(serde_json::to_value(RoomFraming::default()).expect("json"));
+        writes_none(serde_json::to_value(RoofFraming::default()).expect("json"));
         // A framing whose only setting is a spacing writes none either.
         let spaced = WallFraming { stud_spacing: Some(0.5), ..WallFraming::default() };
         let json = serde_json::to_value(&spaced).expect("json");
@@ -322,13 +322,14 @@ mod tests {
         // The `nth` of 0 is not written.
         assert!(json["edits"][0]["on"].get("nth").is_none(), "{json}");
 
-        for (got, want) in [
-            (serde_json::from_value::<WallFraming>(json.clone()).expect("loads"), wall),
-            (serde_json::from_value::<RoomFraming>(serde_json::to_value(&room).expect("json")).expect("loads"), room),
-            (serde_json::from_value::<RoofFraming>(serde_json::to_value(&roof).expect("json")).expect("loads"), roof),
-        ] {
-            assert_eq!(got.edits, want.edits);
-        }
+        let wall_back = serde_json::from_value::<WallFraming>(json.clone()).expect("loads");
+        assert_eq!(wall_back.edits, wall.edits);
+        let room_json = serde_json::to_value(&room).expect("json");
+        let room_back = serde_json::from_value::<RoomFraming>(room_json).expect("loads");
+        assert_eq!(room_back.edits, room.edits);
+        let roof_json = serde_json::to_value(&roof).expect("json");
+        let roof_back = serde_json::from_value::<RoofFraming>(roof_json).expect("loads");
+        assert_eq!(roof_back.edits, roof.edits);
         // A payload without the key loads an empty list.
         let old = serde_json::from_value::<WallFraming>(serde_json::json!({"studSpacing": 0.5})).expect("loads");
         assert!(old.edits.is_empty());
