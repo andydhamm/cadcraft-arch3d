@@ -39,9 +39,14 @@ if [t['name'] for t in reply_with(rr, 'wallTypes', 1)['wallTypes'] if not t['bui
 if sorted(t['name'] for t in reply_with(rr, 'wallTypes', 2)['wallTypes'] if not t['builtIn']) != ['My wall', 'Plinth', 'Second']:
     fail("a second one shares the type below")
 near(wt_wall(rr, 'w0')['thickness'], 0.320, WT_TOL, "a wall drawn with it, below")
-for bad, words, setup in (({"item": item}, ['My wall'], [cmd('walltype.add', {"item": item})]), ({"item": "user:none"}, ['user:none'], []),
-                          ({"item": item}, ['Plinth'], [cmd('walltype', {"name": "Plinth", "layers": WT_VENEER})])):
-    wt_refused(setup, cmd('walltype.add', bad), words, f"bringing in {bad}")
+wt_refused([], cmd('walltype.add', {"item": "user:none"}), ['user:none'], "an item that is not there")
+# Brought in twice it is the one that is there; one below whose name another type has comes in under a number.
+rr = wt_go([cmd('walltype.add', {"item": item}), cmd('walltype.add', {"item": item}), WT_LOOK], "the same type twice")
+if reply_with(rr, 'added', 1)['added'] != [] or sorted(t['name'] for t in reply_with(rr, 'wallTypes')['wallTypes'] if not t['builtIn']) != ['My wall', 'Plinth']:
+    fail("a type brought in twice is there once")
+rr = wt_go([cmd('walltype', {"name": "Plinth", "layers": WT_VENEER}), cmd('walltype.add', {"item": item}), WT_LOOK], "a type below whose name is taken")
+if wt_type(rr, 'My wall')['below']['type'] != 'Plinth (2)' or len(wt_type(rr, 'Plinth')['layers']) != len(WT_VENEER):
+    fail("another type of the name stays as it is, and the one below comes in as `Plinth (2)`")
 wt_refused([], cmd('library.add', {"kind": "wallType", "objects": ["Glass"], "name": "Pane"}), ['Glass'], "a type without layers")
 print("ok: into the user catalog and out again")
 
