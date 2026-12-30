@@ -6,7 +6,7 @@ use cadcraft_doc::{Drawing, EntityKind, MText};
 use cadcraft_geom::{Vec2, Vec3};
 
 use super::mirror_attribs::{justified_left, keep_readable, turned_over_by};
-use super::{Entity, Handle, Mat3, Result, Session, Value, Vec2, bad, bool_or, erase_kept, f64_req, json, point_param, point_req, targets};
+use super::{Entity, Handle, Mat3, Result, Session, Value, bad, bool_or, erase_kept, f64_req, json, point_param, point_req, targets};
 
 // ---------------- core operations ----------------
 
@@ -34,12 +34,10 @@ pub(crate) fn all_or_nothing<T>(s: &mut Session, f: impl FnOnce(&mut Session) ->
 /// [`transform_entities`] without the command line note about the objects left out, for a caller
 /// that makes several copies of the same objects and says it once ([`say_skipped`]).
 pub(crate) fn transform_entities_quiet(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
-    let pairs = clip_pairs(s, hs);
-    let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
-    edit_entities(s, hs, copy, &pairs, |e| {
+    apply_transform(s, hs, m, copy, |e| {
         // Of the callers, only grip MIRROR reflects.
+        let sizes = mirror_sizes(s.doc()?, &[], &[], m);
         transform_reading_forward(&mut e.kind, m, sizes.get(&e.handle));
-        e.common.transform_moves(m);
     })
 }
 
@@ -433,8 +431,9 @@ fn keep_mirrored_mtext_box(t: &mut MText, m: &Mat3, span: Option<f64>) {
 /// Furnishings are arch data, not entities, so they are split off and edited in the same
 /// command (its one undo step), like the move/copy/rotate paths.
 pub(super) fn mirror_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
-    let spans = mirror_sizes(s.doc()?, hs, &clip_pairs(s, hs), m);
-    let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m, spans.get(&e.handle)))?;
+    let pairs = clip_pairs(s, hs);
+    let sizes = mirror_sizes(s.doc()?, hs, &pairs, m);
+    let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m, sizes.get(&e.handle)))?;
     say_skipped(s, hs, copy);
     Ok(done)
 }
