@@ -159,7 +159,7 @@ fn png(d: &Drawing, space: &Space, opts: &Value, of_svg: bool) -> Result<(Vec<u8
     let window_bounds = window.map(|w| pdf::turned_bounds(w, window_twist));
     let est = if fit {
         // The scale is fitted to the turned bounds, so the estimate is too.
-        fit_scale(&window_bounds.unwrap_or_else(|| pdf::turned_bounds(d.extents(space), twist)), &sheet, &o)
+        fit_scale(&window_bounds.unwrap_or_else(|| pdf::turned_bounds(cadcraft_render::fitted_extents(d, space), twist)), &sheet, &o)
     } else {
         pdf::plot_scale(&Bounds2::EMPTY, &sheet, false, o.scale)
     };
@@ -269,7 +269,7 @@ fn svg(d: &Drawing, space: &Space, opts: &Value, background: crate::svg::SvgBack
     let window_twist = pdf::window_turn(&o, twist);
     let window_bounds = window.map(|w| pdf::turned_bounds(w, window_twist));
     // The scale is fitted to the turned bounds, so the estimate is too.
-    let estimate_bounds = window_bounds.unwrap_or_else(|| pdf::turned_bounds(d.extents(space), twist));
+    let estimate_bounds = window_bounds.unwrap_or_else(|| pdf::turned_bounds(cadcraft_render::fitted_extents(d, space), twist));
     let est = pdf::plot_scale(&estimate_bounds, &sheet, fit, o.scale);
     // Chord tolerance: about 0.05 mm on paper.
     let tolerance = (0.05 / (sheet.unit_mm * est)).max(1e-9);

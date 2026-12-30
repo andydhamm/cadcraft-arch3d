@@ -150,11 +150,22 @@ fn outer_face(w: &Wall, out: Vec2, ring: Option<&[Vec2]>) -> (Vec2, Vec2) {
 /// dividers or retaining walls, finite, at least `MIN_WALL_LENGTH` long) with no level below them,
 /// in model order. Their outer faces come from the level's own solved joins, so they reach the
 /// outer corners.
+///
+/// Of a wall whose type rules it the main layer alone counts: what covers it hangs past the foundation.
 pub fn foundation_walls(model: &ArchModel, level: u32) -> Vec<FoundationWall> {
+    match crate::wall_layers::core_model(model) {
+        Some(core) => founded_walls(&core, model, level),
+        None => founded_walls(model, model, level),
+    }
+}
+
+/// [`foundation_walls`] laid out to the walls of `model`; `whole` has the same walls with all their layers, and the rooms
+/// between those.
+fn founded_walls(model: &ArchModel, whole: &ArchModel, level: u32) -> Vec<FoundationWall> {
     // A curved wall stands on one straight piece of foundation per facet.
     if crate::flat::has_curves(model) {
         let flat = crate::flat::flatten(model);
-        let mut out = foundation_walls(&flat.model, level);
+        let mut out = founded_walls(&flat.model, &flat.model, level);
         for f in &mut out {
             f.wall = flat.wall_of(f.wall);
         }
@@ -164,7 +175,7 @@ pub fn foundation_walls(model: &ArchModel, level: u32) -> Vec<FoundationWall> {
         .walls
         .iter()
         .filter(|w| w.exterior && !w.divider && !w.retaining && w.base_level == level && usable(w) && !has_level_below(model, w))
-        .filter_map(|w| inward_of(model, w).map(|n| (w, n)))
+        .filter_map(|w| inward_of(whole, whole.wall(w.id).unwrap_or(w)).map(|n| (w, n)))
         .collect();
     if founded.is_empty() {
         return Vec::new();

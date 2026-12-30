@@ -765,7 +765,7 @@ pub(crate) fn layers_section(app: &mut CadApp, ui: &mut egui::Ui) {
 }
 
 /// Properties row: a right-aligned translated label in a 106-point layout box that exposes a Label node to accessibility and names the control added by `add`.
-fn prop_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn prop_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     data_row(ui, crate::i18n::t(label), add);
 }
 
@@ -864,7 +864,7 @@ fn objects_shown(ui: &egui::Ui, id: egui::Id, selected: Vec<cadcraft_engine::doc
 /// An editable numeric/text field that commits on Enter or focus loss. Typed text is kept while the
 /// field has the keyboard; until something is typed the field follows the drawing, or leaving it
 /// would write back a value an undo had changed.
-fn edit_field(ui: &mut egui::Ui, id: egui::Id, value: String) -> Option<String> {
+pub(crate) fn edit_field(ui: &mut egui::Ui, id: egui::Id, value: String) -> Option<String> {
     let typed = ui.data(|d| d.get_temp::<String>(id));
     let was_typed = typed.is_some();
     let mut buf = typed.unwrap_or_else(|| value.clone());
@@ -1000,7 +1000,7 @@ fn discard_removed_attr_fields(ui: &mut egui::Ui, count_id: egui::Id, field_id: 
 
 /// A committed numeric field read as the command line reads numbers (`36`, `3'`, `3'-6 1/2"`,
 /// `6 1/2`). Text it can't read goes to `bad`, to be reported rather than dropped.
-fn number(typed: Option<String>, bad: &mut Option<String>) -> Option<f64> {
+pub(crate) fn number(typed: Option<String>, bad: &mut Option<String>) -> Option<f64> {
     let typed = typed?;
     let v = cadcraft_engine::units::parse_distance(&typed);
     if v.is_none() {
@@ -1042,7 +1042,7 @@ fn pick_menu(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = S
 }
 
 /// [`pick_menu`] named "label: current" for assistive technology, for a row labelled `label`.
-fn pick_menu_named(ui: &mut egui::Ui, label: &str, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
+pub(crate) fn pick_menu_named(ui: &mut egui::Ui, label: &str, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
     let (picked, button) = pick_menu_response(ui, current, items);
     button.accessible_name(format!("{}: {current}", crate::i18n::t(label)));
     picked

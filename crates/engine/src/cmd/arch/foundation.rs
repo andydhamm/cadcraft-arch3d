@@ -270,7 +270,8 @@ fn run_foundation(s: &mut Session, p: &Value) -> Result<Value> {
         ids.push(id);
         for fw in foundation_walls(&model, level) {
             walls.push(fw.wall);
-            if !fw.basement {
+            // A wall whose type says what it is made of stays of it.
+            if !fw.basement || model.wall(fw.wall).is_some_and(|w| model.wall_ruler(w).is_some()) {
                 continue;
             }
             if let Some(w) = doc.arch.walls.iter_mut().find(|w| w.id == fw.wall) {

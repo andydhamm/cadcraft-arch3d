@@ -17,6 +17,12 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `niche` | Niche |  |
 | `wall` | Wall | `wal` |
 | `wall.edit` | Edit Wall |  |
+| `walltype` | New Wall Type (Wall Types) |  |
+| `walltype.edit` | Edit Wall Type (Wall Types) |  |
+| `walltype.add` | Wall Type From User Catalog (Wall Types) |  |
+| `walltype.delete` | Delete Wall Type (Wall Types) |  |
+| `walltype.list` | List Wall Types (Wall Types) |  |
+| `walltype.use` | Draw With Wall Type (Wall Types) |  |
 | `wall.split` | Split Wall |  |
 | `wall.delete` | Delete Wall |  |
 | `wall.trim` | Exterior Trim |  |

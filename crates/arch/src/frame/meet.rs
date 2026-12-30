@@ -68,12 +68,18 @@ pub(super) fn fixed_side(w: &Wall) -> Side {
 
 impl Strip {
     /// The strip of the straight wall `w`, whose solid stands over `z`; with no `stud` its whole body.
-    pub(super) fn new(w: &Wall, z: (f64, f64), outer: Side, stud: Option<&LumberSize>) -> Option<Strip> {
+    /// `main` is where the main layer of a wall with layers lies: its studs stand in that, on its inner side.
+    pub(super) fn new(w: &Wall, z: (f64, f64), (outer, main): (Side, Option<(f64, f64)>), stud: Option<&LumberSize>) -> Option<Strip> {
         let len = w.start.dist(w.end);
         if !(len > 1e-6 && len.is_finite() && w.thickness > 0.0 && w.thickness.is_finite()) {
             return None;
         }
         let (lo, hi) = match stud {
+            Some(s) if let Some((lo, hi)) = main => match (w.exterior, outer) {
+                (false, _) => ((lo + hi - s.depth) / 2.0, (lo + hi + s.depth) / 2.0),
+                (true, Side::Right) => (hi - s.depth, hi),
+                (true, Side::Left) => (lo, lo + s.depth),
+            },
             None => (-w.thickness / 2.0, w.thickness / 2.0),
             Some(s) if !w.exterior => (-s.depth / 2.0, s.depth / 2.0),
             Some(s) => {
@@ -610,13 +616,13 @@ fn half_way(me: &Strip, at_end: bool, other: &Strip, other_end: bool) -> (f64, f
 }
 
 /// The strips the wall `w` over `span` is to the others: with no `stud` its whole body, a curved one in straight pieces.
-pub(super) fn strips_of(w: &Wall, span: Option<(f64, f64)>, outer: Side, stud: Option<&LumberSize>) -> Vec<Strip> {
+pub(super) fn strips_of(w: &Wall, span: Option<(f64, f64)>, side: (Side, Option<(f64, f64)>), stud: Option<&LumberSize>) -> Vec<Strip> {
     let Some(z) = span.filter(|_| !w.divider) else { return Vec::new() };
     if !w.is_curved() {
-        return Strip::new(w, z, outer, stud).into_iter().collect();
+        return Strip::new(w, z, side, stud).into_iter().collect();
     }
     let path = w.path();
     let line = path.as_ref().map_or(&[][..], |p| p.points());
-    let piece = |a: Vec2, b: Vec2| Strip::new(&Wall { id: w.id, ..Wall::new(a, b, w.thickness) }, z, outer, None);
+    let piece = |a: Vec2, b: Vec2| Strip::new(&Wall { id: w.id, ..Wall::new(a, b, w.thickness) }, z, (side.0, None), None);
     line.windows(2).filter_map(|p| piece(p[0], p[1])).collect()
 }

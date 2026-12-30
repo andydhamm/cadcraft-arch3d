@@ -180,8 +180,17 @@ pub fn section_view(scene: &Scene3d, plane: &Plane, up: [f64; 3]) -> Option<Sect
 
 /// The same with `before`, more that hides what lies behind it.
 pub(crate) fn section_view_behind(scene: &Scene3d, plane: &Plane, up: [f64; 3], before: Before) -> Option<SectionView> {
+    section_view_whole(scene, plane, up, before, &BTreeSet::new())
+}
+
+/// The same, where the cuts through the parts of each wall in `whole` are put together to rings: such a wall is a mesh for
+/// each material it shows, and none of them is closed by itself.
+pub(crate) fn section_view_whole(scene: &Scene3d, plane: &Plane, up: [f64; 3], before: Before, whole: &BTreeSet<ArchId>) -> Option<SectionView> {
     let view = OrthoView::new(plane.normal(), up)?;
-    let cut = section_cut(scene, plane, &view);
+    let mut cut = section_cut(scene, plane, &view);
+    if !whole.is_empty() {
+        close_walls(&mut cut, whole);
+    }
     let mut by_object: BTreeMap<(ArchKind, ArchId), Vec<Vec<[f64; 2]>>> = BTreeMap::new();
     for r in &cut.rings {
         by_object.entry((r.kind, r.object)).or_default().push(r.points.clone());
@@ -190,6 +199,51 @@ pub(crate) fn section_view_behind(scene: &Scene3d, plane: &Plane, up: [f64; 3], 
     let caps: Vec<Cap> = by_object.into_values().map(|rings| Cap::new(rings, depth)).chain(before.caps).collect();
     let beyond = visible_lines_beyond(scene, &view, Some(plane), &Before::new(caps, before.solids));
     Some(SectionView { view, cut, beyond })
+}
+
+/// Two ends of cut lines this near are the same (m).
+const SAME_END: f64 = 1e-6;
+
+/// Put the open lines of the walls `whole` together to rings wherever they close.
+fn close_walls(cut: &mut SectionCut, whole: &BTreeSet<ArchId>) {
+    let ours = |l: &Line2| l.kind == ArchKind::Wall && whole.contains(&l.object);
+    let (mut open, mut rest): (Vec<Line2>, Vec<Line2>) = std::mem::take(&mut cut.lines).into_iter().partition(ours);
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < SAME_END && (a[1] - b[1]).abs() < SAME_END;
+    while let Some(first) = open.pop() {
+        // The way walked so far: each line with the point it leads to, from `points[0]`.
+        let (mut points, mut way) = (vec![first.a, first.b], vec![first]);
+        while let (Some(&end), Some(last)) = (points.last(), way.last()) {
+            // Not straight back along a line that is there twice: the top of the wall and the foot of the gable on it.
+            let back = |l: &Line2| (near(l.a, last.a) && near(l.b, last.b)) || (near(l.a, last.b) && near(l.b, last.a));
+            let next = open.iter().position(|l| l.object == last.object && (near(l.a, end) || near(l.b, end)) && !back(l));
+            let Some(l) = next.map(|i| open.swap_remove(i)) else {
+                // A way that ends nowhere, as up the side of a gable whose top is not cut: back to where another one goes on.
+                rest.extend(way.pop());
+                points.pop();
+                continue;
+            };
+            let to = if near(l.a, end) { l.b } else { l.a };
+            way.push(l);
+            let Some(k) = points.iter().position(|p| near(*p, to)) else {
+                points.push(to);
+                continue;
+            };
+            // Round: what was walked since is a ring, and the way goes on from where it began.
+            let (mut ring, lines) = (points.split_off(k), way.split_off(k));
+            points.push(to);
+            let area = ring_area(&ring);
+            match lines.first() {
+                Some(l) if area.is_finite() && area.abs() > 1e-12 => {
+                    if area < 0.0 {
+                        ring.reverse();
+                    }
+                    cut.rings.push(CutRing::new(ArchKind::Wall, l.object, "wall", ring));
+                }
+                _ => rest.extend(lines),
+            }
+        }
+    }
+    cut.lines = rest;
 }
 
 #[cfg(test)]

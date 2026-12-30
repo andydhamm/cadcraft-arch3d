@@ -1924,3 +1924,39 @@ fn multiple_decks_keep_the_cache_exact() {
         assert_ne!(before, after, "second deck toggle {k} changed no geometry");
     }
 }
+
+#[test]
+fn wall_type_edits_keep_the_cache_exact() {
+    let layers = |brick: f64, finish: &str| {
+        json!([
+            {"material": finish, "thickness": brick, "function": "finish"},
+            {"material": "wood", "thickness": 0.14, "function": "structure"},
+            {"material": "drywall", "thickness": 0.013, "function": "board"},
+        ])
+    };
+    let mut s = Session::empty();
+    s.new_drawing(false);
+    s.execute("arch.sample", &json!({"house2": true})).unwrap();
+    let (mut cache, _) = SceneCache::new(&arch_of(&s));
+    let edits = [
+        ("walltype", json!({"name": "Mine", "layers": layers(0.09, "brick")})),
+        ("wall.edit", json!({"id": "w0", "type": "Mine"})),
+        ("wall.edit", json!({"id": "w1", "type": "Mine"})),
+        ("walltype.edit", json!({"name": "Mine", "layers": layers(0.12, "brick")})),
+        ("walltype.edit", json!({"name": "Mine", "layers": layers(0.12, "siding")})),
+        ("walltype.edit", json!({"name": "Mine", "layers": layers(0.12, "#a04030")})),
+        ("walltype", json!({"name": "Low", "layers": [{"material": "stone", "thickness": 0.35, "function": "structure"}]})),
+        ("walltype.edit", json!({"name": "Mine", "below": {"type": "Low", "height": 0.8}})),
+        ("walltype.edit", json!({"name": "Low", "layers": [{"material": "concrete", "thickness": 0.4, "function": "structure"}]})),
+        ("walltype.edit", json!({"name": "Mine", "below": null, "studSize": "2x6"})),
+        ("walltype.edit", json!({"name": "Interior", "studSpacing": 0.6})),
+        ("undo", json!({})),
+        ("wall.edit", json!({"id": "w0", "type": "Glass"})),
+    ];
+    for (k, (cmd, params)) in edits.iter().enumerate() {
+        s.execute(cmd, params).unwrap_or_else(|e| panic!("edit {k} {cmd} {params}: {e:?}"));
+        let m = arch_of(&s);
+        cache.update(&m);
+        assert_eq!(signature(cache.scene()), signature(&Scene3d::build(&m)), "edit {k} {cmd} {params}: the cache is not the full build");
+    }
+}

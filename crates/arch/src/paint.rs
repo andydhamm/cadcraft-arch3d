@@ -177,10 +177,25 @@ pub fn opening_parts(o: &Opening) -> Vec<OpeningPart> {
     [(OpeningPart::Leaf, leaf), (OpeningPart::Frame, frame)].into_iter().filter(|(_, has)| *has).map(|(part, _)| part).collect()
 }
 
+/// The material of the layer that is outermost on a side of a wall, but for a wall with a finish of its own there.
+fn layer_on(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> Option<MaterialRef> {
+    let Surface::WallSide { wall, side } = s else { return None };
+    let w = model.wall(*wall).filter(|w| w.finish.is_none_or(|f| !f.for_walls()) || *side != outer.of_id(*wall))?;
+    crate::wall_layers::face_material(model, outer.of_id(*wall), w, *side)
+}
+
+/// The material that the layers of a wall show on the surface `s` when nothing is painted on it.
+pub fn layer_shown(model: &ArchModel, s: &Surface) -> Option<MaterialRef> {
+    if model.has_ruling_types() { layer_on(model, &OuterSides::new(model), s) } else { None }
+}
+
 /// The material a surface has before any paint.
 fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
     let finish = |f: Finish| format!("finish:{}", f.name());
     let default = |n: &str| format!("default:{n}");
+    if let Some(m) = layer_on(model, outer, s) {
+        return m.key();
+    }
     match s {
         Surface::WallSide { .. } | Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::Roof(_) => {
             match crate::room_finish::unpainted_finish_in(model, outer, s) {

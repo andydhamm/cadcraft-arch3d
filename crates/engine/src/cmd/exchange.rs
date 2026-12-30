@@ -171,6 +171,9 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
     r
 }
 
+/// How far apart the lines of the pattern of a wall's layer lie on the paper of a view (mm).
+const LAYER_PATTERN_MM: f64 = 1.5;
+
 /// A drawing holding only the generated geometry of view `label`, framed to its extents plus a 5 % margin.
 fn view_drawing(s: &mut Session, p: &Value, label: &str) -> Result<Drawing> {
     use cadcraft_doc::arch::DimKind;
@@ -209,6 +212,20 @@ fn view_drawing(s: &mut Session, p: &Value, label: &str) -> Result<Drawing> {
     }
     for r in &g.rings {
         if r.points.len() >= 3 && r.points.iter().all(|q| finite(*q)) {
+            // A layer of a wall: its outline, and what it is filled with.
+            if r.layer.is_some() && r.fill != cadcraft_doc::arch::SOLID_FILL {
+                segs.extend(r.points.iter().zip(r.points.iter().cycle().skip(1)).map(|(a, b)| (*a, *b)));
+                let ring: Vec<Vec2> = r.points.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+                let strokes = cadcraft_render::pattern_strokes(&r.fill, &ring, LAYER_PATTERN_MM * v.scale / 1000.0);
+                segs.extend(strokes.iter().flat_map(|s| s.windows(2)).filter_map(|s| match s {
+                    [a, b] => Some(([a.x, a.y], [b.x, b.y])),
+                    _ => None,
+                }));
+                if segs.len() > MAX_VIEW_ENTITIES {
+                    return Err(bad("export", format!("view `{label}` is too large to export")));
+                }
+                continue;
+            }
             rings.push(r.points.clone());
         }
     }
@@ -780,7 +797,7 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let height = if height.is_finite() { (height as u64).clamp(16, MAX_PREVIEW_PX) } else { width };
     let px_per_paper_unit = width as f64 / sheet.size.x;
     // Curves are flattened to about half a pixel.
-    let est = plot_scale(&saved.window.unwrap_or_else(|| d.extents(&space)), &sheet, fit, scale);
+    let est = plot_scale(&saved.window.unwrap_or_else(|| cadcraft_render::fitted_extents(d, &space)), &sheet, fit, scale);
     let tol = 0.5 / (px_per_paper_unit * est);
     let mut ropts = cadcraft_render::Options {
         tolerance: if tol.is_finite() && tol > 0.0 { tol } else { 0.01 },
@@ -1375,6 +1392,28 @@ mod tests {
         assert!(s.execute("export", &json!({ "format": "dxf", "view": "v0" })).is_err(), "a view exports as an image");
         assert!(s.execute("export", &json!({ "format": "svg", "view": 3 })).is_err());
         assert!(s.execute("export", &json!({ "format": "svg", "view": "v0", "level": 0 })).is_err());
+    }
+
+    #[test]
+    fn the_layers_of_a_wall_are_exported_with_their_patterns() {
+        use cadcraft_doc::arch::ViewRing;
+        let ours = our_hooks();
+        let mut s = view_session();
+        if !ours {
+            return;
+        }
+        let mut count = |fill: &str| {
+            let d = s.doc_mut().unwrap();
+            let g = d.arch.views.first_mut().and_then(|v| v.generated.as_mut()).unwrap();
+            let points = vec![[2.0, 0.0], [2.1, 0.0], [2.1, 2.4], [2.0, 2.4]];
+            g.rings = vec![ViewRing { points, layer: Some(1), fill: fill.into(), ..Default::default() }];
+            let r = s.execute("export", &json!({ "format": "svg", "view": "v0" })).unwrap();
+            let said = String::from_utf8(base64_decode(r["data"].as_str().unwrap()).unwrap()).unwrap();
+            said.trim_start_matches("export.svg:").parse::<usize>().unwrap()
+        };
+        // 2 lines and the two margin marks; the layer as one outline, or as its four sides with its pattern in them.
+        assert_eq!((count("solid"), count("none")), (5, 8));
+        assert!(count("ANSI31") > 8 + 5);
     }
 
     #[test]

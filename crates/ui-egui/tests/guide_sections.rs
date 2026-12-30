@@ -105,7 +105,7 @@ const PHASE30_SECTIONS: [&str; 6] = [
 /// The sections phase 31 adds: listed like the planned ones, with their own setup rule.
 const PHASE31_SECTIONS: [&str; 1] = ["35-types-and-marks"];
 /// Sections that belong to no phase, listed like the planned ones.
-const LATER_SECTIONS: [&str; 2] = ["36-catalogs-a-plan-needs", "37-roof-framing"];
+const LATER_SECTIONS: [&str; 3] = ["36-catalogs-a-plan-needs", "37-roof-framing", "38-wall-types"];
 /// Library id prefixes a `text` step may not type.
 const LIBRARY_PREFIXES: [&str; 8] = ["item:", "finish:", "material:", "device:", "hardware:", "fixture:", "user:", "local:"];
 

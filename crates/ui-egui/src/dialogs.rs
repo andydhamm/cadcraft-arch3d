@@ -84,6 +84,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         "toolsearch" => crate::tool_search::dialog(app, ctx, &mut open),
         "attedit" => crate::attedit::dialog(app, ctx, &mut open),
         crate::catalogs::DIALOG => crate::catalogs::dialog(app, ctx, &mut open),
+        crate::wall_types::DIALOG => crate::wall_types::dialog(app, ctx, &mut open),
         "bedit" => crate::bedit::dialog(app, ctx, &mut open),
         "attdef" => crate::attdefdlg::dialog(app, ctx, &mut open),
         "authoring" => crate::bedit::authoring_dialog(app, ctx, &mut open),
