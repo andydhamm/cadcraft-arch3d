@@ -2096,6 +2096,8 @@
 	Wall Type From User Catalog	Тип стіни з каталогу користувача
 	Wall Types	Типи стін
 	Wall Types...	Типи стін...
+	New walls of this type are inside walls.	Нові стіни цього типу є внутрішніми.
+	New walls of this type are outside walls.	Нові стіни цього типу є зовнішніми.
 	Walls of this type have thicknesses of their own until you change it here.	Стіни цього типу мають власну товщину, доки ви не зміните його тут.
 	To ceiling	До стелі
 	Width	Ширина

@@ -287,6 +287,15 @@ fn one_type(
             *todo = Some(act("wall.edit", json!({ "type": w.name })));
         }
     });
+    if w.rules && !is_builtin_wall_type(&w.name) {
+        let below = w.below.as_ref().and_then(|b| types.iter().find(|t| t.name.eq_ignore_ascii_case(&b.wall_type)));
+        let text = if w.is_outside() || below.is_some_and(WallType::is_outside) {
+            crate::tl!("New walls of this type are outside walls.")
+        } else {
+            crate::tl!("New walls of this type are inside walls.")
+        };
+        ui.label(RichText::new(text).color(Tokens::get().text_dim));
+    }
     if !w.rules {
         ui.label(
             RichText::new(crate::tl!("Walls of this type have thicknesses of their own until you change it here.")).color(Tokens::get().text_dim),

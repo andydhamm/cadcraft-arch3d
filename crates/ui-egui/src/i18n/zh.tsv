@@ -1765,6 +1765,8 @@ menu	View	视图
 	Wall Type From User Catalog	用户目录中的墙类型
 	Wall Types	墙类型
 	Wall Types...	墙类型...
+	New walls of this type are inside walls.	此类型的新墙为内墙。
+	New walls of this type are outside walls.	此类型的新墙为外墙。
 	Walls of this type have thicknesses of their own until you change it here.	在此处更改之前，此类型的墙各有自己的厚度。
 	Doors and Windows	门窗
 	Rooms and Levels	房间和楼层
