@@ -15,7 +15,7 @@ use cadcraft_doc::{ArchId, Wall};
 use cadcraft_geom::Vec2;
 
 use crate::mesh::Mesh;
-use crate::opening_parts::{projection_ends, projection_spec};
+use crate::opening_parts::projection_ends;
 
 /// Thickness (metres) of a projecting panel's frame member.
 pub const PANEL_FRAME: f64 = 0.05;
@@ -67,8 +67,6 @@ pub fn projecting_meshes(o: &Opening, wall: Option<&Wall>, spec: &ProjectionSpec
     if !d.is_finite() || !(d.len() > 1e-9) {
         return Vec::new();
     }
-    let resolved = projection_spec(o);
-    let spec = resolved.as_ref().unwrap_or(spec);
     let (s0, e0) = projection_ends(o, wall);
     let Some(chain) = projection_chain(spec, s0, e0) else { return Vec::new() };
     if chain.len() < 3 || !base.is_finite() {

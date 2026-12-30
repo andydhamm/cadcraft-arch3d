@@ -74,7 +74,12 @@ pub fn projection_chain(spec: &ProjectionSpec, a: Vec2, b: Vec2) -> Option<Vec<V
                 ProjectionShape::Square => 0.0,
                 _ => {
                     let angle = ProjectionShape::of(spec.side_angle).radians(spec.side_angle);
-                    if !(angle.is_finite() && angle.tan().is_finite() && angle.tan().abs() > EPS) { 0.0 } else { spec.depth / angle.tan() }
+                    let raw = if !(angle.is_finite() && angle.tan().is_finite() && angle.tan().abs() > EPS) { 0.0 } else { spec.depth / angle.tan() };
+                    // A bay whose requested run crosses the span would make a self-intersecting ring.
+                    // The command refuses it, but the builder still needs a closed solid, so keep the
+                    // outer corners inside the opening's own span.
+                    let room = ((b - a).len() * 0.5 - EPS).max(0.0);
+                    raw.clamp(0.0, room)
                 }
             };
             vec![a, a + along * run + n * spec.depth, b - along * run + n * spec.depth, b]
