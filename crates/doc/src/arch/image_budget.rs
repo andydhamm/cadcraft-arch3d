@@ -137,7 +137,9 @@ impl ArchModel {
         }
         out.extend(self.soffits.iter().map(|s| &s.material));
         out.extend(self.frame.iter().map(|f| &f.material));
-        out.into_iter().filter_map(|m| m.as_deref()).collect()
+        // Any other text of a layer is only what it is called.
+        let layers = self.types.iter().flat_map(|t| &t.layers).map(|l| l.material.trim()).filter(|m| m.starts_with("item:"));
+        out.into_iter().filter_map(|m| m.as_deref()).chain(layers).collect()
     }
 
     /// The ids of the library materials the paints and the objects with a material of their own show.

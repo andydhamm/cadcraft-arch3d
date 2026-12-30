@@ -87,7 +87,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             must("objects", "[\"f0\", \"cb1\"]", "objects to put in the item"),
             must("name", "text", ""),
             may("insertionPoint", "[x,y]", "point the item is placed by"),
-            may("kind", "\"molding\"", "a closed outline"),
+            may("kind", "molding|wallType", "a closed outline, or the name of a wall type of the drawing"),
         ]],
         "",
     ),

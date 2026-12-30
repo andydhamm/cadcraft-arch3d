@@ -397,7 +397,7 @@ fn save_user_item_file(s: &mut Session, rec: ItemRecord, objects: StoredObjects,
     record.id = id.clone();
     record.catalog = "user".to_string();
     record.read_only = false;
-    if record.kind != ItemKind::Molding {
+    if !matches!(record.kind, ItemKind::Molding | ItemKind::WallType) {
         record.kind = ItemKind::Group;
     }
     let item = UserItemFile { record, objects, symbols: Default::default(), source_item };
@@ -532,12 +532,44 @@ fn add_molding(s: &mut Session, m: &serde_json::Map<String, Value>) -> Result<Va
     Ok(reply)
 }
 
+/// `library.add {kind: "wallType", objects: [name of a type], name}`: a wall type of the drawing, with the one below it.
+/// The item, and the type that comes out of it, are called `name`.
+fn add_wall_type(s: &mut Session, m: &serde_json::Map<String, Value>) -> Result<Value> {
+    let of = match field(Some(m), "objects").and_then(Value::as_array).map(Vec::as_slice) {
+        Some([one]) => one.as_str().map(str::trim).unwrap_or_default().to_string(),
+        _ => return Err(bad(ADD, "`objects` must hold the name of one wall type")),
+    };
+    let name = text(ADD, Some(m), "name")?.to_string();
+    let types = super::walltype::for_the_catalog(&s.doc()?.arch, &of, &name).map_err(|e| bad(ADD, e))?;
+    let total = types.first().map_or(0.0, cadcraft_doc::arch::WallType::total);
+    let record = ItemRecord {
+        id: "user:temp".to_string(),
+        name,
+        category: "User catalog".to_string(),
+        folder: "Wall types".to_string(),
+        kind: ItemKind::WallType,
+        symbol_type: "wallType".to_string(),
+        size: Some([1.0, total, 1.0]),
+        wall_types: types,
+        catalog: "user".to_string(),
+        source: "built in".to_string(),
+        licence: "CC0-1.0".to_string(),
+        author: "CADCraft".to_string(),
+        keywords: vec!["wall".to_string(), "type".to_string(), "layers".to_string()],
+        ..Default::default()
+    };
+    let mut reply = save_user_item_file(s, record, StoredObjects::default(), None)?;
+    reply["objects"] = json!(1);
+    Ok(reply)
+}
+
 fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     let m = object(p)?;
     match field(Some(m), "kind") {
         None => {}
         Some(Value::String(k)) if k == "molding" => return add_molding(s, m),
-        Some(_) => return Err(bad(ADD, "`kind` must be \"molding\" (or omitted for a group)")),
+        Some(Value::String(k)) if k == "wallType" => return add_wall_type(s, m),
+        Some(_) => return Err(bad(ADD, "`kind` must be \"molding\" or \"wallType\" (or omitted for a group)")),
     }
     let names: Vec<String> = match field(Some(m), "objects") {
         Some(Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
@@ -624,7 +656,8 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     // A copy belongs to the User catalog, filed under its source's category (as library.add's groups belong to it).
     copy.folder = rec.category.clone();
     copy.category = cadcraft_arch::library::Category::User.name().to_string();
-    copy.kind = ItemKind::Group;
+    // A copy of a wall type is one: nothing of it depends on its source.
+    copy.kind = if rec.kind == ItemKind::WallType { ItemKind::WallType } else { ItemKind::Group };
     // Decision 148: the copy says what kind it copies, so placing code can read the copy's settings
     // against the source's kind. Everything else the source carried comes along in `copy`.
     copy.of = Some(source_kind_word(&rec).to_string());

@@ -221,7 +221,13 @@ pub(crate) fn refusal(text: &str) -> String {
 /// [`MAX_STAIRS`], the railing count against [`MAX_RAILINGS`], the room count against
 /// [`MAX_ROOMS`], and the camera count against [`MAX_CAMERAS`] — so hostile payloads can not
 /// overflow allocations.
+#[cfg(test)]
 pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
+    parse_arch_told(text).map(|(model, _)| model)
+}
+
+/// The building in `text`, as [`parse_arch`] says, and what there is to tell of wall types that could not stay as they were.
+pub(crate) fn parse_arch_told(text: &str) -> Option<(ArchModel, Vec<String>)> {
     if text.len() > MAX_ARCH_PAYLOAD {
         return None;
     }
@@ -302,9 +308,10 @@ pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
 
     // Validate the model to drop invalid views and enforce caps, matching the
     // read-time validation pattern used for cameras and other entities.
-    model.validate();
+    let mut told = model.validate();
+    told.retain(|note| note.starts_with("wall type `") || note.contains("made as thick as its type"));
 
-    Some(model)
+    Some((model, told))
 }
 
 /// True when an entity's `CADCRAFT` xdata carries one of the legacy save-time arch proxy
@@ -436,6 +443,25 @@ pub(crate) fn proxy_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
             Some(t)
         })
         .collect()
+}
+
+/// The lines between the layers of the walls that have layers, one open LWPOLYLINE each, marked as [`proxy_polylines`] marks
+/// the outlines. Of a wall with another type below, these are the layers of the lower part.
+pub(crate) fn proxy_layer_lines(m: &ArchModel) -> Vec<Vec<Tag>> {
+    let mut out = Vec::new();
+    for w in cadcraft_arch::wall_layers::wall_layers(m, true) {
+        if w.part == cadcraft_doc::arch::WallPart::Above {
+            continue;
+        }
+        let between = (1..w.offsets.len().saturating_sub(1)).flat_map(|k| w.boundary_lines(k));
+        for line in between.filter(|l| l.len() > 1 && l.iter().all(|p| p.is_finite())) {
+            let mut t = vec![Tag::i(90, i64::try_from(line.len()).unwrap_or_default()), Tag::i(70, 0)];
+            t.extend(line.iter().flat_map(|p| [Tag::f(10, p.x), Tag::f(20, p.y)]));
+            t.extend([Tag::s(1001, crate::dxf_ext::APP), Tag::s(1000, ARCH_PROXY_MARKER), Tag::s(1000, w.wall.to_string())]);
+            out.push(t);
+        }
+    }
+    out
 }
 
 /// The DXF groups (after the common entity groups) of the whole plan symbol per opening:

@@ -17,7 +17,7 @@ use crate::texture_pattern::{pattern_image, pattern_key};
 use crate::uv::{Lay, lay_uvs};
 use crate::{MaterialDef, Mesh, Scene3d, finish};
 
-const TILE_DEFAULT: [f32; 2] = [1.0, 1.0];
+pub(crate) const TILE_DEFAULT: [f32; 2] = [1.0, 1.0];
 
 /// sRGB bytes to linear light.
 fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
@@ -210,7 +210,8 @@ fn unpainted_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) 
     let from_scene = |name: String| scene.and_then(|s| s.materials.get(&name)).cloned();
     let found = match surface {
         Surface::WallSide { .. } | Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::Roof(_) => {
-            cadcraft_arch::room_finish::unpainted_finish(model, surface).map(finish_def)
+            let layer = cadcraft_arch::paint::layer_shown(model, surface).map(|m| ref_def(model, &m));
+            layer.or_else(|| cadcraft_arch::room_finish::unpainted_finish(model, surface).map(finish_def))
         }
         Surface::Furnishing { furnishing, part } => model.furnishings.iter().find(|f| f.id == *furnishing).and_then(|f| {
             let part = usize::try_from(*part).ok()?;
@@ -274,7 +275,10 @@ pub(crate) fn pictured(model: &ArchModel, m: &MaterialRef) -> Option<Option<bool
 fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
     let grain = match &paint.material {
         Some(m) => pictured(model, m)?,
-        None => cadcraft_arch::room_finish::unpainted_finish(model, surface).map(|_| None)?,
+        None => match cadcraft_arch::paint::layer_shown(model, surface) {
+            Some(m) => pictured(model, &m)?,
+            None => cadcraft_arch::room_finish::unpainted_finish(model, surface).map(|_| None)?,
+        },
     };
     let boards = |up: bool| grain.map_or(Lay::Faces, |picture_up| Lay::Boards { up, picture_up });
     Some(match surface {
@@ -360,7 +364,7 @@ fn lay_own_material(model: &ArchModel, mesh: &mut Mesh) {
     }
     let (material, board) = match part {
         "column" | "girder" => (MaterialRef::parse(name), true),
-        "soffit-box" => (MaterialRef::parse(name), false),
+        "soffit-box" | crate::wall_faces::FACE => (MaterialRef::parse(name), false),
         "niche-back" => {
             let of = name.strip_prefix('o').and_then(|n| n.parse::<u32>().ok());
             let opening = model.openings.iter().find(|o| Some(o.id.0) == of);

@@ -488,9 +488,14 @@ impl ArchModel {
 
     /// Give the copies in `now` (by what each is a copy of) their originals' paint.
     pub fn copy_paint(&mut self, now: &HashMap<ObjectId, ArchId>) {
+        let copies = self.paint_of_copies(now);
+        self.paints.extend(copies);
+    }
+
+    /// The paint of the copies in `now` (by what each is a copy of), after that of their originals here.
+    pub fn paint_of_copies(&self, now: &HashMap<ObjectId, ArchId>) -> Vec<(String, super::Paint)> {
         let new = |kind: &'static str, id: ArchId| now.get(&(kind, id)).copied();
-        let copies: Vec<(String, super::Paint)> = self
-            .paints
+        self.paints
             .iter()
             .filter_map(|(key, paint)| {
                 let surface = match Surface::parse(key)? {
@@ -513,8 +518,7 @@ impl ArchModel {
                 };
                 Some((surface.key(), paint.clone()))
             })
-            .collect();
-        self.paints.extend(copies);
+            .collect()
     }
 
     /// The furnishings set in, on or against the objects `objs` (a sink in a cabinet, a picture on a wall).

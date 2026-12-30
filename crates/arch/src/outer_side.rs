@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use cadcraft_doc::arch::{Side, Wall};
+use cadcraft_doc::arch::{Level, Side, Wall};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::point_in_polygon;
 
@@ -25,7 +25,38 @@ pub fn side_of(model: &ArchModel, fp: Option<&Footprint>, wall: &Wall) -> Side {
 
 /// The outer side of `wall` in `model`.
 pub fn outer_side(model: &ArchModel, wall: &Wall) -> Side {
-    side_of(model, level_footprint(model, wall.base_level).as_ref(), wall)
+    if !wall.exterior {
+        return Side::Right;
+    }
+    LAST.with_borrow_mut(|last| side_of(model, last.of(model, wall.base_level), wall))
+}
+
+/// What `f` makes of the footprint of `level`.
+pub(crate) fn with_footprint<T>(model: &ArchModel, level: u32, f: impl FnOnce(Option<&Footprint>) -> T) -> T {
+    LAST.with_borrow_mut(|last| f(last.of(model, level)))
+}
+
+thread_local! {
+    static LAST: RefCell<Last> = RefCell::default();
+}
+
+/// The footprints that were asked for last, and what they were made from: one drawing's walls are asked about one by one.
+#[derive(Default)]
+struct Last {
+    levels: Vec<Level>,
+    walls: Vec<Wall>,
+    made: BTreeMap<u32, Option<Footprint>>,
+}
+
+impl Last {
+    fn of(&mut self, model: &ArchModel, level: u32) -> Option<&Footprint> {
+        // A footprint is made from the outside walls and the curved ones.
+        let walls = || model.walls.iter().filter(|w| (w.exterior && !w.divider) || w.is_curved());
+        if self.levels != model.levels || !walls().eq(&self.walls) {
+            *self = Last { levels: model.levels.clone(), walls: walls().cloned().collect(), made: BTreeMap::new() };
+        }
+        self.made.entry(level).or_insert_with(|| level_footprint(model, level)).as_ref()
+    }
 }
 
 /// By the wall's own edges: the outline runs counter-clockwise, so outside is right of it.

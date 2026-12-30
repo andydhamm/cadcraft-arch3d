@@ -45,6 +45,12 @@ fn usable(v: f64) -> Option<f64> {
 }
 
 impl Scale {
+    /// Plotted so that a metre is `mm` millimetres.
+    #[cfg(test)]
+    pub(crate) fn on_paper(mm: f64) -> Scale {
+        Scale { paper: Some(mm), seen: Some(mm) }
+    }
+
     /// That of model space built with `opts`.
     pub(crate) fn of_model(opts: &Options) -> Self {
         let paper = usable(opts.paper_mm);
@@ -110,7 +116,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
     // Reference lines sit beneath the wall poché.
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, true);
     let house = crate::arch_framing::shown_frame(d, plotting);
-    push_walls(d, &mut list, plotting, house.as_ref());
+    push_walls(d, &mut list, plotting, house.as_ref(), scale);
     push_opening_symbols(d, &mut list, plotting);
 
     // Plan annotation: labels (room names and the view's extras), then the lines (roof linework
@@ -139,7 +145,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
 ///
 /// Poché gaps from openings are only meaningful while the wall poché is drawn, so nothing is drawn
 /// when the wall's layer is off or frozen (or no-plot while plotting).
-fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option<&HouseFrame>) {
+fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option<&HouseFrame>, scale: Scale) {
     if arch_layer_skipped(d, "A-WALL", plotting) {
         return;
     }
@@ -148,14 +154,24 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option
     let transparency = layer_transparency(d, "A-WALL");
     let thin = crate::arch_framing::thin_walls(d, plotting);
     let shapes = cadcraft_arch::join::solve_joins(&d.arch);
-    let solved: BTreeMap<ArchId, &Vec<Vec2>> = shapes.iter().map(|s| (s.id, &s.polygon)).collect();
+    let solved: BTreeMap<ArchId, &cadcraft_arch::join::WallShape> = shapes.iter().map(|s| (s.id, s)).collect();
+    // With their framing shown the walls stay thin.
+    let layers = if thin || !crate::arch_layers::any(d) { BTreeMap::new() } else { crate::arch_layers::plan_layers(&d.arch) };
     for wall in &d.arch.walls {
         if !wall_on_shown_level(d, wall) {
             continue;
         }
         if let Some(plan) = WallPlan::of(wall) {
+            let shape = solved.get(&wall.id).copied();
+            if let Some(l) = layers.get(&wall.id)
+                && crate::arch_layers::push_plan_layers(list, arch_handle(wall.id), &ink, l, transparency, scale)
+            {
+                let gaps = cadcraft_arch::symbol::poché_gaps(&d.arch, wall.id);
+                crate::arch_layers::push_outline(list, arch_handle(wall.id), &ink, l, (shape, &gaps), transparency);
+                continue;
+            }
             let fill = if thin { crate::arch_framing::shade(d, house, wall, plotting) } else { Some(ink) };
-            push_wall(d, list, &plan, solved.get(&wall.id).copied(), (&ink, fill.as_ref()), transparency);
+            push_wall(d, list, &plan, shape.map(|s| &s.polygon), (&ink, fill.as_ref()), transparency);
         }
     }
     on_layer(d, list, plotting, "A-WALL");

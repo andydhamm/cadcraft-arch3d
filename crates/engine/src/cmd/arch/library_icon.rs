@@ -26,6 +26,10 @@ fn icon_cache() -> &'static Mutex<BTreeMap<String, Cached>> {
 
 fn icon_hash_for(lib: &Library, item: &ItemRecord, view: &IconView) -> String {
     let mut bytes = lib.file_bytes(&item.id).unwrap_or_else(|_| item.id.as_bytes().to_vec());
+    if item.kind == ItemKind::WallType {
+        // It has no file whose bytes change with it.
+        bytes.extend(serde_json::to_vec(&item.wall_types).unwrap_or_default());
+    }
     let extra = format!("|{}|{}|{}|{}|v3", view.size, view.yaw, view.pitch, view.zoom);
     bytes.extend_from_slice(extra.as_bytes());
     fnv1a64_hex(&bytes)
@@ -53,6 +57,41 @@ fn legacy_colour(material: &str) -> [f32; 3] {
         [225, 223, 216]
     };
     linear_of(srgb)
+}
+
+/// The layers of a wall type side by side, from outside to inside, on white.
+fn wall_type_icon(item: &ItemRecord, size: u32) -> ImageRgba {
+    use cadcraft_doc::arch::LayerFunction;
+    let mut img = solid([255, 255, 255], size);
+    let Some(t) = item.wall_types.first().filter(|t| t.total() > 0.0) else { return img };
+    let (total, side) = (t.total(), size as usize);
+    let colour = |f: LayerFunction| match f {
+        LayerFunction::Structure => [186, 148, 98],
+        LayerFunction::Sheathing => [214, 190, 146],
+        LayerFunction::Insulation => [240, 214, 120],
+        LayerFunction::Air => [214, 230, 242],
+        LayerFunction::Board => [206, 206, 202],
+        LayerFunction::Finish => [178, 98, 78],
+    };
+    let ends: Vec<(f64, [u8; 3])> = t.boundaries().iter().skip(1).zip(&t.layers).map(|(at, l)| (at / total, colour(l.role()))).collect();
+    let margin = side / 8;
+    let (from, to) = (margin, side.saturating_sub(margin));
+    for y in from..to {
+        let mut last = None;
+        for x in from..to {
+            let along = (x - from) as f64 / (to - from) as f64;
+            let at = ends.iter().position(|(end, _)| along < *end).unwrap_or(ends.len().saturating_sub(1));
+            // A dark line where one layer ends and the next begins, and round them all.
+            let edge = last != Some(at) || y == from || y + 1 == to || x + 1 == to;
+            last = Some(at);
+            let rgb = if edge { [60, 60, 60] } else { ends.get(at).map_or([255; 3], |(_, c)| *c) };
+            let i = (y * side + x) * 4;
+            if let Some(px) = img.rgba.get_mut(i..i + 3) {
+                px.copy_from_slice(&rgb);
+            }
+        }
+    }
+    img
 }
 
 /// The icon of `item` and how it was drawn (`mesh`, `material`, `image` or `sphere`).
@@ -131,6 +170,7 @@ fn render_item_icon(lib: &mut Library, item: &ItemRecord, view: &IconView) -> Re
             };
             Ok((render_symbol(&cadcraft_doc::arch::SymbolMesh { parts: vec![part], ..Default::default() }, view), "mesh"))
         }
+        ItemKind::WallType => Ok((wall_type_icon(item, view.size), "image")),
         _ => {
             let rgb = colour_for(item);
             Ok((render_sphere(None, [f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0], view), "sphere"))

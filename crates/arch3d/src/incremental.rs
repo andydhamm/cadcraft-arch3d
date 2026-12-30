@@ -579,6 +579,10 @@ pub(crate) struct WallIn {
     pub(crate) frame: Option<Members>,
     /// The panels of a cast concrete wall.
     pub(crate) cast: Option<cadcraft_arch::cast::CastWall>,
+    /// The materials its outermost layers show.
+    pub(crate) faces: Vec<crate::wall_faces::LayerFace>,
+    /// How far the middle of its upper part lies out of its line, to the outside.
+    pub(crate) upper_out: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -936,6 +940,8 @@ impl Sections {
                     floor: wall_drop::WallFloor::default(),
                     frame: house.wall(wall.id).filter(|_| house.shows(model, wall)).cloned(),
                     cast: None,
+                    faces: crate::wall_faces::faces(model, wall),
+                    upper_out: crate::wall_faces::upper_out(model, wall),
                 };
                 if let Some((base, top)) = span {
                     input.flight_cuts = cadcraft_arch::flight_cut::flight_cuts(model, wall);
@@ -948,7 +954,8 @@ impl Sections {
                     input.floor = wall_drop::wall_floor(model, wall, &mut input.openings);
                     input.clip = find_roof_clip(model, wall);
                     let finished = wall.exterior && wall.finish.is_some_and(|f| f.for_walls());
-                    if finished || !model.roofs.is_empty() {
+                    let sided = finished || (wall.exterior && !input.faces.is_empty());
+                    if sided || !model.roofs.is_empty() {
                         let level = wall.base_level;
                         let (_, fp) = footprints.entry(level).or_insert_with(|| {
                             // A wall of another level can reach up into this one.
@@ -959,7 +966,7 @@ impl Sections {
                                 _ => (on_level, level_footprint(model, level)),
                             }
                         });
-                        if finished {
+                        if sided {
                             input.outer = cadcraft_arch::outer_side::side_of(model, fp.as_ref(), wall);
                         }
                         input.roof_top = roof_top_polyline_in(&straight, fp.as_ref(), wall, base, top);
@@ -987,7 +994,9 @@ impl Sections {
             }
             let mut out = wall_mesh(i);
             if let Some(rise) = &i.rise {
-                out.extend(crate::wall_rise::rise_meshes(&i.wall, i.outer, rise));
+                let part = if i.wall.split.is_some() { cadcraft_doc::arch::WallPart::Above } else { cadcraft_doc::arch::WallPart::Whole };
+                let rise = crate::wall_rise::rise_meshes(&i.wall, i.outer, rise);
+                out.extend(crate::wall_faces::split(&i.faces, &i.wall, (part, i.wall.thickness), i.outer, rise));
             }
             let paint = |side| {
                 let key = cadcraft_doc::arch::Surface::WallSide { wall: i.wall.id, side }.key();
@@ -1670,6 +1679,7 @@ fn wall_mesh(i: &WallIn) -> Vec<Mesh> {
         out.push(rest);
     }
     out.extend(outer);
+    out = crate::wall_faces::split(&i.faces, &i.wall, (cadcraft_doc::arch::WallPart::Whole, i.wall.thickness), i.outer, out);
     if let Some(span) = i.span {
         out.extend(crate::niche::back_skins(&i.wall, &i.openings, span));
     }

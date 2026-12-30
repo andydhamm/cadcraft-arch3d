@@ -165,11 +165,11 @@ pub fn feature_geom(model: &ArchModel, h: Handle, f: ArchFeature) -> Option<Feat
         ArchObject::Wall(w) => {
             let dir = crate::wall::wall_dir(w)?;
             let perp = dir.perp();
-            let half = w.thickness / 2.0;
+            let (left, right) = crate::wall_layers::measured(model, w);
             match f {
                 ArchFeature::Centre => Some(FeatureGeom::Line { origin: w.start, dir }),
-                ArchFeature::LeftFace => Some(FeatureGeom::Line { origin: w.start + perp * half, dir }),
-                ArchFeature::RightFace => Some(FeatureGeom::Line { origin: w.start - perp * half, dir }),
+                ArchFeature::LeftFace => Some(FeatureGeom::Line { origin: w.start + perp * left, dir }),
+                ArchFeature::RightFace => Some(FeatureGeom::Line { origin: w.start + perp * right, dir }),
                 ArchFeature::Edge(_) => None,
             }
         }

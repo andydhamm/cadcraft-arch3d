@@ -478,6 +478,53 @@ cargo run -q -p cadcraft-cli -- run --metric \
   it: drawn on the lines of the walls it has none, and its boards stand in front of them. Its pitch and its thickness change plane by plane with
   `roofplane.edit`. An automatic roof stops following its walls when a plane of it is changed; the reply says so.
 
+## Wall types of your own
+
+**Architecture > Walls > Wall Types** opens a window with the wall types of the drawing. The button **Wall Types...** under a
+selected wall in Properties opens it too. **New** makes a type, **Copy** one like the chosen one. The picture is a section
+through the wall, outside at the left. In the table each layer has a material, a function, a thickness, a pattern and an
+R-value; the buttons under it insert, move and remove the chosen layer. Every change is made at once and all walls of the
+type follow: their rooms, dimensions, floors and studs too. One step back undoes it.
+
+- **Material** is any word. A finish (`brick`, `siding`), a colour (`#a04030`) or a material of the library
+  (`item:material:stone-granite`) in the outermost layers also shows in 3D.
+- **Function** (`finish`, `sheathing`, `structure`, `insulation`, `air`, `board`) says how layers meet at a corner or where a
+  wall ends on another: structure goes through sheathing, that through insulation, board, finish and air. It also gives a
+  layer its pattern where none is chosen.
+- **Main layer** is the structure, or the one you choose. Studs stand in it, foundations stand under it and floors run to it.
+- **Dimensions to** the surface, the main layer or the middle of the wall.
+- **Side that stays** is the face that keeps its place when the type gets thicker.
+- **Stud size** and **stud spacing** go before those of the house. What a single wall is given goes before both.
+- **Type below** makes a two-part wall: one wall of full height with one wall type for its lower part and another for its
+  upper part, such as brick below and siding above. (A low wall is something else: an ordinary wall with a lower height.)
+  The type of the lower part must be at least as thick. The outer faces of the two main layers are in one line, so studs
+  stand over studs; a thicker finish of the upper part then stands out over the lower one. Where the main layer of the lower
+  part is of concrete, or the studs of the upper part are deeper than it, the framing leaves the wall out and says so. A wall
+  that you split by hand keeps its split: a type below is refused until you take the split off.
+- **Outside or inside**: a new wall is an outside one when its type has sheathing or an air gap on the outer side only, or a
+  finish outside and none inside, or is of bare masonry on the outer side. The window says which it is. What you set for a
+  wall itself, or give as `exterior`, goes before that.
+- **R-values** are what you type in, and are only added up. The program does no heat calculation.
+- **Add to User Catalog** keeps a type for other drawings, **Get From User Catalog** brings it in. A wall that you copy and
+  paste into another drawing brings its type, its doors, windows and outlets and their paint along, also into another window
+  of the program.
+
+A plan shows the layers where they can be told apart at its scale, and a section always. A type that walls have cannot be
+deleted; the message names them. The types a drawing starts with, `Exterior` and `Interior`, leave each wall its own
+thickness until you change them here. From then on their walls are as thick as their layers together.
+
+| Command | What it does |
+|---|---|
+| `walltype {name, layers: [{material, thickness, function, name?, fill?, line?, rValue?}], mainLayer?, dimensionTo?, reference?, studSize?, studSpacing?, below?}` | Makes a type. Layers go from outside to inside; `mainLayer` counts them from 1. `dimensionTo` is `surface`, `mainLayer` or `center`, `reference` is `outside`, `inside` or `center`, `below` is `{type, height}`. |
+| `walltype.edit {name, newName?, ...}` | Changes what is given. Answers the walls that became thicker or thinner, and those that could not keep their side (`grownBothWays`). |
+| `walltype.delete {name}`, `walltype.list {}` | |
+| `walltype.use {name}` | The Wall tool draws this type from now on; `null` ends it. In the tool **Type** goes through the types. |
+| `library.add {kind: "wallType", objects: [name], name}`, `walltype.add {item, name?}` | Into the user catalog and out of it. |
+| `arch.inspect {wallTypes, wallLayers}` | The types, and for each wall its layers in plan with the area that each covers without the openings. |
+
+A wall of such a type takes no thickness of its own (`wall`, `wall.edit` and `wall.split` say so). A curved wall and a wall up to
+a sloped ceiling have layers as others do. A glass wall has none.
+
 ## Trim, panelling and framing
 
 All of these are under Architecture, Walls, Trim and Panelling (ceiling beams under Roof and Ceilings), in the
@@ -1008,6 +1055,8 @@ The IFC export follows IFC4 (ISO 16739-1). It includes:
   spaces (rooms with their areas), terrain, plants, and light fixtures.
 - **Geometry**: Each body is an `IfcTriangulatedFaceSet` derived from the 3D view's meshes. Voids (like door openings)
   are represented as boxes subtracted from the host wall. Spaces are prisms from floor to ceiling.
+- **Wall layers**: an `IfcMaterialLayerSet` for each wall type with layers, from outside to inside, on its walls. A wall with
+  another type below has the layers of both parts in an `IfcMaterialConstituentSet`, as a wall can have one set only.
 - **Determinism**: GlobalIds are hashed from stable keys (e.g., `wall/3`), so two exports of the same model are
   byte-identical if `SOURCE_DATE_EPOCH` is set. OwnerHistory is omitted.
 

@@ -1310,6 +1310,53 @@ A drawing lists the installed catalogs its library items come from, so that whoe
 - Open: hinges and latches of a missing package (`cabinet {hinge, latch}`) are refused, not stood in for; `library.install`
   reads a whole package into memory before it writes it; there is no resume of a broken download.
 
+## Phase 38: wall types of your own
+
+- **Which walls a type rules.** `WallType::rules` is set by `walltype` and `walltype.edit` alone. Until then a wall keeps its own
+  thickness, as in every drawing before this phase, and nothing new is drawn or saved. Once a type rules, `ArchModel::follow_type`
+  writes its sum, its bands and its split into each wall: whatever read `Wall::thickness` goes on reading it. A command that
+  would give such a wall another thickness is refused. Where a file says otherwise (`repair_wall_types`, `layered_parts`), a wall
+  without the thickness of its type is drawn as one without layers.
+- **The side that stays** (`RefSide`): `cmd::arch::walltype::shifts` says how far each line moves, `arch::wall_shift` moves the
+  corners so that every wall that meets another there still does. A wall that cannot be moved (its neighbour in line stays) grows
+  both ways and is named in the reply.
+- **Layers in plan** (`arch::wall_layers`): one solver for plan, print, DXF, areas and probe. `join` gives the outline; at a
+  corner a boundary runs to the same boundary of the other wall when both have the type, else the layers meet by strength,
+  `LayerFunction::strength`: structure, sheathing, insulation, board, finish, air. At a T the layers of the stem run through the
+  weaker ones of the wall it ends on. Everything is measured from the outer side of the wall (`outer_side`), not from the way it
+  is drawn. `render::arch_layers` draws what can be told apart: lines at least 0.35 mm apart as seen, the faces and the main
+  layer first; at small scales a wall is a solid as before.
+- **The main layer** (`ArchModel::main_layer`): `wall_layers::measured` for dimensions, `core_model` (each wall cut down to it)
+  for foundations, `main_covers` for the frame of floors, `frame::meet::Strip` for studs. A type's stud comes from
+  `ArchModel::framed_wall`: the wall's own setting, then the type's, then the house's.
+- **Two types in one wall** (`WallType::below`) use the split a wall had already: `wall_type` names the upper type, the lower
+  part has the thickness of the lower one and must be at least as thick. One step of depth only, so no type is below itself.
+  The outer faces of the two main layers are in one line. The line of the wall is the middle of the lower part;
+  `LayeredPart::out` says how far the middle of the upper part lies out of it, and nothing of that is stored. Upper layers in
+  plan are solved on lines moved by it (`wall_layers`), the body is moved by it (`wall_glass::upper_mesh`). Rooms and
+  dimensions to the surface go by the lower part. `below` never replaces a split made by hand: the edit is refused.
+- **Outside walls**: `ArchModel::is_outside_type` reads from the layers whether a wall of a type is an outside one when the
+  call does not say `exterior`; no thickness decides it.
+- **Faces** (`arch3d::wall_faces`): a face of a layer whose material can be shown is a mesh `wall-face:<material key>` of its own.
+  A finish or a paint of the wall goes before it. `arch::paint::layer_shown` says the same to the painter and `arch.inspect`.
+- **Areas**: `wall_layers::net_areas` answers what each layer covers without the openings, up to the top the roof or a sloped
+  ceiling gives the wall, corners included. A list of materials can take its rows from it (`arch.inspect {"wallLayers": true}`
+  shows them). Where another wall passes through a layer it leaves a `Notch`; `passes` says up to which height, and over that
+  the layer goes on, in areas and in sections.
+- **Catalog and clipboard**: an item of kind `wallType` holds the type and the one below it. Walls go on the clipboard with their
+  openings, outlets, types and materials (`cmd::arch::wall_clip`) in the arch part of `ClipSource::defs`, with their paint; the
+  text on the system clipboard has the same arch part, so another window of the program pastes them too. A type of the same name that differs comes in under a new name.
+- **Walls without layers or studs**: a room divider and a retaining wall take no type. A type whose main layer is concrete, brick,
+  block, stone or adobe has no studs unless it says so (`ArchModel::is_concrete_wall`), and `foundation` leaves a basement wall
+  of a type as it is. What opening a file says of a damaged type comes from `dxf_arch::parse_arch_told`.
+- **Who asks how often**: `outer_side` keeps the footprints of the last drawing it was asked about, since a dimension asks for
+  one wall at a time.
+- Not done: layers turn no corner into an opening (they end at its rough edge); three walls that end at one place with no two
+  of them in line and alike, and walls that end on or cross a curved one, keep the ends of the joined walls, so their layers
+  can overlap a little there; the studs of a wall on a lower one of concrete are not laid out; a layer set in IFC has no
+  offset (`IfcMaterialLayerSetUsage`), as the body is a mesh; no R-value goes into IFC, as its unit is not known; no heat
+  calculation.
+
 ## The 3D view loads beside the window
 
 The window's 3D view (`Pane3d::work_beside`, called by the programs) never waits for a whole house. Everything else does: a pane

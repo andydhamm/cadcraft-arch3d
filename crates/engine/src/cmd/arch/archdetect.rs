@@ -352,6 +352,7 @@ fn run_archdetect(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     // (6) Apply in ONE document step.
+    let start = s.doc()?.arch.has_ruling_types().then(|| s.doc().cloned()).transpose()?;
     let d = s.doc_mut()?;
     let converted = if scale != 1.0 {
         super::units::convert_drawing_to_metres(d, scale).map_err(|e| EngineError::BadParams { cmd: "archdetect".into(), msg: e })?;
@@ -457,10 +458,35 @@ fn run_archdetect(s: &mut Session, p: &Value) -> Result<Value> {
     d.touch_arch();
 
     let mut reply = json!({"accepted": accepted, "walls": nw, "openings": no, "rooms": nr, "converted": converted});
+    if let Some(start) = start {
+        match follow_types_now(s, wall_ids.values().copied().collect()) {
+            Ok(rows) if rows.is_empty() => {}
+            Ok(rows) => reply["asTheirType"] = Value::Array(rows),
+            Err(e) => {
+                *s.doc_mut()? = start;
+                return Err(e);
+            }
+        }
+    }
     if let (Some(m), false) = (reply.as_object_mut(), skipped.is_empty()) {
         m.insert("skipped".into(), Value::Array(skipped));
     }
     Ok(reply)
+}
+
+/// Make the found walls `ids` as thick as the types of the drawing that rule them; what is in them and between them
+/// follows. The walls that this changed.
+fn follow_types_now(s: &mut Session, mut ids: Vec<cadcraft_doc::ArchId>) -> Result<Vec<Value>> {
+    let before = s.doc()?.arch.clone();
+    ids.retain(|id| before.wall(*id).is_some_and(|w| before.wall_ruler(w).is_some()));
+    ids.sort_unstable();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    super::wall_edit::change_walls(s, None, |m| super::wall_edit::follow_types("archdetect", m, &before, &ids))?;
+    let now = &s.doc()?.arch;
+    let rows = ids.iter().filter_map(|id| Some((before.wall(*id)?, now.wall(*id)?))).filter(|(a, b)| (a.thickness - b.thickness).abs() > 1e-9);
+    Ok(rows.map(|(a, b)| json!({ "id": wall_label(b.id), "type": b.wall_type, "was": a.thickness, "thickness": b.thickness })).collect())
 }
 
 #[cfg(test)]

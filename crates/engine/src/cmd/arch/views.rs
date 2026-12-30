@@ -665,10 +665,15 @@ pub(crate) fn views_json(arch: &ArchModel) -> Value {
                         g.rings
                             .iter()
                             .map(|r| {
-                                json!({
+                                let mut row = json!({
                                     "kind": r.kind.key(), "id": r.kind.label(r.object), "material": r.material,
                                     "points": r.points.iter().map(|p| pt(*p)).collect::<Vec<_>>(), "area": r.area(), "hollow": r.hollow,
-                                })
+                                });
+                                if let Some(n) = r.layer {
+                                    row["layer"] = json!(n);
+                                    row["fill"] = json!(r.fill);
+                                }
+                                row
                             })
                             .collect()
                     })
