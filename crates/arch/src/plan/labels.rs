@@ -273,17 +273,17 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
         let mut y = block.anchor.y + span / 2.0;
         let mut prev: Option<f64> = None;
 
-        for (kind, text, height) in block.lines {
+        for (kind, text, height) in &block.lines {
             if let Some(h) = prev {
-                y -= LINE_PITCH * h.max(height);
+                y -= LINE_PITCH * h.max(*height);
             }
-            prev = Some(height);
+            prev = Some(*height);
             out.push_label(PlanLabel::new(
                 "A-ROOM",
-                kind,
-                text,
+                *kind,
+                text.clone(),
                 Vec2::new(block.anchor.x, y),
-                height,
+                *height,
                 room_handle(cadcraft_doc::ArchId(block.room_id)),
             ));
         }
