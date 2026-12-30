@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{ArchId, ArchKind, ArchModel, LumberStandard, RoomType};
 
-use super::{Framed, HouseFrame, Member, MemberRole, settings};
+use super::{Framed, HouseFrame, Member, settings};
 
 /// A foot, in metres: the boards of one standard are named in feet.
 const FOOT: f64 = 0.3048;
@@ -32,7 +32,7 @@ fn board_for(length: f64, stocks: &[f64; 7]) -> Option<f64> {
 /// One piece of lumber to count.
 struct Piece {
     role: String,
-    /// Where the role sits in the ordering (see [`member_rank`]).
+    /// Where the role sits in the ordering (see [`RANKS`]).
     rank: usize,
     level: Option<u32>,
     size: String,
@@ -141,15 +141,16 @@ pub fn count(model: &ArchModel, house: &HouseFrame) -> Vec<CountRow> {
     });
     rows.into_iter()
         .map(|(g, m)| {
-            let too_long = m.stock_length_none(&boards, m.longest);
+            let board = board_for(m.longest, &boards);
+            let too_long = board.is_none();
             CountRow {
-                key: format!("{}/{}/{}", g.role_prefix(), &g.size, g.stock_label(standard, too_long)),
+                key: format!("{}/{}/{}", g.role_prefix(), size_key(&g.size), stock_label(standard, board, too_long)),
                 role: g.role.clone(),
                 size: g.size.clone(),
                 count: m.count,
                 cut_length: m.longest,
                 total_length: m.total,
-                stock_length: board_for(m.longest, &boards),
+                stock_length: board,
                 too_long,
                 level: m.level,
                 ids: m.ids,
@@ -157,32 +158,30 @@ pub fn count(model: &ArchModel, house: &HouseFrame) -> Vec<CountRow> {
         })
         .collect()
 }
-
-impl Made {
-    /// Whether no board is long enough for the longest piece of the row.
-    fn stock_length_none(&self, boards: &[f64; 7], longest: f64) -> bool {
-        boards.iter().all(|b| *b + SLACK < longest)
-    }
-}
-
 impl Group {
     /// `lumber` for a member or a deck, `timber` for a post or a beam of the drawing.
     fn role_prefix(&self) -> &'static str {
         if self.role == "post" || self.role == "beam" { "timber" } else { "lumber" }
     }
+}
 
-    /// The board part of a key: `<feet>ft`, or the metres of the other standard, or `long`.
-    fn stock_label(&self, standard: LumberStandard, too_long: bool) -> String {
-        if too_long {
-            return "long".to_string();
-        }
-        let Some(board) = board_for(self.longest_for(standard), &[]) else { unreachable!() };
-        let _ = board;
-        String::new()
+/// The board part of a key: `<feet>ft` for the North American standard, the metres of the other one
+/// with the trailing zeros dropped, and `long` where no board is long enough.
+fn stock_label(standard: LumberStandard, board: Option<f64>, too_long: bool) -> String {
+    if too_long {
+        return "long".to_string();
     }
-
-    fn longest_for(&self, _standard: LumberStandard) -> f64 {
-        0.0
+    let Some(board) = board else { return "long".to_string() };
+    match standard {
+        LumberStandard::NorthAmerican => format!("{}ft", (board / FOOT).round()),
+        LumberStandard::Metric => {
+            let tenths = (board * 10.0).round().max(0.0) as i64;
+            let mut s = format!("{}m", tenths / 10);
+            if tenths % 10 != 0 {
+                s = format!("{}.{}m", tenths / 10, tenths % 10);
+            }
+            s
+        }
     }
 }
 
@@ -196,39 +195,36 @@ fn mm(v: f64) -> i64 {
     (v.max(0.0) * 1000.0).round() as i64
 }
 
-/// Where a role sits in the ordering: the order of [`MemberRole`] in `member.rs`, and the roles that
-/// are not a member's after them, told apart by their name.
-fn member_rank(role: MemberRole) -> usize {
-    match role {
-        MemberRole::Stud => 0,
-        MemberRole::Corner => 1,
-        MemberRole::Backing => 2,
-        MemberRole::King => 3,
-        MemberRole::Trimmer => 4,
-        MemberRole::Cripple => 5,
-        MemberRole::Blocking => 6,
-        MemberRole::Plate => 7,
-        MemberRole::Sill => 8,
-        MemberRole::Header => 9,
-        MemberRole::Filler => 10,
-        MemberRole::Joist => 11,
-        MemberRole::Rim => 12,
-        MemberRole::Ledger => 13,
-        MemberRole::SillPlate => 14,
-        MemberRole::Rafter => 15,
-        MemberRole::FlyRafter => 16,
-        MemberRole::Lookout => 17,
-        MemberRole::SubFascia => 18,
-        MemberRole::Tie => 19,
-        MemberRole::Ridge => 20,
-        MemberRole::Hip => 21,
-        MemberRole::Valley => 22,
-        MemberRole::Purlin => 23,
-    }
-}
+/// The roles in the order they sit in the count, then everything else under its own name.
+const RANKS: [&str; 24] = [
+    "stud",
+    "corner",
+    "backing",
+    "king",
+    "trimmer",
+    "cripple",
+    "blocking",
+    "plate",
+    "sill",
+    "header",
+    "filler",
+    "joist",
+    "rim",
+    "ledger",
+    "sillPlate",
+    "rafter",
+    "flyRafter",
+    "lookout",
+    "subFascia",
+    "tie",
+    "ridge",
+    "hip",
+    "valley",
+    "purlin",
+];
 
-/// Every role that is not a member's sits after them all.
-const OTHER_RANK: usize = 24;
+/// Every role that is not one of these sits after them all.
+const OTHER_RANK: usize = RANKS.len();
 
 /// The level a member is on, from the object it is in.
 fn level_of(model: &ArchModel, m: &Member) -> Option<u32> {
@@ -256,9 +252,9 @@ fn piece(role: &str, level: Option<u32>, size: &str, depth: f64, length: f64, id
     })
 }
 
-/// The rank of a member role by its word; an unknown word is an other.
+/// The rank of a role by its word; a word the table does not know is an other.
 fn member_rank_of(word: &str) -> usize {
-    MemberRole::ALL_WORDS.iter().position(|w| *w == word).map_or(OTHER_RANK, |k| k)
+    RANKS.iter().position(|w| *w == word).map_or(OTHER_RANK, |k| k)
 }
 
 /// Every member of `house`, one piece each.
@@ -296,7 +292,7 @@ fn deck_pieces(model: &ArchModel) -> Vec<Piece> {
         let grade = crate::deck::site_grade(model);
         let Some(frame) = crate::deck::frame(model, room, &grade) else { continue };
         let at = ArchKind::Room.label(id);
-        let one = |role: &str, a: cadcraft_geom::Vec2, b: cadcraft_geom::Vec2, width: f64, depth: f64| {
+        let mut one = |role: &str, a: cadcraft_geom::Vec2, b: cadcraft_geom::Vec2, width: f64, depth: f64| {
             out.extend(piece(role, Some(level), &format!("{}x{}", mm(width), mm(depth)), depth, (b - a).len(), at.clone()));
         };
         if let Some(ledger) = &frame.ledger {
@@ -382,9 +378,13 @@ mod tests {
         // The metric standard's boards are its own.
         let mut metric = model();
         metric.frame = Some(FrameSettings { enabled: true, standard: LumberStandard::Metric, ..Default::default() });
-        let metric = stocks(LumberStandard::Metric);
-        for row in count(&metric, &frame_of(&metric)).iter().filter(|r| r.stock_length.is_some()) {
-            assert!(metric.contains(&row.stock_length.expect("a board")), "{}", row.key);
+        let metric_boards = stocks(LumberStandard::Metric);
+        let rows = count(&metric, &frame_of(&metric));
+        assert!(!rows.is_empty(), "the metric standard counts nothing");
+        for row in rows.iter().filter(|r| r.stock_length.is_some()) {
+            let board = row.stock_length.expect("a board");
+            assert!(metric_boards.iter().any(|b| (*b - board).abs() < 1e-9), "{} takes {}", row.key, board);
+            assert!(row.key.ends_with('m'), "{}", row.key);
         }
     }
 
@@ -396,7 +396,7 @@ mod tests {
         // The plates run along an 8 m wall, so they are past the longest 20 ft board.
         let long = rows.iter().filter(|r| r.too_long).collect::<Vec<_>>();
         assert!(!long.is_empty(), "no over-long piece is marked: {:?}", rows.iter().map(|r| &r.key).collect::<Vec<_>>());
-        for row in long {
+        for row in &long {
             assert!(row.stock_length.is_none(), "{}", row.key);
             assert!(row.key.ends_with("/long"), "{}", row.key);
             assert!(row.cut_length > boards[6], "{} is {} long", row.key, row.cut_length);
