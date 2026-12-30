@@ -228,6 +228,18 @@ pub enum Around {
     Under,
 }
 
+impl Around {
+    /// The word its side of an opening is called in the name of a piece.
+    pub fn word(self) -> &'static str {
+        match self {
+            Around::Left => "left",
+            Around::Right => "right",
+            Around::Over => "over",
+            Around::Under => "under",
+        }
+    }
+}
+
 /// Where in its object a member is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place {
@@ -261,15 +273,7 @@ impl std::fmt::Display for MemberKey {
         match self.place {
             Place::Along(u) => write!(f, "{:.3}", m(u))?,
             Place::At(p) => write!(f, "{:.3},{:.3}", m(p.x), m(p.y))?,
-            Place::Opening(id, side) => {
-                let side = match side {
-                    Around::Left => "left",
-                    Around::Right => "right",
-                    Around::Over => "over",
-                    Around::Under => "under",
-                };
-                write!(f, "{}.{side}", opening_label(id))?;
-            }
+            Place::Opening(id, side) => write!(f, "{}.{}", opening_label(id), side.word())?,
             Place::Added(n) => write!(f, "added{n}")?,
         }
         if self.nth > 0 { write!(f, "#{}", self.nth) } else { Ok(()) }
@@ -352,7 +356,7 @@ impl Place {
         match self {
             Place::Along(u) => format!("{:.3}", u + 0.0),
             Place::At(p) => format!("{:.3},{:.3}", p.x + 0.0, p.y + 0.0),
-            Place::Opening(id, side) => format!("{}.{side}", opening_label(id)),
+            Place::Opening(id, side) => format!("{}.{}", opening_label(id), side.word()),
             Place::Added(n) => format!("added{n}"),
         }
     }
