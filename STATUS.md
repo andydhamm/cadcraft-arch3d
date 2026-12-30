@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 15:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 15:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 1 of 17 segments merged**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 15:30 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | — | 4.6 h so far · expected done Dec 30 17:03–Feb 06 14:54 UTC |
+| 33 | Framing: the count, and changes by hand | building | — | 4.9 h so far · expected done Dec 30 17:18–Feb 06 15:09 UTC |
 | 34 | Trusses for gable and shed roofs | planning | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -72,6 +72,7 @@ Updated 2026-12-30 15:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 30 15:31 | `harden-p31-projecting-3d` | refused | 25,065 pass, 1 fail | qwen4-ws5 |
 | Dec 30 12:26 | `harden-p24-guide-07-foundations` | merged | 25,045 pass | qwen4-ws5 |
 | Dec 30 12:26 | `harden-p1-arch-layer-bands` | merged | 25,045 pass | qwen4-ws5 |
 | Dec 30 12:26 | `harden-p23v-view3d-panel-core` | merged | 25,045 pass | qwen4-ws5 |
@@ -83,7 +84,6 @@ Updated 2026-12-30 15:30 UTC. This page and the card in the README are regenerat
 | Dec 30 00:35 | `harden-p31-fix-tool-type-section` | refused | 24,894 pass | qwen4-ws5 |
 | Dec 29 21:03 | `upstream-sync-4ef7468e8` | merged | 24,819 pass | qwen4-ws1 |
 | Dec 29 12:11 | `upstream-sync-4d86133b0` | merged | 24,702 pass | qwen4-mac2 |
-| Dec 25 21:03 | `upstream-sync-2b1350485` | merged | 22,212 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -98,9 +98,9 @@ Updated 2026-12-30 15:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2207 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 2207 |
 | qwen4-mac2 | qwen4 | idle | 9 |
 | qwen4-ws1 | qwen4 | gate | 649 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | idle | 283 |
+| qwen4-ws5 | qwen4 | agent | 285 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1801 |
