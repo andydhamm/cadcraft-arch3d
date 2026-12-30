@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-30 09:31 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 09:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 0 of 1 segments merged**
 
-24,819 workspace tests passing at the last merge · 2208 segments merged in all · 0 of 15 seats working
+24,991 workspace tests passing at the last merge · 2209 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 09:31 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | done | — | 12.0 h so far |
+| 33 | Framing: the count, and changes by hand | pending | — | 12.3 h so far · expected done Dec 30 09:51–Jan 21 18:00 UTC |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -69,6 +69,7 @@ Updated 2026-12-30 09:31 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 30 09:45 | `harden-p31-fix-tool-type-section` | merged | 24,991 pass | qwen4-ws5 |
 | Dec 30 08:04 | `harden-p31-sink-base` | refused | 24,919 pass | qwen4-ws5 |
 | Dec 30 05:00 | `upstream-sync-8de467a90` | refused | 24,923 pass | qwen4-ws1 |
 | Dec 30 03:20 | `harden-p31-projecting-3d` | refused | 24,897 pass | qwen4-ws5 |
@@ -80,7 +81,6 @@ Updated 2026-12-30 09:31 UTC. This page and the card in the README are regenerat
 | Dec 22 21:23 | `upstream-sync-196052f7d` | merged | 20,862 pass | qwen4-ws1 |
 | Dec 22 19:00 | `upstream-sync-e114cfc77` | merged | 20,811 pass | tturbo-mac |
 | Dec 22 17:48 | `upstream-sync-c9c800c1e` | merged | 20,755 pass | qwen4-ws1 |
-| Dec 22 15:46 | `upstream-sync-7e4d4103c` | merged | 20,744 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
