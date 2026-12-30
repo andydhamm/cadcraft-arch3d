@@ -575,6 +575,8 @@ fn same_corners(a: &[Vec2], b: &[Vec2]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::frame_edits;
+    use super::super::{Opening, Wall};
     use super::*;
 
     /// A mirrored copy of a wall has its framing edits reversed, and the opening IDs
@@ -582,8 +584,8 @@ mod tests {
     #[test]
     fn a_mirrored_copy_has_the_changes_mirrored_on_its_own_openings() {
         let mut model = ArchModel::default();
-        let wall_id = model.push_wall(super::super::arch::Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Default::default() });
-        let opening_id = model.push_opening(super::super::arch::Opening { host: wall_id, offset: 5.0, ..Default::default() });
+        let wall_id = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Default::default() });
+        let opening_id = model.push_opening(Opening { host: wall_id, offset: 5.0, ..Default::default() });
         model.walls[0].framing.edits.push(frame_edits::MemberEdit::Change {
             on: frame_edits::PieceRef {
                 role: "stud".into(),
