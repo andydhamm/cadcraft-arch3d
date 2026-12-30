@@ -1331,6 +1331,12 @@ A drawing lists the installed catalogs its library items come from, so that whoe
   `ArchModel::framed_wall`: the wall's own setting, then the type's, then the house's.
 - **Two types in one wall** (`WallType::below`) use the split a wall had already: `wall_type` names the upper type, the lower
   part has the thickness of the lower one and must be at least as thick. One step of depth only, so no type is below itself.
+  The outer faces of the two main layers are in one line. The line of the wall is the middle of the lower part;
+  `LayeredPart::out` says how far the middle of the upper part lies out of it, and nothing of that is stored. Upper layers in
+  plan are solved on lines moved by it (`wall_layers`), the body is moved by it (`wall_glass::upper_mesh`). Rooms and
+  dimensions to the surface go by the lower part. `below` never replaces a split made by hand: the edit is refused.
+- **Outside walls**: `ArchModel::is_outside_type` reads from the layers whether a wall of a type is an outside one when the
+  call does not say `exterior`; no thickness decides it.
 - **Faces** (`arch3d::wall_faces`): a face of a layer whose material can be shown is a mesh `wall-face:<material key>` of its own.
   A finish or a paint of the wall goes before it. `arch::paint::layer_shown` says the same to the painter and `arch.inspect`.
 - **Areas**: `wall_layers::net_areas` answers what each layer covers without the openings, up to the top the roof or a sloped
@@ -1338,8 +1344,8 @@ A drawing lists the installed catalogs its library items come from, so that whoe
   shows them). Where another wall passes through a layer it leaves a `Notch`; `passes` says up to which height, and over that
   the layer goes on, in areas and in sections.
 - **Catalog and clipboard**: an item of kind `wallType` holds the type and the one below it. Walls go on the clipboard with their
-  openings, outlets, types and materials (`cmd::arch::wall_clip`) in the arch part of `ClipSource::defs`; the text for other
-  programs has none of them. A type of the same name that differs comes in under a new name.
+  openings, outlets, types and materials (`cmd::arch::wall_clip`) in the arch part of `ClipSource::defs`, with their paint; the
+  text on the system clipboard has the same arch part, so another window of the program pastes them too. A type of the same name that differs comes in under a new name.
 - **Walls without layers or studs**: a room divider and a retaining wall take no type. A type whose main layer is concrete, brick,
   block, stone or adobe has no studs unless it says so (`ArchModel::is_concrete_wall`), and `foundation` leaves a basement wall
   of a type as it is. What opening a file says of a damaged type comes from `dxf_arch::parse_arch_told`.

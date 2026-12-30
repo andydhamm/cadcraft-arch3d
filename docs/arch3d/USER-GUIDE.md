@@ -495,11 +495,19 @@ type follow: their rooms, dimensions, floors and studs too. One step back undoes
 - **Dimensions to** the surface, the main layer or the middle of the wall.
 - **Side that stays** is the face that keeps its place when the type gets thicker.
 - **Stud size** and **stud spacing** go before those of the house. What a single wall is given goes before both.
-- **Type below** another type up to a height, as for a wall on a low masonry one. It must be at least as thick. Where its
-  main layer is of concrete, or is not where the studs over it stand, the framing leaves the wall out and says so.
+- **Type below** makes a two-part wall: one wall of full height with one wall type for its lower part and another for its
+  upper part, such as brick below and siding above. (A low wall is something else: an ordinary wall with a lower height.)
+  The type of the lower part must be at least as thick. The outer faces of the two main layers are in one line, so studs
+  stand over studs; a thicker finish of the upper part then stands out over the lower one. Where the main layer of the lower
+  part is of concrete, or the studs of the upper part are deeper than it, the framing leaves the wall out and says so. A wall
+  that you split by hand keeps its split: a type below is refused until you take the split off.
+- **Outside or inside**: a new wall is an outside one when its type has sheathing or an air gap on the outer side only, or a
+  finish outside and none inside, or is of bare masonry on the outer side. The window says which it is. What you set for a
+  wall itself, or give as `exterior`, goes before that.
 - **R-values** are what you type in, and are only added up. The program does no heat calculation.
 - **Add to User Catalog** keeps a type for other drawings, **Get From User Catalog** brings it in. A wall that you copy and
-  paste into another drawing brings its type along.
+  paste into another drawing brings its type, its doors, windows and outlets and their paint along, also into another window
+  of the program.
 
 A plan shows the layers where they can be told apart at its scale, and a section always. A type that walls have cannot be
 deleted; the message names them. The types a drawing starts with, `Exterior` and `Interior`, leave each wall its own
