@@ -133,8 +133,9 @@ pub type Workspace = craft_behavior::dock::Workspace<Panel>;
 /// The version of the saved layout, and of the file or storage key it is saved under. A build
 /// drops the saved keys it does not know, so raise it for a new key too: older builds then write
 /// to a place of their own. Version 4 came with the command line's width, version 3 with the
-/// panel of the Text Style Manager. Both, and version 2, use the same dock columns and can still
-/// be read; older versions used split frames.
+/// panel of the Text Style Manager and the 3D View panel, and version 2 has the dock columns.
+/// Layouts saved without a version, or with version 1, are the split frames from before the dock
+/// columns and still give way to the default.
 pub const LAYOUT_VERSION: u32 = 4;
 
 /// The oldest saved layout shape that still loads. A panel an older layout does not know is simply
