@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 1 of 17 segments merged**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 13:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | — | 2.4 h so far · expected done Dec 30 14:48–Feb 06 12:39 UTC |
+| 33 | Framing: the count, and changes by hand | building | — | 2.6 h so far · expected done Dec 30 15:03–Feb 06 12:54 UTC |
 | 34 | Trusses for gable and shed roofs | planning | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -59,13 +59,13 @@ Updated 2026-12-30 13:15 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-12 queued, 2 merging, 2 gate, 1 merged
+12 queued, 2 merging, 1 merged, 1 working, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-00352159f` | merge upstream upstream/main up to 00352159f (39 commits) | merging | qwen4-ws1 |
 | `p33-edit-data` | Changes by hand as stored data on walls, rooms and roofs | merging | qwen4-ws5 |
-| `p33-count` | The count of the frame | gate | tturbo-mac |
+| `p33-count` | The count of the frame | working | tturbo-mac |
 | `p33-room-labels` | Room labels keep off each other | gate | qwen4-ws1 |
 
 ## Recent merges
@@ -103,4 +103,4 @@ Updated 2026-12-30 13:15 UTC. This page and the card in the README are regenerat
 | qwen4-ws1 | qwen4 | gate | 639 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | idle | 283 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1798 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1799 |
