@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-30 19:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 19:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 2 of 17 segments merged · 1 of 11 acceptance checks**
 
-25,048 workspace tests passing at the last merge · 2214 segments merged in all · 0 of 15 seats working
+25,087 workspace tests passing at the last merge · 2215 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 19:30 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 8.7 h so far · expected done Jan 01 23:25–Jan 31 18:04 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 8.9 h so far · expected done Jan 02 01:08–Feb 01 16:07 UTC |
 | 34 | Trusses for gable and shed roofs | planning | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -59,19 +59,20 @@ Updated 2026-12-30 19:30 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-10 queued, 2 merged, 2 merging, 1 gate, 1 escalate, 1 stuck
+10 queued, 2 merged, 2 merging, 2 escalate, 1 stuck
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-00352159f` | merge upstream upstream/main up to 00352159f (39 commits) | merging | qwen4-ws1 |
 | `p33-piece-names` | A piece found by its name | merging | qwen4-ws1 |
-| `p33-edits-follow` | Changes go with their wall, room or roof | gate | tturbo-mac |
+| `p33-edits-follow` | Changes go with their wall, room or roof | escalate |  |
 | `p33-count` | The count of the frame | escalate |  |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 30 19:33 | `harden-p31-sink-base` | merged | 25,087 pass | qwen4-ws5 |
 | Dec 30 17:53 | `p33-edit-data` | merged | 25,048 pass | qwen4-ws5 |
 | Dec 30 15:31 | `harden-p31-projecting-3d` | refused | 25,065 pass, 1 fail | qwen4-ws5 |
 | Dec 30 12:26 | `harden-p24-guide-07-foundations` | merged | 25,045 pass | qwen4-ws5 |
@@ -83,7 +84,6 @@ Updated 2026-12-30 19:30 UTC. This page and the card in the README are regenerat
 | Dec 30 05:00 | `upstream-sync-8de467a90` | refused | 24,923 pass | qwen4-ws1 |
 | Dec 30 03:20 | `harden-p31-projecting-3d` | refused | 24,897 pass | qwen4-ws5 |
 | Dec 30 00:35 | `harden-p31-fix-tool-type-section` | refused | 24,894 pass | qwen4-ws5 |
-| Dec 29 21:03 | `upstream-sync-4ef7468e8` | merged | 24,819 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -103,4 +103,4 @@ Updated 2026-12-30 19:30 UTC. This page and the card in the README are regenerat
 | qwen4-ws1 | qwen4 | idle | 657 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | idle | 292 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1807 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1809 |
