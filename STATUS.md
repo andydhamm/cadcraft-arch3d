@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 22:01 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 3 of 19 segments merged · 1 of 11 acceptance checks**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 21:45 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 10.9 h so far · expected done Jan 01 23:34–Jan 14 09:16 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 11.2 h so far · expected done Jan 02 01:03–Jan 14 18:00 UTC |
 | 34 | Trusses for gable and shed roofs | planning | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -59,13 +59,13 @@ Updated 2026-12-30 21:45 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-11 queued, 3 merged, 2 stuck, 1 merging, 1 escalate, 1 gate
+11 queued, 3 merged, 2 merging, 2 stuck, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p33-piece-names` | A piece found by its name | merging | qwen4-ws1 |
 | `p33-edits-follow` | Changes go with their wall, room or roof | escalate |  |
-| `p33-count-arch` | The count of the frame (arch crate) | gate | qwen4-ws1 |
+| `p33-count-arch` | The count of the frame (arch crate) | merging | qwen4-ws1 |
 
 ## Recent merges
 
@@ -98,7 +98,7 @@ Updated 2026-12-30 21:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
 | qwen4-mac2 | qwen4 | idle | 9 |
-| qwen4-ws1 | qwen4 | gate | 659 |
+| qwen4-ws1 | qwen4 | idle | 660 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | idle | 292 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1809 |
