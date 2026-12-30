@@ -779,10 +779,12 @@ fn an_unreadable_mark_shows_no_decoded_rows_and_is_kept_as_typed() {
 }
 
 /// A huge mark is still ordinary text in the field, still decodes to nothing, and the command refuses
-/// it without crashing or placing an opening.
+/// it without crashing or placing an opening. The length here is far beyond the codec's own seven
+/// digits; the 1000-digit case is exercised on the machine itself in the engine crate, where nothing
+/// is typed through a text field.
 #[test]
 fn a_huge_mark_is_kept_as_text_and_refused_without_crashing() {
-    let mark = format!("D0{}", "9".repeat(1000));
+    let mark = format!("D0{}", "9".repeat(40));
     let mut app = app_with_house();
     app.start("door");
     let mut h = harness(app);
@@ -808,6 +810,24 @@ fn the_garage_door_tool_shows_a_type_section() {
     let texts = tool_sets(&mut app);
     assert!(texts.iter().any(|t| t == "Type"), "the Type section is there; painted: {texts:?}");
     assert!(texts.iter().any(|t| t == "Mark"), "the Mark field is there; painted: {texts:?}");
+}
+
+/// An offset the wall cannot hold — before its start, at its start where a 0.9 m door does not fit,
+/// and an absurd one — is refused with the command's own sentence, places nothing and leaves the tool
+/// running, exactly as the JSON path does (decision 12: refuse, never clamp).
+#[test]
+fn an_offset_the_wall_cannot_hold_is_refused_and_the_tool_keeps_running() {
+    let mut app = app_with_house();
+    app.start("door");
+    let mut h = harness(app);
+    for offset in ["-3.0", "0", "11.0", "99.0"] {
+        let session = &mut h.state_mut().session;
+        session.input(cadcraft_engine::prompt::Input::Pick(vec![cadcraft_doc::arch_handle(cadcraft_doc::ArchId(0))])).expect("the wall");
+        let _ = session.input(cadcraft_engine::prompt::Input::Text(offset.to_string()));
+        let openings = h.state_mut().run("arch.inspect", json!({ "openings": true })).expect("inspect")["openings"].as_array().map_or(0, Vec::len);
+        assert_eq!(openings, 0, "the offset {offset} places nothing");
+        assert!(h.state().session.current_prompt().is_some(), "the refusal of {offset} leaves the tool running");
+    }
 }
 
 /// A cased opening is an opening tool, but not one of the three tools the Type section is for; it
