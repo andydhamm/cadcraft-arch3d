@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 2 of 17 segments merged · 1 of 11 acceptance checks**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 20:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 9.4 h so far · expected done Jan 02 04:38–Feb 03 12:55 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 9.6 h so far · expected done Jan 02 06:23–Feb 04 11:21 UTC |
 | 34 | Trusses for gable and shed roofs | planning | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -59,14 +59,13 @@ Updated 2026-12-30 20:15 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-10 queued, 2 merged, 2 merging, 2 escalate, 1 stuck
+10 queued, 2 merged, 2 merging, 2 stuck, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-00352159f` | merge upstream upstream/main up to 00352159f (39 commits) | merging | qwen4-ws1 |
 | `p33-piece-names` | A piece found by its name | merging | qwen4-ws1 |
 | `p33-edits-follow` | Changes go with their wall, room or roof | escalate |  |
-| `p33-count` | The count of the frame | escalate |  |
 
 ## Recent merges
 
