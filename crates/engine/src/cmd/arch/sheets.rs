@@ -17,8 +17,8 @@ use crate::error::{EngineError, Result};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::planview::PlanKind;
 use cadcraft_doc::arch::sheet::{
-    LAYER_TITLE, LINK_SCHEDULE, LINK_SHEET_IMAGE, LINK_SHEET_VIEW, LINK_VIEW_TITLE, MAX_SHEET_TEXT, MAX_SHEET_VIEWS, MAX_SHEETS, Sheet, SheetSource,
-    SheetView, link_tags, read_link, schedule_label, set_link, validate_sheet,
+    LAYER_TITLE, LINK_PICTURE_LIST, LINK_PICTURE_NOTE, LINK_SCHEDULE, LINK_SHEET_IMAGE, LINK_SHEET_VIEW, LINK_VIEW_TITLE, MAX_SHEET_TEXT,
+    MAX_SHEET_VIEWS, MAX_SHEETS, Sheet, SheetSource, SheetView, link_tags, read_link, schedule_label, set_link, validate_sheet,
 };
 use cadcraft_doc::arch::{ArchId, view_label};
 use cadcraft_doc::{Common, Drawing, EntityKind, HAlign, Space, Text, VAlign};
@@ -160,6 +160,16 @@ fn paper_dims(cmd: &str, size: &str, landscape: bool) -> Result<(String, f64, f6
     let (lo, hi) = (ps.width_mm.min(ps.height_mm), ps.width_mm.max(ps.height_mm));
     let (w, h) = if landscape { (hi, lo) } else { (lo, hi) };
     Ok((ps.name.to_string(), w, h))
+}
+
+/// Width and height of a sheet's paper, mm.
+pub(super) fn paper_mm(sheet: &Sheet) -> Option<(f64, f64)> {
+    paper_dims("sheet", &sheet.size, sheet.landscape).ok().map(|(_, w, h)| (w, h))
+}
+
+/// Where the part of a sheet's paper ends that views are placed on, mm from the left.
+pub(super) fn drawing_right_mm(sheet: &Sheet) -> Option<f64> {
+    paper_mm(sheet).map(|(w, _)| if sheet.landscape { w - TITLE_STRIP_MM } else { w - MARGIN_MM })
 }
 
 /// Millimetres per paper unit of the drawing.
@@ -521,8 +531,9 @@ fn apply_views(s: &mut Session, layout: &str, sheet: &str, placed: &[Placed]) ->
     let unit = paper_unit(s.doc()?);
     let mut out = Vec::with_capacity(placed.len());
     for p in placed {
-        let sv = p.record();
-        if matches!(p.nv.source, SheetSource::Camera { .. }) {
+        let mut sv = p.record();
+        if let SheetSource::Camera { name, .. } = &p.nv.source {
+            sv.taken = s.doc()?.arch.camera_by_name(name.trim()).cloned().map(Box::new);
             super::sheet_camera::place_camera_image(s, layout, sheet, &sv)?;
         } else {
             let rect = Bounds2::new(p.rect.min * (1.0 / unit), p.rect.max * (1.0 / unit));
@@ -728,14 +739,14 @@ fn candidates(d: &Drawing) -> Vec<Candidate> {
 }
 
 /// The first free sheet number from "A-101" on.
-fn next_tool_number(d: &Drawing) -> String {
+pub(super) fn next_tool_number(d: &Drawing) -> String {
     let free = |n: &String| !d.arch.sheets.iter().any(|sh| same(&sh.number, n));
     let last = 101usize.saturating_add(MAX_SHEETS);
     (101..=last).map(|k| format!("A-{k}")).find(free).unwrap_or_else(|| format!("A-{last}"))
 }
 
 /// A refusal as a re-prompt message (without the `invalid parameters for …` lead).
-fn retry(e: EngineError) -> EngineError {
+pub(super) fn retry(e: EngineError) -> EngineError {
     match e {
         EngineError::BadParams { msg, .. } => EngineError::Other(msg),
         other => other,
@@ -1034,7 +1045,11 @@ fn edit_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     if !remove.is_empty() {
         let gone: Vec<_> = linked(s.doc()?, &layout, &old.name)
             .into_iter()
-            .filter(|(_, r, n)| remove.contains(n) && [LINK_SHEET_VIEW, LINK_VIEW_TITLE, LINK_SHEET_IMAGE].contains(&r.as_str()))
+            .filter(|(_, r, n)| match r.as_str() {
+                LINK_SHEET_VIEW | LINK_VIEW_TITLE | LINK_SHEET_IMAGE | LINK_PICTURE_LIST => remove.contains(n),
+                LINK_PICTURE_NOTE => remove.contains(&(n >> 16)),
+                _ => false,
+            })
             .collect();
         let d = s.doc_mut()?;
         for (h, _, _) in gone {

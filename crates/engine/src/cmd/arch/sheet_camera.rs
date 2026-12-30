@@ -25,7 +25,12 @@ fn sanitize_sheet_image_name(s: &str) -> String {
     if safe.is_empty() { "sheet".to_string() } else { safe }
 }
 
-fn camera_from_saved(c: &Camera3d) -> Result<Camera> {
+/// The name of the image of view `number` on a sheet.
+pub(super) fn image_name(sheet: &str, number: u32) -> String {
+    format!("sheet-{}-{number}.png", sanitize_sheet_image_name(sheet))
+}
+
+pub(super) fn camera_from_saved(c: &Camera3d) -> Result<Camera> {
     match c.kind {
         CameraKind::Orbit | CameraKind::Overview => {
             let target = c.target.unwrap_or([0.0; 3]);
@@ -123,7 +128,7 @@ pub(crate) fn place_camera_image(s: &mut Session, layout: &str, sheet: &str, vie
 
     let render_width_mm = *width;
     let render_height_mm = render_width_mm * (f64::from(h) / f64::from(w));
-    let image_name = format!("sheet-{}-{}.png", sanitize_sheet_image_name(sheet_name), view.number);
+    let image_name = image_name(sheet_name, view.number);
     // `view.at` is the centre in paper mm; the layout works in drawing units of `unit` mm.
     let lower_left = [(view.at[0] - render_width_mm / 2.0) / unit, (view.at[1] - render_height_mm / 2.0) / unit];
 

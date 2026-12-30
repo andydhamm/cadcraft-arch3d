@@ -1495,6 +1495,25 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --save schedules.dxf
 ```
 
+## Numbered notes on a picture
+
+A camera picture on a sheet can carry numbers, with a list of what they mean beside it. Open the sheet, choose **View Note**
+(Architecture > Dimensions and Schedules), click a place on the picture and type the text; go on with the next one, or press Enter. With **Object** the note hangs on
+the wall, opening, room, cabinet or fixture you click. In a script:
+
+```sh
+cargo run -q -p cadcraft-cli -- run --file house.dxf \
+  --cmd 'view.note {"sheet":"A5","text":"Oiled oak","at":[0.2,0.3]}' \
+  --cmd 'view.note {"sheet":"A5","text":"Drawers","attach":{"object":"cb0","corner":"center"}}' \
+  --cmd 'view.note.delete {"sheet":"A5","id":"n0"}' \
+  --cmd 'sheet.picture {"sheet":"A5","width":200,"pixels":[1600,900]}'
+```
+
+`at` runs from 0 to 1 from the picture's lower left corner; `picture` is the view's number when a sheet has more than one.
+The numbers always run from 1 without a gap. Move a number with the mouse, or select it and press Delete: its note goes
+along. The list can be moved too. **Remake Picture** (`sheet.picture`) makes a picture again, larger or after changes in the
+house; each number stays on what it was about. When a note's object has been deleted, its number is red and the list says it.
+
 ## Interior elevations and view notes
 
 `elevation {"room": "Kitchen", "level": "Main", "side": "west", "at": [x, y]}` makes an interior elevation: it

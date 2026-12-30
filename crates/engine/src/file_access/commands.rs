@@ -237,6 +237,7 @@ pub const NO_FILES: &[&str] = &[
     "sheet.edit",
     "sheet.list",
     "sheet.open",
+    "sheet.picture",
     "site",
     "beam",
     "beam.delete",

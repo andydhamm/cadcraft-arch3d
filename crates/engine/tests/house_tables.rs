@@ -438,6 +438,9 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("planview.close", json!({"name": "Floor Plan"})),
         ("planview.list", json!({})),
         ("viewsheet", json!({"views": ["v0"], "paper": "ISO A0"})),
+        ("view.note", json!({"sheet": "P1", "picture": 1, "text": "Note", "at": [0.5, 0.5]})),
+        ("view.note.delete", json!({"sheet": "P1", "picture": 1, "id": "n0"})),
+        ("sheet.picture", json!({"sheet": "P1", "picture": 1, "width": 100, "pixels": [64, 32]})),
         ("sheet", json!({"name": "A2", "views": [{"view": "Extra", "scale": 200}]})),
         ("sheet", json!({"name": "A2", "views": [{"camera": "Front"}]})),
         ("sheet", json!({"name": "A2", "view": "v0", "scale": 200})),
@@ -632,9 +635,12 @@ fn session() -> Session {
         let mut hooks = RenderHooks::new(rendered, RenderStats::default);
         hooks.illuminance = Some(lit);
         set_render_hooks(hooks);
+        cadcraft_engine::cmd::file::set_image_decoder(|b| cadcraft_io::raster::decode(b).map_err(|e| e.to_string()));
     });
     let mut s = house();
     fill_library(&mut s);
+    s.execute("sheet", &json!({"name": "P1", "views": [{"camera": "Front", "width": 90, "pixels": [48, 32]}]})).unwrap();
+    s.execute("view.note", &json!({"sheet": "P1", "text": "Old", "at": [0.2, 0.2]})).unwrap();
     s
 }
 

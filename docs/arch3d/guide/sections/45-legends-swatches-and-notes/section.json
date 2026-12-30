@@ -1,6 +1,6 @@
 {
-  "title": "Legends of symbols",
-  "summary": "Explain a plan to those who read it: put a legend beside the house that shows every electrical and plan symbol the plan uses, once each, and see it follow when a window is taken away.",
+  "title": "Legends, materials and notes on pictures",
+  "summary": "Explain a plan to those who read it: put a legend beside the house that shows every electrical and plan symbol the plan uses, once each, see it follow when a window is taken away, and list the materials of the house with their pictures.",
   "reference": "Chief Architect X18 Reference Manual: Schedules and Object Labels; Layout (CHIEF-REFERENCE.md section 7.4)",
   "start": "A new home plan with a house of 8 m by 6 m, a door, a window, two kinds of switches, an outlet and a ceiling light.",
   "measurement": "metric",
@@ -42,5 +42,5 @@
     {"run": "arch.inspect", "params": {"schedules": true}},
     {"shot": "materials", "caption": "The materials of the house, each with its swatch."}
   ],
-  "notes": "Whose symbols the legend shows is chosen in the Properties of the table (Symbols of). Without an open plan view it is the whole plan."
+  "notes": "Whose symbols the legend shows is chosen in the Properties of the table (Symbols of). Without an open plan view it is the whole plan. Whose materials a list shows is chosen there as well (Materials of). A camera picture on a sheet can have numbered notes: open the sheet, choose View Note, click the picture and type the text. The test has no pictures on sheets and does not run that."
 }

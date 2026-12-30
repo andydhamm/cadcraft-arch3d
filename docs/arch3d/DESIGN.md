@@ -1393,3 +1393,20 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   `CellDrawing::fill` the average color, used when the picture isn't there.
 - `swatch::draw_cells` fills the cells of legends and swatch lists after a file is read. In a DXF each swatch is a SOLID of the
   average color in the table's block, for programs that only know that.
+
+### Numbered notes on a picture (A3)
+
+- The notes are `ViewNote`s, the ones views have, in `SheetView::notes`. A note's number is its place in that list and is
+  stored nowhere, so there can be no gap. `at` runs from 0 to 1 from the lower left corner of the picture. A note with
+  `attach` hangs on a corner of what is to be seen of its object, plus `offset`.
+- `SheetView::taken` is the camera a picture was made with. `sheet.picture` makes it again with the camera as it is now:
+  `cadcraft_arch3d::picture` sends a ray through each free note's place in the old picture and looks where that point is in
+  the new one. From the same eye the direction is enough, from another one the ray's hit in the model counts. Notes on
+  objects go to the object. A picture from before this phase has no `taken`; it counts as made with the camera as it is.
+- **On the layout** a number is one block reference (`CADCRAFT_PICTURE_NOTE`, a disc with an attribute) and the list one
+  MTEXT, linked by XDATA (`picture-note`, `picture-list`). `picture_notes::refresh` runs after every command. It brings them
+  in line with the notes, and takes over what was done to them by hand: a number that was moved moves its note, a deleted
+  one takes it along. The list stays where it is put. A note whose object is gone is red and the list says so.
+- Between two pictures nothing moves: the picture still shows the object where it was.
+- `layout.copy` of a sheet makes a sheet (its own record, number, notes and images), so the copy's notes are live as well.
+- Not built: a leader from a number to its subject, changing a note's text or place in the list (delete it and make it anew).

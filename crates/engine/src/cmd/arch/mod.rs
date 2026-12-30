@@ -79,6 +79,7 @@ pub mod outlets_auto;
 pub mod paint;
 pub(crate) mod params;
 pub mod pick;
+pub(crate) mod picture_notes;
 pub mod plan_inspect;
 pub mod plant;
 pub mod planview;
@@ -200,6 +201,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(sun::specs());
     v.extend(sheet::specs());
     v.extend(sheets::specs());
+    v.extend(picture_notes::specs());
     v.extend(paint::specs());
     v.extend(archdetect::specs());
     v.extend(site::specs());

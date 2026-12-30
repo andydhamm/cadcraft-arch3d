@@ -56,6 +56,7 @@ mod opening_dress;
 pub mod opening_parts;
 pub mod openings;
 pub mod pick;
+pub mod picture;
 pub mod planar;
 pub mod plant;
 pub mod probe;

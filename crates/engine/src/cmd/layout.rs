@@ -573,6 +573,10 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     });
     // The labels of the copy follow the copies of their outlines.
     super::blocks::roomtag::relink(d, &copies.into_iter().collect::<Vec<_>>());
+    if d.arch.sheet(&from).is_some() {
+        super::arch::picture_notes::copy_sheet(d, &from, &to);
+        super::arch::title_block::refresh_title_blocks(s)?;
+    }
     Ok(json!({ "name": to }))
 }
 
