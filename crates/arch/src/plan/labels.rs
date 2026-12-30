@@ -73,6 +73,48 @@ impl LabelBlock {
         }
         (min, max)
     }
+
+    /// The block with its middle at `at`; its lines move with it.
+    fn at(&self, at: Vec2) -> LabelBlock {
+        let mut moved = self.clone();
+        moved.anchor = at;
+        moved
+    }
+
+    /// The places to try when the block lies over one placed before, nearest its own place first: up
+    /// and down and to the sides in steps of a quarter of the block's height, as far as three of its
+    /// heights. The places whose middle is in the room and clear of its holes come first, then those
+    /// only inside the room's box.
+    fn places(&self) -> Vec<Vec2> {
+        let step = self.box_h / 4.0;
+        let dirs = [Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0), Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0)];
+        let (lo, hi) = self.room_box();
+        let mut in_room: Vec<(f64, usize, Vec2)> = Vec::new();
+        let mut in_box: Vec<(f64, usize, Vec2)> = Vec::new();
+        for (way, dir) in dirs.iter().enumerate() {
+            for k in 1..=3 * 4 {
+                let at = self.anchor + *dir * (step * k as f64);
+                let near = at.dist(self.anchor);
+                if self.is_inside_room(at) {
+                    in_room.push((near, way, at));
+                } else if at.x > lo.x && at.x < hi.x && at.y > lo.y && at.y < hi.y {
+                    in_box.push((near, way, at));
+                }
+            }
+        }
+        let by_distance = |a: &(f64, usize, Vec2), b: &(f64, usize, Vec2)| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1));
+        in_room.sort_by(by_distance);
+        in_box.sort_by(by_distance);
+        in_room.into_iter().map(|(_, _, at)| at).chain(in_box.into_iter().map(|(_, _, at)| at)).collect()
+    }
+}
+
+/// The place under the last of `placed` that `block` lies over, when none of its places is free.
+fn under_last(block: &LabelBlock, placed: &[LabelBlock]) -> Vec2 {
+    match placed.iter().rev().find(|p| p.overlaps(block)) {
+        Some(last) => Vec2::new(block.anchor.x, last.anchor.y - last.box_h / 2.0 - block.box_h / 2.0 - 0.01),
+        None => block.anchor,
+    }
 }
 
 /// The room's bounding rectangle aligned with its longest edge as `"w x d"` (w along that
@@ -201,76 +243,15 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
         blocks.push(LabelBlock { room_id: r.id.0, lines, anchor, box_w: max_w, box_h, stack, polygon: r.polygon.clone(), holes });
     }
 
-    // Sort by Y for spatial optimization (though with 500 rooms, O(N^2) might be acceptable,
-    // but the prompt asks for sorting by Y to compare only nearby blocks)
-    // We need to maintain original order for placement logic (first come first served).
-    // So we keep original order in `blocks` but use a spatial index or sorted list for collision checks.
-
+    // Blocks are placed in the order of the rooms, the first come first served. One whose box lies
+    // over a block placed before moves as little as it can; the rest stay where they are.
     let mut placed: Vec<LabelBlock> = Vec::new();
 
-    for mut block in blocks {
-        // Find collisions with already placed blocks
-        // Optimization: only check blocks whose Y range overlaps with this block's Y range
-        let (min_y, max_y) = (block.anchor.y - block.box_h / 2.0, block.anchor.y + block.box_h / 2.0);
-
-        let mut collisions: Vec<&LabelBlock> = placed
-            .iter()
-            .filter(|p| {
-                let p_min_y = p.anchor.y - p.box_h / 2.0;
-                let p_max_y = p.anchor.y + p.box_h / 2.0;
-                // Y overlap
-                (min_y < p_max_y) && (max_y > p_min_y) && block.overlaps(p)
-            })
-            .collect();
-
-        if !collisions.is_empty() {
-            // Try to move
-            let step = block.box_h / 4.0;
-            let max_steps = 3;
-            let mut found = false;
-
-            // Directions: Up, Down, Left, Right
-            let dirs = [Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0), Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0)];
-
-            'outer: for dir in dirs {
-                for i in 1..=max_steps {
-                    let offset = dir * (step * i as f64);
-                    let new_anchor = block.anchor + offset;
-
-                    // Check if new anchor is inside room
-                    if !block.is_inside_room(new_anchor) {
-                        continue;
-                    }
-
-                    let mut new_block = block.clone();
-                    new_block.anchor = new_anchor;
-
-                    // Check collision with all placed blocks again
-                    let new_min_y = new_block.anchor.y - new_block.box_h / 2.0;
-                    let new_max_y = new_block.anchor.y + new_block.box_h / 2.0;
-
-                    let has_collision = placed.iter().any(|p| {
-                        let p_min_y = p.anchor.y - p.box_h / 2.0;
-                        let p_max_y = p.anchor.y + p.box_h / 2.0;
-                        (new_min_y < p_max_y) && (new_max_y > p_min_y) && new_block.overlaps(p)
-                    });
-
-                    if !has_collision {
-                        block = new_block;
-                        found = true;
-                        break 'outer;
-                    }
-                }
-            }
-
-            if !found {
-                // Fallback: place under the last block it overlaps
-                if let Some(last) = collisions.last() {
-                    let last_bottom = last.anchor.y - last.box_h / 2.0;
-                    // Place just below the last overlapping block
-                    block.anchor.y = last_bottom - block.box_h / 2.0 - 0.01;
-                }
-            }
+    for block in blocks {
+        let mut block = block;
+        if placed.iter().any(|p| p.overlaps(&block)) {
+            let free = block.places().into_iter().find(|at| !placed.iter().any(|p| p.overlaps(&block.at(*at))));
+            block.anchor = free.unwrap_or_else(|| under_last(&block, &placed));
         }
 
         // Emit labels, top line first, the whole block moving with its anchor.
