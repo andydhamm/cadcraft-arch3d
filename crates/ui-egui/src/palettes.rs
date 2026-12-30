@@ -403,20 +403,25 @@ fn mark_field(ui: &mut egui::Ui, app: &mut CadApp) -> (String, Option<String>) {
     (buf, refusal)
 }
 
-/// What `mark` decodes into, for the section's read-only rows.
-fn decoded_rows(mark: &str) -> Option<Vec<(String, String)>> {
+/// What the running opening tool's `mark` decodes into, for the section's read-only rows.
+///
+/// A door tool never shows window rows, and a window tool never shows door rows: the command may
+/// refuse the mark later, but the decoded rows must not suggest that the wrong kind of object is
+/// being placed now.
+fn decoded_rows(command: Option<&str>, mark: &str) -> Option<Vec<(String, String)>> {
     use cadcraft_doc::arch::opening_type::{ParsedMark, parse_mark};
-    match parse_mark(mark).ok()? {
-        ParsedMark::Door { ty, .. } => Some(vec![
+    match (command, parse_mark(mark).ok()?) {
+        (Some("door") | Some("garagedoor"), ParsedMark::Door { ty, .. }) => Some(vec![
             ("Operation".to_string(), ty.operation.name().to_string()),
             ("Leaves".to_string(), ty.leaves.to_string()),
             ("Leaf".to_string(), ty.leaf.name().to_string()),
         ]),
-        ParsedMark::Window { ty } => Some(vec![
+        (Some("window"), ParsedMark::Window { ty }) => Some(vec![
             ("Operation".to_string(), ty.operation.name().to_string()),
             ("Projection".to_string(), ty.projection.name().to_string()),
             ("Sashes".to_string(), ty.sashes.to_string()),
         ]),
+        _ => None,
     }
 }
 
@@ -428,8 +433,9 @@ pub fn opening_type_section(app: &mut CadApp, ui: &mut egui::Ui) {
         return;
     }
     section_header(ui, "Type");
+    let command = app.session.active_command_id().map(str::to_string);
     let (mark, refusal) = mark_field(ui, app);
-    for (label, value) in decoded_rows(mark.trim()).unwrap_or_default() {
+    for (label, value) in decoded_rows(command.as_deref(), mark.trim()).unwrap_or_default() {
         prop_row(ui, &label, |ui| {
             value_box(ui, &value, false, true);
         });
@@ -765,7 +771,7 @@ pub(crate) fn layers_section(app: &mut CadApp, ui: &mut egui::Ui) {
 }
 
 /// Properties row: a right-aligned translated label in a 106-point layout box that exposes a Label node to accessibility and names the control added by `add`.
-fn prop_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn prop_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     data_row(ui, crate::i18n::t(label), add);
 }
 
@@ -864,7 +870,7 @@ fn objects_shown(ui: &egui::Ui, id: egui::Id, selected: Vec<cadcraft_engine::doc
 /// An editable numeric/text field that commits on Enter or focus loss. Typed text is kept while the
 /// field has the keyboard; until something is typed the field follows the drawing, or leaving it
 /// would write back a value an undo had changed.
-fn edit_field(ui: &mut egui::Ui, id: egui::Id, value: String) -> Option<String> {
+pub(crate) fn edit_field(ui: &mut egui::Ui, id: egui::Id, value: String) -> Option<String> {
     let typed = ui.data(|d| d.get_temp::<String>(id));
     let was_typed = typed.is_some();
     let mut buf = typed.unwrap_or_else(|| value.clone());
@@ -1000,7 +1006,7 @@ fn discard_removed_attr_fields(ui: &mut egui::Ui, count_id: egui::Id, field_id: 
 
 /// A committed numeric field read as the command line reads numbers (`36`, `3'`, `3'-6 1/2"`,
 /// `6 1/2`). Text it can't read goes to `bad`, to be reported rather than dropped.
-fn number(typed: Option<String>, bad: &mut Option<String>) -> Option<f64> {
+pub(crate) fn number(typed: Option<String>, bad: &mut Option<String>) -> Option<f64> {
     let typed = typed?;
     let v = cadcraft_engine::units::parse_distance(&typed);
     if v.is_none() {
@@ -1042,7 +1048,7 @@ fn pick_menu(ui: &mut egui::Ui, current: &str, items: impl IntoIterator<Item = S
 }
 
 /// [`pick_menu`] named "label: current" for assistive technology, for a row labelled `label`.
-fn pick_menu_named(ui: &mut egui::Ui, label: &str, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
+pub(crate) fn pick_menu_named(ui: &mut egui::Ui, label: &str, current: &str, items: impl IntoIterator<Item = String>) -> Option<String> {
     let (picked, button) = pick_menu_response(ui, current, items);
     button.accessible_name(format!("{}: {current}", crate::i18n::t(label)));
     picked

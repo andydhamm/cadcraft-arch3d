@@ -88,6 +88,8 @@ pub enum ItemKind {
     Device,
     /// Hardware (knob, hinge, latch).
     Hardware,
+    /// A wall type of the user's own (`wall_types` holds it).
+    WallType,
 }
 
 /// Whether a licence lets the item ship with the app (the named licences, exact strings).
@@ -150,6 +152,9 @@ pub struct ItemRecord {
     /// The settings of a light item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<super::settings::LightSettings>,
+    /// The wall type an item holds, and after it the one below it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub wall_types: Vec<cadcraft_doc::arch::WallType>,
     /// The kind a user copy copies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub of: Option<String>,
@@ -307,6 +312,7 @@ mod tests {
             ItemKind::Group,
             ItemKind::FaceAppliance,
             ItemKind::Molding,
+            ItemKind::WallType,
         ];
         for kind in kinds {
             let json = serde_json::to_string(&kind).unwrap();
@@ -601,7 +607,7 @@ mod tests {
     /// the phase 30 kinds are `device` and `hardware`, and no other spelling is accepted.
     #[test]
     fn item_kind_names_are_spelled_camel_case_and_round_trip() {
-        let names: [(ItemKind, &str); 16] = [
+        let names: [(ItemKind, &str); 17] = [
             (ItemKind::Symbol, "symbol"),
             (ItemKind::Material, "material"),
             (ItemKind::Backdrop, "backdrop"),
@@ -618,6 +624,7 @@ mod tests {
             (ItemKind::Molding, "molding"),
             (ItemKind::Device, "device"),
             (ItemKind::Hardware, "hardware"),
+            (ItemKind::WallType, "wallType"),
         ];
         for (kind, name) in names {
             assert_eq!(serde_json::to_value(kind).unwrap_or_default(), serde_json::json!(name), "{name}");
@@ -705,6 +712,7 @@ mod tests {
             device: Some(settings::DeviceSettings::default()),
             hardware: Some(settings::HardwareSettings::default()),
             light: Some(settings::LightSettings::default()),
+            wall_types: vec![cadcraft_doc::arch::glass_wall_type()],
             of: Some("device:duplex".into()),
             redistributable: redistributable("MIT"),
         };
@@ -737,12 +745,13 @@ mod tests {
             "device",
             "hardware",
             "light",
+            "wallTypes",
             "of",
             "redistributable",
         ] {
             assert!(json.get(key).is_some(), "{key} is missing: {json}");
         }
-        for key in ["symbol_type", "read_only", "normal_map", "door_type", "window_type"] {
+        for key in ["symbol_type", "read_only", "normal_map", "door_type", "window_type", "wall_types"] {
             assert!(json.get(key).is_none(), "{key} is snake_case: {json}");
         }
         let back: ItemRecord = serde_json::from_value(json).unwrap_or_default();

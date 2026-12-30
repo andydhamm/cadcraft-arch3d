@@ -44,6 +44,7 @@ impl ArchModel {
         self.repair_trim(&mut messages);
         self.repair_look(&mut messages);
         self.repair_roof_curves(&mut messages);
+        self.repair_wall_types(&mut messages);
         self.check_walls(&mut messages);
         self.check_openings(&mut messages);
         self.repair_floor_heights(&mut messages);
@@ -128,6 +129,55 @@ impl ArchModel {
         if self.sun_angles.len() != before {
             messages.push(format!("{} invalid or extra sun angle(s) dropped", before - self.sun_angles.len()));
         }
+    }
+
+    /// The types that rule their walls, and that the walls are as their types say. A type that can't be is one like any
+    /// other: its walls keep what they have.
+    fn repair_wall_types(&mut self, messages: &mut Vec<String>) {
+        if !self.has_ruling_types() {
+            return;
+        }
+        // A second time for the types over one that turned out wrong.
+        for _ in 0..2 {
+            let mut seen = std::collections::HashSet::new();
+            let mut ruling = 0;
+            for i in 0..self.types.len() {
+                let Some(t) = self.types.get(i) else { continue };
+                let again = !seen.insert(t.name.trim().to_lowercase());
+                if !t.rules {
+                    continue;
+                }
+                ruling += 1;
+                let wrong = match () {
+                    () if again => Err("there is another type of that name".to_string()),
+                    () if ruling > super::MAX_WALL_TYPES => Err(format!("there are more than {} types with layers", super::MAX_WALL_TYPES)),
+                    () if super::is_glass_type(&t.name) => Err("glass has no layers".to_string()),
+                    () => self.check_type(t),
+                };
+                if let Err(why) = wrong
+                    && let Some(t) = self.types.get_mut(i)
+                {
+                    messages.push(format!("wall type `{}`: {why}; its walls keep their own thickness", t.name));
+                    (t.rules, t.below) = (false, None);
+                }
+            }
+        }
+        let mut walls = std::mem::take(&mut self.walls);
+        for w in &mut walls {
+            let mut as_typed = w.clone();
+            self.follow_type(&mut as_typed);
+            // What is below its type would end over the wall: then it has none.
+            let over = as_typed.split.as_ref().is_some_and(|s| s.height + super::MIN_PONY > as_typed.height + 1e-9);
+            if let Some(t) = self.wall_ruler(&as_typed).filter(|t| over && t.below.is_some()) {
+                (as_typed.split, as_typed.thickness) = (None, t.total());
+                as_typed.layers = t.layers.iter().map(|l| (l.label().to_string(), l.thickness)).collect();
+            }
+            if (as_typed.thickness - w.thickness).abs() > 1e-9 || as_typed.split != w.split || as_typed.layers != w.layers {
+                messages.push(format!("{}: made as thick as its type `{}`", w.id, w.wall_type));
+                *w = as_typed;
+            }
+        }
+        self.walls = walls;
     }
 
     /// The walls' count, values and ids.

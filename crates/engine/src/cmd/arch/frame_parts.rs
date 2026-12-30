@@ -167,7 +167,8 @@ pub(super) fn stud_notes(model: &ArchModel, frame: &HouseFrame) -> Vec<Value> {
     let layout = model.frame.clone().unwrap_or_default().layout();
     let mut by_size: std::collections::BTreeMap<(String, String), Vec<String>> = Default::default();
     for w in model.walls.iter().filter(|w| w.framing.as_ref().is_none_or(|f| f.stud.is_none())) {
-        let asked = if w.exterior { &layout.exterior_stud } else { &layout.interior_stud };
+        let by_type = model.type_stud(w).and_then(|t| t.size);
+        let asked = by_type.unwrap_or(if w.exterior { &layout.exterior_stud } else { &layout.interior_stud });
         if let Some(stud) = frame.stud(w.id).filter(|s| s.depth < asked.depth - 1e-9) {
             by_size.entry((asked.to_string(), stud.to_string())).or_default().push(wall_label(w.id));
         }

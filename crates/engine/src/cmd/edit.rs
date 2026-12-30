@@ -1,9 +1,11 @@
 //! Edit menu: undo/redo, clipboard, selection.
 
+use cadcraft_doc::arch::{arch_object, object_handle};
 use cadcraft_doc::{BlockBoundsCache, Entity, Handle, entity_bounds_cached};
 use cadcraft_geom::{Bounds2, Mat3, Vec2};
 use serde_json::{Value, json};
 
+use super::arch::wall_clip;
 use super::machines::{SelOutcome, SelectPhase, SelectRun};
 use super::{CommandSpec, EngineError, bad, bool_or, clipboard, f64_or, has_selection, point_param, point_req, points_param, str_param, targets};
 
@@ -481,17 +483,22 @@ impl Interactive for MredoM {
     }
 }
 
-/// Copy the objects of `hs` to the clipboard, each once however often `hs` lists it.
+/// Copy the objects of `hs` to the clipboard, each once however often `hs` lists it. Of a building that is its walls, with
+/// what is in them.
 fn copy_to_clip(s: &mut Session, hs: &[Handle], base: Option<Vec2>) -> Result<usize> {
     let d = s.doc()?;
     let mut seen = std::collections::HashSet::new();
     let ents: Vec<Entity> = hs.iter().filter(|h| seen.insert(**h)).filter_map(|h| d.entity(*h).map(|e| (**e).clone())).collect();
     let d = s.pick_doc()?;
     let mut cache = BlockBoundsCache::default();
-    let b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&entity_bounds_cached(&d, e, 0, &mut cache)));
+    let mut b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&entity_bounds_cached(&d, e, 0, &mut cache)));
+    let house = wall_clip::part_of(&s.doc()?.arch, &wall_clip::walls_of(s.doc()?, hs));
+    if let Some(at) = wall_clip::corner(&house) {
+        b.add(at);
+    }
     let base = base.unwrap_or(if b.min.is_finite() { b.min } else { Vec2::ZERO });
-    let n = ents.len();
-    clipboard::copy(s, ents, base)?;
+    let n = ents.len() + house.walls.len();
+    clipboard::copy(s, ents, house, base)?;
     Ok(n)
 }
 
@@ -508,6 +515,12 @@ fn run_copybase(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "copied": n }))
 }
 
+/// Whether `h` is a wall on a locked layer.
+fn wall_locked(s: &Session, h: Handle) -> bool {
+    let wall = arch_object(h).filter(|o| o.kind == "wall");
+    wall.is_some_and(|o| s.doc().is_ok_and(|d| super::arch::delete::on_locked_layer(d, o.kind, o.id)))
+}
+
 /// Copy the objects that are not on locked layers to the clipboard and erase them. Returns how
 /// many were cut and the message to show: how many were on a locked layer, and that nothing was
 /// cut when that is all of them (the clipboard then keeps what it held).
@@ -515,9 +528,10 @@ fn cut_to_clip(s: &mut Session, hs: &[Handle], base: Option<Vec2>) -> Result<(us
     let mut seen = std::collections::HashSet::new();
     let live: Vec<Handle> = {
         let d = s.doc()?;
-        hs.iter().copied().filter(|h| seen.insert(*h) && d.entity(*h).is_some()).collect()
+        let walls: std::collections::HashSet<Handle> = wall_clip::walls_of(d, hs).into_iter().filter_map(|id| object_handle("wall", id)).collect();
+        hs.iter().copied().filter(|h| seen.insert(*h) && (d.entity(*h).is_some() || walls.contains(h))).collect()
     };
-    let (hs, locked): (Vec<Handle>, Vec<Handle>) = live.into_iter().partition(|h| !super::curves::is_locked(s, *h));
+    let (hs, locked): (Vec<Handle>, Vec<Handle>) = live.into_iter().partition(|h| !super::curves::is_locked(s, *h) && !wall_locked(s, *h));
     let note = match locked.len() {
         0 => None,
         1 => Some("1 object was on a locked layer.".to_string()),
@@ -536,6 +550,7 @@ fn cut_to_clip(s: &mut Session, hs: &[Handle], base: Option<Vec2>) -> Result<(us
         return Err(bad(cmd, "cutting a room label during an xref edit would break its link. Use MOVE or cut in the source drawing."));
     }
     let n = copy_to_clip(s, &hs, base)?;
+    super::arch::delete::erase(s, &hs)?;
     let d = s.doc_mut()?;
     for h in &hs {
         d.remove_entity(*h);
@@ -568,11 +583,32 @@ fn run_cutbase(s: &mut Session, p: &Value) -> Result<Value> {
 /// Paste the clipboard moved by `offset` (the clipboard brings the layers, styles and blocks its
 /// objects need). The command line says how many objects could not be moved ([`not_moved`]).
 fn paste(s: &mut Session, offset: Vec2) -> Result<Vec<Handle>> {
-    let pasted = clipboard::paste(s, &Mat3::translate(offset))?;
+    let (before, walls) = match clipboard::walls(s) {
+        Some(d) => (Some(s.doc()?.clone()), wall_clip::paste(s, &d.arch, offset)?),
+        None => (None, Vec::new()),
+    };
+    if s.clipboard.is_empty() {
+        s.set_selection(walls.clone());
+        return Ok(walls);
+    }
+    let mut pasted = match clipboard::paste(s, &Mat3::translate(offset)) {
+        Ok(pasted) => pasted,
+        Err(e) => {
+            // All of it or nothing.
+            if let Some(before) = before {
+                *s.doc_mut()? = before;
+            }
+            return Err(e);
+        }
+    };
     match not_moved(s, &pasted, offset).len() {
         0 => {}
         1 => s.echo("1 pasted object cannot be moved: it is at its original coordinates."),
         n => s.echo(format!("{n} pasted objects cannot be moved: they are at their original coordinates.")),
+    }
+    if !walls.is_empty() {
+        pasted.extend(walls);
+        s.set_selection(pasted.clone());
     }
     Ok(pasted)
 }
@@ -580,11 +616,12 @@ fn paste(s: &mut Session, offset: Vec2) -> Result<Vec<Handle>> {
 /// The objects of `pasted` that a paste moved by `offset` left at their original coordinates, as
 /// no transform can move them.
 fn not_moved(s: &Session, pasted: &[Handle], offset: Vec2) -> Vec<Handle> {
-    if offset == Vec2::ZERO { Vec::new() } else { super::modify::skipped(s, pasted, false) }
+    let drawn: Vec<Handle> = pasted.iter().copied().filter(|h| arch_object(*h).is_none()).collect();
+    if offset == Vec2::ZERO { Vec::new() } else { super::modify::skipped(s, &drawn, false) }
 }
 
 fn run_paste(s: &mut Session, p: &Value) -> Result<Value> {
-    if s.clipboard.is_empty() {
+    if clipboard::is_empty(s) {
         return Err(bad("pasteclip", "the clipboard is empty"));
     }
     let off = match point_param(p, "at") {
@@ -700,8 +737,13 @@ impl PasteM {
     }
 
     fn same_clipboard(&self, s: &Session) -> bool {
-        !s.clipboard.is_empty() && self.serial == s.clipboard_source.as_ref().map(|src| src.serial)
+        !clipboard::is_empty(s) && self.serial == s.clipboard_source.as_ref().map(|src| src.serial)
     }
+}
+
+/// The faces of the walls on the clipboard, pasted at `c`.
+fn wall_lines(s: &Session, c: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+    clipboard::walls(s).map(|d| wall_clip::preview(&d.arch, &Mat3::translate(c - s.clipboard_base))).unwrap_or_default()
 }
 
 impl Interactive for PasteM {
@@ -713,7 +755,7 @@ impl Interactive for PasteM {
         }
     }
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
-        if s.clipboard.is_empty() {
+        if clipboard::is_empty(s) {
             s.echo("Clipboard is empty.");
             return Ok(Step::Done);
         }
@@ -729,7 +771,7 @@ impl Interactive for PasteM {
         Ok(Step::Continue)
     }
     fn adopt_clipboard(&mut self, s: &Session) -> bool {
-        let open = self.mode != PasteMode::Orig && !s.clipboard.is_empty();
+        let open = self.mode != PasteMode::Orig && !clipboard::is_empty(s);
         if open {
             self.serial = s.clipboard_source.as_ref().map(|src| src.serial);
         }
@@ -761,13 +803,14 @@ impl Interactive for PasteM {
         if self.mode == PasteMode::Orig || !self.same_clipboard(s) {
             return None;
         }
-        Some(crate::prompt::Drag { handles: Vec::new(), matrix: Mat3::translate(c - s.clipboard_base), extra: Vec::new(), clipboard: true })
+        Some(crate::prompt::Drag { handles: Vec::new(), matrix: Mat3::translate(c - s.clipboard_base), extra: wall_lines(s, c), clipboard: true })
     }
     fn preview(&self, s: &Session, c: Vec2) -> Vec<cadcraft_doc::EntityKind> {
         if !self.same_clipboard(s) {
             return Vec::new();
         }
         let m = Mat3::translate(c - s.clipboard_base);
+        let walls = wall_lines(s, c);
         s.clipboard
             .iter()
             .take(500)
@@ -776,6 +819,7 @@ impl Interactive for PasteM {
                 k.transform(&m);
                 k
             })
+            .chain(walls)
             .collect()
     }
 }

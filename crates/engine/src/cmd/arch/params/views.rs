@@ -244,6 +244,8 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("rooms", "bool", ""),
             may("levels", "bool", ""),
             may("walls", "bool", ""),
+            may("wallTypes", "bool", "the rows of walltype.list"),
+            may("wallLayers", "bool", "where each layer of a wall with a type of its own is"),
             may("openings", "bool", ""),
             may("roofs", "bool", ""),
             may("dormers", "bool", ""),

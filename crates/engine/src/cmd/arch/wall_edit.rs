@@ -77,10 +77,16 @@ fn named(s: &Session, p: &Value) -> Result<Vec<ArchId>> {
     if let Some(id) = ids.iter().find(|id| doc.arch.wall(**id).is_none()) {
         return Err(bad(CMD, format!("unknown wall `{}`", wall_label(*id))));
     }
-    if doc.layer("A-WALL").is_some_and(|l| l.locked) {
-        return Err(bad(CMD, "layer A-WALL is locked"));
-    }
+    unlocked(CMD, s)?;
     Ok(ids)
+}
+
+/// Refuse to change walls while their layer is locked.
+pub(super) fn unlocked(cmd: &str, s: &Session) -> Result<()> {
+    if s.doc()?.layer("A-WALL").is_some_and(|l| l.locked) {
+        return Err(bad(cmd, "layer A-WALL is locked"));
+    }
+    Ok(())
 }
 
 /// What one call changes; a field left out stays as it is on each wall.
@@ -152,6 +158,30 @@ impl Edit {
     fn apply(&self, m: &ArchModel, w: &Wall) -> Result<Wall> {
         let mut out = w.clone();
         self.apply_type(&mut out)?;
+        if self.kind.is_some() {
+            // What the type it had put under it goes with that type.
+            let under = |t: &str| m.ruling_type(t).is_some_and(|t| t.below.is_some());
+            if under(&w.wall_type) && !out.wall_type.eq_ignore_ascii_case(&w.wall_type) {
+                out.split = None;
+            }
+        }
+        let bare = out.divider || out.retaining;
+        if let Some(t) = m.ruling_type(&out.wall_type).filter(|_| out.retaining && self.kind.is_some()) {
+            return Err(bad(CMD, format!("{} is a retaining wall and has no layers, so it can't be of the type `{}`", wall_label(w.id), t.name)));
+        }
+        ruled_thickness(CMD, m, &out.wall_type, self.thickness.filter(|_| !bare), &wall_label(w.id))?;
+        if m.wall_ruler(&out).is_some() && self.kind.is_some() && self.exterior.is_none() {
+            // A type of the drawing's own says nothing about where the wall stands.
+            out.exterior = w.exterior;
+        }
+        if m.loses_split(m, w, &out) {
+            let (label, name) = (wall_label(w.id), &out.wall_type);
+            return Err(bad(
+                CMD,
+                format!("{label} is split by hand, and `{name}` has a type below it that would replace that: take the split off first"),
+            ));
+        }
+        m.follow_type(&mut out);
         self.apply_height(m, &mut out)?;
         let label = wall_label(w.id);
         if let Some(split) = &out.split {
@@ -238,14 +268,84 @@ fn fits(m: &ArchModel, o: &Opening) -> std::result::Result<(), String> {
     if o.kind == OpeningKind::Niche { validate_niche_depth(m, o.host, o.depth).map_err(|e| e.0) } else { Ok(()) }
 }
 
+/// Refuse a thickness other than the one the type `name` gives its walls; `what` is the wall.
+pub(super) fn ruled_thickness(cmd: &str, m: &ArchModel, name: &str, thickness: Option<f64>, what: &str) -> Result<()> {
+    let (Some(t), Some(given)) = (m.ruling_type(name), thickness) else { return Ok(()) };
+    let total = m.type_below(t).map_or_else(|| t.total(), |(b, _)| b.total());
+    if (given - total).abs() < 1e-6 {
+        return Ok(());
+    }
+    Err(bad(cmd, format!("{what} is as thick as its type `{}`, {total:.3} m: change the type, or give the wall another one", t.name)))
+}
+
+/// Give the walls `ids` of `m` what their types say, as `before` was made into `m`: their thickness, their layers and their
+/// lower part. The face each type names stays, and what is joined to a wall or stands against it follows. The walls that
+/// could not shift without coming apart from another one, and so grew to both sides, are the answer.
+pub(super) fn follow_types(cmd: &str, m: &mut ArchModel, before: &ArchModel, ids: &[ArchId]) -> Result<Vec<ArchId>> {
+    let mut walls = std::mem::take(&mut m.walls);
+    walls.iter_mut().filter(|w| ids.contains(&w.id)).for_each(|w| m.follow_type(w));
+    m.walls = walls;
+    let shifted = cadcraft_arch::wall_shift::shift_walls(before, &super::walltype::shifts(before, m, ids));
+    for w in &mut m.walls {
+        let Some(&(start, end)) = shifted.ends.get(&w.id) else { continue };
+        let (was, now) = (w.end - w.start, end - start);
+        if now.dot(was) <= 0.0 || now.len() < super::MIN_WALL_LENGTH {
+            return Err(bad(cmd, format!("{} would have no length left", wall_label(w.id))));
+        }
+        // What is in the wall keeps its place in the house.
+        let along = (start - w.start).dot(was.normalized());
+        m.openings.iter_mut().filter(|o| o.host == w.id).for_each(|o| o.offset -= along);
+        m.electrical.iter_mut().filter(|e| e.wall == w.id).for_each(|e| e.offset -= along);
+        (w.start, w.end) = (start, end);
+    }
+    let changed: Vec<ArchId> = m.walls.iter().zip(&before.walls).filter(|(a, b)| a != b).map(|(a, _)| a.id).collect();
+    for id in &changed {
+        let (Some(was), Some(now)) = (before.wall(*id), m.wall(*id).cloned()) else { continue };
+        let label = wall_label(*id);
+        if now.split.as_ref().is_some_and(|s| now.height < s.height + 0.1) {
+            return Err(bad(cmd, format!("{label} is {:.3} m high: what is below its type must end at least 0.1 m lower", now.height)));
+        }
+        if now.split.as_ref().is_some_and(|s| s.upper_thickness > now.thickness + 1e-9) {
+            return Err(bad(cmd, format!("{label} is split: its lower part would be thinner than its upper one")));
+        }
+        if now.curve.is_some_and(|c| c.placed(now.start, now.end).min_radius() < now.thickness / 2.0 + MIN_INSIDE_RADIUS) {
+            return Err(bad(cmd, format!("the curve of {label} is too tight for a wall {:.3} thick", now.thickness)));
+        }
+        let half = (now.thickness - was.thickness) / 2.0;
+        let line = if was.is_curved() { 0.0 } else { (now.start - was.start).dot((was.end - was.start).normalized().perp()) };
+        push_faces(m, was, line + half, line - half);
+    }
+    for o in m.openings.iter().filter(|o| changed.contains(&o.host)) {
+        if let (Err(why), Some(Ok(()))) = (fits(m, o), before.openings.iter().find(|b| b.id == o.id).map(|b| fits(before, b))) {
+            return Err(bad(cmd, format!("o{} would no longer fit {}: {why}", o.id.0, wall_label(o.host))));
+        }
+    }
+    for e in m.electrical.iter().filter(|e| changed.contains(&e.wall)) {
+        let on = |m: &ArchModel, at: f64| m.wall(e.wall).is_some_and(|w| at >= 0.0 && at <= w.length());
+        if !on(m, e.offset) && before.electrical.iter().find(|b| b.id == e.id).is_some_and(|b| on(before, b.offset)) {
+            return Err(bad(
+                cmd,
+                format!("{} would no longer be on {}: move it first", cadcraft_doc::arch::electrical_label(e.id), wall_label(e.wall)),
+            ));
+        }
+    }
+    Ok(shifted.kept)
+}
+
 /// Move what stands against wall `w`'s faces, or hangs on them, by `by` away from its centre line; what is set in
 /// a cabinet goes with it.
 fn push_out(m: &mut ArchModel, w: &Wall, by: f64) {
+    push_faces(m, w, by, -by);
+}
+
+/// Move what stands against wall `w`'s left face, or hangs on it, by `left` to the left, and what is on its right face by
+/// `right` to the left; what is set in a cabinet goes with it.
+fn push_faces(m: &mut ArchModel, w: &Wall, left: f64, right: f64) {
     let Some(path) = w.path() else { return };
     let (length, half) = (path.length(), w.thickness / 2.0);
     let out_by = |p: Vec2| {
         let (u, n) = path.project(p);
-        path.point(u, n + by * n.signum()) - p
+        path.point(u, n + if n < 0.0 { right } else { left }) - p
     };
     let against = |p: Vec2| {
         let (u, n) = path.project(p);
@@ -286,10 +386,16 @@ fn run_wall_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let before = s.doc()?.arch.clone();
     let edit = Edit::parse(&before, p)?;
     change_walls(s, None, |m| {
+        // A wall that goes to a type of the drawing's own keeps the face the type names, as when the type changes.
+        let mut ruled = Vec::new();
         for id in &ids {
             let Some(w) = before.wall(*id) else { continue };
             let new = edit.apply(&before, w)?;
-            push_out(m, w, (new.thickness - w.thickness) / 2.0);
+            if before.wall_ruler(&new).is_some() {
+                ruled.push(*id);
+            } else {
+                push_out(m, w, (new.thickness - w.thickness) / 2.0);
+            }
             if is_glass_type(&new.wall_type) && !m.types.iter().any(|t| is_glass_type(&t.name)) {
                 m.types.push(cadcraft_doc::arch::glass_wall_type());
             }
@@ -297,7 +403,10 @@ fn run_wall_edit(s: &mut Session, p: &Value) -> Result<Value> {
                 *slot = new;
             }
         }
-        for o in m.openings.iter().filter(|o| ids.contains(&o.host)) {
+        if !ruled.is_empty() {
+            follow_types(CMD, m, &before, &ruled)?;
+        }
+        for o in m.openings.iter().filter(|o| ids.contains(&o.host) && !ruled.contains(&o.host)) {
             if let (Err(why), Ok(())) = (fits(m, o), fits(&before, o)) {
                 return Err(bad(CMD, format!("o{} would no longer fit {}: {why}", o.id.0, wall_label(o.host))));
             }

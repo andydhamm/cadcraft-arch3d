@@ -56,10 +56,15 @@ fn own(w: &Wall) -> Option<&WallFraming> {
 }
 
 /// The stud `w` gets with the settings `f`, when a real one fits in it.
-fn stud_of(f: &FrameSettings, layout: &FrameLayout, w: &Wall) -> Option<LumberSize> {
+fn stud_of(model: &ArchModel, f: &FrameSettings, layout: &FrameLayout, w: &Wall) -> Option<LumberSize> {
+    let w = &*model.framed_wall(w);
     let usual = if w.exterior { &layout.exterior_stud } else { &layout.interior_stud };
     let asked = own(w).and_then(|own| own.stud.as_ref()).unwrap_or(usual);
-    meet::stud_size(w, asked, f.standard)
+    // In a wall with layers they stand in its main one.
+    match model.main_layer(w, Side::Right, false) {
+        Some((lo, hi)) => asked.fitting(f.standard, hi - lo).map(|s| LumberSize { plies: 1, ..s }),
+        None => meet::stud_size(w, asked, f.standard),
+    }
 }
 
 /// The distance between the studs `w` gets.
@@ -72,7 +77,7 @@ pub fn unframed(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     let thin = || {
         let usual = FrameSettings::default();
         let f = model.frame.as_ref().unwrap_or(&usual);
-        stud_of(f, &f.layout(), w).is_none().then_some("thin")
+        stud_of(model, f, &f.layout(), w).is_none().then_some("thin")
     };
     not_built_of_studs(model, w).or_else(thin)
 }
@@ -89,6 +94,19 @@ fn not_built_of_studs(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(is, why)| is.then_some(why))
+    .or_else(|| on_another_wall(model, w))
+}
+
+/// Why the studs of the upper part of `w` can't go down through its lower one, a wall type of its own: that is of concrete,
+/// or its main layer is not where they stand.
+fn on_another_wall(model: &ArchModel, w: &Wall) -> Option<&'static str> {
+    let parts = model.layered_parts(w);
+    let [low, _] = parts.as_slice() else { return None };
+    if model.is_concrete_wall(&Wall { wall_type: low.ty.name.clone(), ..Wall::default() }) {
+        return Some("concrete");
+    }
+    let ((a, b), (p, q)) = (model.main_layer(w, Side::Right, true)?, model.main_layer(w, Side::Right, false)?);
+    (p < a - 1e-6 || q > b + 1e-6).then_some("below")
 }
 
 /// Whether `w` is to show its framing in place of its finish; [`HouseFrame::shows`] says whether it has one to show.
@@ -596,13 +614,14 @@ impl<'a> WallAt<'a> {
     fn of(model: &'a ArchModel, (f, layout): (&FrameSettings, &FrameLayout), prints: &mut PrintsOf) -> Vec<WallAt<'a>> {
         let one = |wall: &'a Wall| {
             let span = crate::wall_top::wall_span(model, wall);
-            let stud = if not_built_of_studs(model, wall).is_some() { None } else { stud_of(f, layout, wall) };
+            let stud = if not_built_of_studs(model, wall).is_some() { None } else { stud_of(model, f, layout, wall) };
             let outer = match (&stud, wall.exterior) {
                 (Some(_), true) => crate::outer_side::side_of(model, prints.of(wall.base_level).joined.as_deref(), wall),
                 (Some(_), false) => meet::fixed_side(wall),
                 _ => Side::Right,
             };
-            let strips = meet::strips_of(wall, span, outer, stud.as_ref());
+            let main = model.main_layer(wall, outer, false).filter(|_| stud.is_some());
+            let strips = meet::strips_of(wall, span, (outer, main), stud.as_ref());
             WallAt { wall, span, stud, outer, strips }
         };
         let mut out: Vec<WallAt> = model.walls.iter().map(one).collect();
@@ -725,7 +744,7 @@ fn wall_inputs(
         let here = under_roof.as_deref().unwrap_or(here);
         let (top, roof_top) = storeys::top_line(here, (base, glass.unwrap_or(top)), len, roof_top);
         let input = wall::WallIn {
-            wall: w.clone(),
+            wall: model.framed_wall(w).into_owned(),
             span: (base, top),
             roof_top,
             openings: on.collect(),

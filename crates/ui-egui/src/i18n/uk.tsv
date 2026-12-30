@@ -2054,6 +2054,51 @@
 	Furnishing	Меблі
 	Exterior	Зовнішня
 	Wall type	Тип стіни
+	Layer {n}: {what}	Шар {n}: {what}
+	Wall layer	Шар стіни
+	Layer thickness	Товщина шару
+	Filled	Суцільна заливка
+	Air gap	Повітряний зазор
+	As the house	Як у будинку
+	Board	Плита
+	By function	За призначенням
+	Delete Wall Type	Видалити тип стіни
+	Dimensions to	Розміри до
+	Draw Walls of This Type	Креслити стіни цього типу
+	Draw With Wall Type	Креслити з типом стіни
+	Edit Wall Type	Редагувати тип стіни
+	Finish	Оздоблення
+	Function	Призначення
+	Get From User Catalog	Взяти з каталогу користувача
+	Give It to the Selected Walls	Призначити вибраним стінам
+	Insert After	Вставити після
+	Insert Before	Вставити перед
+	Inside	Усередині
+	Insulation	Утеплення
+	List Wall Types	Список типів стін
+	Main layer	Основний шар
+	Move to Inside	Пересунути всередину
+	Move to Outside	Пересунути назовні
+	My wall	Моя стіна
+	New Wall Type	Новий тип стіни
+	R-value	Опір R
+	R-value of all layers: {r}	Опір R усіх шарів: {r}
+	Section from outside to inside: {layers}	Розріз ззовні всередину: {layers}
+	Sheathing	Обшивка
+	Side that stays	Незмінна сторона
+	Structure	Несний шар
+	Surface	Поверхня
+	This drawing has no wall types yet. Press New to make one.	У цьому кресленні ще немає типів стін. Натисніть «Новий», щоб створити.
+	Total thickness: {total}	Загальна товщина: {total}
+	Type below	Тип унизу
+	Up to height	До висоти
+	User catalog	Каталог користувача
+	Wall Type From User Catalog	Тип стіни з каталогу користувача
+	Wall Types	Типи стін
+	Wall Types...	Типи стін...
+	New walls of this type are inside walls.	Нові стіни цього типу є внутрішніми.
+	New walls of this type are outside walls.	Нові стіни цього типу є зовнішніми.
+	Walls of this type have thicknesses of their own until you change it here.	Стіни цього типу мають власну товщину, доки ви не зміните його тут.
 	To ceiling	До стелі
 	Width	Ширина
 	Sill	Підвіконня

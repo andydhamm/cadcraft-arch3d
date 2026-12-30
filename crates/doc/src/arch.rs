@@ -46,6 +46,7 @@ pub mod timber;
 pub mod transform;
 pub mod trim;
 mod validate;
+pub mod wall_type;
 pub use autodim::*;
 pub use backdrop::*;
 pub use casework::*;
@@ -82,6 +83,7 @@ pub use sheet::*;
 pub use site::*;
 pub use timber::*;
 pub use trim::*;
+pub use wall_type::*;
 
 /// A stable identifier for an architectural object.
 ///
@@ -606,6 +608,13 @@ pub struct WallSplit {
     pub upper_thickness: f64,
 }
 
+impl WallSplit {
+    /// A wall of the type `upper`, `upper_thickness` thick, over the height `height`.
+    pub fn new(height: f64, upper: impl Into<String>, upper_thickness: f64) -> WallSplit {
+        WallSplit { height, upper: upper.into(), upper_thickness }
+    }
+}
+
 pub fn is_glass_type(name: &str) -> bool {
     name.trim().eq_ignore_ascii_case(GLASS_WALL_TYPE)
 }
@@ -613,8 +622,9 @@ pub fn is_glass_type(name: &str) -> bool {
 pub fn glass_wall_type() -> WallType {
     WallType {
         name: GLASS_WALL_TYPE.to_string(),
-        layers: vec![WallLayer { name: "glass".to_string(), thickness: GLASS_THICKNESS, material: "glass".to_string() }],
+        layers: vec![WallLayer { name: "glass".to_string(), thickness: GLASS_THICKNESS, material: "glass".to_string(), ..WallLayer::default() }],
         reference: RefSide::Centre,
+        ..WallType::default()
     }
 }
 
@@ -624,7 +634,7 @@ fn default_wall_type() -> String {
 
 /// A builtin wall-type name always accepted even without a `WallType` entry in
 /// `ArchModel::types` (matches the names the `wall` command can store).
-fn is_builtin_wall_type(name: &str) -> bool {
+pub fn is_builtin_wall_type(name: &str) -> bool {
     matches!(name.to_lowercase().as_str(), "exterior" | "interior" | "knee" | "railing" | "retaining" | "glass")
 }
 
@@ -756,6 +766,18 @@ pub struct WallLayer {
     pub name: String,
     pub thickness: f64,
     pub material: String,
+    /// What it is for; `None` on a type from before layers said so ([`WallLayer::role`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub function: Option<LayerFunction>,
+    /// How it is filled in plans and sections: `none`, `solid` or a hatch pattern; `None` = as its function is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// The weight of its line towards the next layer inwards (mm); `None` = thin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<f64>,
+    /// Its R-value as typed in, in the unit the person uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r_value: Option<f64>,
 }
 
 /// A named wall type with its layer build-up and reference side.
@@ -763,8 +785,33 @@ pub struct WallLayer {
 #[serde(rename_all = "camelCase", default)]
 pub struct WallType {
     pub name: String,
+    /// From outside to inside. A wall that has no outside has its right side there.
     pub layers: Vec<WallLayer>,
+    /// The face that stays where it is when the type changes its thickness ([`RefSide::key`]).
     pub reference: RefSide,
+    /// Whether the walls of the type take their thickness and their layers from it: a type that the `walltype` commands
+    /// made or changed. The walls of any other type have their own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rules: bool,
+    /// Its main layer, counted from 1 from outside; `None` = its structure ([`WallType::main`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main_layer: Option<u32>,
+    /// Where dimensions of its walls measure to.
+    #[serde(skip_serializing_if = "is_surface")]
+    pub dimension_to: DimensionTo,
+    /// The studs of its walls; `None` = the house's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stud: Option<LumberSize>,
+    /// How far apart they stand (m); `None` = as in the house.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stud_spacing: Option<f64>,
+    /// Another type under it: its walls are pony walls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub below: Option<BelowPart>,
+}
+
+fn is_surface(d: &DimensionTo) -> bool {
+    *d == DimensionTo::Surface
 }
 
 /// Per-wall join override. `Auto`/`Mitre` mean the solver decides.
@@ -1732,6 +1779,12 @@ pub struct ViewRing {
     pub points: Vec<[f64; 2]>,
     /// Drawn as its outline alone.
     pub hollow: bool,
+    /// The layer of a wall's type it is, counted from 1 from outside.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<u32>,
+    /// How that layer is filled ([`WallLayer::filling`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub fill: String,
 }
 
 impl ViewRing {
@@ -2565,21 +2618,23 @@ impl Default for ArchModel {
                 WallType {
                     name: "Exterior".into(),
                     layers: vec![
-                        WallLayer { name: "siding".into(), thickness: 0.02, material: "siding".into() },
-                        WallLayer { name: "sheathing".into(), thickness: 0.015, material: "sheathing".into() },
-                        WallLayer { name: "stud".into(), thickness: 0.09, material: "stud".into() },
-                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into() },
+                        WallLayer { name: "siding".into(), thickness: 0.02, material: "siding".into(), ..WallLayer::default() },
+                        WallLayer { name: "sheathing".into(), thickness: 0.015, material: "sheathing".into(), ..WallLayer::default() },
+                        WallLayer { name: "stud".into(), thickness: 0.09, material: "stud".into(), ..WallLayer::default() },
+                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into(), ..WallLayer::default() },
                     ],
                     reference: RefSide::Left,
+                    ..WallType::default()
                 },
                 WallType {
                     name: "Interior".into(),
                     layers: vec![
-                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into() },
-                        WallLayer { name: "stud".into(), thickness: 0.074, material: "stud".into() },
-                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into() },
+                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into(), ..WallLayer::default() },
+                        WallLayer { name: "stud".into(), thickness: 0.074, material: "stud".into(), ..WallLayer::default() },
+                        WallLayer { name: "drywall".into(), thickness: 0.013, material: "drywall".into(), ..WallLayer::default() },
                     ],
                     reference: RefSide::Centre,
+                    ..WallType::default()
                 },
                 glass_wall_type(),
             ],
@@ -3304,6 +3359,34 @@ mod tests {
         assert!(w.layers.is_empty());
         assert_eq!(w.start, Vec2::new(0.0, 0.0));
         assert_eq!(w.end, Vec2::new(1.0, 0.0));
+    }
+
+    /// A wall's layer bands are stored as pairs of name and thickness and survive a JSON round trip
+    /// with the model, so a saved drawing keeps the build-up it was drawn with.
+    #[test]
+    fn wall_layer_bands_round_trip_with_a_model() {
+        let mut m = ArchModel::default();
+        let id = m.push_wall(Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.138,
+            height: 2.7,
+            layers: vec![("siding".into(), 0.02), ("sheathing".into(), 0.015), ("stud".into(), 0.09)],
+            ..Wall::default()
+        });
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains("\"layers\""), "bands written nowhere: {json}");
+        let back: ArchModel = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            back.wall(id).map(|w| w.layers.clone()),
+            Some(vec![("siding".to_string(), 0.02), ("sheathing".to_string(), 0.015), ("stud".to_string(), 0.09)])
+        );
+        // A wall without bands writes the empty list it always wrote and comes back empty.
+        let plain = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 0.2);
+        let v = serde_json::to_value(&plain).unwrap();
+        assert_eq!(v["layers"], serde_json::json!([]));
+        let round: Wall = serde_json::from_value(v).unwrap();
+        assert!(round.layers.is_empty());
     }
 
     #[test]

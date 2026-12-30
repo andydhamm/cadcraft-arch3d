@@ -30,9 +30,25 @@ pub const SLAB_EDGE_DEPTH: f64 = 0.3;
 /// The wall type a basement's exterior walls take.
 pub const CONCRETE_WALL_TYPE: &str = "Concrete 0.2";
 
+/// Whether a layer of this name is cast or laid, so that nothing in it is a stud.
+pub(super) fn is_masonry(name: &str) -> bool {
+    let name = name.to_lowercase();
+    // The word itself, more of them, or what is built of them: blocking and stonecoat are something else.
+    let is = |w: &str| {
+        let rest = ["concrete", "masonry", "brick", "block", "stone", "adobe"].iter().find_map(|word| w.strip_prefix(word));
+        rest.is_some_and(|rest| matches!(rest, "" | "s" | "work"))
+    };
+    name.split(|c: char| !c.is_alphanumeric()).any(is)
+}
+
 impl super::ArchModel {
-    /// Whether `w` is of a concrete wall type: one whose thickest layer is concrete.
+    /// Whether `w` is of a concrete wall type: one whose thickest layer is concrete. A type that rules its walls is one when
+    /// its main layer is of concrete or masonry and it doesn't say what studs it has.
     pub fn is_concrete_wall(&self, w: &super::Wall) -> bool {
+        if let Some(t) = self.wall_ruler(w) {
+            let main = t.main().and_then(|i| t.layers.get(i)).filter(|_| t.stud.is_none() && t.stud_spacing.is_none());
+            return main.is_some_and(|l| [&l.material, &l.name].iter().any(|n| is_masonry(n)));
+        }
         let layers = self.wall_type(&w.wall_type).map(|t| &t.layers);
         match layers.and_then(|l| l.iter().max_by(|a, b| a.thickness.total_cmp(&b.thickness))) {
             Some(thickest) => [&thickest.material, &thickest.name].iter().any(|n| n.eq_ignore_ascii_case("concrete")),

@@ -58,6 +58,7 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         m if m.starts_with("railing-") => "railing",
         "terrain" => "terrain",
         m if m.starts_with("wall-") && crate::glb::finish_of(m).is_some() => "wall",
+        m if m.starts_with("wall-face:") => "wall",
         m if m.starts_with("roof-") && crate::glb::finish_of(m).is_some() => "roof",
         m if m.starts_with("floor-") && crate::glb::finish_of(m).is_some() => "floor",
         m if m.starts_with("window-") || m.starts_with("door-") => "opening",
@@ -201,6 +202,7 @@ mod tests {
     #[test]
     fn materials_map_to_their_objects_kind() {
         assert_eq!(kind_of("wall"), "wall");
+        assert_eq!(kind_of("wall-face:finish:brick"), "wall");
         assert_eq!(kind_of("window-glass"), "opening");
         assert_eq!(kind_of("door-leaf"), "opening");
         assert_eq!(kind_of("plant-trunk"), "plant");

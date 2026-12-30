@@ -8,7 +8,7 @@
 //! above the underside, that ceiling follows the underside there ([`adjust`]) and the room carries
 //! a warning ([`ceiling_warning`]).
 
-use cadcraft_doc::arch::{ArchModel, Room, room_label};
+use cadcraft_doc::arch::{ArchModel, Room, Side, Wall, room_label};
 use cadcraft_geom::Vec2;
 
 use super::{flat_ceiling_z, lowest_underside_over, roof_underside_at};
@@ -67,12 +67,58 @@ pub fn ceiling_warning(model: &ArchModel, room: &Room) -> Option<String> {
     })
 }
 
+/// The top of the inside wall `w` beside a room whose ceiling follows the roof, along it and over its bottom `base`: it
+/// rises from its own top `top` to the underside of the roof. `None` for a wall that does not.
+pub(crate) fn risen_top(model: &ArchModel, w: &Wall, base: f64, top: f64) -> Option<Vec<Vec2>> {
+    let len = w.length();
+    if model.roofs.is_empty() || w.is_curved() || w.divider || w.retaining || !(len.is_finite() && len > 1e-6) {
+        return None;
+    }
+    let vaulted = |side| {
+        let id = crate::paint::wall_side_room(model, w, side);
+        id.and_then(|id| model.rooms.iter().find(|r| r.id == id)).is_some_and(|r| !r.flat_ceiling && r.room_type.has_ceiling())
+    };
+    if !vaulted(Side::Left) && !vaulted(Side::Right) {
+        return None;
+    }
+    let roofs = crate::roof_parts::ceiling_roofs(model, w.base_level, &[w.start, w.end]);
+    let planes = || roofs.iter().flat_map(|r| &r.planes).filter(|p| p.ring.len() >= 3);
+    let dir = (w.end - w.start) / len;
+    // Between two edges of the roof's planes the underside is straight.
+    let mut at = vec![0.0, len];
+    for (a, b) in planes().flat_map(|p| super::ring_edges(&p.ring)) {
+        let (p, q) = ((a - w.start).cross(dir), (b - w.start).cross(dir));
+        if (p > 0.0) != (q > 0.0) {
+            at.push((a.lerp(b, p / (p - q)) - w.start).dot(dir));
+        }
+    }
+    at.retain(|u| (0.0..=len).contains(u));
+    at.sort_by(f64::total_cmp);
+    let step = len * 1e-9;
+    let height = |u: f64| super::lowest_over(planes(), w.start + dir * u).unwrap_or(top) - base;
+    let low = top - base;
+    let mut out: Vec<Vec2> = Vec::new();
+    for w in at.windows(2) {
+        let [a, b] = w else { continue };
+        if b - a <= 4.0 * step {
+            continue;
+        }
+        let (p, q) = (Vec2::new(*a, height(a + step)), Vec2::new(*b, height(b - step)));
+        out.push(Vec2::new(p.x, p.y.max(low)));
+        if (p.y > low) != (q.y > low) {
+            out.push(p.lerp(q, (low - p.y) / (q.y - p.y)));
+        }
+        out.push(Vec2::new(q.x, q.y.max(low)));
+    }
+    out.iter().any(|p| p.y > low + ABOVE).then_some(out)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::super::{flat_ceiling_z, rough_ceiling_in};
     use super::*;
-    use cadcraft_doc::arch::{Level, Roof, RoofDirective, RoofPlane, RoomType, Wall};
+    use cadcraft_doc::arch::{Level, Roof, RoofDirective, RoofPlane, RoomType};
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Vec2> {
         vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)]

@@ -89,6 +89,7 @@ pub mod views;
 pub(crate) mod wall_cuts;
 mod wall_drop;
 mod wall_ends;
+pub mod wall_faces;
 pub(crate) mod wall_rise;
 mod wall_wedge;
 pub mod walls;

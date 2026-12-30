@@ -58,7 +58,8 @@ pub(super) fn wall_rows(model: &ArchModel, w: &Wall) -> Vec<ArchField> {
         return Vec::new();
     };
     let layout = f.layout();
-    let own = w.framing.as_deref().cloned().unwrap_or_default();
+    // What the wall does not say comes from its type, then from the house.
+    let own = model.framed_wall(w).framing.as_deref().cloned().unwrap_or_default();
     // Whether joists rest on an inside wall is worked out with the floor over it.
     let bears = own.bearing.unwrap_or_else(|| w.exterior || in_frame(model, |f| f.bears(w.id)));
     let stud = own.stud.unwrap_or(if w.exterior { layout.exterior_stud } else { layout.interior_stud });
@@ -349,6 +350,22 @@ mod tests {
         }
         app.run("room.edit", json!({ "id": "r0", "type": "utility" })).unwrap();
         assert!(floors(&app).contains(&"wood".to_string()));
+    }
+
+    #[test]
+    fn a_wall_shows_the_studs_its_type_says() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let layers = json!([{"material": "wood", "thickness": 0.14, "function": "structure"}]);
+        app.run("walltype", json!({ "name": "Mine", "layers": layers, "studSize": "2x4", "studSpacing": 0.3 })).unwrap();
+        app.run("wall", json!({ "points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true, "type": "Mine" })).unwrap();
+        app.run("framing", json!({ "enabled": true })).unwrap();
+        let of = |app: &CadApp, key: &str| {
+            let fields = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap().fields;
+            fields.into_iter().find(|f| f.key == key).unwrap().value
+        };
+        assert_eq!((of(&app, "framing:studSize"), of(&app, "framing:studSpacing")), (json!("2x4"), json!(0.3)));
+        app.run("wall.framing", json!({ "id": "w0", "studSpacing": 0.6 })).unwrap();
+        assert_eq!((of(&app, "framing:studSize"), of(&app, "framing:studSpacing")), (json!("2x4"), json!(0.6)));
     }
 
     #[test]
