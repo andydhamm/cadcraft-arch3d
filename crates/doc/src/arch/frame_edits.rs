@@ -226,7 +226,7 @@ pub fn split(edits: Vec<MemberEdit>, at: f64) -> (Vec<MemberEdit>, Vec<MemberEdi
             before.push(edit.clone());
         }
         if past || on_opening {
-            shift(std::iter::once(&mut edit).collect::<Vec<_>>().as_mut(), -at);
+            each_place_mut(&mut edit, |p| *p = p.shifted(-at));
             after.push(edit);
         }
     }
@@ -367,21 +367,24 @@ mod tests {
             edits[2],
             MemberEdit::Change {
                 on: stud(EditPlace::Opening { opening: ArchId(2), side: EditSide::Right }),
-                to: Some(EditPlace::Along(4.0)),
+                to: Some(EditPlace::Along(0.0)),
                 size: None
             }
         );
 
         // Split: by where the piece is now (`to`, else `on`); those of an opening go into both.
         let (before, after) = split(edits, 6.5);
-        assert_eq!(before.len(), 3, "the two of this side and the one of the opening: {before:?}");
-        assert_eq!(after.len(), 3, "the one past it and the one of the opening: {after:?}");
-        // The first two lie on either side of the split; the opening's is in both lists unchanged.
-        assert!(before[0].to().is_some_and(|to| to.along() == Some(6.0)));
-        assert!(before[1].to().is_some_and(|at| at.along() == Some(8.0 - 6.5)) || before[1].to().is_some_and(|at| at.along() == Some(8.0)));
-        assert_eq!(before[2], after[2]);
+        assert_eq!(before.len(), 2, "the one of this side and the one of the opening: {before:?}");
+        assert_eq!(after.len(), 2, "the one past it and the one of the opening: {after:?}");
+        // The piece this side of the split keeps the place it is put at.
+        assert_eq!(before[0], MemberEdit::Change { on: stud(EditPlace::Along(7.0)), to: Some(EditPlace::Along(6.0)), size: None });
         // The second list is shifted by -at.
-        assert!(after[1].to().is_some_and(|at| (at.along().unwrap_or_default() + 6.5 - 8.0).abs() < 1e-12), "{after:?}");
+        assert_eq!(after[0], MemberEdit::Add { id: 1, role: "stud".into(), at: EditPlace::Along(1.5), size: None });
+        // The one of the opening is in both lists: unchanged before, shifted after, and its opening keeps its side.
+        assert_eq!(before[1].to(), Some(EditPlace::Along(0.0)));
+        assert_eq!(after[1].to(), Some(EditPlace::Along(-6.5)));
+        assert_eq!(before[1].opening(), Some((ArchId(2), EditSide::Right)));
+        assert_eq!(before[1].opening(), after[1].opening());
     }
 
     #[test]
@@ -419,6 +422,17 @@ mod tests {
                 MemberEdit::Change { on, .. } => Some(on.place),
                 MemberEdit::Remove { on } => Some(on.place),
                 MemberEdit::Add { at, .. } => Some(*at),
+            }
+        }
+
+        /// The opening of the piece named here, when it names one.
+        fn opening(&self) -> Option<(ArchId, EditSide)> {
+            match self {
+                MemberEdit::Change { on, .. } | MemberEdit::Remove { on } => match on.place {
+                    EditPlace::Opening { opening, side } => Some((opening, side)),
+                    _ => None,
+                },
+                MemberEdit::Add { .. } => None,
             }
         }
     }
