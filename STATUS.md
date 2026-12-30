@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 2 of 17 segments merged · 1 of 11 acceptance checks**
 
@@ -43,7 +43,7 @@ Updated 2026-12-30 18:45 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 7.9 h so far · expected done Jan 01 18:09–Jan 28 22:49 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 8.1 h so far · expected done Jan 01 19:53–Jan 29 20:58 UTC |
 | 34 | Trusses for gable and shed roofs | planning | — | — |
 | 35 | The edit toolbar | planned | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
@@ -59,13 +59,13 @@ Updated 2026-12-30 18:45 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-10 queued, 2 merged, 1 merging, 1 gate, 1 working, 1 escalate, 1 stuck
+10 queued, 2 merged, 2 merging, 1 gate, 1 escalate, 1 stuck
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `upstream-sync-00352159f` | merge upstream upstream/main up to 00352159f (39 commits) | merging | qwen4-ws1 |
-| `p33-piece-names` | A piece found by its name | gate | qwen4-ws1 |
-| `p33-edits-follow` | Changes go with their wall, room or roof | working | tturbo-mac |
+| `p33-piece-names` | A piece found by its name | merging | qwen4-ws1 |
+| `p33-edits-follow` | Changes go with their wall, room or roof | gate | tturbo-mac |
 | `p33-count` | The count of the frame | escalate |  |
 
 ## Recent merges
@@ -100,7 +100,7 @@ Updated 2026-12-30 18:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | yielding | 2207 |
 | qwen4-mac2 | qwen4 | idle | 9 |
-| qwen4-ws1 | qwen4 | gate | 656 |
+| qwen4-ws1 | qwen4 | idle | 657 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | gate | 291 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1804 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1805 |
