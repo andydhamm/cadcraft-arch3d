@@ -149,3 +149,47 @@ fn a_curved_wall_moves_with_its_centre() {
     assert!((b.center[0] - a.center[0] - by.x).abs() < 1e-9 && (b.center[1] - a.center[1] - by.y).abs() < 1e-9);
     assert!(preview(&part_of(&m, &[m.walls[0].id]), &Mat3::translate(Vec2::ZERO)).len() > 2);
 }
+
+#[test]
+fn a_pasted_wall_keeps_its_paint_and_that_of_what_is_in_it() {
+    let mut s = Session::new();
+    go(&mut s, "wall", json!({"points": [[0, 0], [4, 0]], "thickness": 0.2}));
+    go(&mut s, "wall", json!({"points": [[0, 3], [4, 3]], "thickness": 0.2}));
+    go(&mut s, "door", json!({"wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.05}));
+    let door = arch(&s).openings[0].id;
+    let paint = cadcraft_doc::arch::Paint { material: cadcraft_doc::arch::MaterialRef::parse("color:#aa3311"), ..Default::default() };
+    let on = |m: &ArchModel, w: ArchId, o: ArchId| {
+        let side = cadcraft_doc::arch::Surface::WallSide { wall: w, side: cadcraft_doc::arch::Side::Right };
+        [side, cadcraft_doc::arch::Surface::Casing(o)].map(|f| m.paints.get(&f.key()).cloned())
+    };
+    {
+        let d = s.doc_mut().unwrap();
+        let wall = d.arch.walls[0].id;
+        for f in [cadcraft_doc::arch::Surface::WallSide { wall, side: cadcraft_doc::arch::Side::Right }, cadcraft_doc::arch::Surface::Casing(door)] {
+            d.arch.paints.insert(f.key(), paint.clone());
+        }
+        d.touch_arch();
+    }
+    let first = handles(&s)[0];
+    go(&mut s, "copyclip", json!({"handles": [first]}));
+    go(&mut s, "pasteclip", json!({"at": [10, 10]}));
+    let m = arch(&s);
+    assert_eq!((m.walls.len(), m.openings.len(), m.paints.len()), (3, 2, 4));
+    assert_eq!(on(&m, m.walls[2].id, m.openings[1].id), [Some(paint.clone()), Some(paint)]);
+}
+
+#[test]
+fn a_paste_that_the_type_here_does_not_fit_is_refused() {
+    let mut m = storeyed(1);
+    m.types.retain(|t| t.name != "Interior");
+    m.types.push(WallType { rules: true, ..typed("Low", 0.3) });
+    m.types.push(WallType {
+        rules: true,
+        below: Some(cadcraft_doc::arch::BelowPart { wall_type: "Low".into(), height: 0.9 }),
+        ..typed("Interior", 0.2)
+    });
+    let mut part = storeyed(1);
+    part.push_wall(Wall { wall_type: "interior".into(), height: 0.8, ..wall_on(0, None) });
+    let why = put(&mut m, &part, Vec2::ZERO).unwrap_err().to_string();
+    assert!(why.contains("0.800") && why.contains("0.900"), "{why}");
+}

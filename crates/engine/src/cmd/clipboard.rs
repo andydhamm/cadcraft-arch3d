@@ -207,7 +207,7 @@ pub(crate) fn paste_block(s: &mut Session, at: Vec2) -> Result<Handle> {
 /// The clipboard as DXF text (base point in `$INSBASE`), for the system clipboard. `None` when
 /// it is empty, very large, or this build has no DXF writer.
 pub fn system_text(s: &Session) -> Option<String> {
-    if s.clipboard.is_empty() || s.clipboard.len() > MAX_SYSTEM_OBJECTS {
+    if is_empty(s) || s.clipboard.len() > MAX_SYSTEM_OBJECTS {
         return None;
     }
     let hooks = super::file::io()?;
@@ -215,6 +215,7 @@ pub fn system_text(s: &Session) -> Option<String> {
     let (renames, mut links) = match &s.clipboard_source {
         Some(c) => {
             d.header = c.defs.header.clone();
+            d.arch = c.defs.arch.clone();
             merge(&mut d, &c.defs, &s.clipboard)
         }
         None => Default::default(),
@@ -269,7 +270,7 @@ pub fn load_system_text(s: &mut Session, text: &str) -> bool {
     }
     let Some(hooks) = super::file::io() else { return false };
     let Ok(mut src) = (hooks.read)(text.as_bytes(), "clipboard.dxf") else { return false };
-    if src.model.is_empty() || src.model.len() > MAX_SYSTEM_OBJECTS {
+    if (src.model.is_empty() && src.arch.walls.is_empty()) || src.model.len() > MAX_SYSTEM_OBJECTS {
         return false;
     }
     // The pictures of OLE objects are not in the text: they are read from the objects, as when a file is opened.
@@ -284,7 +285,10 @@ pub fn load_system_text(s: &mut Session, text: &str) -> bool {
 
     let ents: Vec<Entity> = src.model.iter().map(|e| (**e).clone()).collect();
     let base = src.header.point("INSBASE").map(|p| p.xy()).filter(|p| p.is_finite()).unwrap_or(Vec2::ZERO);
-    let defs = defs_for(&src, &ents);
+    let mut defs = defs_for(&src, &ents);
+    // Only what goes along with walls, as a copy here has it.
+    let walls: Vec<_> = src.arch.walls.iter().map(|w| w.id).collect();
+    defs.arch = super::arch::wall_clip::part_of(&src.arch, &walls);
     set(s, ents, base, defs, None);
     true
 }

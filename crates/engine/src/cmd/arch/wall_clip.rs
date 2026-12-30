@@ -9,6 +9,7 @@ use cadcraft_doc::arch::{
 use cadcraft_doc::{Drawing, EntityKind, Handle, Line};
 use cadcraft_geom::{Mat3, Vec2};
 
+use super::wall::MIN_INSIDE_RADIUS;
 use super::wall_edit::change_walls;
 use crate::cmd::bad;
 use crate::{Result, Session};
@@ -33,6 +34,9 @@ pub(crate) fn part_of(m: &ArchModel, ids: &[ArchId]) -> ArchModel {
     out.walls = m.walls.iter().filter(|w| held.contains(&w.id)).cloned().collect();
     out.openings = m.openings.iter().filter(|o| held.contains(&o.host)).cloned().collect();
     out.electrical = m.electrical.iter().filter(|e| held.contains(&e.wall)).cloned().collect();
+    let own = |kind, id: ArchId| ((kind, id), id);
+    let kept = out.walls.iter().map(|w| own("wall", w.id)).chain(out.openings.iter().map(|o| own("opening", o.id)));
+    out.paints = m.paint_of_copies(&kept.chain(out.electrical.iter().map(|e| own("electrical", e.id))).collect()).into_iter().collect();
     // Types, and those below them: a type below has none below itself.
     let mut names: Vec<&str> = Vec::new();
     for w in &out.walls {
@@ -134,6 +138,13 @@ fn put(m: &mut ArchModel, part: &ArchModel, by: Vec2) -> Result<Vec<ArchId>> {
         }
         // Where the drawing's own type of this name rules, it does so here too.
         m.follow_type(&mut new);
+        if let Some(s) = new.split.as_ref().filter(|s| new.height < s.height + 0.1) {
+            let (high, name, split) = (new.height, &new.wall_type, s.height);
+            return Err(no(format!("a copied wall is {high:.3} m high, and here `{name}` has another type below it up to {split:.3} m")));
+        }
+        if new.curve.is_some_and(|c| c.placed(new.start, new.end).min_radius() < new.thickness / 2.0 + MIN_INSIDE_RADIUS) {
+            return Err(no(format!("the curve of a copied wall is too tight for `{}`, {:.3} m thick here", new.wall_type, new.thickness)));
+        }
         let id = m.push_wall(new);
         walls.insert(w.id, id);
         made.push(id);
@@ -149,12 +160,15 @@ fn put(m: &mut ArchModel, part: &ArchModel, by: Vec2) -> Result<Vec<ArchId>> {
         let (Some(id), Some(group)) = (openings.get(&o.id), o.mull_group.and_then(|g| openings.get(&g))) else { continue };
         m.openings.iter_mut().filter(|x| x.id == *id).for_each(|x| x.mull_group = Some(*group));
     }
+    let mut now = HashMap::new();
     for e in &part.electrical {
         let Some(wall) = walls.get(&e.wall) else { continue };
         let mut new = e.clone();
         (new.wall, new.level) = (*wall, level(e.level));
-        m.push_electrical(new);
+        now.insert(("electrical", e.id), m.push_electrical(new));
     }
+    now.extend(walls.iter().map(|(was, id)| (("wall", *was), *id)).chain(openings.iter().map(|(was, id)| (("opening", *was), *id))));
+    m.paints.extend(part.paint_of_copies(&now));
     Ok(made)
 }
 
