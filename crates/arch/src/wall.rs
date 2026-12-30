@@ -511,9 +511,9 @@ mod tests {
         let perp = (w.end - w.start).normalized().perp();
         let length = w.start.dist(w.end);
         for (name, pts) in &polys {
-            // Each band is as long as the wall and as wide as its layer.
+            // Both long edges are as long as the wall, and the short ones are as wide as the layer.
             assert!(((pts[0] - pts[1]).len() - length).abs() < 1e-9, "band {name} length");
-            assert!(((pts[1] - pts[2]).len() - length).abs() < 1e-9, "band {name} other length");
+            assert!(((pts[2] - pts[3]).len() - length).abs() < 1e-9, "band {name} far length");
         }
         for i in 0..polys.len() - 1 {
             let a = polys[i].1[3];
@@ -524,6 +524,89 @@ mod tests {
         assert!((widths[0] - 0.5).abs() < 1e-9 && (widths[1] - 1.0).abs() < 1e-9 && (widths[2] - 0.5).abs() < 1e-9, "band widths {widths:?}");
         let sum: f64 = widths.iter().sum();
         assert!((sum - w.thickness).abs() < 1e-9, "bands fill {sum} of a {} wall", w.thickness);
+    }
+
+    /// Bands are laid from the outer face inward: the first starts on the outer face, each shares one
+    /// edge with the next, the last ends on the inner face, and together they fill the wall — even
+    /// when one band is wider than the space left of the outer face.
+    #[test]
+    fn layer_bands_lay_from_the_outer_face_to_the_inner_face() {
+        let w = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 2.0,
+            height: 3.0,
+            layers: vec![("a".into(), 0.5), ("b".into(), 1.5)],
+            ..Wall::default()
+        };
+        let polys = wall_layer_polygons(&w);
+        assert_eq!(polys.len(), 2);
+        let perp = (w.end - w.start).normalized().perp();
+        let face = |p: Vec2| (p - w.start).dot(perp);
+        let widths: Vec<f64> = polys.iter().map(|(_, pts)| (pts[0] - pts[3]).dot(perp).abs()).collect();
+        assert!((widths[0] - 0.5).abs() < 1e-9 && (widths[1] - 1.5).abs() < 1e-9, "band widths {widths:?}");
+        assert!((face(polys[0].1[0]) + 1.0).abs() < 1e-9, "outer face {}", face(polys[0].1[0]));
+        assert!((face(polys[0].1[3]) + 0.5).abs() < 1e-9, "band a inner {}", face(polys[0].1[3]));
+        assert!((face(polys[1].1[0]) + 0.5).abs() < 1e-9, "band b outer {}", face(polys[1].1[0]));
+        assert!((face(polys[1].1[3]) - 1.0).abs() < 1e-9, "inner face {}", face(polys[1].1[3]));
+        let sum: f64 = widths.iter().sum();
+        assert!((sum - w.thickness).abs() < 1e-9, "bands fill {sum} of a {} wall", w.thickness);
+    }
+
+    /// Bands of a wall drawn downwards keep their widths, stay as long as the wall and lie between
+    /// its faces.
+    #[test]
+    fn layer_bands_on_a_wall_pointing_down_keep_their_widths_and_fill_the_wall() {
+        let w = Wall {
+            start: Vec2::new(2.0, 6.0),
+            end: Vec2::new(2.0, 1.0),
+            thickness: 0.4,
+            height: 3.0,
+            layers: vec![("a".into(), 0.1), ("b".into(), 0.3)],
+            ..Wall::default()
+        };
+        let polys = wall_layer_polygons(&w);
+        assert_eq!(polys.len(), 2);
+        let perp = (w.end - w.start).normalized().perp();
+        let length = w.start.dist(w.end);
+        let widths: Vec<f64> = polys.iter().map(|(_, pts)| (pts[0] - pts[3]).dot(perp).abs()).collect();
+        assert!((widths[0] - 0.1).abs() < 1e-9 && (widths[1] - 0.3).abs() < 1e-9, "band widths {widths:?}");
+        for (name, pts) in &polys {
+            assert_eq!(pts.len(), 4);
+            assert!(pts.iter().all(|p| p.is_finite()), "band {name}");
+            assert!(((pts[0] - pts[1]).len() - length).abs() < 1e-9, "band {name} near long edge");
+            assert!(((pts[2] - pts[3]).len() - length).abs() < 1e-9, "band {name} far long edge");
+        }
+        let sum: f64 = widths.iter().sum();
+        assert!((sum - w.thickness).abs() < 1e-9, "bands fill {sum} of a {} wall", w.thickness);
+    }
+
+    /// A one-kilometre wall with three bands stays inside its own faces, whatever its length.
+    #[test]
+    fn layer_bands_of_a_very_long_wall_stay_between_its_faces() {
+        let w = Wall {
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(1e6, 0.0),
+            thickness: 0.3,
+            height: 3.0,
+            layers: vec![("a".into(), 0.1), ("b".into(), 0.1), ("c".into(), 0.1)],
+            ..Wall::default()
+        };
+        let polys = wall_layer_polygons(&w);
+        assert_eq!(polys.len(), 3);
+        let perp = (w.end - w.start).normalized().perp();
+        let half = w.thickness / 2.0;
+        for (name, pts) in &polys {
+            assert!(pts.iter().all(|p| p.is_finite()), "band {name} is not finite");
+            for p in pts {
+                let d = (*p - w.start).dot(perp);
+                assert!(d.abs() <= half + 1e-9, "band {name} point {p:?} lies {d} out of the wall");
+            }
+        }
+        for (name, pts) in &polys {
+            let width = (pts[0] - pts[3]).dot(perp).abs();
+            assert!((width - 0.1).abs() < 1e-9, "band {name} width {width}");
+        }
     }
 
     /// A band thicker than what is left takes exactly what is left and the bands after it are left
@@ -545,9 +628,12 @@ mod tests {
         let widths: Vec<f64> = polys.iter().map(|(_, pts)| (pts[0] - pts[3]).dot(perp).abs()).collect();
         assert!((widths[0] - 0.5).abs() < 1e-9, "band a width {}", widths[0]);
         assert!((widths[1] - 1.5).abs() < 1e-9, "band b width {}", widths[1]);
+        let half = w.thickness / 2.0;
         for (name, pts) in &polys {
             for p in pts {
-                assert!((*p - w.start).dot(perp) <= 1e-9, "band {name} point {p:?} is past the outer face");
+                let d = (*p - w.start).dot(perp);
+                assert!(d >= -half - 1e-9, "band {name} point {p:?} is past the outer face");
+                assert!(d <= half + 1e-9, "band {name} point {p:?} is past the inner face");
             }
         }
     }
