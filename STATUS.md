@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-30 00:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-30 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 43: Framing: the count, and changes by hand**
 
@@ -42,7 +42,7 @@ Updated 2026-12-30 00:30 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | 4 / 4 | 252.9 h so far · expected done Dec 30 00:30–Jan 24 13:43 UTC |
+| 32 | Phase 32 | pending | 4 / 4 | 253.2 h so far · expected done Dec 30 00:45–Jan 24 13:58 UTC |
 | 33 | Framing: the count, and changes by hand | done | — | — |
 | 34 | Trusses for gable and shed roofs | planned | — | — |
 | 35 | The edit toolbar | planned | — | — |
@@ -67,6 +67,7 @@ Updated 2026-12-30 00:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 30 00:35 | `harden-p31-fix-tool-type-section` | refused | 24,894 pass | qwen4-ws5 |
 | Dec 29 21:03 | `upstream-sync-4ef7468e8` | merged | 24,819 pass | qwen4-ws1 |
 | Dec 29 12:11 | `upstream-sync-4d86133b0` | merged | 24,702 pass | qwen4-mac2 |
 | Dec 25 21:03 | `upstream-sync-2b1350485` | merged | 22,212 pass | qwen4-ws1 |
@@ -78,7 +79,6 @@ Updated 2026-12-30 00:30 UTC. This page and the card in the README are regenerat
 | Dec 22 13:50 | `upstream-sync-131c29ce4` | merged | 20,722 pass | qwen4-ws1 |
 | Dec 21 21:11 | `p32-final-review` | merged | 20,149 pass | qwen4-ws1 |
 | Dec 21 12:04 | `upstream-sync-6e523c676` | merged | 20,136 pass | qwen4-ws1 |
-| Dec 21 11:02 | `upstream-sync-07584d62f` | merged | 20,121 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -97,5 +97,5 @@ Updated 2026-12-30 00:30 UTC. This page and the card in the README are regenerat
 | qwen4-mac2 | qwen4 | idle | 9 |
 | qwen4-ws1 | qwen4 | idle | 632 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | gate | 260 |
+| qwen4-ws5 | qwen4 | gate | 261 |
 | tturbo-mac | tturbo-ultraheretic | idle | 1794 |
