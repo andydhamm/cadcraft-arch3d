@@ -1,0 +1,444 @@
+//! Changes by hand: what a person moved, removed or added on the framing of a house, stored on the
+//! object it belongs to so that undo, autosave, AUDIT and round-trip all see it.
+//!
+//! A piece is named by the word its id has (`stud`, `ceiling-joist`, `roof-trimmer`) and by the place it was LAID OUT
+//! at. One that was moved stores WHERE IT IS PUT, never an offset, so a new layout leaves it there.
+
+use super::{ArchId, LumberSize};
+use cadcraft_geom::Vec2;
+use serde::{Deserialize, Serialize};
+
+/// Most changes by hand one object holds.
+pub const MAX_MEMBER_EDITS: usize = 5000;
+
+/// Which side of an opening an edit is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditSide {
+    /// The end nearer the start of the wall.
+    #[default]
+    Left,
+    /// The end nearer its end.
+    Right,
+    /// Above the opening.
+    Over,
+    /// Below the opening.
+    Under,
+}
+
+impl EditSide {
+    /// The other end of the wall.
+    pub fn opposite(self) -> EditSide {
+        match self {
+            EditSide::Left => EditSide::Right,
+            EditSide::Right => EditSide::Left,
+            other => other,
+        }
+    }
+}
+
+/// Where a piece sits: a distance along its wall, a plan point, or a place on an opening.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditPlace {
+    /// A distance along the piece's wall, in metres from its start.
+    Along(f64),
+    /// A plan point, in metres.
+    At([f64; 2]),
+    /// A place on an opening of the wall the piece is in.
+    Opening {
+        /// The opening it is on.
+        opening: ArchId,
+        /// Which end or side of it.
+        side: EditSide,
+    },
+}
+
+impl EditPlace {
+    /// The distance along a wall this place has, when it is one of those.
+    pub fn along(self) -> Option<f64> {
+        match self {
+            EditPlace::Along(u) => Some(u),
+            _ => None,
+        }
+    }
+
+    /// This place with `by` added to its distance along a wall, and left as it is when it has none.
+    pub fn shifted(self, by: f64) -> EditPlace {
+        match self {
+            EditPlace::Along(u) if (u + by).is_finite() => EditPlace::Along(u + by),
+            other => other,
+        }
+    }
+
+    /// This place with its distance along a wall measured back from `len`, and its ends exchanged.
+    pub fn reversed(self, len: f64) -> EditPlace {
+        match self {
+            EditPlace::Along(u) => EditPlace::Along(len - u),
+            EditPlace::Opening { opening, side } => EditPlace::Opening { opening, side: side.opposite() },
+            other => other,
+        }
+    }
+}
+
+/// A piece as it was laid out: the word its id has and the place it was laid at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PieceRef {
+    /// The word the piece's id has, in lower case (`stud`, `ceiling-joist`, `roof-trimmer`).
+    pub role: String,
+    /// Where it was laid out.
+    pub place: EditPlace,
+    /// Which of the pieces of that role at that place, counting from 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub nth: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// One change by hand on the framing of an object.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase")]
+pub enum MemberEdit {
+    /// A piece that is not to be laid out.
+    Remove {
+        /// The piece taken out.
+        on: PieceRef,
+    },
+    /// A piece laid where it is put instead of where the layout gives it.
+    Change {
+        /// The piece changed.
+        on: PieceRef,
+        /// Where it is put; `None` leaves the layout's own place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<EditPlace>,
+        /// Its size, when it differs from what the layout gives it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<LumberSize>,
+    },
+    /// A piece that is made where the layout makes none.
+    Add {
+        /// The id it is to be laid out under, chosen by whoever adds it.
+        id: u32,
+        /// The word its id has.
+        role: String,
+        /// Where it stands.
+        at: EditPlace,
+        /// Its size; `None` is the layout's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<LumberSize>,
+    },
+}
+
+impl MemberEdit {
+    /// Whether this edit is usable: finite numbers within a million metres, a role of 1 to 40 lower-case letters and
+    /// hyphens, and any size by its own rules.
+    pub fn check(&self) -> Result<(), String> {
+        match self {
+            MemberEdit::Remove { on } => {
+                role_checked(&on.role)?;
+                place_checked(&on.place)?;
+            }
+            MemberEdit::Change { on, to, size } => {
+                role_checked(&on.role)?;
+                place_checked(&on.place)?;
+                if let Some(to) = to {
+                    place_checked(to)?;
+                }
+                size.as_ref().map_or(Ok(()), |s| s.check("size"))?;
+            }
+            MemberEdit::Add { role, at, size, .. } => {
+                role_checked(role)?;
+                place_checked(at)?;
+                size.as_ref().map_or(Ok(()), |s| s.check("size"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every place this edit holds.
+    pub fn places(self) -> Vec<EditPlace> {
+        let mut out = Vec::new();
+        each_place(&self, |p| out.push(p));
+        out
+    }
+}
+
+/// Call `f` with every place an edit holds.
+pub fn each_place(edit: &MemberEdit, mut f: impl FnMut(EditPlace)) {
+    match edit {
+        MemberEdit::Remove { on } => f(on.place),
+        MemberEdit::Change { on, to, .. } => {
+            f(on.place);
+            if let Some(to) = to {
+                f(*to);
+            }
+        }
+        MemberEdit::Add { at, .. } => f(*at),
+    }
+}
+
+/// Call `f` with every place an edit holds, in place.
+pub fn each_place_mut(edit: &mut MemberEdit, mut f: impl FnMut(&mut EditPlace)) {
+    match edit {
+        MemberEdit::Remove { on } => f(&mut on.place),
+        MemberEdit::Change { on, to, .. } => {
+            f(&mut on.place);
+            if let Some(to) = to {
+                f(to);
+            }
+        }
+        MemberEdit::Add { at, .. } => f(at),
+    }
+}
+
+/// Add `by` to every distance along a wall of every edit, in `on`, in `to` and in `at` alike.
+pub fn shift(edits: &mut Vec<MemberEdit>, by: f64) {
+    for edit in edits.iter_mut() {
+        each_place_mut(edit, |p| *p = p.shifted(by));
+    }
+}
+
+/// Measure every distance along a wall back from `len`, and exchange the ends an opening place names.
+pub fn reverse(edits: &mut Vec<MemberEdit>, len: f64) {
+    for edit in edits.iter_mut() {
+        each_place_mut(edit, |p| *p = p.reversed(len));
+    }
+}
+
+/// Part an edit list at `at`, by where each piece is now (`to`, else `on`). Those of an opening go into both lists,
+/// since a wall keeps the ones whose opening it hosts; the second list is shifted by `-at`.
+pub fn split(edits: Vec<MemberEdit>, at: f64) -> (Vec<MemberEdit>, Vec<MemberEdit>) {
+    let mut before = Vec::new();
+    let mut after = Vec::new();
+    for mut edit in edits {
+        let now = match &edit {
+            MemberEdit::Change { on, to: Some(to), .. } => *to,
+            MemberEdit::Change { on, .. } => on.place,
+            MemberEdit::Remove { on } => on.place,
+            MemberEdit::Add { at, .. } => *at,
+        };
+        // Who the piece IS, not where it stands now: one of an opening keeps its opening when it is moved.
+        let on_opening = match &edit {
+            MemberEdit::Change { on, .. } | MemberEdit::Remove { on } => matches!(on.place, EditPlace::Opening { .. }),
+            MemberEdit::Add { .. } => false,
+        };
+        let past = now.along().is_some_and(|u| u >= at);
+        if !past || on_opening {
+            before.push(edit.clone());
+        }
+        if past || on_opening {
+            each_place_mut(&mut edit, |p| *p = p.shifted(-at));
+            after.push(edit);
+        }
+    }
+    (before, after)
+}
+
+/// Map every plan point of every edit.
+pub fn map_points(edits: &mut Vec<MemberEdit>, f: impl Fn(Vec2) -> Vec2) {
+    for edit in edits.iter_mut() {
+        each_place_mut(edit, |p| {
+            if let EditPlace::At(v) = *p {
+                let out = f(Vec2::new(v[0], v[1]));
+                *p = EditPlace::At([out.x, out.y]);
+            }
+        });
+    }
+}
+
+/// Whether a role word is usable.
+fn role_checked(role: &str) -> Result<(), String> {
+    if role.is_empty() || role.len() > 40 || !role.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+        return Err(format!("`{role}` is not a role: 1 to 40 lower-case letters and hyphens"));
+    }
+    Ok(())
+}
+
+/// Whether a place holds finite numbers within a million metres.
+fn place_checked(place: &EditPlace) -> Result<(), String> {
+    let far = |v: f64| v.is_finite() && v.abs() <= 1e6;
+    match place {
+        EditPlace::Along(u) if far(*u) => Ok(()),
+        EditPlace::At(v) if far(v[0]) && far(v[1]) => Ok(()),
+        EditPlace::Opening { .. } => Ok(()),
+        _ => Err("a place needs finite numbers within a million metres".to_string()),
+    }
+}
+
+/// Whether an object's edits are usable: at most [`MAX_MEMBER_EDITS`] of them, and each one in its own right.
+pub fn edits_checked(edits: &[MemberEdit]) -> Result<(), String> {
+    if edits.len() > MAX_MEMBER_EDITS {
+        return Err(format!("at most {MAX_MEMBER_EDITS} changes by hand"));
+    }
+    for edit in edits {
+        edit.check()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{RoofFraming, RoomFraming, WallFraming};
+    use super::*;
+
+    fn stud(place: EditPlace) -> PieceRef {
+        PieceRef { role: "stud".into(), place, nth: 0 }
+    }
+
+    fn moved() -> MemberEdit {
+        MemberEdit::Change { on: stud(EditPlace::Along(2.0)), to: Some(EditPlace::Along(3.0)), size: None }
+    }
+
+    #[test]
+    fn edits_round_trip_and_an_empty_list_writes_nothing() {
+        // A framing with no changes by hand writes no `edits`, as every drawing before this one did.
+        let writes_none = |json: serde_json::Value| assert!(json.get("edits").is_none(), "an empty list is written: {json}");
+        writes_none(serde_json::to_value(WallFraming::default()).expect("json"));
+        writes_none(serde_json::to_value(RoomFraming::default()).expect("json"));
+        writes_none(serde_json::to_value(RoofFraming::default()).expect("json"));
+        // A framing whose only setting is a spacing writes none either.
+        let spaced = WallFraming { stud_spacing: Some(0.5), ..WallFraming::default() };
+        let json = serde_json::to_value(&spaced).expect("json");
+        assert!(json.get("edits").is_none(), "{json}");
+
+        // A change stores where the piece is PUT, and an add stores its place and id.
+        let edits = vec![
+            moved(),
+            MemberEdit::Remove { on: stud(EditPlace::At([1.0, 2.0])) },
+            MemberEdit::Add {
+                id: 7,
+                role: "ceiling-joist".into(),
+                at: EditPlace::Opening { opening: ArchId(3), side: EditSide::Over },
+                size: Some(LumberSize::new(0.038, 0.184)),
+            },
+        ];
+        let wall = WallFraming { edits: edits.clone(), ..WallFraming::default() };
+        let room = RoomFraming { edits: edits.clone(), ..RoomFraming::default() };
+        let roof = RoofFraming { edits: edits.clone(), ..RoofFraming::default() };
+        let json = serde_json::to_value(&wall).expect("json");
+        assert_eq!(json["edits"].as_array().expect("the list").len(), 3);
+        assert_eq!(json["edits"][0]["do"], "change");
+        assert_eq!(json["edits"][1]["do"], "remove");
+        assert_eq!(json["edits"][2]["do"], "add");
+        // The `nth` of 0 is not written.
+        assert!(json["edits"][0]["on"].get("nth").is_none(), "{json}");
+
+        let wall_back = serde_json::from_value::<WallFraming>(json.clone()).expect("loads");
+        assert_eq!(wall_back.edits, wall.edits);
+        let room_json = serde_json::to_value(&room).expect("json");
+        let room_back = serde_json::from_value::<RoomFraming>(room_json).expect("loads");
+        assert_eq!(room_back.edits, room.edits);
+        let roof_json = serde_json::to_value(&roof).expect("json");
+        let roof_back = serde_json::from_value::<RoofFraming>(roof_json).expect("loads");
+        assert_eq!(roof_back.edits, roof.edits);
+        // A payload without the key loads an empty list.
+        let old = serde_json::from_value::<WallFraming>(serde_json::json!({"studSpacing": 0.5})).expect("loads");
+        assert!(old.edits.is_empty());
+    }
+
+    #[test]
+    fn shift_reverse_and_split_keep_a_piece_where_it_is() {
+        let mut edits = vec![
+            moved(),
+            MemberEdit::Add { id: 1, role: "stud".into(), at: EditPlace::Along(1.0), size: None },
+            MemberEdit::Change {
+                on: stud(EditPlace::Opening { opening: ArchId(2), side: EditSide::Left }),
+                to: Some(EditPlace::Along(9.0)),
+                size: None,
+            },
+        ];
+
+        // Shift: every distance moves by the same amount, in `on`, in `to` and in `at` alike.
+        shift(&mut edits, 1.0);
+        assert_eq!(edits[0], MemberEdit::Change { on: stud(EditPlace::Along(3.0)), to: Some(EditPlace::Along(4.0)), size: None });
+        assert_eq!(edits[1], MemberEdit::Add { id: 1, role: "stud".into(), at: EditPlace::Along(2.0), size: None });
+        assert_eq!(
+            edits[2],
+            MemberEdit::Change {
+                on: stud(EditPlace::Opening { opening: ArchId(2), side: EditSide::Left }),
+                to: Some(EditPlace::Along(10.0)),
+                size: None
+            }
+        );
+
+        // Reverse: distances measured back from the length, and the ends of an opening exchanged.
+        reverse(&mut edits, 10.0);
+        assert_eq!(edits[0], MemberEdit::Change { on: stud(EditPlace::Along(7.0)), to: Some(EditPlace::Along(6.0)), size: None });
+        assert_eq!(edits[1], MemberEdit::Add { id: 1, role: "stud".into(), at: EditPlace::Along(8.0), size: None });
+        assert_eq!(
+            edits[2],
+            MemberEdit::Change {
+                on: stud(EditPlace::Opening { opening: ArchId(2), side: EditSide::Right }),
+                to: Some(EditPlace::Along(0.0)),
+                size: None
+            }
+        );
+
+        // Split: by where the piece is now (`to`, else `on`); those of an opening go into both.
+        let (before, after) = split(edits, 6.5);
+        assert_eq!(before.len(), 2, "the one of this side and the one of the opening: {before:?}");
+        assert_eq!(after.len(), 2, "the one past it and the one of the opening: {after:?}");
+        // The piece this side of the split keeps the place it is put at.
+        assert_eq!(before[0], MemberEdit::Change { on: stud(EditPlace::Along(7.0)), to: Some(EditPlace::Along(6.0)), size: None });
+        // The second list is shifted by -at.
+        assert_eq!(after[0], MemberEdit::Add { id: 1, role: "stud".into(), at: EditPlace::Along(1.5), size: None });
+        // The one of the opening is in both lists: unchanged before, shifted after, and its opening keeps its side.
+        assert_eq!(before[1].to(), Some(EditPlace::Along(0.0)));
+        assert_eq!(after[1].to(), Some(EditPlace::Along(-6.5)));
+        assert_eq!(before[1].opening(), Some((ArchId(2), EditSide::Right)));
+        assert_eq!(before[1].opening(), after[1].opening());
+    }
+
+    #[test]
+    fn hostile_edits_are_refused_by_check() {
+        assert!(moved().check().is_ok());
+        let bad_role = |role: &str| MemberEdit::Add { id: 1, role: role.into(), at: EditPlace::Along(1.0), size: None };
+        for role in ["", "STUD", "st ud", "roof_trim", &"s".repeat(41), "stud2"] {
+            assert!(bad_role(role).check().is_err(), "role `{role}` was accepted");
+        }
+        for place in [
+            EditPlace::Along(f64::NAN),
+            EditPlace::Along(f64::INFINITY),
+            EditPlace::Along(2e6),
+            EditPlace::At([f64::NAN, 0.0]),
+            EditPlace::At([1e7, 0.0]),
+        ] {
+            assert!(MemberEdit::Remove { on: stud(place) }.check().is_err(), "place {place:?} was accepted");
+        }
+        // A place on an opening is fine whatever the id.
+        assert!(MemberEdit::Remove { on: stud(EditPlace::Opening { opening: ArchId(u32::MAX), side: EditSide::Under }) }.check().is_ok());
+        // A size by its own rules.
+        let big = MemberEdit::Change { on: stud(EditPlace::Along(1.0)), to: None, size: Some(LumberSize::new(f64::NAN, 0.2)) };
+        assert!(big.check().is_err());
+        // Too many of them is refused whole.
+        let many: Vec<MemberEdit> = (0..=MAX_MEMBER_EDITS).map(|_| moved()).collect();
+        assert!(super::edits_checked(&many).is_err());
+        assert!(super::edits_checked(&[MemberEdit::Remove { on: stud(EditPlace::At([0.0, 0.0])) }]).is_ok());
+    }
+
+    impl MemberEdit {
+        /// Where this edit puts its piece, when it says so.
+        fn to(&self) -> Option<EditPlace> {
+            match self {
+                MemberEdit::Change { on, to: Some(to), .. } => Some(*to),
+                MemberEdit::Change { on, .. } => Some(on.place),
+                MemberEdit::Remove { on } => Some(on.place),
+                MemberEdit::Add { at, .. } => Some(*at),
+            }
+        }
+
+        /// The opening of the piece named here, when it names one.
+        fn opening(&self) -> Option<(ArchId, EditSide)> {
+            match self {
+                MemberEdit::Change { on, .. } | MemberEdit::Remove { on } => match on.place {
+                    EditPlace::Opening { opening, side } => Some((opening, side)),
+                    _ => None,
+                },
+                MemberEdit::Add { .. } => None,
+            }
+        }
+    }
+}
