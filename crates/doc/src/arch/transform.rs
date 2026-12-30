@@ -591,6 +591,7 @@ mod tests {
     fn a_mirrored_copy_has_the_changes_mirrored_on_its_own_openings() {
         let mut model = ArchModel::default();
         let wall_id = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Default::default() });
+        model.walls[0].framing = Some(WallFraming::default());
         let opening_id = model.push_opening(Opening { host: wall_id, offset: 5.0, ..Default::default() });
         model.walls[0].framing.as_mut().expect("wall framing").edits.push(frame_edits::MemberEdit::Change {
             on: frame_edits::PieceRef {
