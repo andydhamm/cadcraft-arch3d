@@ -47,6 +47,7 @@ use cadcraft_geom::{Bounds2, Mat3, Polyline, Vec2};
 use pen::Pen;
 
 pub use arch::{arch_handle, build_arch};
+pub use arch_layers::fitted_extents;
 pub use arch_views::pattern_strokes;
 pub use dim::{
     ArrowGeom, Arrowhead, DimGeometry, DimText, LineRole, TextColorRun, arrow, arrowhead, dimension_geometry, dimension_geometry_in,

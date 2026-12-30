@@ -780,7 +780,7 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let height = if height.is_finite() { (height as u64).clamp(16, MAX_PREVIEW_PX) } else { width };
     let px_per_paper_unit = width as f64 / sheet.size.x;
     // Curves are flattened to about half a pixel.
-    let est = plot_scale(&saved.window.unwrap_or_else(|| d.extents(&space)), &sheet, fit, scale);
+    let est = plot_scale(&saved.window.unwrap_or_else(|| cadcraft_render::fitted_extents(d, &space)), &sheet, fit, scale);
     let tol = 0.5 / (px_per_paper_unit * est);
     let mut ropts = cadcraft_render::Options {
         tolerance: if tol.is_finite() && tol > 0.0 { tol } else { 0.01 },

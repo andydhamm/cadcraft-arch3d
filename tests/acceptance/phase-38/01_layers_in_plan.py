@@ -5,7 +5,7 @@
 # drywall; where two partitions cross, the first one's studs run through, the other one's stop against them, and the boards
 # go round the four corners. Each layer has its outline too, and together they fill the wall once.
 # A stub fails: lines drawn from end to end, a mitre through unlike layers, a layer twice in one place.
-import os
+import math, os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p38lib.inc')).read())
 
 CROSS = [cmd('wall', {"points": [[3, 0], [3, 4]], "type": "Partition", "exterior": False, "height": 2.4}),     # w4
@@ -64,4 +64,22 @@ total = sum(area(p) for w in rows for l in w['layers'] for p in l['polygons'])
 ring = 6.318 * 4.318 - 5.682 * 3.682
 inside = 2 * B * 3.682 + 2 * B * 5.682 - (2 * B) ** 2
 near(total, ring + inside, 1e-6, "all layers together cover the plan of the walls once")
+# As it is printed: fitted to an A3 sheet the lines of every layer are there, and no line goes across a corner; at 1:1000 a
+# wall is a surface as any other.
+import re, tempfile
+out = tempfile.mkdtemp()
+big, small = (os.path.join(out, n) for n in ('big.svg', 'small.svg'))
+page = {"output": "svg", "width": 420, "height": 297}
+plain = [dict(l, fill='none') for l in WT_VENEER]
+wt_go(WT_HOUSE + [cmd('walltype.edit', {"name": "Brick veneer", "layers": plain}), cmd('plot', dict(page, path=big)), cmd('plot', dict(page, path=small, fit=False, scale=1))], "printing")
+lines = [[tuple(map(float, p.split(','))) for p in pts.split()] for pts in re.findall(r'<polyline[^>]*points="([^"]*)"', open(big).read())]
+runs = [(a, b) for l in lines for a, b in zip(l, l[1:]) if math.dist(a, b) > 1]
+if any(min(abs(a[0] - b[0]), abs(a[1] - b[1])) > 1e-5 for a, b in runs):
+    fail("a line goes across a corner")
+level = sorted({round(a[1], 4) for a, b in runs if abs(a[1] - b[1]) < 1e-6})
+gaps = [b - a for a, b in zip(level, level[1:])]
+if len(level) != 14 or any(abs(g - l['thickness']) > 2e-4 for g, l in zip(gaps, WT_VENEER)):
+    fail(f"the printed plan has the seven lines of six layers on each side: {level}")
+if '<path' not in open(small).read() or len(re.findall('<polyline', open(small).read())) > 4:
+    fail("at 1:1000 the walls are solid")
 print("PASS 01")

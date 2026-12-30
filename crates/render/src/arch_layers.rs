@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{DEFAULT_PLAN_CUT, NO_FILL, SOLID_FILL, WallPart};
-use cadcraft_doc::{ArchId, ArchModel, Drawing, Handle};
-use cadcraft_geom::Vec2;
+use cadcraft_doc::{ArchId, ArchModel, Drawing, Handle, Space};
+use cadcraft_geom::{Bounds2, Vec2};
 
+use cadcraft_arch::join::{End, Join, WallShape};
 use cadcraft_arch::wall_layers::{WallLayers, fill_of, wall_layers};
 
 use crate::arch::{Scale, push_polyline_with_transparency, push_tris};
@@ -19,6 +20,17 @@ const PATTERN_MM: f64 = 1.5;
 const LEAST_PATTERN_MM: f64 = 0.7;
 /// Millimetres a metre is taken for where nothing says how large it is drawn: a plan at 1:50.
 const USUAL_MM: f64 = 20.0;
+
+/// The extents of `space` by which to tell how large a plot fitted to it will be: with the walls of a house in model space
+/// where some have layers, as those are drawn by the scale. `Drawing::extents` leaves the house out.
+pub fn fitted_extents(d: &Drawing, space: &Space) -> Bounds2 {
+    let own = d.extents(space);
+    if !matches!(space, Space::Model) || !any(d) {
+        return own;
+    }
+    let walls = d.arch.walls.iter().filter(|w| w.start.is_finite() && w.end.is_finite() && w.thickness.is_finite());
+    walls.fold(own, |b, w| b.union(&Bounds2::from_points([w.start, w.end]).expand(w.thickness / 2.0)))
+}
 
 /// The layers a plan shows of each wall that has some: of a pony wall those of the part the plan is cut through.
 pub(crate) fn plan_layers(m: &ArchModel) -> BTreeMap<ArchId, WallLayers<'_>> {
@@ -80,6 +92,46 @@ pub(crate) fn push_plan_layers(list: &mut DisplayList, handle: Handle, ink: &Ink
         }
     }
     true
+}
+
+/// What else shows of a wall whose layers are drawn: its ends where it meets no other wall, the edges of its openings
+/// `gaps`, its faces across those as every wall has them, and under the upper part of a pony wall the faces of the lower one.
+pub(crate) fn push_outline(
+    list: &mut DisplayList,
+    handle: Handle,
+    ink: &Ink,
+    l: &WallLayers<'_>,
+    (shape, gaps): (Option<&WallShape>, &[(f64, f64)]),
+    transparency: u8,
+) {
+    let mut lines: Vec<Vec<Vec2>> = Vec::new();
+    let (Some(&first), Some(&last)) = (l.offsets.first(), l.offsets.last()) else { return };
+    let faces = [(first, l.boundary_spans(0)), (last, l.boundary_spans(l.offsets.len() - 1))];
+    let across = |u: f64| vec![l.path().point(u, first), l.path().point(u, last)];
+    let joined = |end: End| shape.is_some_and(|s| s.joins.iter().any(|j| j.end() == end && matches!(j, Join::L(_) | Join::T(_) | Join::X(_))));
+    for end in [End::Start, End::End] {
+        if joined(end) {
+            continue;
+        }
+        let at = |(n, spans): &(f64, Vec<(f64, f64)>)| {
+            let u = if end == End::Start { spans.first()?.0 } else { spans.last()?.1 };
+            Some(l.path().point(u, *n))
+        };
+        lines.extend(faces.iter().map(at).collect::<Option<Vec<_>>>());
+    }
+    for &(a, b) in gaps {
+        lines.extend([across(a), across(b), l.path().line(a, b, first), l.path().line(a, b, last)]);
+    }
+    if l.part == WallPart::Above
+        && let Some([a, b, c, d]) = shape.map(|s| s.polygon.as_slice())
+    {
+        lines.extend([vec![*a, *b], vec![*c, *d]]);
+        lines.extend((!joined(End::Start)).then(|| vec![*d, *a]));
+        lines.extend((!joined(End::End)).then(|| vec![*b, *c]));
+    }
+    for line in lines.into_iter().filter(|p| p.len() > 1 && p.iter().all(|p| p.is_finite())) {
+        push_polyline_with_transparency(list, handle, ink, &line, transparency);
+    }
 }
 
 /// Fill `ring`, a piece of a layer, where a metre is `paper` millimetres on paper and is seen as `seen` millimetres.
@@ -170,6 +222,51 @@ mod tests {
         assert_eq!(all.len(), 4, "{all:?}");
         assert!(all.iter().zip([-0.083, -0.07, 0.07, 0.083]).all(|(a, b)| (a - b).abs() < 1e-9), "{all:?}");
         assert!(lines(&m, 20.0).is_empty());
+    }
+
+    /// Every line of a plan of `m` at 1:20, without its patterns.
+    fn plan(m: ArchModel) -> Vec<(Vec2, Vec2)> {
+        let mut d = Drawing::new_metric();
+        d.arch = m;
+        for t in &mut d.arch.types {
+            t.layers.iter_mut().for_each(|l| l.fill = Some(NO_FILL.into()));
+        }
+        let scale = Scale { paper: Some(50.0), seen: Some(50.0) };
+        let list = crate::arch::build_arch_with(&d, false, &crate::arch_plan::plan_annotation(&d), scale);
+        let lines = list.prims.iter().filter(|p| matches!(p.kind, Kind::Polyline));
+        lines.flat_map(|p| list.verts[p.start as usize..(p.start + p.len) as usize].windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()).collect()
+    }
+
+    #[test]
+    fn no_line_goes_across_a_corner_or_a_t_and_one_closes_a_free_end() {
+        let mut m = model();
+        m.walls.clear();
+        for (a, b) in [((0.0, 0.0), (6.0, 0.0)), ((6.0, 0.0), (6.0, 4.0)), ((3.0, 0.0), (3.0, 2.0))] {
+            let mut w = Wall { wall_type: "Mine".into(), ..Wall::new(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), 0.2) };
+            m.follow_type(&mut w);
+            m.push_wall(w);
+        }
+        let lines = plan(m);
+        let long = |a: Vec2, b: Vec2| a.dist(b) > 1e-6;
+        assert!(lines.iter().all(|(a, b)| (a.x - b.x).abs() < 1e-9 || (a.y - b.y).abs() < 1e-9), "a mitre: {lines:?}");
+        let ends = [(0.0, 0.0), (6.0, 4.0), (3.0, 2.0)].map(|(x, y)| {
+            let mid = Vec2::new(x, y);
+            lines.iter().filter(|(a, b)| long(*a, *b) && a.mid(*b).dist(mid) < 1e-6 && (a.dist(*b) - 0.166).abs() < 1e-9).count()
+        });
+        assert_eq!(ends, [1, 1, 1], "each free end is closed once");
+        // Where the wall in the middle stands, the board of the other makes room for its studs.
+        assert!(!lines.iter().any(|(a, b)| (a.y - 0.083).abs() < 1e-9 && (b.y - 0.083).abs() < 1e-9 && a.x.min(b.x) < 2.99 && a.x.max(b.x) > 3.01));
+    }
+
+    #[test]
+    fn a_plot_that_is_fitted_knows_how_large_the_house_is() {
+        let mut d = Drawing::new_metric();
+        d.arch = model();
+        let b = fitted_extents(&d, &Space::Model);
+        assert!((b.width() - 4.166).abs() < 1e-9, "{b:?}");
+        // One without layers is left as it was: it is drawn the same at any scale.
+        d.arch.types.iter_mut().for_each(|t| t.rules = false);
+        assert_eq!(fitted_extents(&d, &Space::Model), d.extents(&Space::Model));
     }
 
     #[test]

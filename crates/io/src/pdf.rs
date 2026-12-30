@@ -869,7 +869,7 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<SheetPage> {
         ropts.view_center = c;
     }
     // The scale is fitted to the turned bounds, so the estimate is too.
-    let estimate_bounds = window_bounds.unwrap_or_else(|| turned_bounds(d.extents(space), twist));
+    let estimate_bounds = window_bounds.unwrap_or_else(|| turned_bounds(cadcraft_render::fitted_extents(d, space), twist));
     let est = plot_scale(&estimate_bounds, &sheet, fit, o.scale);
     let tolerance_at = |scale: f64| TOLERANCE_MM / unit_mm / scale.max(1e-300);
     let tol = tolerance_at(est);

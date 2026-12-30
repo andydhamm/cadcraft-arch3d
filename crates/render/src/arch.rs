@@ -148,7 +148,7 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option
     let transparency = layer_transparency(d, "A-WALL");
     let thin = crate::arch_framing::thin_walls(d, plotting);
     let shapes = cadcraft_arch::join::solve_joins(&d.arch);
-    let solved: BTreeMap<ArchId, &Vec<Vec2>> = shapes.iter().map(|s| (s.id, &s.polygon)).collect();
+    let solved: BTreeMap<ArchId, &cadcraft_arch::join::WallShape> = shapes.iter().map(|s| (s.id, s)).collect();
     // With their framing shown the walls stay thin.
     let layers = if thin || !crate::arch_layers::any(d) { BTreeMap::new() } else { crate::arch_layers::plan_layers(&d.arch) };
     for wall in &d.arch.walls {
@@ -156,16 +156,16 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option
             continue;
         }
         if let Some(plan) = WallPlan::of(wall) {
-            let layered =
-                layers.get(&wall.id).is_some_and(|l| crate::arch_layers::push_plan_layers(list, arch_handle(wall.id), &ink, l, transparency, scale));
-            let fill = if layered {
-                None
-            } else if thin {
-                crate::arch_framing::shade(d, house, wall, plotting)
-            } else {
-                Some(ink)
-            };
-            push_wall(d, list, &plan, solved.get(&wall.id).copied(), (&ink, fill.as_ref()), transparency);
+            let shape = solved.get(&wall.id).copied();
+            if let Some(l) = layers.get(&wall.id)
+                && crate::arch_layers::push_plan_layers(list, arch_handle(wall.id), &ink, l, transparency, scale)
+            {
+                let gaps = cadcraft_arch::symbol::poché_gaps(&d.arch, wall.id);
+                crate::arch_layers::push_outline(list, arch_handle(wall.id), &ink, l, (shape, &gaps), transparency);
+                continue;
+            }
+            let fill = if thin { crate::arch_framing::shade(d, house, wall, plotting) } else { Some(ink) };
+            push_wall(d, list, &plan, shape.map(|s| &s.polygon), (&ink, fill.as_ref()), transparency);
         }
     }
     on_layer(d, list, plotting, "A-WALL");

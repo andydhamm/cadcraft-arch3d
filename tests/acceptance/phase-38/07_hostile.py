@@ -75,11 +75,10 @@ for what, bad, words in CASES:
     wt_refused(WT_HOUSE, bad, words, what)
 print(f"ok: {len(CASES)} refusals, each with its reason, and nothing changed")
 
-# A type so thick that an opening or the room would not survive it is refused whole.
-door = cmd('door', {"wall": "w0", "offset": 0.75, "width": 0.9, "height": 2.0})
+# A type so thick that a door in a corner has no room any more is refused whole; with room for it the door stays where it is.
 fat = [dict(l, thickness=1.0) if l['function'] == 'structure' else l for l in WT_VENEER]
-rc, rr, so, se = run(WT_HOUSE + [door, WT_LOOK, cmd('walltype.edit', {"name": "Brick veneer", "layers": fat}), WT_LOOK], expect_ok=False)
-looks = [r for r in rr if isinstance(r, dict) and 'wallTypes' in r]
-if errors(se) and looks[0] != looks[1]:
-    fail(f"a refused change of a type leaves nothing behind: {errors(se)}")
+door = lambda at: cmd('door', {"wall": "w0", "offset": at, "width": 0.9, "height": 2.0})
+wt_refused(WT_HOUSE + [door(0.75)], cmd('walltype.edit', {"name": "Brick veneer", "layers": fat}), ['o0', 'w0'], "a door that would lose its place")
+rr = wt_go(WT_HOUSE + [door(3.0), WT_LOOK, cmd('walltype.edit', {"name": "Brick veneer", "layers": fat}), cmd('arch.inspect', {"openings": True, "walls": True, "wallTypes": True})], "a door with room")
+near(reply_with(rr, 'openings')['openings'][0]['offset'] + wt_wall(rr, 'w0')['start'][0], 3.0, WT_TOL, "the door in the house")
 print("PASS 07")
