@@ -15,6 +15,7 @@ const DETAIL_HEIGHT: f64 = 0.18;
 const LINE_PITCH: f64 = 1.5;
 
 /// A block of room labels with its anchor and bounding box.
+#[derive(Clone)]
 struct LabelBlock {
     room_id: u32,
     lines: Vec<(PlanLabelKind, String, f64)>,
@@ -277,7 +278,14 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
                 y -= LINE_PITCH * h.max(height);
             }
             prev = Some(height);
-            out.push_label(PlanLabel::new("A-ROOM", kind, text, Vec2::new(block.anchor.x, y), height, room_handle(block.room_id)));
+            out.push_label(PlanLabel::new(
+                "A-ROOM",
+                kind,
+                text,
+                Vec2::new(block.anchor.x, y),
+                height,
+                room_handle(cadcraft_doc::ArchId(block.room_id)),
+            ));
         }
 
         placed.push(block);
