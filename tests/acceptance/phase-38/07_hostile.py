@@ -69,6 +69,8 @@ CASES = [
     ("deleting nothing", cmd('walltype.delete', {}), ["name"]),
     ("deleting a type in use", cmd('walltype.delete', {"name": "Brick veneer"}), ["Brick veneer", "w0", "w1", "w2", "w3"]),
     ("a wall of a type that is gone", cmd('wall', {"points": [[0, 9], [4, 9]], "type": "Gone"}), ["Gone"]),
+    ("a room divider of a type", cmd('wall', {"points": [[0, 9], [4, 9]], "type": "Brick veneer", "divider": True}), ["divider", "Brick veneer"]),
+    ("a retaining wall of a type", cmd('wall', {"points": [[0, 9], [4, 9]], "type": "Brick veneer", "retaining": True}), ["retaining", "Brick veneer"]),
     ("a curve too tight for its type", cmd('wall', {"points": [[0, 9], [0.3, 9]], "arc": {"through": [0.15, 9.15]}, "type": "Brick veneer"}), ["tight"]),
 ]
 for what, bad, words in CASES:
@@ -81,4 +83,34 @@ door = lambda at: cmd('door', {"wall": "w0", "offset": at, "width": 0.9, "height
 wt_refused(WT_HOUSE + [door(0.75)], cmd('walltype.edit', {"name": "Brick veneer", "layers": fat}), ['o0', 'w0'], "a door that would lose its place")
 rr = wt_go(WT_HOUSE + [door(3.0), WT_LOOK, cmd('walltype.edit', {"name": "Brick veneer", "layers": fat}), cmd('arch.inspect', {"openings": True, "walls": True, "wallTypes": True})], "a door with room")
 near(reply_with(rr, 'openings')['openings'][0]['offset'] + wt_wall(rr, 'w0')['start'][0], 3.0, WT_TOL, "the door in the house")
+
+# A wall too low for what is below its type, drawn or changed.
+pony = cmd('walltype', {"name": "Pony", "layers": WT_PARTITION, "below": {"type": "Brick veneer", "height": 1.0}})
+wt_refused(WT_HOUSE + [pony], cmd('wall', {"points": [[0, 9], [4, 9]], "type": "Pony", "height": 1.05}), ['1.000 m'], "a wall lower than what is below it")
+wt_refused(WT_HOUSE + [pony, cmd('wall.edit', {"id": "w0", "type": "Pony"})], cmd('wall.edit', {"id": "w0", "height": 1.05}), ['w0', '1.000 m'], "a wall made lower than what is below it")
+
+# A saved file whose type was damaged opens, says so and keeps its walls and their thickness.
+import shutil, tempfile
+folder = tempfile.mkdtemp()
+try:
+    path = os.path.join(folder, 'house.dxf')
+    wt_go(WT_HOUSE + [cmd('saveas', {"path": path})], "saving")
+    good = open(path, encoding='utf-8', errors='surrogateescape').read()
+    # The building is one long text, cut into pieces of a line each.
+    start = good.index('{"version"')
+    end = good.index('\n  0\n', start)
+    text = good[start:end].replace('\n  1\n', '')
+    first = '"thickness":0.09,"material":"brick"'
+    if text.count(first) != 1:
+        fail(f"{first} is written {text.count(first)} times")
+    for harm in ('-1', '99', '1e300'):
+        hurt = text.replace(first, first.replace('0.09', harm))
+        open(path, 'w', encoding='utf-8', errors='surrogateescape').write(good[:start] + '\n  1\n'.join(hurt[i:i + 250] for i in range(0, len(hurt), 250)) + good[end:])
+        rr = wt_go([cmd('open', {"path": path}), cmd('arch.inspect', {"walls": True, "wallTypes": True})], f"a layer of {harm} m in a file")
+        told = json.dumps(rr[0])
+        if 'wall type `Brick veneer`' not in told:
+            fail(f"opening a file with a layer of {harm} m says nothing of it: {told[:600]}")
+        near(wt_wall(rr, 'w0')['thickness'], sum(l['thickness'] for l in WT_VENEER), WT_TOL, f"w0 after a layer of {harm} m")
+finally:
+    shutil.rmtree(folder, ignore_errors=True)
 print("PASS 07")

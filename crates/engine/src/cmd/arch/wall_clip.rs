@@ -192,7 +192,7 @@ fn key(name: &str) -> String {
 }
 
 /// Bring the types of `part` into `m`; what each is called there.
-fn adopt_types(m: &mut ArchModel, part: &ArchModel) -> std::result::Result<BTreeMap<String, String>, String> {
+pub(super) fn adopt_types(m: &mut ArchModel, part: &ArchModel) -> std::result::Result<BTreeMap<String, String>, String> {
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     // What lies below another comes first.
     let (first, then): (Vec<&WallType>, Vec<&WallType>) = part.types.iter().partition(|t| t.below.is_none());
@@ -201,14 +201,22 @@ fn adopt_types(m: &mut ArchModel, part: &ArchModel) -> std::result::Result<BTree
         if let Some(b) = new.below.as_mut() {
             b.wall_type = names.get(&key(&b.wall_type)).cloned().unwrap_or_else(|| b.wall_type.clone());
         }
+        let kept = new.clone();
+        let same = |has: &WallType| (WallType { name: has.name.clone(), ..kept.clone() }) == *has;
+        // Room for the number in the longest name.
+        let stem: String = t.name.chars().take(MAX_TYPE_NAME - 8).collect();
+        let numbered = || (2..=MAX_WALL_TYPES + 2).map(|n| format!("{stem} ({n})"));
         let name = match m.wall_type(&t.name) {
             // The same type, or one that says nothing of its walls: they take the drawing's own.
-            Some(has) if !t.rules || (WallType { name: has.name.clone(), ..new.clone() }) == *has => has.name.clone(),
+            Some(has) if !t.rules || same(has) => has.name.clone(),
             has => {
                 if has.is_some() {
-                    // Room for the number in the longest name.
-                    let stem: String = t.name.chars().take(MAX_TYPE_NAME - 8).collect();
-                    let free = (2..=MAX_WALL_TYPES + 2).map(|n| format!("{stem} ({n})")).find(|n| m.wall_type(n).is_none());
+                    // It may have come before, under a number.
+                    if let Some(came) = numbered().map_while(|n| m.wall_type(&n)).find(|has| same(has)) {
+                        names.insert(key(&t.name), came.name.clone());
+                        continue;
+                    }
+                    let free = numbered().find(|n| m.wall_type(n).is_none());
                     new.name = free.unwrap_or(new.name);
                 }
                 if m.types.len() >= MAX_WALL_TYPES {

@@ -604,7 +604,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
             None if has_thickness => return Err(bad("wall", "`thickness` must be a positive finite number")),
             None => {
                 let named = type_str.as_deref().unwrap_or(if exterior { "exterior" } else { "interior" });
-                if let Some(t) = d_read.arch.ruling_type(named) {
+                if let Some(t) = d_read.arch.ruling_type(named).filter(|_| !retaining) {
                     d_read.arch.type_below(t).map_or_else(|| t.total(), |(b, _)| b.total())
                 } else if type_str.as_deref().map(str::to_ascii_lowercase).as_deref() == Some("glass") {
                     cadcraft_doc::arch::GLASS_THICKNESS
@@ -630,8 +630,13 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let wall_type = if wall_type.eq_ignore_ascii_case("glass") { "Glass".to_string() } else { wall_type };
     let wall_type_lower = wall_type.to_ascii_lowercase();
     // A wall as thick as its type's layers: any other thickness is another type's.
-    let wall_type = d_read.arch.ruling_type(&wall_type).filter(|_| !divider).map_or(wall_type, |t| t.name.clone());
-    super::wall_edit::ruled_thickness("wall", &d_read.arch, &wall_type, Some(thickness).filter(|_| !divider), "the wall")?;
+    let bare = divider || retaining;
+    if let Some(t) = type_str.as_deref().and_then(|t| d_read.arch.ruling_type(t)).filter(|_| bare) {
+        let what = if divider { "a room divider" } else { "a retaining wall" };
+        return Err(bad("wall", format!("{what} has no layers, so it can't be of the type `{}`", t.name)));
+    }
+    let wall_type = d_read.arch.ruling_type(&wall_type).filter(|_| !bare).map_or(wall_type, |t| t.name.clone());
+    super::wall_edit::ruled_thickness("wall", &d_read.arch, &wall_type, Some(thickness).filter(|_| !bare), "the wall")?;
 
     // Level: from param, or the first level in the model when absent
     let base_level_idx = given_level("wall", "level", &d_read.arch, p)?.unwrap_or(0);
@@ -689,7 +694,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("wall", format!("too many walls in model ({} + {} > {})", d_read.arch.walls.len(), new_segment_count, MAX_WALLS)));
     }
 
-    if let Some(below) = d_read.arch.ruling_type(&wall_type).and_then(|t| t.below.as_ref()).filter(|b| height < b.height + 0.1) {
+    if let Some(below) = d_read.arch.ruling_type(&wall_type).filter(|_| !bare).and_then(|t| t.below.as_ref()).filter(|b| height < b.height + 0.1) {
         return Err(bad("wall", format!("`height` must be at least 0.1 m over what is below its type, {:.3} m", below.height)));
     }
 

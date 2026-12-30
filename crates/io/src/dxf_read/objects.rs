@@ -493,12 +493,13 @@ impl<'a> Objects<'a> {
         // the proxies stay as ordinary A-WALL/A-DOOR/A-GLAZ/A-ROOM linework (they were kept in
         // `rx.arch_proxies` while reading and are dropped only here).
         let arch = self.xrecord_text_within(crate::dxf_arch::ARCH_KEY, crate::dxf_arch::MAX_ARCH_PAYLOAD);
-        let model = arch.as_deref().and_then(crate::dxf_arch::parse_arch);
+        let model = arch.as_deref().and_then(crate::dxf_arch::parse_arch_told);
         if let (Some(text), None) = (&arch, &model) {
             d.read_notes.push(crate::dxf_arch::refusal(text));
         }
-        if let Some(m) = model {
+        if let Some((m, told)) = model {
             d.arch = m;
+            d.read_notes.extend(told);
             let notes = crate::dxf_arch::type_openings(&mut d.arch);
             d.read_notes.extend(notes);
             d.arch_revision = 1;

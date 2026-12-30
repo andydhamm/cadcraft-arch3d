@@ -165,7 +165,11 @@ impl Edit {
                 out.split = None;
             }
         }
-        ruled_thickness(CMD, m, &out.wall_type, self.thickness.filter(|_| !out.divider), &wall_label(w.id))?;
+        let bare = out.divider || out.retaining;
+        if let Some(t) = m.ruling_type(&out.wall_type).filter(|_| out.retaining && self.kind.is_some()) {
+            return Err(bad(CMD, format!("{} is a retaining wall and has no layers, so it can't be of the type `{}`", wall_label(w.id), t.name)));
+        }
+        ruled_thickness(CMD, m, &out.wall_type, self.thickness.filter(|_| !bare), &wall_label(w.id))?;
         if m.wall_ruler(&out).is_some() && self.kind.is_some() && self.exterior.is_none() {
             // A type of the drawing's own says nothing about where the wall stands.
             out.exterior = w.exterior;

@@ -246,6 +246,20 @@ fn arm(app: &mut CadApp, st: &mut State, id: &str) {
         give_painter(app, st, id);
         return;
     }
+    if kind == "wallType" {
+        // It comes into the drawing, and the Wall tool goes on with it.
+        app.pane3d.paint_item = None;
+        if app.session.prompting() {
+            let _ = app.session.input(cadcraft_engine::Input::Cancel);
+        }
+        let added = app.run("walltype.add", json!({ "item": id }));
+        let used = added.and_then(|r| app.run("walltype.use", json!({ "name": r.pointer("/type/name") })));
+        match used {
+            Ok(_) => app.start("wall"),
+            Err(e) => st.note = e,
+        }
+        return;
+    }
     if app.session.prompting() {
         let _ = app.session.input(cadcraft_engine::Input::Cancel);
     }
@@ -1007,6 +1021,28 @@ pub(crate) mod tests {
         assert_eq!(app.pane3d.armed.as_deref(), Some(id.as_str()));
         // The details show the preview.
         assert!(app.ui.library.textures.contains_key("preview"), "no preview texture");
+    }
+
+    #[test]
+    fn clicking_a_wall_type_brings_it_in_and_draws_with_it() {
+        let mut app = user_app();
+        let layers =
+            json!([{"material": "brick", "thickness": 0.1, "function": "finish"}, {"material": "wood", "thickness": 0.14, "function": "structure"}]);
+        app.run("walltype", json!({"name": "House wall", "layers": layers})).unwrap();
+        let id = app.run("library.add", json!({"kind": "wallType", "objects": ["House wall"], "name": "My wall"})).unwrap()["item"].clone();
+        app.run("new", json!({})).unwrap();
+        let mut st = State::default();
+        for _ in 0..2 {
+            select(&mut app, &mut st, id.as_str().unwrap());
+            assert_eq!(app.session.running.as_ref().map(|r| r.id.to_string()), Some("wall".to_owned()), "{}", st.note);
+            assert!(app.session.doc().unwrap().arch.wall_type("My wall").is_some());
+        }
+        for at in [[0.0, 0.0], [4.0, 0.0]] {
+            app.session.input(cadcraft_engine::Input::Point(cadcraft_geom::Vec2::new(at[0], at[1]))).unwrap();
+        }
+        app.session.input(cadcraft_engine::Input::Enter).unwrap();
+        let walls = &app.session.doc().unwrap().arch.walls;
+        assert_eq!(walls.iter().map(|w| w.wall_type.as_str()).collect::<Vec<_>>(), ["My wall"]);
     }
 
     #[test]

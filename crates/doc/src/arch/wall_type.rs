@@ -333,9 +333,10 @@ impl ArchModel {
         self.types.iter().any(|t| t.rules)
     }
 
-    /// The type that rules `w` as a whole, and so its thickness.
+    /// The type that rules `w` as a whole, and so its thickness. A room divider has no body, and a retaining wall is one of
+    /// its own: neither has layers.
     pub fn wall_ruler(&self, w: &Wall) -> Option<&WallType> {
-        if w.divider { None } else { self.ruling_type(&w.wall_type) }
+        if w.divider || w.retaining { None } else { self.ruling_type(&w.wall_type) }
     }
 
     /// The type under `t`, when `t` is a pony wall's.
@@ -347,7 +348,7 @@ impl ArchModel {
     /// The parts of `w` that have layers, from the floor up: none for a wall no type rules, nor for a part that is not as
     /// thick as its type (another command made it with a thickness of its own).
     pub fn layered_parts<'a>(&'a self, w: &Wall) -> Vec<LayeredPart<'a>> {
-        if w.divider || !self.has_ruling_types() {
+        if w.divider || w.retaining || !self.has_ruling_types() {
             return Vec::new();
         }
         let fits = |t: &WallType, thickness: f64| (t.total() - thickness).abs() < 1e-6;
@@ -439,7 +440,7 @@ impl ArchModel {
         let through = |n: &str| self.ruling_type(n).and_then(|t| t.below.as_ref()).is_some_and(|b| is(&b.wall_type));
         self.walls
             .iter()
-            .filter(|w| !w.divider && (is(&w.wall_type) || through(&w.wall_type) || w.split.as_ref().is_some_and(|s| is(&s.upper))))
+            .filter(|w| !w.divider && !w.retaining && (is(&w.wall_type) || through(&w.wall_type) || w.split.as_ref().is_some_and(|s| is(&s.upper))))
             .collect()
     }
 

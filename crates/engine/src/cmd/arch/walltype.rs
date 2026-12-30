@@ -238,46 +238,59 @@ fn as_call(t: &WallType, name: &str) -> Value {
     })
 }
 
-/// Bring a wall type of the user catalog into the drawing, with the one below it.
+/// Bring a wall type of the user catalog into the drawing, with the one below it. One that is there just the same is used as
+/// it is; one whose name another type has gets a number behind it, unless the call gives the name.
 fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     let item = p.get("item").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
     s.library.sync_io();
-    let types = s.library.item(&item).map(|r| r.wall_types.clone()).ok_or_else(|| bad(ADD, format!("no library item `{item}`")))?;
-    let (Some(t), below) = (types.first(), types.get(1)) else { return Err(bad(ADD, format!("`{item}` is not a wall type"))) };
-    let name = if p.get("name").is_none_or(Value::is_null) { t.name.clone() } else { name_of(ADD, p, "name")? };
+    let mut types = s.library.item(&item).map(|r| r.wall_types.clone()).ok_or_else(|| bad(ADD, format!("no library item `{item}`")))?;
+    types.truncate(2);
+    types.iter_mut().for_each(|t| t.rules = true);
+    let alone = types.len() == 1;
+    let Some(t) = types.first_mut() else { return Err(bad(ADD, format!("`{item}` is not a wall type"))) };
+    if alone {
+        t.below = None;
+    }
+    let mut given = false;
+    if p.get("name").is_some_and(|v| !v.is_null()) {
+        t.name = name_of(ADD, p, "name")?;
+        given = true;
+    }
+    let name = t.name.clone();
+    if own(&name) {
+        return Err(bad(ADD, format!("`{name}` is a type the program has itself: give another `name`")));
+    }
     let before = s.doc()?.clone();
+    let mut then = before.arch.clone();
+    let part = ArchModel { types: types.clone(), ..ArchModel::default() };
+    let names = super::wall_clip::adopt_types(&mut then, &part).map_err(|e| bad(ADD, e))?;
+    let called = |n: &str| names.get(&n.trim().to_ascii_lowercase()).cloned().unwrap_or_else(|| n.to_string());
+    if given && called(&name) != name && before.arch.wall_type(&name).is_some() {
+        return Err(bad(ADD, format!("there is another wall type `{name}` already")));
+    }
     let named = |e: EngineError| match e {
         EngineError::BadParams { msg, .. } => bad(ADD, msg),
         e => e,
     };
-    let mut call = as_call(t, &name);
-    let done = (|| {
-        if let Some(b) = below {
-            let has = s.doc()?.arch.wall_type(&b.name).cloned();
-            match has {
-                Some(has) if has == *b => {}
-                Some(has) => {
-                    return Err(bad(
-                        ADD,
-                        format!(
-                            "this drawing has another wall type `{}`, and `{name}` has one of that name below it: rename the one here first",
-                            has.name
-                        ),
-                    ));
-                }
-                None => with_layers(NEW, s, &as_call(b, &b.name), run_new).map(|_| ())?,
-            }
-        } else if let Some(o) = call.as_object_mut() {
-            o.remove("below");
+    let mut added = Vec::new();
+    // What is below comes first.
+    for t in types.iter().rev() {
+        let now = called(&t.name);
+        if before.arch.wall_type(&now).is_some() {
+            continue;
         }
-        with_layers(NEW, s, &call, run_new)
-    })();
-    done.map_err(|e| {
-        if let Ok(d) = s.doc_mut() {
-            *d = before;
+        let mut call = as_call(t, &now);
+        if let Some(b) = &t.below {
+            call["below"]["type"] = json!(called(&b.wall_type));
         }
-        named(e)
-    })
+        if let Err(e) = with_layers(NEW, s, &call, run_new) {
+            *s.doc_mut()? = before;
+            return Err(named(e));
+        }
+        added.push(now);
+    }
+    let m = &s.doc()?.arch;
+    Ok(json!({ "type": m.wall_type(&called(&name)).map(|t| type_row(m, t)), "added": added }))
 }
 
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {

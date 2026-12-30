@@ -306,3 +306,90 @@ fn a_saved_drawing_opens_with_its_types() {
     assert!(back.validate().is_empty());
     assert_eq!((&back.types, &back.walls), (&arch(&s).types, &arch(&s).walls));
 }
+
+/// Layers of one material, that of the wall itself.
+fn solid(material: &str) -> Value {
+    json!([{"material": material, "thickness": 0.3, "function": "structure"}])
+}
+
+#[test]
+fn room_dividers_and_retaining_walls_take_no_type() {
+    let mut s = house("center");
+    for flag in ["divider", "retaining"] {
+        let said = no(&mut s, "wall", json!({"points": [[0, 9], [4, 9]], "type": "Mine", flag: true}));
+        assert!(said.contains(flag) && said.contains("Mine"), "{said}");
+        go(&mut s, "wall", json!({"points": [[0, 9], [4, 9]], flag: true, "thickness": 0.2}));
+        let id = wall_label(arch(&s).walls.last().unwrap().id);
+        assert!(no(&mut s, "wall.edit", json!({"id": id, "type": "Mine"})).contains(flag));
+    }
+}
+
+#[test]
+fn walls_of_brick_and_stone_have_no_studs() {
+    for (material, studs) in [("brick", false), ("Fieldstone", true), ("stone", false), ("CMU block", false), ("concrete", false), ("wood", true)] {
+        let mut s = Session::new();
+        go(&mut s, "walltype", json!({"name": "Mine", "layers": solid(material)}));
+        go(&mut s, "wall", json!({"points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true, "type": "Mine", "exterior": true, "height": 2.4}));
+        let m = arch(&s);
+        assert_eq!(cadcraft_arch::frame::unframed(&m, &m.walls[0]).is_none(), studs, "{material}");
+        // A type that says what studs it has is built of them.
+        go(&mut s, "walltype.edit", json!({"name": "Mine", "studSpacing": 0.4}));
+        let m = arch(&s);
+        assert_eq!(cadcraft_arch::frame::unframed(&m, &m.walls[0]), None, "{material} with studs");
+    }
+}
+
+#[test]
+fn a_basement_keeps_walls_of_a_type_of_its_own() {
+    let mut s = Session::new();
+    go(&mut s, "walltype", json!({"name": "Stone", "layers": solid("stone")}));
+    let level = go(&mut s, "level", json!({"name": "Basement", "elevation": -2.6, "ceilingHeight": 2.4}));
+    let house = json!([[0, 0], [6, 0], [6, 4], [0, 4]]);
+    go(&mut s, "wall", json!({"points": house, "closed": true, "exterior": true, "height": 2.4}));
+    let _ = level;
+    let below = arch(&s).levels.iter().position(|l| l.elevation < 0.0).unwrap();
+    go(&mut s, "wall", json!({"points": house, "closed": true, "exterior": true, "height": 2.4, "level": below, "type": "Stone"}));
+    go(&mut s, "foundation", json!({"kind": "stem"}));
+    let m = arch(&s);
+    let low: Vec<_> = m.walls.iter().filter(|w| w.base_level as usize == below).map(|w| (w.wall_type.as_str(), w.thickness)).collect();
+    assert_eq!(low, vec![("Stone", 0.3); 4]);
+}
+
+#[test]
+fn a_type_of_the_catalog_whose_name_is_taken_gets_a_number() {
+    let dir = std::env::temp_dir().join(format!("cadcraft-walltype-add-{}", std::process::id()));
+    let mut s = Session::new();
+    s.library = crate::library::Library::with_user_dir(Some(dir.clone()));
+    go(&mut s, "walltype", json!({"name": "Low", "layers": solid("brick")}));
+    go(&mut s, "walltype", json!({"name": "Pony", "layers": layers(), "below": {"type": "Low", "height": 1.0}}));
+    let item = go(&mut s, "library.add", json!({"kind": "wallType", "objects": ["Pony"], "name": "Pony"}));
+    let id = item["item"].clone();
+    // Another drawing, with another wall of the name.
+    go(&mut s, "new", json!({}));
+    go(&mut s, "walltype", json!({"name": "Low", "layers": solid("concrete")}));
+    let r = go(&mut s, "walltype.add", json!({"item": id}));
+    assert_eq!((&r["type"]["name"], &r["added"]), (&json!("Pony"), &json!(["Low (2)", "Pony"])), "{r}");
+    let m = arch(&s);
+    assert_eq!(m.wall_type("Pony").unwrap().below.as_ref().unwrap().wall_type, "Low (2)");
+    assert_eq!(m.wall_type("Low").unwrap().layers[0].material, "concrete");
+    // Once more it is the one that is there; a name of one's own must be free.
+    assert_eq!(go(&mut s, "walltype.add", json!({"item": id}))["added"], json!([]));
+    assert!(no(&mut s, "walltype.add", json!({"item": id, "name": "Low"})).contains("Low"));
+    let icon = |s: &mut Session| go(s, "library.icon", json!({"item": id}));
+    assert_eq!(icon(&mut s)["drawn"], json!("image"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn nothing_is_said_of_studs_that_are_as_the_type_says() {
+    let thin = json!([{"material": "wood", "thickness": 0.089, "function": "structure"}]);
+    for (size, notes) in [(json!("2x4"), 0), (Value::Null, 1)] {
+        let mut s = Session::new();
+        go(&mut s, "walltype", json!({"name": "Mine", "layers": thin, "studSize": size}));
+        go(&mut s, "wall", json!({"points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true, "type": "Mine", "exterior": true, "height": 2.4}));
+        go(&mut s, "framing", json!({"enabled": true, "exteriorStudSize": "2x6"}));
+        let m = arch(&s);
+        let frame = cadcraft_arch::frame::HouseFrame::make(&m, None);
+        assert_eq!(super::super::frame_parts::stud_notes(&m, &frame).len(), notes, "{size}");
+    }
+}

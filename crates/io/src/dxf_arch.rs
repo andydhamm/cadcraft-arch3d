@@ -221,7 +221,13 @@ pub(crate) fn refusal(text: &str) -> String {
 /// [`MAX_STAIRS`], the railing count against [`MAX_RAILINGS`], the room count against
 /// [`MAX_ROOMS`], and the camera count against [`MAX_CAMERAS`] — so hostile payloads can not
 /// overflow allocations.
+#[cfg(test)]
 pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
+    parse_arch_told(text).map(|(model, _)| model)
+}
+
+/// The building in `text`, as [`parse_arch`] says, and what there is to tell of wall types that could not stay as they were.
+pub(crate) fn parse_arch_told(text: &str) -> Option<(ArchModel, Vec<String>)> {
     if text.len() > MAX_ARCH_PAYLOAD {
         return None;
     }
@@ -302,9 +308,10 @@ pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
 
     // Validate the model to drop invalid views and enforce caps, matching the
     // read-time validation pattern used for cameras and other entities.
-    model.validate();
+    let mut told = model.validate();
+    told.retain(|note| note.starts_with("wall type `") || note.contains("made as thick as its type"));
 
-    Some(model)
+    Some((model, told))
 }
 
 /// True when an entity's `CADCRAFT` xdata carries one of the legacy save-time arch proxy
