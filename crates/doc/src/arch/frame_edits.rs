@@ -220,7 +220,11 @@ pub fn split(edits: Vec<MemberEdit>, at: f64) -> (Vec<MemberEdit>, Vec<MemberEdi
             MemberEdit::Remove { on } => on.place,
             MemberEdit::Add { at, .. } => *at,
         };
-        let on_opening = matches!(now, EditPlace::Opening { .. });
+        // Who the piece IS, not where it stands now: one of an opening keeps its opening when it is moved.
+        let on_opening = match &edit {
+            MemberEdit::Change { on, .. } | MemberEdit::Remove { on } => matches!(on.place, EditPlace::Opening { .. }),
+            MemberEdit::Add { .. } => false,
+        };
         let past = now.along().is_some_and(|u| u >= at);
         if !past || on_opening {
             before.push(edit.clone());
