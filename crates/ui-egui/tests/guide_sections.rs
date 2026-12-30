@@ -3104,6 +3104,11 @@ fn has_expect_07(expects: &[&serde_json::Map<String, Value>], at: &str, op: &str
     expects.iter().copied().any(|e| e.get("at").and_then(Value::as_str) == Some(at) && e.get(op) == Some(want))
 }
 
+/// The value of `op` in the first of `expects` that checks pointer `at` with it.
+fn expect_value_07<'a>(expects: &[&'a serde_json::Map<String, Value>], at: &str, op: &str) -> Option<&'a Value> {
+    expects.iter().copied().find(|e| e.get("at").and_then(Value::as_str) == Some(at) && e.contains_key(op)).and_then(|e| e.get(op))
+}
+
 /// Whether `expects` prove a foundation row: the count (written as an integer or a float), the kind
 /// by its name, and four walls.
 fn proves_foundation_07(expects: &[&serde_json::Map<String, Value>], count: f64, kind: &str) -> bool {
@@ -3391,24 +3396,24 @@ fn a_foundation_proof_reads_the_count_as_a_number_and_the_kind_by_name() {
         ]
     };
     // The first step is not an expect, so `expects_after_07` reads the rows below it.
-    let lead = |steps: &[Value]| {
+    let proved = |steps: &[Value], count: f64, kind: &str| {
         let mut all = vec![json!({"key": "Enter"})];
         all.extend(steps.iter().cloned());
-        expects_after_07(&all, 0)
+        proves_foundation_07(&expects_after_07(&all, 0), count, kind)
     };
-    assert!(proves_foundation_07(&lead(&rows(json!(1), json!("stem"))), 1.0, "stem"), "an integer count is a proof");
-    assert!(proves_foundation_07(&lead(&rows(json!(1.0), json!("stem"))), 1.0, "stem"), "a float count is the same proof");
-    assert!(!proves_foundation_07(&lead(&rows(json!(1), json!("slab"))), 1.0, "stem"), "another kind is no proof");
-    assert!(!proves_foundation_07(&lead(&rows(json!(2), json!("stem"))), 1.0, "stem"), "another count is no proof");
+    assert!(proved(&rows(json!(1), json!("stem")), 1.0, "stem"), "an integer count is a proof");
+    assert!(proved(&rows(json!(1.0), json!("stem")), 1.0, "stem"), "a float count is the same proof");
+    assert!(!proved(&rows(json!(1), json!("slab")), 1.0, "stem"), "another kind is no proof");
+    assert!(!proved(&rows(json!(2), json!("stem")), 1.0, "stem"), "another count is no proof");
     let no_walls =
         vec![json!({"expect": {"at": "/reply/foundations", "len": 1}}), json!({"expect": {"at": "/reply/foundations/0/kind", "equals": "stem"}})];
-    assert!(!proves_foundation_07(&lead(&no_walls), 1.0, "stem"), "a proof names the walls");
+    assert!(!proved(&no_walls, 1.0, "stem"), "a proof names the walls");
     let hostile = vec![
         json!({"expect": {"at": "/reply/foundations", "len": null}}),
         json!({"expect": {"at": "/reply/foundations/0/kind", "equals": 7}}),
         json!({"expect": {"at": "/reply/foundations/0/walls", "len": "4"}}),
     ];
-    assert!(!proves_foundation_07(&lead(&hostile), 1.0, "stem"), "a hostile value is no proof");
+    assert!(!proved(&hostile, 1.0, "stem"), "a hostile value is no proof");
     let _ = expects_after_07(&[json!(null), json!({"expect": null}), json!({"expect": 7})], 0);
 }
 
