@@ -1340,6 +1340,9 @@ A drawing lists the installed catalogs its library items come from, so that whoe
 - **Catalog and clipboard**: an item of kind `wallType` holds the type and the one below it. Walls go on the clipboard with their
   openings, outlets, types and materials (`cmd::arch::wall_clip`) in the arch part of `ClipSource::defs`; the text for other
   programs has none of them. A type of the same name that differs comes in under a new name.
+- **Walls without layers or studs**: a room divider and a retaining wall take no type. A type whose main layer is concrete, brick,
+  block, stone or adobe has no studs unless it says so (`ArchModel::is_concrete_wall`), and `foundation` leaves a basement wall
+  of a type as it is. What opening a file says of a damaged type comes from `dxf_arch::parse_arch_told`.
 - **Who asks how often**: `outer_side` keeps the footprints of the last drawing it was asked about, since a dimension asks for
   one wall at a time.
 - Not done: layers turn no corner into an opening (they end at its rough edge); three walls that end at one place with no two
