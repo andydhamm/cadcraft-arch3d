@@ -312,6 +312,112 @@ mod tests {
         assert!(panels.iter().flat_map(|&(s, e)| [s, e]).all(|p| p.is_finite()));
     }
 
+    /// A bay whose side panels run further along the wall than the unit is half its width still
+    /// draws its plan geometry: the refusal is the command's job (`validate_projection`), and the
+    /// plan and the 3D builder both read the chain, so neither may lose the panels over it.
+    #[test]
+    fn a_shallow_bay_is_drawn_but_refused_by_the_validation() {
+        let (a, b) = ends();
+        let spec = ProjectionSpec { depth: 0.6, side_angle: 5.0, ..ProjectionSpec::default() };
+        let err = validate_projection(&spec, a, b).unwrap_err();
+        assert!(err.0.starts_with("projectionDepth: the centre panel would be "), "{err}");
+        let panels = projection_panels(&spec, a, b).expect("a shallow bay still draws its panels");
+        assert_eq!(panels.len(), 3, "two side panels and the centre panel");
+        assert!(panels.iter().flat_map(|&(s, e)| [s, e]).all(|p| p.is_finite()), "every panel point is finite");
+        // Every point stands out of the wall face, on the outward side, never inside it.
+        assert!(panels.iter().flat_map(|&(s, e)| [s, e]).all(|p| p.y > -1e-9), "a panel point sits inside the wall");
+    }
+
+    /// A box's chain closes on the wall face: the two outer corners are one depth out and in line
+    /// with the opening's own ends, and the two ends of the chain are the opening's ends.
+    #[test]
+    fn a_box_chain_closes_on_the_wall_face() {
+        let (a, b) = ends();
+        let spec = ProjectionSpec { depth: 0.5, side_angle: 90.0, ..ProjectionSpec::default() };
+        let chain = projection_chain(&spec, a, b).expect("a box draws a chain");
+        assert_eq!(chain.len(), 4, "two outer corners and the opening's two ends");
+        assert!((chain[0] - a).len() < 1e-12 && (chain[3] - b).len() < 1e-12, "the chain ends are the opening's ends");
+        assert!((chain[1].y - 0.5).abs() < 1e-9 && (chain[2].y - 0.5).abs() < 1e-9, "the outer corners are one depth out");
+        assert!((chain[1].x - a.x).abs() < 1e-9 && (chain[2].x - b.x).abs() < 1e-9, "a box runs no distance along the wall");
+    }
+
+    /// A bow whose sagitta is enormous (a billion metres) still answers a finite chain whose ends
+    /// are the opening's ends and whose every point stands out of the wall face, rather than a
+    /// poisoned ring.
+    #[test]
+    fn a_huge_bow_depth_leaves_a_finite_chain_on_the_outward_side() {
+        let (a, b) = ends();
+        let spec = ProjectionSpec { depth: 1e9, side_angle: 0.0, panels: 3 };
+        let chain = projection_chain(&spec, a, b).expect("a bow of any depth draws a chain");
+        assert_eq!(chain.len(), 4, "one point per panel plus the two ends");
+        assert!(chain.iter().all(|p| p.is_finite()), "every chain point is finite");
+        let first = chain.first().copied().unwrap_or(a);
+        let last = chain.last().copied().unwrap_or(b);
+        assert!((first - a).len() < 1e-9, "the chain starts at the opening's end");
+        assert!((last - b).len() < 1e-9, "the chain ends at the opening's other end");
+        assert!(chain.iter().all(|p| p.y > -1e-6), "an arc point sits inside the wall: {chain:?}");
+        assert!(chain.iter().any(|p| p.y > 0.5 * 1e9), "the arc does not stand out by its depth");
+    }
+
+    /// A bow nobody asked to split still draws: the panel count is clamped to two, so an arc is never
+    /// split into nothing and every point of the chain is finite.
+    #[test]
+    fn a_bow_with_no_panels_asked_for_draws_at_least_two() {
+        let (a, b) = ends();
+        let spec = ProjectionSpec { depth: 0.4, side_angle: 0.0, panels: 0 };
+        let chain = projection_chain(&spec, a, b).expect("a bow with no panels asked for still draws");
+        assert_eq!(chain.len(), 3, "two panels are the least an arc is split into");
+        assert!(chain.iter().all(|p| p.is_finite()), "every chain point is finite");
+        assert_eq!(projection_panels(&spec, a, b).expect("its panels").len(), 2);
+    }
+
+    /// A depth that is no depth draws no chain and no panels, and `validate_projection` refuses it
+    /// with the one sentence about a positive depth.
+    #[test]
+    fn a_depth_that_is_no_depth_draws_nothing_and_is_refused() {
+        let (a, b) = ends();
+        for depth in [0.0f64, -0.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let spec = ProjectionSpec { depth, ..ProjectionSpec::default() };
+            assert!(projection_chain(&spec, a, b).is_none(), "depth {depth} draws no chain");
+            assert!(projection_panels(&spec, a, b).is_none(), "depth {depth} draws no panels");
+            let err = validate_projection(&spec, a, b).unwrap_err();
+            assert_eq!(err.0, "the projection depth must be positive", "depth {depth}");
+        }
+    }
+
+    /// A projection is the same whichever way round the wall was drawn: reversing the span flips the
+    /// outward normal and stands the unit out on the other side of the wall's centre line, at the
+    /// same depth, with the same two ends.
+    #[test]
+    fn a_reversed_span_mirrors_the_chain_and_flips_its_outward_normal() {
+        let (a, b) = ends();
+        let spec = ProjectionSpec { depth: 0.6, side_angle: 60.0, ..ProjectionSpec::default() };
+        let out = outward_normal(a, b).expect("the outward normal");
+        let back = outward_normal(b, a).expect("the outward normal of the reversed span");
+        assert!((out + back).len() < 1e-9, "the two outward normals are opposite: {out:?} {back:?}");
+        let forward = projection_chain(&spec, a, b).expect("the chain of the span");
+        let reverse = projection_chain(&spec, b, a).expect("the chain of the reversed span");
+        assert!((forward[0] - reverse[3]).len() < 1e-9 && (forward[3] - reverse[0]).len() < 1e-9, "the two chains share the opening's ends");
+        // Both ends are 0.6 m out, on opposite sides of the wall's centre line.
+        assert!(forward[1].y > 0.0 && reverse[1].y < 0.0, "the unit stands out on one side only: {forward:?} {reverse:?}");
+        assert!((forward[1].y.abs() - 0.6).abs() < 1e-9 && (reverse[1].y.abs() - 0.6).abs() < 1e-9, "the depth is the same either way round");
+        assert_eq!(projection_panels(&spec, a, b).expect("the panels").len(), projection_panels(&spec, b, a).expect("the reversed panels").len());
+    }
+
+    /// The centre-panel width is what a bay's rule reads: none for a bow (an arc has no straight
+    /// centre panel), the unit's own width for a box, whose sides run no distance along the wall
+    /// however deep it is.
+    #[test]
+    fn centre_panel_width_is_none_for_a_bow_and_the_unit_width_for_a_box() {
+        let (a, b) = ends();
+        let width = (b - a).len();
+        let bow = ProjectionSpec { depth: 0.5, side_angle: 0.0, ..ProjectionSpec::default() };
+        assert!(centre_panel_width(&bow, a, b).is_none(), "a bow's arc has no straight centre panel");
+        let box_spec = ProjectionSpec { depth: 0.5, side_angle: 90.0, ..ProjectionSpec::default() };
+        assert_eq!(centre_panel_width(&box_spec, a, b), Some(width), "a box's centre panel is the unit's width");
+        assert!(validate_projection(&ProjectionSpec { depth: 1e6, ..box_spec }, a, b).is_ok(), "a box stands square to the wall whatever its depth");
+    }
+
     #[test]
     fn a_huge_bay_depth_is_refused_by_its_centre_panel_rule() {
         let (a, b) = ends();

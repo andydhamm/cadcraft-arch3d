@@ -350,6 +350,125 @@ mod tests {
         }
     }
 
+    /// A bow with no finish asked for carries the plain roof, and every solid it builds is a closed
+    /// prism: the seat board, the head board, the sill band, the roof and both panel meshes.
+    #[test]
+    fn a_bow_projection_carries_the_plain_roof_and_closed_solids() {
+        let bow = ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 4, ..ProjectionSpec::default() };
+        let meshes = projecting_meshes(&bay_window(), Some(&wall()), &bow, 0.0, None);
+        assert!(!meshes.is_empty(), "a bow builds solids");
+        for m in &meshes {
+            assert!(!m.positions.is_empty(), "{} is empty", m.material);
+            assert!(m.is_manifold(), "{} is not a closed solid", m.material);
+        }
+        let materials: Vec<&str> = meshes.iter().map(|m| m.material.as_str()).collect();
+        assert!(materials.contains(&"window-roof"), "an unnamed finish carries the plain roof");
+        assert!(!materials.iter().any(|m| m.starts_with("window-roof-")), "a projection with no finish names none");
+        for want in ["window-frame", "window-glass", "window-seat", "window-headboard", "window-sill"] {
+            assert!(materials.contains(&want), "no {want} mesh, got {materials:?}");
+        }
+    }
+
+    /// A bay narrower than twice its side panels' run still builds: the plan geometry refuses nothing
+    /// here (the command does), and what it builds stays a closed solid whose vertices are all
+    /// outside the wall.
+    #[test]
+    fn a_bay_narrower_than_its_run_still_builds_closed_solids() {
+        let o = Opening { width: 0.1, ..bay_window() };
+        let meshes = projecting_meshes(&o, Some(&wall()), &spec(), 0.0, None);
+        assert!(!meshes.is_empty(), "a narrow bay still builds");
+        for m in &meshes {
+            assert!(!m.positions.is_empty(), "{} is empty", m.material);
+            assert!(m.is_manifold(), "{} is not a closed solid", m.material);
+            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
+        }
+        // Nothing reaches into the room: every vertex stands out of the wall's centre plane.
+        assert!(meshes.iter().all(|m| m.positions.iter().all(|p| (p[1] as f64).abs() > 1e-6)));
+    }
+
+    /// A projection whose two ends coincide (an opening of no width, or one at a point) builds
+    /// nothing rather than a poisoned ring, and a huge depth stays finite.
+    #[test]
+    fn a_coincident_end_or_a_huge_depth_never_builds_a_poisoned_projection() {
+        let zero = Opening { width: 0.0, ..bay_window() };
+        assert!(projecting_meshes(&zero, Some(&wall()), &spec(), 0.0, None).is_empty(), "an opening of no width projects nothing");
+        let huge = projecting_meshes(&bay_window(), Some(&wall()), &ProjectionSpec { depth: 1e9, ..spec() }, 0.0, None);
+        assert!(!huge.is_empty(), "a bay of an enormous depth still builds");
+        for m in &huge {
+            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
+        }
+    }
+
+    /// A bow that asks for more panels than an arc can hold is clipped to [`MAX_BOW_PANELS`], and
+    /// what it builds is still a set of closed solids under the opening's own id.
+    #[test]
+    fn a_bow_with_more_panels_than_the_cap_builds_closed_solids() {
+        let bow = ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: MAX_BOW_PANELS + 40, ..ProjectionSpec::default() };
+        let meshes = projecting_meshes(&bay_window(), Some(&wall()), &bow, 0.0, None);
+        assert!(!meshes.is_empty(), "a bow past the panel cap still builds");
+        let glass = meshes.iter().find(|m| m.material == "window-glass").expect("the bow's glass");
+        assert_eq!(
+            glass.positions.iter().filter(|p| (p[2] as f64) > 1e-9).count() / 8,
+            MAX_BOW_PANELS * 2 + 2,
+            "one glass band per panel, top and bottom"
+        );
+        for m in &meshes {
+            assert!(!m.positions.is_empty(), "{} is empty", m.material);
+            assert!(m.is_manifold(), "{} is not a closed solid", m.material);
+            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
+        }
+    }
+
+    /// A projection whose opening is shorter than two frame members has no room for glass between
+    /// them: the frame bands, the seat board, the head board and the roof are still built, and no
+    /// zero-height glass mesh is left behind.
+    #[test]
+    fn a_projection_shorter_than_its_frame_members_builds_no_glass() {
+        let o = Opening { height: 2.0 * PANEL_FRAME - 1e-3, ..bay_window() };
+        let meshes = projecting_meshes(&o, Some(&wall()), &spec(), 0.0, None);
+        let materials: Vec<&str> = meshes.iter().map(|m| m.material.as_str()).collect();
+        assert!(!meshes.is_empty(), "the projection still builds its boards and its roof");
+        assert!(!materials.contains(&"window-glass"), "no glass fits between the frame members: {materials:?}");
+        assert!(materials.contains(&"window-frame") && materials.contains(&"window-seat") && materials.contains(&"window-roof"));
+        for m in &meshes {
+            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
+        }
+    }
+
+    /// An opening whose width cannot give two distinct ends (no width at all, or a hostile one) has
+    /// no projection: `projecting_meshes` answers nothing rather than a chain of coincident points.
+    #[test]
+    fn an_opening_with_no_usable_width_projects_nothing() {
+        let collapsed = Opening { width: 0.0, ..bay_window() };
+        assert!(projecting_meshes(&collapsed, Some(&wall()), &spec(), 0.0, None).is_empty(), "an opening of no width projects nothing");
+        for hostile in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let o = Opening { width: hostile, ..bay_window() };
+            assert!(projecting_meshes(&o, Some(&wall()), &spec(), 0.0, None).is_empty(), "the width {hostile} projects nothing");
+        }
+    }
+
+    /// The projection's boards and roof stand in the order the spec names: the seat board under the
+    /// sill band, the head board under the roof, and the roof's bottom above the head of the unit.
+    #[test]
+    fn the_projection_boards_and_roof_stand_in_the_order_the_spec_names() {
+        let (o, w) = (bay_window(), wall());
+        let meshes = projecting_meshes(&o, Some(&w), &spec(), 0.0, None);
+        let span = |material: &str| {
+            let m = meshes.iter().find(|m| m.material == material).unwrap_or_else(|| panic!("no {material} mesh"));
+            let z = m.positions.iter().map(|p| p[2] as f64);
+            (z.clone().fold(f64::MAX, f64::min), z.fold(f64::MIN, f64::max))
+        };
+        let seat = span("window-seat");
+        let sill = span("window-sill");
+        let head = span("window-headboard");
+        let roof = span("window-roof");
+        assert!(sill.0 < seat.0, "the sill sits under the seat board: {} vs {}", sill.0, seat.0);
+        assert!(seat.0 < head.0, "the head board is above the seat board: {} vs {}", seat.0, head.0);
+        assert!(roof.0 > head.1, "the roof is above the head of the unit: roof bottom {} vs head top {}", roof.0, head.1);
+        assert!((seat.1 - o.sill).abs() < 1e-4, "the seat board's top is the sill height: {}", seat.1);
+        assert!((roof.0 - (o.sill + o.height + ROOF_ABOVE_HEAD)).abs() < 1e-4, "the roof's bottom is 0.1 m above the head: {}", roof.0);
+    }
+
     #[test]
     fn projection_roof_material_carries_a_trimmed_finish() {
         assert_eq!(roof_material(None), PLAIN_ROOF);
