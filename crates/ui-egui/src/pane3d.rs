@@ -2286,6 +2286,7 @@ fn style_buttons(ui: &mut egui::Ui, pane: &mut Pane3d) {
 
 /// [`draw`], with `extra` adding the host's own render controls to the More menu.
 pub(crate) fn draw_with(ui: &mut egui::Ui, pane: &mut Pane3d, mut extra: impl FnMut(&mut egui::Ui)) {
+    let had_no_rect = pane.last_rect.is_none();
     pane.last_rect = Some(ui.available_rect_before_wrap());
     pane.controls.clear();
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
@@ -2307,7 +2308,7 @@ pub(crate) fn draw_with(ui: &mut egui::Ui, pane: &mut Pane3d, mut extra: impl Fn
     });
     if let Some(scene) = scene {
         pane.drawn = true;
-        draw_picture(ui, pane, scene, lighting, finalize);
+        draw_picture(ui, pane, scene, lighting, finalize, had_no_rect);
     } else {
         egui::Frame::default().show(ui, |ui| {
             ui.add_space(6.0);
@@ -2427,12 +2428,12 @@ fn draw_picture(
     scene: Arc<cadcraft_render3d::Scene3d>,
     lighting: cadcraft_render3d::Lighting,
     finalize: Arc<std::sync::Mutex<FinalUi>>,
+    had_no_rect: bool,
 ) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
     if response.clicked() || response.drag_started() {
         response.request_focus();
     }
-    let had_no_rect = pane.last_rect.is_none();
     pane.last_rect = Some(rect);
     if had_no_rect && pane.auto_fit {
         pane.auto_fit_scene(scene.bounds);
@@ -9142,6 +9143,23 @@ pub(crate) mod tests {
         pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
         assert!(pane.auto_fit());
         assert_model_inside_picture(&pane);
+    }
+
+    /// A scene built before the pane knows its picture rect is fitted by the first real draw.
+    #[test]
+    fn draw_fits_a_scene_built_before_the_pane_has_a_rect() {
+        let arch = house();
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&arch)));
+        assert!(pane.last_rect.is_none());
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 600.0))
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, pane: &mut Pane3d| draw(ui, pane), pane);
+        h.run();
+        assert!(h.state().auto_fit(), "the first drawn frame still fits");
+        assert_model_inside_picture(h.state());
     }
 
     /// A very thin wall (0.01 units) must still be framed correctly.

@@ -1406,6 +1406,18 @@ in a test, a render, an export and Render This Picture build and draw the comple
 - Open: a frame still waits for the graphics card. A house of eight million triangles takes a small card longer than a tenth of a
   second for each new group. The first list of the 2D plan is made in the frame.
 
+## Phase 33 plan
+
+## Phase 33: framing, the count and changes by hand (planned by the operator, 12-29)
+
+- **Changes are data on the object they belong to** (`doc/src/arch/frame_edits.rs`; `edits` on WallFraming, RoomFraming, RoofFraming). A piece is named by its part word and the place it was LAID OUT at; a moved one stores WHERE IT IS PUT, never an offset, so that a new layout leaves it there.
+- **They are laid on last** (`arch/src/frame/edits.rs`): the layout never sees them, other parts do not follow a moved piece, and a house without changes makes nothing extra. The nearest piece of the same word within half a spacing takes a change; none there: it sleeps, is reported (`sleeping`, "1 change has no place any more"), and wakes when the piece is back.
+- **One set of functions moves them** (`shift`, `reverse`, `split`, `map_points`): whatever shifts opening offsets shifts them too.
+- **The count** (`arch/src/frame/count.rs`) is one row for each level, role, size and stock length, with a stable key (`lumber/2x6/16ft`) on which phase 37 hangs waste and prices. The table (`schedule {kind: "framing"}`), `arch.inspect {framing, count}` and IFC agree with the member list.
+- **IFC has one IfcMember for each piece**, Tag = its id, equal pieces sharing a shape; Name stays the mesh's name.
+- **Room labels** are placed in the order of the rooms; one that would lie over another moves as little as it can, one alone stays where it was.
+- Drawing aid: nothing is calculated, and the table, the plans and the exports say so.
+
 ## Phase 45: sheets and ready-made rooms
 
 What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.

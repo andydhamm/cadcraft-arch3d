@@ -105,29 +105,43 @@ fn cabinet_contains(c: &Cabinet, p: [f64; 2], extra_depth: f64) -> bool {
 }
 
 /// The one base cabinet on `level` whose plan footprint holds `centre`. A centre on no cabinet, or
-/// within 0.01 m of an edge or gap shared by two cabinets, names none.
+/// within 0.01 m of an edge or gap shared by two cabinets, names none. A centre exactly 0.01 m from
+/// a shared edge is on the far side of it and names that cabinet.
 pub fn base_cabinet_under(model: &ArchModel, level: u32, centre: [f64; 2]) -> Option<ArchId> {
+    /// A centre this far from an edge or gap two cabinets share reaches both of them.
     const NEAR: f64 = 0.01;
+    /// Rounding room. A rotated frame's cosines are not exact, so a centre that lies on a footprint
+    /// may come out a rounding's width outside it; and the `NEAR` bound is exclusive, so a centre
+    /// exactly that far from a shared edge is not counted as reaching the cabinet beside it.
+    const SLACK: f64 = 1e-9;
     if !centre.iter().all(|v| v.is_finite()) {
         return None;
     }
-    let mut hits = model
-        .cabinets
-        .iter()
-        .filter(|c| c.level == level && c.kind == CabinetKind::Base && c.width.is_finite() && c.depth.is_finite())
-        .filter(|c| {
-            let (u, v) = cabinet_frame(c, centre);
-            u.abs() <= c.width / 2.0 + NEAR && v >= -NEAR && v <= c.depth + NEAR
+    /// Whether the centre lies on `c`'s footprint, given `slack` of room on every bound.
+    let on = |c: &Cabinet, slack: f64| {
+        let (u, v) = cabinet_frame(c, centre);
+        u.abs() <= c.width / 2.0 + slack && v >= -slack && v <= c.depth + slack
+    };
+    let bases = || {
+        model.cabinets.iter().filter(|c| {
+            c.level == level
+                && c.kind == CabinetKind::Base
+                && c.width.is_finite()
+                && c.depth.is_finite()
+                && c.position.x.is_finite()
+                && c.position.y.is_finite()
+                && c.rotation.is_finite()
         })
-        .map(|c| c.id);
-    let first = hits.next()?;
-    if hits.next().is_some() {
+    };
+    // The cabinets that hold the centre: exactly one of them names the sink base.
+    let mut holding = bases().filter(|c| on(c, SLACK)).map(|c| c.id);
+    let first = holding.next()?;
+    if holding.next().is_some() {
         return None;
     }
-    // Exactly one cabinet within reach: the centre must be on it, not just beside it.
-    let c = model.cabinets.iter().find(|c| c.id == first)?;
-    let (u, v) = cabinet_frame(c, centre);
-    (u.abs() <= c.width / 2.0 && v >= 0.0 && v <= c.depth).then_some(first)
+    // A cabinet the centre only reaches within `NEAR` of shares an edge or a gap with it: none.
+    let shared = bases().any(|c| c.id != first && !on(c, SLACK) && on(c, NEAR - SLACK));
+    (!shared).then_some(first)
 }
 
 fn furnishing_contains(f: &Furnishing, p: [f64; 2]) -> bool {
@@ -711,5 +725,185 @@ mod tests {
         let r = req(Placement::Floor, "dishwasher", [0.61, 0.6, 0.82], [0.6, 0.3]);
         let (at, _, _, host) = placed(place(&m, &r));
         assert_eq!((at, host), ([0.6, 0.3], FurnishingHost::None));
+    }
+
+    /// The two cabinets share their edge at x = 0.3: a centre on it names neither, and one a full
+    /// 0.01 m to either side names the cabinet on that side.
+    #[test]
+    fn base_cabinet_under_marks_neither_side_of_a_shared_edge() {
+        let m = model_with(vec![cab(0, 0.0), cab(1, 0.6)]);
+        // The shared edge itself (x = 0.3), which both footprints hold.
+        assert_eq!(base_cabinet_under(&m, 0, [0.3, 0.3]), None);
+        // 0.01 m to either side of it: each names its own cabinet.
+        assert_eq!(base_cabinet_under(&m, 0, [0.29, 0.3]), Some(ArchId(0)));
+        assert_eq!(base_cabinet_under(&m, 0, [0.31, 0.3]), Some(ArchId(1)));
+        // The middle of the second cabinet is on it, not on a shared edge.
+        assert_eq!(base_cabinet_under(&m, 0, [0.6, 0.3]), Some(ArchId(1)));
+    }
+
+    /// A right angle is not exact in the frame's cosines, so a centre that lies on a cabinet turned
+    /// by 90 degrees is still on it; the rounding of the frame must not drop it, and a centre a
+    /// tenth of a metre past its side is on no cabinet.
+    #[test]
+    fn base_cabinet_under_keeps_a_centre_on_a_rotated_cabinet() {
+        let mut m = model_with(vec![cab(4, 1.0)]);
+        m.cabinets[0].rotation = 90.0;
+        // The footprint turns with the cabinet: (1.0, 0.3) lies inside it however the cosines round.
+        assert_eq!(base_cabinet_under(&m, 0, [1.0, 0.3]), Some(ArchId(4)));
+        // Past the side the cabinet turns to: no cabinet holds it and no shared edge is near.
+        assert_eq!(base_cabinet_under(&m, 0, [1.0, 0.65]), None);
+    }
+
+    /// Two base cabinets whose footprints both hold the centre name neither: the mark needs exactly
+    /// one cabinet under it.
+    #[test]
+    fn base_cabinet_under_when_two_overlap_marks_neither() {
+        // cab(0, 0.0) spans x -0.3..0.3 and cab(1, 0.2) spans x -0.1..0.5; both hold (0.0, 0.3).
+        let m = model_with(vec![cab(0, 0.0), cab(1, 0.2)]);
+        assert_eq!(base_cabinet_under(&m, 0, [0.0, 0.3]), None);
+        // A point inside only the second one still names it.
+        assert_eq!(base_cabinet_under(&m, 0, [0.4, 0.3]), Some(ArchId(1)));
+    }
+
+    /// A cabinet of no width at all holds only its own centre line, so a point on that line names it
+    /// and a point a hundredth of a metre to one side does not.
+    #[test]
+    fn base_cabinet_under_a_zero_width_cabinet_holds_only_its_line() {
+        let mut m = model_with(vec![cab(2, 1.0)]);
+        m.cabinets[0].width = 0.0;
+        assert_eq!(base_cabinet_under(&m, 0, [1.0, 0.3]), Some(ArchId(2)));
+        assert_eq!(base_cabinet_under(&m, 0, [1.01, 0.3]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_accepts_an_unshared_edge() {
+        let m = model_with(vec![cab(0, 0.0)]);
+        assert_eq!(base_cabinet_under(&m, 0, [0.3, 0.3]), Some(ArchId(0)));
+        let two = model_with(vec![cab(0, 0.0), cab(1, 0.6)]);
+        assert_eq!(base_cabinet_under(&two, 0, [0.3, 0.3]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_ignores_non_finite_cabinet_frames() {
+        let mut m = model_with(vec![cab(0, 0.0)]);
+        m.cabinets[0].rotation = f64::NAN;
+        assert_eq!(base_cabinet_under(&m, 0, [0.1, 0.3]), None);
+        m.cabinets[0].rotation = 0.0;
+        m.cabinets[0].position.x = f64::INFINITY;
+        assert_eq!(base_cabinet_under(&m, 0, [0.1, 0.3]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_follows_a_rotated_cabinet() {
+        let mut m = model_with(vec![cab(4, 1.0)]);
+        m.cabinets[0].rotation = 90.0;
+        assert_eq!(base_cabinet_under(&m, 0, [0.7, 0.0]), Some(ArchId(4)));
+        assert_eq!(base_cabinet_under(&m, 0, [1.3, 0.0]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_refuses_non_finite_sizes_and_points() {
+        let mut m = model_with(vec![cab(0, 0.0)]);
+        assert_eq!(base_cabinet_under(&m, 0, [f64::NAN, 0.3]), None);
+        assert_eq!(base_cabinet_under(&m, 0, [1e9, 0.3]), None);
+        m.cabinets[0].depth = f64::INFINITY;
+        assert_eq!(base_cabinet_under(&m, 0, [0.3, 0.3]), None);
+    }
+
+    #[test]
+    fn base_cabinet_under_handles_huge_coordinates_without_overflow() {
+        let m = model_with(vec![cab(0, 1e9)]);
+        assert_eq!(base_cabinet_under(&m, 0, [1e9 + 0.3, 0.3]), Some(ArchId(0)));
+        assert_eq!(base_cabinet_under(&m, 0, [1e9 + 0.7, 0.3]), None);
+    }
+
+    /// Rule 3 names the cabinet a cut-out item is hosted by, and that cabinet is the one
+    /// [`base_cabinet_under`] calls the sink base at the point the item is placed: the two answers
+    /// are the same one, which is what makes a cut-out sink mark its cabinet.
+    #[test]
+    fn a_cutout_item_names_the_cabinet_the_sink_base_rule_names() {
+        let m = model_with(vec![cab(0, 0.0), cab(1, 1.2)]);
+        let (at, _, _, host) = placed(place(&m, &sink_req([0.1, 0.2])));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(0) });
+        assert_eq!(base_cabinet_under(&m, 0, at), Some(ArchId(0)));
+    }
+
+    /// A cut-out item over a base cabinet of another level is hosted by none and stands at the
+    /// counter's own height, and no cabinet is named under its point on the level the item is asked
+    /// for.
+    #[test]
+    fn a_cutout_item_over_a_cabinet_of_another_level_names_none() {
+        let mut m = model_with(vec![cab(0, 0.0)]);
+        // The only base cabinet stands on level 1, and its own footprint holds the point.
+        m.cabinets[0].level = 1;
+        // The item is asked for on level 0, which holds no base cabinet at all.
+        let r = sink_req([0.1, 0.2]);
+        let (at, _, el, host) = placed(place(&m, &r));
+        assert_eq!(host, FurnishingHost::None);
+        assert_eq!((at, el), ([0.1, 0.2], COUNTER_HEIGHT));
+        assert_eq!(base_cabinet_under(&m, 0, at), None);
+    }
+
+    /// A cut-out item asked for on an upper level is hosted by that level's base cabinet, at its
+    /// centre, and the sink-base rule names the same cabinet there; a base on level 0 hosts nothing
+    /// asked for on level 1, and the same point asked for on level 0 finds no cabinet at all.
+    #[test]
+    fn a_cutout_item_on_an_upper_level_is_hosted_by_that_levels_base() {
+        let mut m = model_with(vec![cab(0, 0.0), cab(1, 2.0)]);
+        m.cabinets[1].level = 1;
+        let mut r = sink_req([2.1, 0.2]);
+        r.level = 1;
+        let (at, _, el, host) = placed(place(&m, &r));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(1) });
+        assert!((at[0] - 2.0).abs() < 1e-9 && (at[1] - 0.3).abs() < 1e-9, "{at:?}");
+        assert!((el - (0.914 - 0.2 + 0.01)).abs() < 1e-9, "{el}");
+        assert_eq!(base_cabinet_under(&m, 1, at), Some(ArchId(1)));
+        // The same point on level 0: the level-0 base is elsewhere, so nothing hosts it.
+        assert_eq!(
+            place(&m, &sink_req([2.1, 0.2])),
+            Ok(PlaceOutcome::Place { at: [2.1, 0.2], rotation: 0.0, elevation: COUNTER_HEIGHT, host: FurnishingHost::None })
+        );
+    }
+
+    /// A cut-out item on a base cabinet turned 90 degrees is hosted by it at its own centre, facing
+    /// the other way, and the sink-base rule names the same cabinet at that point: the two answers
+    /// agree however the cabinet is turned.
+    #[test]
+    fn a_cutout_item_on_a_rotated_base_is_hosted_by_it() {
+        let mut m = model_with(vec![cab(4, 1.0)]);
+        m.cabinets[0].rotation = 90.0;
+        m.cabinets[0].width = 0.9;
+        let (at, rot, el, host) = placed(place(&m, &sink_req([1.0, 0.2])));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(4) });
+        // The cabinet's centre line is half its depth along the turned width axis.
+        assert!((at[0] - 0.7).abs() < 1e-9 && at[1].abs() < 1e-9, "{at:?}");
+        assert!((rot - 270.0).abs() < 1e-9, "{rot}");
+        assert!((el - (0.914 - 0.2 + 0.01)).abs() < 1e-9, "{el}");
+        assert_eq!(base_cabinet_under(&m, 0, at), Some(ArchId(4)));
+    }
+
+    /// A base cabinet with no depth at all is still the one a cut-out item dropped on its centre line
+    /// is hosted by, and the sink-base rule names the same cabinet there: the degenerate footprint is
+    /// read the same way by both answers.
+    #[test]
+    fn a_cutout_item_on_a_zero_depth_base_is_hosted_by_it() {
+        let mut m = model_with(vec![cab(2, 1.0)]);
+        m.cabinets[0].depth = 0.0;
+        let (at, _, el, host) = placed(place(&m, &sink_req([1.0, 0.0])));
+        assert_eq!(host, FurnishingHost::Cabinet { cabinet: ArchId(2) });
+        assert_eq!(at, [1.0, 0.0]);
+        assert!((el - (0.914 - 0.2 + 0.01)).abs() < 1e-9, "{el}");
+        assert_eq!(base_cabinet_under(&m, 0, at), Some(ArchId(2)));
+    }
+
+    /// A cut-out item at a huge coordinate finds no cabinet, still stands at the counter's own
+    /// height and names no cabinet under its point: the search must not overflow or wrap.
+    #[test]
+    fn a_cutout_item_at_a_huge_coordinate_stands_at_counter_height() {
+        let m = model_with(vec![cab(0, 1e9)]);
+        let at = [1e9 + 5.0, 1e9 + 0.3];
+        let (got, _, el, host) = placed(place(&m, &sink_req(at)));
+        assert_eq!((got, el, host), (at, COUNTER_HEIGHT, FurnishingHost::None));
+        assert_eq!(base_cabinet_under(&m, 0, at), None);
     }
 }
