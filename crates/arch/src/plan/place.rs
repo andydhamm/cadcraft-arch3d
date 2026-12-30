@@ -85,6 +85,9 @@ impl Spot {
     }
 }
 
+/// What a place with another text in it counts as, in lines.
+pub(super) const TAKEN: usize = 100;
+
 /// What is drawn already.
 #[derive(Clone, Debug, Default)]
 pub struct Drawn {
@@ -168,7 +171,15 @@ impl Drawn {
         };
         found.sort_unstable();
         found.dedup();
-        found.len() + 100 * self.solids.iter().filter(|s| meets(s, spot)).count()
+        found.len() + TAKEN * self.solids.iter().filter(|s| meets(s, spot)).count()
+    }
+
+    /// Whether a line from `a` to `b` runs over a place that is taken.
+    pub fn is_taken(&self, a: Vec2, b: Vec2) -> bool {
+        a.dist(b) > 1e-6 && {
+            let line = Spot::new(a.lerp(b, 0.5), (b - a).normalized(), (a.dist(b), 1e-3));
+            self.solids.iter().any(|s| meets(s, &line))
+        }
     }
 
     /// The first of `spots` nothing runs through, else the one with the fewest lines in it, and how many those are. What

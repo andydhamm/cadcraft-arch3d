@@ -965,6 +965,10 @@ pub fn tree(app: &CadApp) -> Vec<(String, Vec<Entry>)> {
         if !c.menu.is_empty() {
             let enabled = crate::clipboard::offered(&app.session, c);
             add(c.menu, c.label, c.id, c.shortcut, enabled);
+            // The switch belongs to the walls, the floors and the roofs.
+            if c.id == "framing" {
+                add(&["Architecture", "Roof and Ceilings", "Framing", "Show Framing"], c.label, c.id, c.shortcut, enabled);
+            }
             if c.id == "rename" {
                 add(&["Modify", ""], c.label, c.id, c.shortcut, enabled);
             }

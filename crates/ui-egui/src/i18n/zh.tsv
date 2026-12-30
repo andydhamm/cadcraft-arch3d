@@ -1910,6 +1910,8 @@ menu	View	视图
 	Framing	构架
 	Wall Framing	墙体构架
 	Opening Framing	洞口构架
+	Room Framing	房间构架
+	Roof Framing	屋顶构架
 	Stud size	立柱尺寸
 	Stud spacing	立柱间距
 	Top plates	顶梁板
@@ -1923,14 +1925,34 @@ menu	View	视图
 	Header side	过梁位置
 	King studs	通高立柱
 	Trimmers	托柱
-	Framing Plan	构架平面图
-	Wall Framing Drawings	墙体构架图
-	Edit View	编辑视图
-	View name	视图名称
-	View scale	视图比例
-	View dimensions	视图尺寸
-	View framing	视图构架
-	Pick a wall to draw its frame, or press Enter for all walls	选取一面墙绘制其构架，或按 Enter 绘制所有墙体
+	Studs through the floor	立柱贯穿楼面
+	Joist direction	搁栅方向
+	Joist size	搁栅尺寸
+	Joist spacing	搁栅间距
+	Ceiling joist direction	天花板搁栅方向
+	Ceiling joist size	天花板搁栅尺寸
+	Ceiling joist spacing	天花板搁栅间距
+	Rafter size	椽子尺寸
+	Rafter spacing	椽子间距
+	Ridge size	屋脊板尺寸
+	Lookouts	挑檐短梁
+	Rafter ties	椽子系梁
+	Show Framing	显示构架
+	Framing of the house	整栋房屋的构架
+	Lumber	木材标准
+	Outside wall studs	外墙立柱
+	Inside wall studs	内墙立柱
+	Rafters of single slopes	各坡面的椽子
+	{slope} over {wall}	{slope}（{wall} 上方）
+	{n} more notes about the framing are in the Properties of the roofs and rooms.	另有 {n} 条构架说明，见屋顶和房间的特性。
+	Draw a line the way the joists over the ceiling run: pick its start in the room	沿天花板上方搁栅的走向画线：在房间内选择起点
+	Draw a line the way the joists run: pick its start in the room	沿搁栅的走向画线：在房间内选择起点
+	Pick the other end of the line: the joists run along it	选择线的另一端：搁栅沿此线布置
+	Pick the start of a line in the next room, or press Enter to end	在下一个房间内选择线的起点，或按 Enter 结束
+	Pick a room	选择房间
+	Pick the next room, or press Enter to end	选择下一个房间，或按 Enter 结束
+	Pick a roof	选择屋顶
+	Pick the next roof, or press Enter to end	选择下一个屋顶，或按 Enter 结束
 	Cast Concrete Wall	现浇混凝土墙
 	Window Frame	窗框
 	Canopy	雨篷
@@ -1949,6 +1971,16 @@ menu	View	视图
 	Specify the next corner, or press Enter to close the area	指定下一个角点，或按 Enter 闭合区域
 	Picture rail	挂镜线
 	Stacked crown	组合顶角线
+	Framing Plan	构架平面图
+	Ceiling Framing Plan	天花板构架平面图
+	Roof Framing Plan	屋顶构架平面图
+	Wall Framing Drawings	墙体构架图
+	Edit View	编辑视图
+	View name	视图名称
+	View scale	视图比例
+	View dimensions	视图尺寸
+	View framing	视图构架
+	Pick a wall to draw its frame, or press Enter for all walls	选取一面墙绘制其构架，或按 Enter 绘制所有墙体
 	Use Camera	使用相机
 	Edit Camera	编辑相机
 	Delete Camera	删除相机
@@ -1962,6 +1994,20 @@ menu	View	视图
 	List Light Sets	列出灯组
 	Edit Room	编辑房间
 	Edit Roof Plane	编辑屋顶面
+	Command Line Width	命令行宽度
+	Raster images (PNG, JPEG, BMP, TIFF)	光栅图像 (PNG, JPEG, BMP, TIFF)
+	Browse Layers...	浏览图层...
+	Check for Updates	检查更新
+	Release updates are disabled for this development build.	此开发版本已禁用正式版更新。
+	Number Text	文字编号
+	Change Text Case	更改文字大小写
+	Rotate Text in Place	原位旋转文字
+	Fit Text	调整文字宽度
+	Layout from Template...	来自样板的布局...
+	Image	图像
+	Adjust...	调整...
+# QLEADER's Settings command.
+	Leader Settings	引线设置
 # Catalogs of a drawing
 	Another program pressed a button here, and nothing happened. Only you can answer. Press the button yourself if you want it.	另一个程序在此按下了按钮，但没有任何效果。只有您本人才能回答。如果需要，请亲自按下按钮。
 	Another program opened this question. Nothing is downloaded unless you press Download.	此问题由另一个程序打开。除非您按“下载”，否则不会下载任何内容。
@@ -1998,7 +2044,6 @@ menu	View	视图
 	a folder, or an unknown address	文件夹或未知地址
 	Your catalog comes from	您的目录来自
 	The catalog for this plan comes from	此平面图的目录来自
-	Putting the real things into your plan.	正在将真实物品放入您的平面图。
 	Loading things from your catalogs: {done} of {count}	正在从您的目录加载物品：{done}/{count}
 	This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them.	此图形使用这些目录中的物品。没有这些目录的人打开此图形时，会被询问是否要下载。
 	None yet. When you use something from a catalog that can be downloaded, the catalog is added here.	暂无。当您使用可下载目录中的物品时，该目录会添加到此处。
@@ -2011,13 +2056,6 @@ menu	View	视图
 	{name} is downloaded. You can use its {count} things in all your plans.	{name} 已下载。其中的 {count} 件物品可用于您的所有平面图。
 	{count} of its things cannot be used. The first one: {reason}.	其中 {count} 件物品无法使用。第一件：{reason}。
 	You cancelled the download of {name}. Nothing was saved.	您已取消下载 {name}。未保存任何内容。
-	{name} was not downloaded.	{name} 未下载。
-	{site} cannot be reached. Check your internet connection.	无法连接到 {site}。请检查您的互联网连接。
-	{site} does not accept the connection. It may work later.	{site} 不接受连接。稍后可能会恢复。
-	{site} did not answer in time. Check your internet connection, or wait a while.	{site} 未及时响应。请检查您的互联网连接，或稍等片刻。
-	There is no secure connection to {site}. Check your internet connection and the date and time of your computer.	无法与 {site} 建立安全连接。请检查您的互联网连接以及计算机的日期和时间。
-	{site} did not answer as expected. Check your internet connection and whether you have to sign in to the network.	{site} 的响应不符合预期。请检查您的互联网连接，以及是否需要登录网络。
-	The connection to {site} was lost. Check your internet connection.	与 {site} 的连接已断开。请检查您的互联网连接。
 	{name} was not downloaded: {reason}.	{name} 未下载：{reason}。
 	Contacting the website	正在连接网站
 	Adding to your library: {done} of {count}	正在添加到您的库：{done}/{count}
@@ -2054,11 +2092,6 @@ menu	View	视图
 	Open Sample Plan	打开示例平面图
 	Opening {name}...	正在打开 {name}...
 	Building the house	正在建造房屋
-	Loading the 3D view: {done} of {count} things	正在加载三维视图：{done}/{count} 件物品
-	Loading the 3D view: pictures and light	正在加载三维视图：图片和光线
-	The 3D view did not get any further. What was missing was drawn at once.	三维视图没有继续加载。缺少的部分已一次性绘制。
-	Waiting for the 3D view	正在等待三维视图
-	A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.	三维视图的一部分无法在后台生成。从现在起，窗口可能会短暂停顿。
 	A sample opens as a new drawing of your own.	示例会作为您自己的新图形打开。
 	Craftsman house	工匠风格住宅
 	Modern house	现代住宅
@@ -2104,22 +2137,16 @@ menu	View	视图
 	Bounces	光线反弹次数
 	Save with Camera {name}	随相机 {name} 保存
 	Remove from Camera	从相机中移除
-	Command Line Width	命令行宽度
-	Raster images (PNG, JPEG, BMP, TIFF)	光栅图像 (PNG, JPEG, BMP, TIFF)
-	Browse Layers...	浏览图层...
-	Check for Updates	检查更新
-	Release updates are disabled for this development build.	此开发版本已禁用正式版更新。
-	Number Text	文字编号
-	Change Text Case	更改文字大小写
-	Rotate Text in Place	原位旋转文字
-	Fit Text	调整文字宽度
-	Layout from Template...	来自样板的布局...
-	Image	图像
-	Adjust...	调整...
-# QLEADER's Settings command.
-	Leader Settings	引线设置
-	Room Framing	房间楼面构架
-	Studs through the floor	立柱贯穿楼面
-	Joist direction	搁栅方向
-	Joist size	搁栅尺寸
-	Joist spacing	搁栅间距
+	{name} was not downloaded.	{name} 未下载。
+	{site} cannot be reached. Check your internet connection.	无法连接到 {site}。请检查您的互联网连接。
+	{site} does not accept the connection. It may work later.	{site} 不接受连接。稍后可能会恢复。
+	{site} did not answer in time. Check your internet connection, or wait a while.	{site} 未及时响应。请检查您的互联网连接，或稍等片刻。
+	There is no secure connection to {site}. Check your internet connection and the date and time of your computer.	无法与 {site} 建立安全连接。请检查您的互联网连接以及计算机的日期和时间。
+	{site} did not answer as expected. Check your internet connection and whether you have to sign in to the network.	{site} 的响应不符合预期。请检查您的互联网连接，以及是否需要登录网络。
+	The connection to {site} was lost. Check your internet connection.	与 {site} 的连接已断开。请检查您的互联网连接。
+	Putting the real things into your plan.	正在将真实物品放入您的平面图。
+	Loading the 3D view: {done} of {count} things	正在加载三维视图：{done}/{count} 件物品
+	Loading the 3D view: pictures and light	正在加载三维视图：图片和光线
+	The 3D view did not get any further. What was missing was drawn at once.	三维视图没有继续加载。缺少的部分已一次性绘制。
+	Waiting for the 3D view	正在等待三维视图
+	A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.	三维视图的一部分无法在后台生成。从现在起，窗口可能会短暂停顿。

@@ -392,7 +392,7 @@ fn plan_frame(d: &Drawing, view: &str, level: Option<u32>) -> Bounds2 {
 fn framing_frame(d: &Drawing, v: &cadcraft_doc::arch::PlanView, level: Option<u32>) -> Bounds2 {
     use cadcraft_arch::plan::framing::{FrameParts, framing_plan};
     let house = cadcraft_arch::frame::HouseFrame::make(&d.arch, None);
-    let plan = framing_plan(&d.arch, &house, level.or(d.arch.plan_level), FrameParts::of_view(v));
+    let plan = framing_plan(&d.arch, &house, level.or(d.arch.plan_level), FrameParts::of_view(v).in_units_of(d));
     let mut b = Bounds2::EMPTY;
     plan.lines.iter().flat_map(|l| [l.a, l.b]).chain(plan.fills.into_iter().flat_map(|f| f.ring)).for_each(|p| b.add(p));
     for l in &plan.labels {

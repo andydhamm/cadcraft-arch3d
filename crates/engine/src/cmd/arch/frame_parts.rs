@@ -286,6 +286,7 @@ impl Interactive for PartsM {
             Input::Point(p) if p.is_finite() => {
                 let id = self.pick.under(&s.doc()?.arch, p).ok_or_else(|| EngineError::Other("Nothing there takes it. Pick again.".into()))?;
                 self.set(s, Some(id))?;
+                super::frame_roofs::say_without_a_frame(s);
                 self.picked += 1;
             }
             _ => {}

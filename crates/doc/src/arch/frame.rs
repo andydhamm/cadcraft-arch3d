@@ -45,10 +45,14 @@ pub struct FrameLayout {
     /// The deepest joist a floor gets when no size is asked for.
     pub joist: LumberSize,
     pub rafter: LumberSize,
+    /// The ridge board; `None` is the next deeper one than the rafters'.
+    pub ridge: Option<LumberSize>,
+    pub ceiling_joist: LumberSize,
     /// Distances between the centres of studs, joists and rafters (m).
     pub stud_spacing: f64,
     pub joist_spacing: f64,
     pub rafter_spacing: f64,
+    pub ceiling_joist_spacing: f64,
     /// The thickness of the boards that lie on the joists (m).
     pub deck_thickness: f64,
 }
@@ -68,11 +72,14 @@ impl LumberStandard {
                 exterior_stud: named("2x6"),
                 interior_stud: named("2x4"),
                 joist: named("2x12"),
-                rafter: LumberSize::new(0.038, 0.19),
-                // 16 inches.
+                rafter: named("2x8"),
+                ridge: None,
+                ceiling_joist: named("2x6"),
+                // 16 inches, and 24 for the rafters.
                 stud_spacing: 0.4064,
                 joist_spacing: 0.4064,
-                rafter_spacing: 0.6,
+                rafter_spacing: 0.6096,
+                ceiling_joist_spacing: 0.4064,
                 deck_thickness: DECK,
             },
             LumberStandard::Metric => FrameLayout {
@@ -80,9 +87,12 @@ impl LumberStandard {
                 interior_stud: named("45x95"),
                 joist: named("45x245"),
                 rafter: named("45x195"),
+                ridge: None,
+                ceiling_joist: named("45x145"),
                 stud_spacing: 0.6,
                 joist_spacing: 0.4,
                 rafter_spacing: 0.6,
+                ceiling_joist_spacing: 0.4,
                 deck_thickness: DECK,
             },
         }
@@ -119,6 +129,10 @@ pub struct FrameSettings {
     pub joist: Option<LumberSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rafter: Option<LumberSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ridge: Option<LumberSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceiling_joist: Option<LumberSize>,
     /// Distances between centres (m).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stud_spacing: Option<f64>,
@@ -126,6 +140,8 @@ pub struct FrameSettings {
     pub joist_spacing: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rafter_spacing: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceiling_joist_spacing: Option<f64>,
     /// The thickness of the boards on the joists (m).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deck_thickness: Option<f64>,
@@ -147,9 +163,12 @@ impl Default for FrameSettings {
             interior_stud: None,
             joist: None,
             rafter: None,
+            ridge: None,
+            ceiling_joist: None,
             stud_spacing: None,
             joist_spacing: None,
             rafter_spacing: None,
+            ceiling_joist_spacing: None,
             deck_thickness: None,
             material: None,
         }
@@ -172,9 +191,12 @@ struct StoredFrame {
     interior_stud: Option<LumberSize>,
     joist: Option<LumberSize>,
     rafter: Option<LumberSize>,
+    ridge: Option<LumberSize>,
+    ceiling_joist: Option<LumberSize>,
     stud_spacing: Option<f64>,
     joist_spacing: Option<f64>,
     rafter_spacing: Option<f64>,
+    ceiling_joist_spacing: Option<f64>,
     deck_thickness: Option<f64>,
     stock: Option<f64>,
     joist_depth: Option<f64>,
@@ -196,9 +218,12 @@ impl Default for StoredFrame {
             interior_stud: None,
             joist: None,
             rafter: None,
+            ridge: None,
+            ceiling_joist: None,
             stud_spacing: None,
             joist_spacing: None,
             rafter_spacing: None,
+            ceiling_joist_spacing: None,
             deck_thickness: None,
             stock: None,
             joist_depth: None,
@@ -227,9 +252,12 @@ impl From<StoredFrame> for FrameSettings {
             interior_stud: stud(s.interior_stud, base.interior_stud),
             joist: deep(s.joist, s.joist_depth),
             rafter: deep(s.rafter, s.rafter_depth),
+            ridge: s.ridge,
+            ceiling_joist: s.ceiling_joist,
             stud_spacing: s.stud_spacing,
             joist_spacing: s.joist_spacing,
             rafter_spacing: s.rafter_spacing,
+            ceiling_joist_spacing: s.ceiling_joist_spacing,
             deck_thickness: s.deck_thickness,
             material: s.material,
             areas: s.areas,
@@ -252,15 +280,23 @@ impl FrameSettings {
             interior_stud: size(&self.interior_stud, base.interior_stud),
             joist: size(&self.joist, base.joist),
             rafter: size(&self.rafter, base.rafter),
+            ridge: self.ridge.clone().or(base.ridge),
+            ceiling_joist: size(&self.ceiling_joist, base.ceiling_joist),
             stud_spacing: self.stud_spacing.unwrap_or(base.stud_spacing),
             joist_spacing: self.joist_spacing.unwrap_or(base.joist_spacing),
             rafter_spacing: self.rafter_spacing.unwrap_or(base.rafter_spacing),
+            ceiling_joist_spacing: self.ceiling_joist_spacing.unwrap_or(base.ceiling_joist_spacing),
             deck_thickness: self.deck_thickness.unwrap_or(base.deck_thickness),
         }
     }
 
     pub fn check(&self) -> Result<(), String> {
-        for (name, v) in [("studSpacing", self.stud_spacing), ("joistSpacing", self.joist_spacing), ("rafterSpacing", self.rafter_spacing)] {
+        for (name, v) in [
+            ("studSpacing", self.stud_spacing),
+            ("joistSpacing", self.joist_spacing),
+            ("rafterSpacing", self.rafter_spacing),
+            ("ceilingJoistSpacing", self.ceiling_joist_spacing),
+        ] {
             v.map_or(Ok(()), |v| spacing(name, v))?;
         }
         self.deck_thickness.map_or(Ok(()), |v| within("deckThickness", v, 0.005, 0.1))?;
@@ -269,6 +305,8 @@ impl FrameSettings {
             ("interiorStudSize", &self.interior_stud),
             ("joistSize", &self.joist),
             ("rafterSize", &self.rafter),
+            ("ridgeSize", &self.ridge),
+            ("ceilingJoistSize", &self.ceiling_joist),
         ] {
             size.as_ref().map_or(Ok(()), |s| s.check(name))?;
         }
@@ -352,7 +390,7 @@ impl WallFraming {
     }
 }
 
-/// Where the joists under the floor of one room differ from the house's; what is `None` is as in the house.
+/// Where the joists of one room, those under its floor and those over its flat ceiling, differ from the house's; what is `None` is as in the house.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RoomFraming {
@@ -367,15 +405,87 @@ pub struct RoomFraming {
     /// Whether short pieces stand between the joists half way along them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocking: Option<bool>,
+    /// The same for the joists over its ceiling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceiling_joist_direction: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceiling_joist: Option<LumberSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ceiling_joist_spacing: Option<f64>,
 }
 
 impl RoomFraming {
     pub fn check(&self) -> Result<(), String> {
-        if self.joist_direction.is_some_and(|d| !d.is_finite()) {
-            return Err("`joistDirection` must be a finite angle".to_string());
+        for (name, way) in [("joistDirection", self.joist_direction), ("ceilingJoistDirection", self.ceiling_joist_direction)] {
+            if way.is_some_and(|d| !d.is_finite()) {
+                return Err(format!("`{name}` must be a finite angle"));
+            }
         }
-        self.joist.as_ref().map_or(Ok(()), |s| s.check("joistSize"))?;
-        self.joist_spacing.map_or(Ok(()), |v| spacing("joistSpacing", v))
+        for (name, size) in [("joistSize", &self.joist), ("ceilingJoistSize", &self.ceiling_joist)] {
+            size.as_ref().map_or(Ok(()), |s| s.check(name))?;
+        }
+        for (name, v) in [("joistSpacing", self.joist_spacing), ("ceilingJoistSpacing", self.ceiling_joist_spacing)] {
+            v.map_or(Ok(()), |v| spacing(name, v))?;
+        }
+        Ok(())
+    }
+
+    /// Whether the joists under the floor differ, and not only those over the ceiling.
+    pub fn is_of_floor(&self) -> bool {
+        self.joist_direction.is_some() || self.joist.is_some() || self.joist_spacing.is_some() || self.blocking.is_some()
+    }
+}
+
+/// Most slopes of one roof with rafters of their own.
+pub const MAX_FRAMED_PLANES: usize = 256;
+
+/// Where the rafters of one slope differ from those of its roof.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaneFraming {
+    /// A point in it: a roof that is made again finds the slope by it.
+    pub at: Vec2,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rafter: Option<LumberSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rafter_spacing: Option<f64>,
+}
+
+/// Where the rafters of one roof differ from the house's; what is `None` is as in the house.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoofFraming {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rafter: Option<LumberSize>,
+    /// Distance between the centres of the rafters (m).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rafter_spacing: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ridge: Option<LumberSize>,
+    /// Whether level pieces over the gable walls carry the roof past them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lookouts: Option<bool>,
+    /// Whether pieces across the house tie the rafters together where its ceiling joists do not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ties: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub planes: Vec<PlaneFraming>,
+}
+
+impl RoofFraming {
+    pub fn check(&self) -> Result<(), String> {
+        let sizes = [("rafterSize", &self.rafter), ("ridgeSize", &self.ridge)];
+        let of_planes = self.planes.iter().map(|p| ("rafterSize", &p.rafter));
+        for (name, size) in sizes.into_iter().chain(of_planes) {
+            size.as_ref().map_or(Ok(()), |s| s.check(name))?;
+        }
+        for v in self.planes.iter().map(|p| p.rafter_spacing).chain([self.rafter_spacing]).flatten() {
+            spacing("rafterSpacing", v)?;
+        }
+        if self.planes.len() > MAX_FRAMED_PLANES || !self.planes.iter().all(|p| p.at.is_finite()) {
+            return Err(format!("at most {MAX_FRAMED_PLANES} slopes of a roof can have rafters of their own, each at a finite point"));
+        }
+        Ok(())
     }
 }
 

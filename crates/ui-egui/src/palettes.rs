@@ -18,7 +18,7 @@ mod arch_views;
 /// The Architecture tab.
 pub mod architecture;
 mod described;
-mod framing_fields;
+pub(crate) mod framing_fields;
 #[cfg(test)]
 mod layer_menu_tests;
 /// The hatch pattern picker.
@@ -1669,6 +1669,7 @@ fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui, sel: &[cadcraft_engin
     let mut bad: Option<String> = None;
     if sel.is_empty() {
         current_properties(app, ui);
+        arch_fields::house_framing(ui, app, lu, lp);
         return;
     }
     // Selected objects: common + geometry for a single object.
