@@ -84,6 +84,7 @@ pub mod outlets;
 pub mod paint;
 pub mod panelling;
 pub mod plan;
+pub mod plan_hit;
 pub mod plant;
 pub mod poly;
 pub mod projection;
