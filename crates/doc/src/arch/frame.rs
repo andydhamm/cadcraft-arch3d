@@ -744,7 +744,7 @@ mod tests {
         assert_eq!(RoofSystem::parse(""), None);
         assert_eq!(RoofSystem::parse("rafters trusses"), None);
 
-        let mut kinds = Vec::new();
+        let mut kinds: Vec<(&str, &str)> = Vec::new();
         for kind in TrussKind::ALL {
             let (key, label) = (kind.key(), kind.label());
             assert!(!key.is_empty() && !label.is_empty());
