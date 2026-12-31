@@ -186,7 +186,7 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
     let a = model.push_opening(left);
     let b = model.push_opening(right);
     doc.touch_arch();
-    Ok(json!({"openings": [json!(format!("o{a}")), json!(format!("o{b}"))]}))
+    Ok(json!({"openings": [json!(label(a)), json!(label(b))]}))
 }
 
 fn ids_param(v: &Value) -> crate::Result<[ArchId; 2]> {
@@ -343,10 +343,15 @@ fn single_opening(base: &Opening, host: ArchId, ty: &OpeningType, s: Single) -> 
     o
 }
 
+/// An opening's label, as every command gives it.
+fn label(id: ArchId) -> String {
+    format!("o{}", id.0)
+}
+
 fn reply_opening(o: &Opening) -> Value {
     let v = serde_json::to_value(o).unwrap_or(Value::Null);
     json!({
-        "opening": format!("o{}", o.id),
+        "opening": label(o.id),
         "width": o.width,
         "offset": o.offset,
         "mark": v.get("mark").and_then(Value::as_str).unwrap_or("").to_string(),
@@ -397,7 +402,10 @@ mod tests {
     fn a_moved_double_door_gives_two_moved_doors() {
         let mut s = two_doors();
         s.execute("opening.join", &json!({"ids": ["o0", "o1"]})).unwrap();
-        s.execute("opening.edit", &json!({"id": "o0", "offset": 3.0, "width": 2.4})).unwrap();
+        // The double door is moved and widened by the commands that take those: `opening.edit` has no
+        // `offset` of its own.
+        s.execute("arch.opening.move", &json!({"id": "o0", "offset": 3.0})).unwrap();
+        s.execute("opening.edit", &json!({"id": "o0", "width": 2.4})).unwrap();
         let r = s.execute("opening.unjoin", &json!({"id": "o0"})).unwrap();
         assert_eq!(r["openings"].as_array().unwrap().len(), 2);
         let rows = s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"].as_array().unwrap().clone();
