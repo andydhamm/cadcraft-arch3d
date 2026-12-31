@@ -36,6 +36,7 @@ pub mod casework_symbol;
 pub mod cast;
 pub mod ceiling;
 pub mod connections;
+pub mod corner;
 pub mod countertop;
 pub mod countertop_edit;
 pub mod deck;

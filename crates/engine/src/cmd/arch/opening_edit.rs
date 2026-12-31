@@ -551,8 +551,15 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
 
         let host = edited.host;
         let check_h = cadcraft_arch::opening::check_height(&d.arch, &edited);
-        validate_placement(&d.arch, host, edited.offset, edited.width, edited.sill, check_h, edited.kind, &edited.opening_type(), Some(id))
-            .map_err(|e| bad(CMD, e.to_string()))?;
+        if edited.corner.is_none() {
+            validate_placement(&d.arch, host, edited.offset, edited.width, edited.sill, check_h, edited.kind, &edited.opening_type(), Some(id))
+                .map_err(|e| bad(CMD, e.to_string()))?;
+        } else if let Some(wall) = d.arch.wall(host) {
+            // A corner window's rough span runs to the mitre; only its head is checked here.
+            if edited.sill + check_h > wall.height + 1e-9 {
+                return Err(bad(CMD, format!("sill+height {} exceeds wall height {}", edited.sill + check_h, wall.height)));
+            }
+        }
         super::room::guard_door(&d.arch, &edited, CMD)?;
 
         edited
@@ -621,6 +628,8 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     if let Some(opening) = d.arch.openings.get_mut(idx) {
         *opening = edited;
     }
+    // A widened corner window grows away from the corner.
+    cadcraft_arch::corner::settle_corners(&mut d.arch);
     // The plant's model is shared through the drawing's symbols, kept once.
     if let Some(Some((_, Some(mesh)))) = &window_box {
         d.arch.symbols.insert_new(mesh.key.clone(), mesh.clone());

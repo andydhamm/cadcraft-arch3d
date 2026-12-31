@@ -186,6 +186,8 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
                 settle(model, *id)?;
             }
         }
+        // A corner pair that went with its walls stays at the corner.
+        cadcraft_arch::corner::settle_corners(model);
         if copy {
             let now: std::collections::HashMap<_, _> = slid.iter().map(|(was, (_, now))| (*was, *now)).collect();
             model.copy_paint(&now);
@@ -323,6 +325,10 @@ fn slide(model: &mut ArchModel, (kind, id): ObjectId, m: &Mat3, by: &Placing, co
 /// Set opening `id` on its wall, or say why it does not fit there.
 fn settle(model: &mut ArchModel, id: ArchId) -> Result<()> {
     let Some(o) = model.opening(id) else { return Ok(()) };
+    if o.corner.is_some() {
+        // A corner window's rough span runs to the mitre; its offset is settled by settle_corners.
+        return Ok(());
+    }
     let height = check_height(model, o);
     let offset = validate_placement(model, o.host, o.offset, o.width, o.sill, height, o.kind, &o.opening_type(), Some(id))
         .and_then(|at| if o.kind == OpeningKind::Niche { validate_niche_depth(model, o.host, o.depth).map(|()| at) } else { Ok(at) })

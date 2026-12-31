@@ -78,6 +78,9 @@ impl Placing {
         }
         if self.mirror {
             o.joined = None;
+            if let Some(corner) = &mut o.corner {
+                corner.end = corner.end.other();
+            }
         }
     }
 
@@ -285,6 +288,17 @@ impl ArchModel {
                     }
                     if copy {
                         o.mull_group = o.mull_group.and_then(|g| new("opening", g));
+                        if let Some(corner) = &mut o.corner {
+                            match new("opening", corner.other) {
+                                Some(other) => corner.other = other,
+                                None => o.corner = None,
+                            }
+                        }
+                    }
+                    if by.mirror {
+                        if let Some(corner) = &mut o.corner {
+                            corner.end = corner.end.other();
+                        }
                     }
                 })?;
                 if copy {
