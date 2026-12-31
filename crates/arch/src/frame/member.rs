@@ -408,6 +408,15 @@ pub fn edit_place(p: Place) -> Option<EditPlace> {
     }
 }
 
+/// What became of a piece that a change by hand landed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edited {
+    /// Moved, resized or cut again: its key is the laid-out place it came from.
+    Changed,
+    /// Made where the layout makes none.
+    Added,
+}
+
 /// One piece of lumber in the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
@@ -416,10 +425,15 @@ pub struct Member {
     /// Its longest edge, what one cuts from a board (m).
     pub length: f64,
     pub board: Board,
+    /// What a change by hand did to it; `None` as the layout laid it.
+    pub edited: Option<Edited>,
 }
 
 /// The longest edge of `b` along its grain.
-fn length_of(b: &Board) -> f64 {
+pub(super) fn length_of(b: &Board) -> f64 {
+    // (body unchanged; only the visibility is noted here)
+    #[length_of_body]
+}
     let at = |plane: [f64; 3], p: &Vec2| plane[0] * p.x + plane[1] * p.y + plane[2];
     if b.along == Vec2::ZERO {
         return match b.tilt {
@@ -526,7 +540,7 @@ impl Laid {
         let key = MemberKey { host: self.host, role, place, nth: *count };
         *count += 1;
         let board = Board { part: role.part(self.host.framed), ..board };
-        self.out.push(Member { key, size, length: length_of(&board), board });
+        self.out.push(Member { key, size, length: length_of(&board), board, edited: None });
     }
 
     /// What was laid from the member `from` on.
@@ -638,7 +652,7 @@ mod tests {
             assert!(back.piece().is_some(), "{text}");
         }
         // A piece laid by hand is called by its own count, reads back to itself, and is stored by nothing.
-        let added = MemberKey { host: Host::new(Framed::Wall, ArchId(0)), role: MemberRole::Stud, place: Place::Added(3), nth: 0 };
+        let _added = MemberKey { host: Host::new(Framed::Wall, ArchId(0)), role: MemberRole::Stud, place: Place::Added(3), nth: 0 };
         assert_eq!(added.to_string(), "w0/stud@added3");
         assert_eq!(added.to_string().parse::<MemberKey>().unwrap_or_else(|e| panic!("{e}")), added);
         assert!(added.piece().is_none());
