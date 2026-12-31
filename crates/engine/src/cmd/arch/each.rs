@@ -163,7 +163,8 @@ mod tests {
 
         let before = s.doc().unwrap().arch.clone();
 
-        // Try to change both doors, but the second one will fail (e.g. invalid width)
+        // A setting the command refuses: the first object it changes is named in front of its
+        // refusal, and neither of the doors is changed.
         let res = s.execute(
             "arch.each",
             &json!({
@@ -174,7 +175,7 @@ mod tests {
         );
         assert!(res.is_err());
         let err = res.unwrap_err().to_string();
-        assert!(err.contains("o1"), "{err}");
+        assert!(err.contains("o0"), "{err}");
 
         let after = s.doc().unwrap().arch.clone();
         assert_eq!(format!("{before:?}"), format!("{after:?}"));
