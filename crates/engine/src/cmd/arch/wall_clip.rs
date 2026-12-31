@@ -160,6 +160,17 @@ fn put(m: &mut ArchModel, part: &ArchModel, by: Vec2) -> Result<Vec<ArchId>> {
         let (Some(id), Some(group)) = (openings.get(&o.id), o.mull_group.and_then(|g| openings.get(&g))) else { continue };
         m.openings.iter_mut().filter(|x| x.id == *id).for_each(|x| x.mull_group = Some(*group));
     }
+    for (was, id) in &walls {
+        if let Some(f) = m.walls.iter_mut().find(|w| w.id == *id).and_then(|w| w.framing.as_mut()) {
+            cadcraft_doc::arch::frame_edits::each_place_mut(&mut f.edits, |p| {
+                if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                    if let Some(new) = openings.get(opening) {
+                        *opening = *new;
+                    }
+                }
+            });
+        }
+    }
     let mut now = HashMap::new();
     for e in &part.electrical {
         let Some(wall) = walls.get(&e.wall) else { continue };

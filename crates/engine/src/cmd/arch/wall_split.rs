@@ -1030,13 +1030,29 @@ mod tests {
         let first = d.arch.walls.get(0).expect("w0");
         let second = d.arch.walls.get(1).expect("w1");
 
+        let opening_ids = |w: &cadcraft_doc::arch::Wall| {
+            let mut ids = Vec::new();
+            if let Some(f) = w.framing.as_ref() {
+                for edit in &f.edits {
+                    cadcraft_doc::arch::frame_edits::each_place(edit, |p| {
+                        if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                            ids.push(opening.0);
+                        }
+                    });
+                }
+            }
+            ids
+        };
+
         // First half should keep: Edit on Opening 0 (hosted by w0), Edit Along 2.0.
         // It should drop: Edit on Opening 1 (hosted by w1 now), Edit Along 7.0.
         assert_eq!(first.framing.as_ref().expect("framing").edits.len(), 2);
+        assert_eq!(opening_ids(first), vec![0], "the first half keeps only its own opening");
 
         // Second half should keep: Edit on Opening 1 (hosted by w1), Edit Along 7.0 (shifted).
         // It should drop: Edit on Opening 0 (hosted by w0), Edit Along 2.0.
         assert_eq!(second.framing.as_ref().expect("framing").edits.len(), 2);
+        assert_eq!(opening_ids(second), vec![1], "the second half keeps only its own opening");
 
         // Verify the second half's along edit is shifted
         let has_shifted_add = second.framing.as_ref().expect("framing").edits.iter().any(|e| {
