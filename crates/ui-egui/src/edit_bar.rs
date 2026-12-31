@@ -74,17 +74,21 @@ impl EditBar {
     pub fn inspect(&self) -> Value {
         self.panes
             .iter()
-            .map(|(pane, pane)| {
+            .map(|(name, pane)| {
                 json!({
-                    "pane": pane,
+                    "pane": name,
                     "kind": pane.kind,
                     "rect": pane.rect.map(|rect| [rect.left(), rect.top(), rect.width(), rect.height()]),
                     "focused": pane.focused,
                     "buttons": pane.buttons.iter().map(|button| json!({
                         "id": button.id, "name": button.name, "tip": button.tip, "command": button.command,
                         "enabled": button.enabled, "why": button.why, "checked": button.checked,
-                        "opens": if button.id == "more" { "choices" } else { Value::Null },
-                        "choices": if button.id == "more" { pane.buttons.iter().filter(|b| b.id != "more").map(|b| b.name.clone()).collect::<Vec<_>>() } else { Value::Null },
+                        "opens": if button.id == "more" { json!("choices") } else { Value::Null },
+                        "choices": if button.id == "more" {
+                            json!(pane.buttons.iter().filter(|b| b.id != "more").map(|b| b.name.clone()).collect::<Vec<_>>())
+                        } else {
+                            Value::Null
+                        },
                         "rect": button.rect,
                     })).collect::<Vec<_>>(),
                 })
@@ -96,8 +100,9 @@ impl EditBar {
         self.panes.remove(pane);
     }
 
-    fn note_place(&mut self, at: egui::Pos2) {
-        self.place = Some([at.x as f64, at.y as f64]);
+    /// The place clicked last, in drawing units, as `[x, y]`.
+    fn note_place(&mut self, at: [f64; 2]) {
+        self.place = Some(at);
     }
 
     fn publish(&mut self, pane: &'static str, recorded: Pane) {
@@ -149,7 +154,11 @@ pub(crate) fn show(app: &mut CadApp, ui: &mut egui::Ui, pane: &'static str, over
     // The place clicked last, from the pointer press this frame inside the bar.
     let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary).then(|| i.pointer.latest_pos()).flatten());
     if let Some(pos) = pressed.filter(|pos| area.contains(*pos)) {
-        let at = app.canvas.xf.map(|xf| xf.to_world(pos)).unwrap_or(pos);
+        let mut at = [pos.x as f64, pos.y as f64];
+        if let Some(xf) = app.canvas.xf.as_ref() {
+            let world = xf.to_world(pos);
+            at = [world.x as f64, world.y as f64];
+        }
         app.edit_bar.note_place(at);
     }
     let rows = rows();
@@ -168,11 +177,11 @@ pub(crate) fn show(app: &mut CadApp, ui: &mut egui::Ui, pane: &'static str, over
             ui.label(label.clone());
             ui.horizontal(|ui| {
                 for (id, command, tip) in &rows[..shown] {
-                    let button = ui.add_sized(vec2(BUTTON_WIDTH, HEIGHT - 14.0), egui::Button::new(crate::i18n::t(*tip_label(tip))));
+                    let button = ui.add_sized(vec2(BUTTON_WIDTH, HEIGHT - 14.0), egui::Button::new(crate::i18n::t(tip_label(tip))));
                     crate::icons::describe_control(ui, &button, tip, None, false);
                     buttons.push(Button {
                         id: (*id).to_string(),
-                        name: crate::i18n::t(*tip_label(tip)).to_string(),
+                        name: crate::i18n::t(tip_label(tip)).to_string(),
                         tip: crate::i18n::t(tip).to_string(),
                         command: (*command).to_string(),
                         enabled: true,
@@ -211,7 +220,7 @@ pub(crate) fn show(app: &mut CadApp, ui: &mut egui::Ui, pane: &'static str, over
         let mut chosen = None;
         Area::new(Id::new(("edit-bar-more", pane))).order(Order::Foreground).fixed_pos(origin).show(ui.ctx(), |ui| {
             for (id, command, tip) in rest {
-                let name = crate::i18n::t(*tip_label(tip));
+                let name = crate::i18n::t(tip_label(tip));
                 if ui.button(name).clicked() {
                     chosen = Some((id, command));
                 }
