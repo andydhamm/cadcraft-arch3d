@@ -248,8 +248,8 @@ mod tests {
         }
         raw.into_iter()
             .map(|(n, (name, params))| {
-                let params = params.trim_end().strip_suffix(");").unwrap_or(params);
-                (n, (name, split(params)))
+                let trimmed = params.trim_end();
+                (n, (name, split(trimmed.strip_suffix(");").unwrap_or(trimmed))))
             })
             .collect()
     }
@@ -340,13 +340,14 @@ mod tests {
         }
         // Every set is related to the pieces that are as long, and one length holds more than one piece.
         let rels: Vec<&Vec<String>> = inst.values().filter(|(e, _)| e == "IFCRELDEFINESBYPROPERTIES").map(|(_, p)| p).collect();
-        let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map(|p| p.to_vec());
+        let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map(|p| p.join(","));
         for (n, p) in &quantities {
             let set = refs(&p[6])[0];
-            assert!(refs(p).contains(&set), "the set names its quantity");
+            let own = p.join(",");
+            assert!(refs(&own).contains(&set), "the set names its quantity");
             let rel = related(&set).unwrap_or_default();
             assert!(!rel.is_empty(), "the set {n} is related by a relation");
-            let held = refs(&rel[4]);
+            let held = refs(&rel);
             assert!(held.len() > 1, "one length holds more than one piece: {held:?}");
             for h in held {
                 assert_eq!(inst[&h].0, "IFCMEMBER");
