@@ -17,6 +17,7 @@ use lines::Beam;
 use slope::{Fold, Meeting, Side, Slope, What};
 
 pub(super) mod cut;
+pub(super) mod dormer;
 pub(super) mod ends;
 mod lines;
 mod rafters;
@@ -606,7 +607,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     let rakes = std::mem::take(&mut lay.rakes);
     let mut members = lay.out.done();
     if i.dormers {
-        notes.push("the walls and the roofs of its dormers are not framed".to_string());
+        notes.push("the walls of its dormers are not framed".to_string());
     }
     let hangs = beams.iter().filter(|b| first(b) == Some(id)).map(|b| b.hangs(&slopes)).fold(0.0, f64::max);
     if hangs > HANGS {

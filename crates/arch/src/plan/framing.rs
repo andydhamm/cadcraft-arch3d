@@ -114,7 +114,7 @@ impl FrameParts {
         match framed {
             Framed::Wall => self.walls,
             Framed::Ceiling => self.ceilings,
-            Framed::Roof => self.roofs,
+            Framed::Roof | Framed::Dormer => self.roofs,
             _ => self.floors,
         }
     }
@@ -125,7 +125,7 @@ pub fn layer_of(framed: Framed) -> &'static str {
     match framed {
         Framed::Wall => LAYER_FRAME_WALL,
         Framed::Ceiling => LAYER_FRAME_CEILING,
-        Framed::Roof => LAYER_FRAME_ROOF,
+        Framed::Roof | Framed::Dormer => LAYER_FRAME_ROOF,
         _ => LAYER_FRAME_FLOOR,
     }
 }
@@ -135,6 +135,7 @@ fn handle_of(m: &Member) -> Handle {
     match host.framed {
         Framed::Wall => arch_handle(host.id),
         Framed::Roof => roof_handle(host.id),
+        Framed::Dormer => cadcraft_doc::arch::dormer_handle(host.id),
         Framed::Floor | Framed::Ceiling => room_handle(host.id),
         // A level is no object to pick.
         Framed::Level => Handle(0),
@@ -825,6 +826,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         let here = match host.framed {
             Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
             Framed::Roof => roofs.iter().any(|r| r.id == host.id),
+            Framed::Dormer => level.is_none() || model.dormer(host.id).map(|d| d.level) == level,
             Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
             _ => level.is_none() || floor_level(model, m) == level,
         };

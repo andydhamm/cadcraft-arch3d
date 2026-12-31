@@ -25,6 +25,8 @@ const LIGHT: f64 = 1.0;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DormerIn {
     pub built: Built,
+    /// The frame of its roof, when the house has one: shown in place of the roof.
+    pub frame: Vec<cadcraft_arch::frame::Member>,
     /// The covering of the main roof, and of the outside of the wall below.
     pub roof: Skin,
     pub wall: Skin,
@@ -36,13 +38,14 @@ pub(crate) struct DormerIn {
 }
 
 impl DormerIn {
-    pub(crate) fn new(model: &ArchModel, built: &Built) -> DormerIn {
+    pub(crate) fn new(model: &ArchModel, built: &Built, frame: Vec<cadcraft_arch::frame::Member>) -> DormerIn {
         let roof = model.roof(built.roof);
         let part = |r, part| Skin::of_part(model, r, part);
         DormerIn {
             boards: roof.filter(|r| r.fascia).map(|r| [part(r, RoofPart::Fascia), part(r, RoofPart::Rake)]),
             soffit: roof.filter(|r| r.soffit || r.trim.tails > 0.0).map(|r| part(r, RoofPart::Soffit)),
             built: built.clone(),
+            frame,
             roof: roof.map(|r| Skin::of_roof(model, r)).unwrap_or_default(),
             wall: Skin::of_wall(model, built.eave_wall),
             level: model.dormer(built.id).map_or(0.0, |d| crate::level_for(model, d.level).elevation),
@@ -70,7 +73,11 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
         let pane: Vec<Piece> = b.pane.iter().cloned().collect();
         out.extend(merged(&over_plan(&b.frame, &pane), "window-glass-dormer", b.id));
     } else {
-        out.extend(roof(i));
+        if i.frame.is_empty() {
+            out.extend(roof(i));
+        } else {
+            out.extend(crate::boards::frame_meshes(b.id, i.level, &i.frame));
+        }
         // The cheeks and the end walls as one mesh: where a cheek meets an
         // end wall their faces lie in one plane, and as one mesh the joint
         // is smooth and draws no line down the cheek.

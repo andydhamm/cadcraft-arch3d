@@ -59,6 +59,7 @@ fn framing_part(material: &str) -> Option<&'static str> {
         },
         Framed::Ceiling => "ceiling",
         Framed::Roof => "roof",
+        Framed::Dormer => "dormer",
     })
 }
 

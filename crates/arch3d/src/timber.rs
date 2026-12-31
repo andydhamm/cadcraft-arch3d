@@ -218,10 +218,21 @@ pub(crate) fn along_axis(mesh: &mut Mesh, axis: [f64; 3]) {
         let way = if end { if axis[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] } } else { axis };
         // On a slanting face, along the slant.
         let lean = dot(way, n);
-        let u = [0, 1, 2].map(|k| way[k] - lean * n[k]);
+        let mut u = [0, 1, 2].map(|k| way[k] - lean * n[k]);
         let long = dot(u, u).sqrt().max(1e-9);
-        let u = u.map(|c| c / long);
-        let v = [u[1] * n[2] - u[2] * n[1], u[2] * n[0] - u[0] * n[2], u[0] * n[1] - u[1] * n[0]];
+        let mut u = u.map(|c| c / long);
+        let mut v = [u[1] * n[2] - u[2] * n[1], u[2] * n[0] - u[0] * n[2], u[0] * n[1] - u[1] * n[0]];
+        // v runs down the face: turn the pair over where it runs up, and on
+        // a vertical end face whose long way came out straight up, run u
+        // across the face and v down it.
+        if v[2] > 0.0 {
+            u = [-u[0], -u[1], -u[2]];
+            v = [-v[0], -v[1], -v[2]];
+        }
+        if n[2].abs() < 0.7 && u[2].abs() > 0.9 && v[2].abs() < 0.9 {
+            std::mem::swap(&mut u, &mut v);
+            v = [-v[0], -v[1], -v[2]];
+        }
         *uv = [dot(p, u) as f32, dot(p, v) as f32];
     }
 }

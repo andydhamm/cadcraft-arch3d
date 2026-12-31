@@ -149,6 +149,7 @@ pub(super) fn own_rows(model: &ArchModel, frame: &HouseFrame) -> Vec<Value> {
 pub(super) fn notes(frame: &HouseFrame, about: impl Fn(&RoofNote) -> bool) -> Vec<Value> {
     let one = |n: &RoofNote| match n.of.framed {
         Framed::Ceiling => json!({ "id": room_label(n.of.id), "of": "ceiling", "note": n.text }),
+        Framed::Dormer => json!({ "id": cadcraft_doc::arch::dormer_label(n.of.id), "of": "dormer", "note": n.text }),
         _ => json!({ "id": roof_label(n.of.id), "of": "roof", "note": n.text }),
     };
     frame.roof_notes().filter(|n| about(n)).map(one).collect()

@@ -1432,7 +1432,10 @@ impl Sections {
         let foundation_items = model.foundations.iter().map(|f| (f.id, crate::foundation::foundation_input(model, f))).collect();
         let foundations = parts(pfd, foundation_items, |i| painted(model, crate::foundation::foundation_meshes(i)));
 
-        let dormer_items = built_dormers.iter().map(|b| (b.id, crate::dormer::DormerIn::new(model, b))).collect();
+        let dormer_items = built_dormers
+            .iter()
+            .map(|b| (b.id, crate::dormer::DormerIn::new(model, b, house.dormer(b.id).map(|m| m.iter().cloned().collect()).unwrap_or_default())))
+            .collect();
         let dormers = parts(pdm, dormer_items, crate::dormer::dormer_meshes);
         let post_items = model.posts.iter().map(|p| (p.id, crate::framing::post_input(model, p))).collect();
         let posts = parts(ppt, post_items, |i| painted(model, crate::framing::post_meshes(i)));
