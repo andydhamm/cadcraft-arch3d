@@ -137,9 +137,6 @@ pub(crate) struct Ctx<'a> {
     pub(crate) walls: BTreeMap<u32, Ref>,
     /// The frame of the model, laid out once for the whole export (one piece per member, not one mesh per host).
     pub(crate) frame: cadcraft_arch::frame::HouseFrame,
-    /// The shape representation of every different piece geometry, by [`geometry::shape_key`]: equal pieces hold
-    /// one shape between them.
-    pub(crate) shapes: BTreeMap<String, Ref>,
     /// The representation map of every different piece geometry, by [`geometry::shape_key`]: equal framing pieces
     /// share one map and place it through `IfcMappedItem`.
     pub(crate) piece_maps: BTreeMap<String, Ref>,
@@ -281,7 +278,6 @@ impl<'a> Ctx<'a> {
             storeys,
             walls: BTreeMap::new(),
             frame: cadcraft_arch::frame::HouseFrame::make(model, None),
-            shapes: BTreeMap::new(),
             piece_maps: BTreeMap::new(),
             member_lengths: BTreeMap::new(),
             status_enumeration: None,
@@ -315,59 +311,33 @@ impl<'a> Ctx<'a> {
         self.w.add("IfcLocalPlacement", vec![P::Ref(self.site_placement), P::Ref(axes)])
     }
 
-    /// The placement of a piece of geometry in its own frame: its origin and the two axes that turn it back where
-    /// it stands, in storey `slot`.
-    pub(crate) fn piece_placement(&mut self, slot: usize, local: &geometry::Local) -> Ref {
-        let [a1, a2] = local.axes;
-        let origin = self.w.add("IfcCartesianPoint", vec![P::reals(&local.origin)]);
-        let first = self.w.add("IfcDirection", vec![P::reals(&a1)]);
-        let second = self.w.add("IfcDirection", vec![P::reals(&a2)]);
-        let axes = self.w.add("IfcAxis2Placement3D", vec![P::Ref(origin), P::Ref(first), P::Ref(second)]);
-        let parent = self.storeys.get(slot).map_or(self.site_placement, |s| s.placement);
-        self.w.add("IfcLocalPlacement", vec![P::Ref(parent), P::Ref(axes)])
-    }
-
     /// The transformation that places a piece's locally laid-out geometry back in its storey's coordinates.
-    pub(crate) fn piece_transform(&mut self, local: &geometry::Local) -> Ref {
-        let [a1, a2] = local.axes;
+    fn piece_transform(&mut self, local: &geometry::Local) -> Ref {
+        let [a1, a2, a3] = local.axes.map(|a| self.w.add("IfcDirection", vec![P::reals(&a)]));
         let origin = self.w.add("IfcCartesianPoint", vec![P::reals(&local.origin)]);
-        let first = self.w.add("IfcDirection", vec![P::reals(&a1)]);
-        let second = self.w.add("IfcDirection", vec![P::reals(&a2)]);
-        self.w.add("IfcCartesianTransformationOperator3D", vec![P::Null, P::Ref(first), P::Ref(second), P::Ref(origin), P::Real(1.0)])
+        self.w.add("IfcCartesianTransformationOperator3D", vec![P::Ref(a1), P::Ref(a2), P::Ref(origin), P::Real(1.0), P::Ref(a3)])
     }
 
     /// The body of a piece of geometry in its own frame. Equal geometry shares one representation map; each piece
     /// refers to that map through an `IfcMappedItem` and places it with its own transformation.
     /// `None` where the mesh holds no triangle.
-    pub(crate) fn piece_body(&mut self, local: &geometry::Local) -> Option<Ref> {
-        let key = geometry::shape_key(&local.mesh);
-        if let Some(r) = self.shapes.get(&key) {
-            return Some(*r);
-        }
-        let mesh = &local.mesh;
-        let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&mesh), 0.0)?;
-        self.shapes.insert(key, rep);
-        Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[rep])]))
-    }
-
-    /// The body of a piece of geometry in its own frame. Equal geometry shares one representation map map; each piece
-    /// refers to that map through an `IfcMappedItem` and places it with its own transformation.
-    /// `None` where the mesh holds no triangle.
     pub(crate) fn mapped_piece_body(&mut self, local: &geometry::Local) -> Option<Ref> {
         let key = geometry::shape_key(&local.mesh);
-        if let Some(&map) = self.piece_maps.get(&key) {
-            let transform = self.piece_transform(&local);
-            let mapped = self.w.add("IfcMappedItem", vec![P::Ref(map), P::Ref(transform)]);
-            return Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[mapped])]));
-        }
-        let mesh = &local.mesh;
-        let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&mesh), 0.0)?;
-        // `IfcRepresentationMap(MappingOrigin, MappingTarget)`: the origin is left unknown.
-        let map = self.w.add("IfcRepresentationMap", vec![P::Null, P::Ref(rep)]);
-        self.piece_maps.insert(key, map);
-        let transform = self.piece_transform(&local);
-        let mapped = self.w.add("IfcMappedItem", vec![P::Ref(map), P::Ref(transform)]);
-        Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[mapped])]))
+        let map = match self.piece_maps.get(&key) {
+            Some(map) => *map,
+            None => {
+                let rep = geometry::representation(&mut self.w, self.body_context, &[&local.mesh], 0.0)?;
+                let origin = self.world_axes();
+                let map = self.w.add("IfcRepresentationMap", vec![P::Ref(origin), P::Ref(rep)]);
+                self.piece_maps.insert(key, map);
+                map
+            }
+        };
+        let transform = self.piece_transform(local);
+        let item = self.w.add("IfcMappedItem", vec![P::Ref(map), P::Ref(transform)]);
+        let context = P::Ref(self.body_context);
+        let rep = self.w.add("IfcShapeRepresentation", vec![context, P::str("Body"), P::str("MappedRepresentation"), P::refs(&[item])]);
+        Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[rep])]))
     }
 
     fn world_axes(&mut self) -> Ref {
@@ -490,11 +460,10 @@ impl<'a> Ctx<'a> {
     /// that length.
     fn write_member_quantities(&mut self) {
         for (length, members) in std::mem::take(&mut self.member_lengths) {
-            let value = self.w.add("IfcQuantityLength", vec![P::str("Length"), P::Null, P::Null, P::Real(length.parse().unwrap_or(0.0))]);
-            // `IfcElementQuantity(Name, Description, UsageType, LengthUnits, VolumeUnits, AreaUnits, Quantities)`.
-            let set = self
-                .w
-                .add("IfcElementQuantity", vec![P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::Null, P::Null, P::Null, P::refs(&[value])]);
+            let measure = P::Real(length.parse().unwrap_or(0.0));
+            let value = self.w.add("IfcQuantityLength", vec![P::str("Length"), P::Null, P::Null, measure, P::Null]);
+            let id = P::str(global_id(&format!("qto/Qto_MemberBaseQuantities/{length}")));
+            let set = self.w.add("IfcElementQuantity", vec![id, P::Null, P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::refs(&[value])]);
             self.rel("IfcRelDefinesByProperties", &format!("rel/props/qto-member-length/{length}"), vec![P::refs(&members), P::Ref(set)]);
         }
     }

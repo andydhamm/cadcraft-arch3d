@@ -181,12 +181,12 @@ pub(crate) fn representation(w: &mut StepWriter, body_context: Ref, meshes: &[&M
 }
 
 /// A piece of the frame in its own frame: its mesh moved to its lowest corner and turned to run along +X, the
-/// point it was moved from, and the two axes of the placement that turns it back where it stands.
+/// point it was moved from, and the three axes that turn it back where it stands.
 #[derive(Clone, Debug)]
 pub(crate) struct Local {
     pub mesh: Mesh,
     pub origin: [f64; 3],
-    pub axes: [[f64; 3]; 2],
+    pub axes: [[f64; 3]; 3],
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -235,13 +235,14 @@ pub(crate) fn local(mesh: &Mesh, z0: f64, run: [f64; 3]) -> Option<Local> {
         low[0] * a1[1] + low[1] * a2[1] + low[2] * a3[1],
         low[0] * a1[2] + low[1] * a2[2] + low[2] * a3[2],
     ];
-    Some(Local { mesh, origin, axes: [a1, a2] })
+    Some(Local { mesh, origin, axes: [a1, a2, a3] })
 }
 
 /// The key that says two pieces hold the same shape: their corners in their own frame, to a tenth of a
 /// millimetre, and their triangles.
 pub(crate) fn shape_key(mesh: &Mesh) -> String {
-    let round = |v: f64| (v * 1e4).round() / 1e4;
+    // Not "-0".
+    let round = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
     let mut out = String::new();
     for p in &mesh.positions {
         out.push_str(&format!("{} {} {};", round(f64::from(p[0])), round(f64::from(p[1])), round(f64::from(p[2]))));

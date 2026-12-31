@@ -74,13 +74,15 @@ fn frame(ctx: &mut Ctx) {
         let Some(members) = members else { continue };
         let members = members.to_vec();
         let slot = ctx.storey_for(level);
-        piece_members(ctx, kind, framed, id, slot, &members);
+        for product in piece_members(ctx, kind, framed, id, slot, &members) {
+            ctx.contain(slot, product);
+        }
     }
 }
 
 /// One `IfcMember` for each piece of `members`: named as its mesh is named in glTF, tagged with its own key, its
 /// size as its `ObjectType`, its length among the quantities of the pieces that are as long, and its shape held once
-/// for every piece that is the same. Returns the products, in order.
+/// for every piece that is the same. Returns the products, in order: the caller says what they are in.
 pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, object: ArchId, slot: usize, members: &[Member]) -> Vec<Ref> {
     let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
     let mut out: Vec<Ref> = Vec::with_capacity(members.len());
@@ -110,8 +112,7 @@ pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, o
                 P::Enum(ty),
             ],
         );
-        ctx.contain(slot, product);
-        ctx.member_lengths.entry(format!("{:.3}", m.length)).or_default().push(product);
+        ctx.member_lengths.entry(format!("{:.4}", m.length)).or_default().push(product);
         out.push(product);
     }
     out
@@ -316,7 +317,9 @@ mod tests {
         let shape = |inst: &BTreeMap<u32, (String, Vec<String>)>, p: &Vec<String>| {
             let body = refs(&p[6]).first().copied().expect("a piece has a body");
             assert_eq!(inst[&body].0, "IFCPRODUCTDEFINITIONSHAPE");
-            let mapped = refs(&inst[&body].1[2]).first().copied().expect("a body has a mapped item");
+            let rep = refs(&inst[&body].1[2]).first().copied().expect("a body has a representation");
+            assert_eq!((inst[&rep].0.as_str(), inst[&rep].1[2].as_str()), ("IFCSHAPEREPRESENTATION", "'MappedRepresentation'"));
+            let mapped = refs(&inst[&rep].1[3]).first().copied().expect("a representation has a mapped item");
             assert_eq!(inst[&mapped].0, "IFCMAPPEDITEM");
             let map = refs(&inst[&mapped].1[0]).first().copied().expect("a mapped item has a representation map");
             assert_eq!(inst[&map].0, "IFCREPRESENTATIONMAP");
@@ -334,35 +337,27 @@ mod tests {
         let text = export(&house());
         let inst = instances(&text);
         let quantities: Vec<(u32, &Vec<String>)> =
-            inst.iter().filter(|(_, (e, p))| e == "IFCELEMENTQUANTITY" && p[0] == "'Qto_MemberBaseQuantities'").map(|(n, (_, p))| (*n, p)).collect();
+            inst.iter().filter(|(_, (e, p))| e == "IFCELEMENTQUANTITY" && p[2] == "'Qto_MemberBaseQuantities'").map(|(n, (_, p))| (*n, p)).collect();
         assert!(!quantities.is_empty(), "{text}");
         for (_, p) in &quantities {
-            // `IfcElementQuantity`'s seventh attribute is its list of quantities.
-            let values = refs(&p[6]);
+            // `IfcElementQuantity`'s sixth attribute is its list of quantities.
+            let values = refs(&p[5]);
             assert!(!values.is_empty(), "a quantity set holds its values: {p:?}");
             for v in values {
                 assert_eq!(inst[&v].0, "IFCQUANTITYLENGTH");
                 assert!(inst[&v].1[3].parse::<f64>().is_ok(), "the length is a number: {}", inst[&v].1[3]);
             }
         }
-        // Every set is related by a relation to the pieces that are as long, and one length holds more than one
-        // piece. The quantity's set holds it among its values; the relation's sixth attribute is that set and its
-        // fifth holds the related members.
+        // Every set is related to the pieces that are as long, and one length holds more than one piece.
         let rels: Vec<&Vec<String>> = inst.values().filter(|(e, _)| e == "IFCRELDEFINESBYPROPERTIES").map(|(_, p)| p).collect();
-        let set_of =
-            |value: &u32| inst.iter().filter(|(_, (e, _))| e == "IFCPROPERTYSET").find(|(_, (_, p))| refs(&p[4]).contains(value)).map(|(n, _)| *n);
-        let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map_or_else(Vec::new, |p| refs(&p[4]));
-        let mut grouped = 0;
-        for (_, p) in &quantities {
-            let value = refs(&p[6]).first().copied().expect("a quantity set holds its values");
-            let Some(set) = set_of(&value) else { panic!("the quantity is not held by a set") };
-            let held = related(&set);
-            assert!(!held.is_empty(), "the set {set} is related by a relation");
-            for h in held {
-                assert_eq!(inst[&h].0, "IFCMEMBER");
-            }
-            grouped += (held.len() > 1) as usize;
+        let (mut grouped, mut told) = (0, 0);
+        for (set, _) in &quantities {
+            let held = rels.iter().find(|p| refs(&p[5]).contains(set)).map_or_else(Vec::new, |p| refs(&p[4]));
+            assert!(!held.is_empty() && held.iter().all(|h| inst[h].0 == "IFCMEMBER"), "the set {set} is of members: {held:?}");
+            grouped += usize::from(held.len() > 1);
+            told += held.len();
         }
+        assert_eq!(told, members(&inst).len(), "every piece has its length once");
         assert!(grouped > 0, "one length holds more than one piece: {quantities:?}");
     }
 }
