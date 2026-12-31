@@ -2960,23 +2960,6 @@ impl ArchModel {
         true
     }
 
-    /// Insert an opening with its id before the first opening with a higher id, raising
-    /// `next_opening_id` above it. Returns `false` (and changes nothing) when the id is taken.
-    pub fn put_opening(&mut self, mut o: Opening) -> bool {
-        let id = o.id;
-        if self.openings.iter().any(|x| x.id == id) {
-            return false;
-        }
-        let pos = self.openings.iter().position(|x| x.id > id);
-        let slot = match pos {
-            Some(p) => p,
-            None => self.openings.len(),
-        };
-        self.openings.insert(slot, o);
-        self.next_opening_id = self.next_opening_id.max(id.0.saturating_add(1));
-        true
-    }
-
     /// Look up an opening by id.
     pub fn opening(&self, id: ArchId) -> Option<&Opening> {
         self.openings.iter().find(|o| o.id == id)
