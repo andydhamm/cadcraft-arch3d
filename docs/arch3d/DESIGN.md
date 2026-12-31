@@ -1620,3 +1620,68 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   a planter, so IFC writes one `IfcBuildingElementProxy` per box with a `CADCraft_WindowBox` set.
   The plan symbol draws the box's footprint, the elevation draws it from the 3D, and the window
   schedule has a `windowBox` column (`5 × <item>`, or `box`).
+
+## Phase 40: house details (B3: gutters that meet at outside corners)
+
+- **One sweep per chain** (`crates/arch3d/src/roof_trim.rs::push_gutters`): eaves that meet at a
+  corner are swept as one chain, turning on the mitre of the next run; a corner that will not
+  mitre breaks the chain there only, and the runs on either side keep their other mitres. Inside
+  corners are cut on the mitre and do not overlap; eaves at different heights that touch do not
+  join, and both ends stay closed.
+- **Length along the roof's edge**: the gutter's length is taken on the eave polyline, not on the
+  gutter's outer edge (a 10 × 8 hip is 40.8 m, not 41.664 m). The part keeps the name
+  `roof-{id}-gutter` in glTF. A roof without gutters writes the same bytes as before; only a
+  drawing with gutters changes, and only in the gutter geometry itself.
+- No downspout is built in this phase: gutters carry the water to the corner and stop there.
+
+## Phase 40: house details (B4: dormers on gambrel and mansard roofs)
+
+- **The hole comes first** (`crates/arch3d/src/roof_skin.rs`): a roof with a profile can take a
+  hole at all, so dormers are cut from the skin before cheeks, valleys and the front are built.
+  Dormers meet the main roof piece by piece, so a dormer wholly on the upper slope, on the bend,
+  or straddling it keeps one solid roof.
+- **Advice is tried by build**: a refusal that names a `wallHeight`, `pitch`, `width` or place
+  that would fit tries that value by building before it is said, and rounds to the side that
+  fits. Skylights stay refused on bent roofs, in words that name skylights only.
+
+## Phase 40: house details (B5: dormers on arched, curved and flat roofs)
+
+- Curved profiles take the same hole as bent ones, facet by facet; a dormer on a flat roof is a
+  shed-fronted box on the parapet line, with no slope to meet. On straight slopes the dormer
+  takes its frame (cheek studs and its own header); on curved and flat roofs the frame is not
+  claimed. A drawing without a dormer on such a roof keeps every byte.
+
+## Phase 40: house details (B6: corner windows without a post)
+
+- **One geometry function** (`crates/arch/src/corner.rs`): for a window at a corner it says
+  where its glass, frame, hole and post end, from the angle and the two thicknesses. 3D, plan,
+  frame, probe and IFC all ask it; there is no second copy.
+- **The offset follows the corner** (`settle_corners`, run where the other followers run): a
+  corner window's offset is worked out from the corner, not stored twice, so a wall move or a
+  width change puts both back to the corner, growing away from it. Allowed: an outside corner
+  of two straight outside walls of one level, 60° to 135°, no third wall there, both plain flat
+  windows, equal sills and head heights within 1 mm, a post of 0 or 0.02–0.3 m. Inside corners,
+  bay and bow windows, shutters and window boxes on a corner window are refused.
+- **The band only is open**: the wall above and below runs on to the mitre as before; between
+  sill and head the two holes meet. With framing on, no stud stands in the corner between sill
+  and head, the two headers meet there, and the reply says the corner has no post and nothing
+  is calculated. The room keeps its area: rooms come from the wall outlines, not the openings.
+
+## Phase 40: house details (B7: the sample houses, the tools and the guide)
+
+- **Samples**: the modern house joins its two ground-floor windows at `[14, 0]` with
+  `opening.corner` (glass to glass, no post); the craftsman house puts a window box under each
+  of its two `w0` windows. Only the two houses' digests in `tests/fixtures/phase-38` were
+  written anew, after the old scripts were proved to give the old digests; the photoreal
+  pictures under `samples/renders` are the owner's and were not touched.
+- **Tools in one place**: `crates/ui-egui/src/palettes/detail_fields.rs` holds the Properties
+  rows of shutters, window boxes, dormers and corner windows (the shutter, box and dormer rows
+  moved out of `arch_fields.rs`); the edit table (`edit_actions`) holds the rows that act on a
+  selection — shutters and window box on a window, the corner join and take-apart on a window,
+  gutters and the dormer tools on a roof, edit and delete on a dormer. The selection menu reads
+  the table; the edit bar still draws its own fixed buttons in this copy, so a row is proved by
+  the menu and by the table's tests, not by the bar. New icons: `ArchShutter`, `ArchWindowBox`,
+  `ArchCorner`, `ArchGutter`.
+- **Guide**: section 48 makes each detail once, by mouse — shutters and a window box in
+  Properties, a corner join from the selection menu, a dormer from the tool set, gutters on a
+  roof in Properties — and its steps run in the guide test.
