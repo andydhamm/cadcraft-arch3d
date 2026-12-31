@@ -648,3 +648,158 @@ fn the_soffit_of_a_drawn_roof_closes_its_whole_overhang() {
     let s = Scene3d::build(&m);
     assert_eq!((at(&s, 5.0, -0.5, 2.39), at(&s, 5.0, -0.4, 2.39)), (Some("soffit"), None));
 }
+
+/// A hip roof with gutters over `plan`, 2.4 m high, 0.5 m overhang.
+fn hip_over(plan: &[(f64, f64)]) -> ArchModel {
+    let mut m = walls(plan, 2.4);
+    let seed = Roof {
+        pitch_rise: RoofStyle::Hip.default_rise(),
+        overhang: 0.5,
+        thickness: 0.2,
+        trim: RoofTrim { gutters: true, ..Default::default() },
+        shape: RoofShape { style: RoofStyle::Hip, ..Default::default() },
+        ..Roof::default()
+    };
+    m.push_roof(cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap());
+    m
+}
+
+/// Whether any vertex of `m` stands at `(x, y)` in plan.
+fn vertex_at(m: &Mesh, x: f64, y: f64) -> bool {
+    m.positions.iter().any(|p| (f64::from(p[0]) - x).abs() < 1e-3 && (f64::from(p[1]) - y).abs() < 1e-3)
+}
+
+#[test]
+fn hip_gutters_meet_on_the_mitre_at_every_outside_corner() {
+    let s = Scene3d::build(&hip_over(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]));
+    sound(&s);
+    let gutters = named(&s, "fascia-gutter");
+    assert_eq!(gutters.len(), 1, "one gutter run round the hip");
+    let g = gutters[0];
+    // The roof's edge is 0.6 past the wall lines, the board stands 0.012 inside it, and the
+    // gutter 0.12 past the board: its outer corner is 0.108 past the edge, on the diagonal.
+    for (x, y) in [(10.708, -0.708), (10.708, 8.708), (-0.708, 8.708), (-0.708, -0.708)] {
+        assert!(vertex_at(g, x, y), "the gutter reaches the outside corner {x}, {y}");
+    }
+    // Along the roof's edge (not the outer edge) the inner face runs the edge's own length:
+    // vertices on y = -0.588, the inner face of the south run, span x = -0.588..10.588.
+    let xs: Vec<f64> = g.positions.iter().filter(|p| (f64::from(p[1]) + 0.588).abs() < 1e-3).map(|p| f64::from(p[0])).collect();
+    assert!((xs.iter().copied().fold(f64::INFINITY, f64::min) + 0.588).abs() < 1e-3, "{xs:?}");
+    assert!((xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) - 10.588).abs() < 1e-3, "{xs:?}");
+}
+
+#[test]
+fn gable_gutters_are_two_straight_runs_with_closed_ends() {
+    let s = Scene3d::build(&house(RoofStyle::Gable, 0.5, RoofTrim { gutters: true, ..Default::default() }));
+    sound(&s);
+    let g = named(&s, "fascia-gutter");
+    assert_eq!(g.len(), 1);
+    let g = g[0];
+    // The runs end at the gable corners, on the roof's edge: nothing past x = 10.6 or -0.6.
+    assert!(g.positions.iter().all(|p| f64::from(p[0]) <= 10.6 + 1e-6 && f64::from(p[0]) >= -0.6 - 1e-6), "a gable gutter runs no past its end");
+    assert!(!vertex_at(g, 10.708, -0.708), "no corner piece at a gable end");
+    // The outer face still stands 0.108 past the eaves.
+    assert!((g.bounds().max[1] - 8.708).abs() < 1e-3 && (g.bounds().min[1] + 0.708).abs() < 1e-3);
+}
+
+#[test]
+fn an_l_house_gutter_meets_at_the_inside_corner_without_overlap() {
+    let s = Scene3d::build(&hip_over(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (6.0, 4.0), (6.0, 8.0), (0.0, 8.0)]));
+    sound(&s);
+    let g = named(&s, "fascia-gutter");
+    assert_eq!(g.len(), 1);
+    let g = g[0];
+    assert!(g.is_manifold(), "the inside corner is cut on the mitre, not overlapped");
+    // The outside corners are met, as on the box.
+    for (x, y) in [(10.708, -0.708), (10.708, 4.708), (-0.708, 8.708), (-0.708, -0.708)] {
+        assert!(vertex_at(g, x, y), "the gutter reaches the outside corner {x}, {y}");
+    }
+    // The inside corner is met on the mitre too: its outer point is 0.108 past the
+    // roof's edge on both lines, and nothing stands beyond those lines into the notch.
+    assert!(vertex_at(g, 6.708, 4.708), "the gutter meets at the inside corner");
+    assert!(
+        g.positions.iter().all(|p| !(f64::from(p[0]) > 6.708 + 1e-3 && f64::from(p[1]) > 4.708 + 1e-3)),
+        "no gutter beyond the inside corner's outer lines"
+    );
+}
+
+#[test]
+fn eaves_of_different_pitches_keep_closed_ends_at_their_corners() {
+    let mut m = hip_over(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]);
+    m.roofs[0].planes[1].slope = 0.75;
+    let s = Scene3d::build(&m);
+    sound(&s);
+    let g = named(&s, "fascia-gutter")[0];
+    // The steep east plane's gutter stands at another height, so its corners are square:
+    // no diagonal vertex where it meets the south or north run, but the west corners meet.
+    assert!(!vertex_at(g, 10.708, -0.708) && !vertex_at(g, 10.708, 8.708), "different heights do not join");
+    assert!(vertex_at(g, -0.708, -0.708) && vertex_at(g, -0.708, 8.708), "like pitches still meet");
+}
+
+#[test]
+fn hostile_corners_do_not_panic_and_stay_finite() {
+    // A corner whose inside angle is 20 degrees (the vertex at (14, 0)), a 5 cm eave at
+    // the end of a slot, and a 5 cm jog in an eave.
+    for plan in [
+        vec![(0.0, 0.0), (14.0, 0.0), (0.0, 5.1)],
+        vec![(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (5.25, 3.0), (5.25, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)],
+        vec![(0.0, 0.0), (5.0, 0.0), (5.0, -0.05), (10.0, -0.05), (10.0, 8.0), (0.0, 8.0)],
+    ] {
+        let s = Scene3d::build(&hip_over(&plan));
+        let g = named(&s, "fascia-gutter");
+        assert!(!g.is_empty(), "a gutter is built over {plan:?}");
+        for m in g {
+            assert!(m.positions.iter().flatten().all(|v| v.is_finite()), "finite over {plan:?}");
+            assert!(m.is_manifold(), "closed over {plan:?}");
+        }
+    }
+    // A roof drawn by hand, one plane per eave, joins the same way.
+    let mut m = ArchModel::default();
+    for (ring, base) in [
+        ([(0.0, 0.0), (10.0, 0.0), (5.0, 4.0)], [0.0, 0.0, 10.0, 0.0]),
+        ([(10.0, 0.0), (10.0, 8.0), (5.0, 4.0)], [10.0, 0.0, 10.0, 8.0]),
+        ([(10.0, 8.0), (0.0, 8.0), (5.0, 4.0)], [10.0, 8.0, 0.0, 8.0]),
+        ([(0.0, 8.0), (0.0, 0.0), (5.0, 4.0)], [0.0, 8.0, 0.0, 0.0]),
+    ] {
+        let mut roof = drawn(&ring, base, RoofTrim { gutters: true, ..Default::default() });
+        roof.planes[0].thickness = 0.2;
+        m.push_roof(roof);
+    }
+    let s = Scene3d::build(&m);
+    let g = named(&s, "fascia-gutter");
+    assert_eq!(g.len(), 4, "one gutter mesh per hand-drawn roof");
+    for mesh in &g {
+        assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+    }
+}
+
+/// Signed volume by the divergence theorem (positive when the winding is outward).
+fn volume(m: &Mesh) -> f64 {
+    let at = |i: u32| m.positions.get(i as usize).map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]).unwrap_or([0.0; 3]);
+    let mut vol = 0.0;
+    for t in m.indices.chunks(3) {
+        if let [i, j, k] = t {
+            let (a, b, c) = (at(*i), at(*j), at(*k));
+            let cr = [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]];
+            vol += (a[0] * cr[0] + a[1] * cr[1] + a[2] * cr[2]) / 6.0;
+        }
+    }
+    vol
+}
+
+#[test]
+fn a_short_eave_in_the_slot_does_not_cost_the_other_corners_their_mitre() {
+    // The roof edge at the end of the slot is 5 cm long and its inner line runs backwards,
+    // so that corner cannot be mitred; the four outside corners still meet.
+    let s = Scene3d::build(&hip_over(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (5.25, 3.0), (5.25, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]));
+    sound(&s);
+    let gutters = named(&s, "fascia-gutter");
+    assert!(!gutters.is_empty(), "gutters are built over the slot");
+    for g in &gutters {
+        assert!(g.is_manifold(), "the gutter is closed");
+        assert!(volume(g) > 0.0, "the gutter volume is positive: {}", volume(g));
+    }
+    for (x, y) in [(10.708, -0.708), (10.708, 8.708), (-0.708, 8.708), (-0.708, -0.708)] {
+        assert!(gutters.iter().any(|g| vertex_at(g, x, y)), "the gutter reaches the outside corner {x}, {y}");
+    }
+}

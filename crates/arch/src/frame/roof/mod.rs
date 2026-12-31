@@ -17,6 +17,7 @@ use lines::Beam;
 use slope::{Fold, Meeting, Side, Slope, What};
 
 pub(super) mod cut;
+pub(super) mod dormer;
 pub(super) mod ends;
 mod lines;
 mod rafters;
@@ -566,6 +567,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     let beams: Vec<Beam> =
         lines.iter().enumerate().filter_map(|(k, l)| lines::beam(&slopes, (k, l), on.contains(&k), with, (&i.vaults, &i.ceilings))).collect();
     let beams = lines::cut(&slopes, beams);
+    let beams = lines::cut_at_holes(&beams, &slopes, &i.holes);
     for s in &mut slopes {
         let half = s.size.width / 2.0;
         for side in s.sides.iter_mut().flatten().filter(|side| matches!(side.what, What::Line(_)) && side.inset == 0.0) {
@@ -605,7 +607,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     let rakes = std::mem::take(&mut lay.rakes);
     let mut members = lay.out.done();
     if i.dormers {
-        notes.push("the walls and the roofs of its dormers are not framed".to_string());
+        notes.push("the walls of its dormers are not framed".to_string());
     }
     let hangs = beams.iter().filter(|b| first(b) == Some(id)).map(|b| b.hangs(&slopes)).fold(0.0, f64::max);
     if hangs > HANGS {

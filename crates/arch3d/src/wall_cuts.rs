@@ -92,6 +92,23 @@ fn cut(profile: &WallProfile, o: &Opening, roof_top: Option<&[Vec2]>) -> Option<
     let (mid_u, mid_v) = ((u0 + u1) / 2.0, (v0 + low_head) / 2.0);
     let (left, right, below) = (open(u0 - SLIVER, mid_v), open(u1 + SLIVER, mid_v), open(mid_u, v0 - SLIVER));
     let straight = matches!(o.top, OpeningTop::Square | OpeningTop::Roof);
+    // A corner window runs to the mitre, past the wall's centre-line end and past where its
+    // rough span alone would stop: take the corner-side edge to the profile's own outer
+    // extent, so no sliver of wall is left standing in the corner.
+    if let Some(corner) = &o.corner {
+        let to_end = matches!(corner.end, cadcraft_doc::arch::WallEnd::End);
+        let edge = if to_end { u1 } else { u0 };
+        let reach = if to_end {
+            profile.outer.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max) + PAST
+        } else {
+            profile.outer.iter().map(|p| p.x).fold(f64::INFINITY, f64::min) - PAST
+        };
+        for p in &mut ring {
+            if (p.x - edge).abs() <= 1e-9 {
+                p.x = reach;
+            }
+        }
+    }
     for p in &mut ring {
         let (at_left, at_right, at_foot) = (p.x < u0 + 1e-9, p.x > u1 - 1e-9, p.y < v0 + 1e-9);
         // A corner of the head that lies on the wall's top, not one already past it.

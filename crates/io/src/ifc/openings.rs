@@ -109,9 +109,25 @@ pub(super) fn emit(ctx: &mut Ctx) {
         let (ux, uy) = (dx / len, dy / len);
         let (nx, ny) = (-uy, ux);
         let half = wall.thickness.abs() / 2.0 + OVERSHOOT;
-        let a = o.offset - o.width / 2.0;
+        let mut a = o.offset - o.width / 2.0;
+        let mut run = o.width;
+        // A corner window's void runs to the mitre, not just to the wall's end.
+        if let Some(geo) = cadcraft_arch::corner::corner_geometry(model, o) {
+            let reach = |tau: f64| cadcraft_arch::corner::corner_u_end(&geo, tau);
+            match geo.end {
+                cadcraft_doc::arch::WallEnd::End => {
+                    let end = reach(-half).max(reach(half));
+                    run = (end - a).max(run);
+                }
+                cadcraft_doc::arch::WallEnd::Start => {
+                    let start = reach(-half).min(reach(half));
+                    run = (a + o.width - start).max(run);
+                    a = start;
+                }
+            }
+        }
         let origin = [wall.start.x + ux * a - nx * half, wall.start.y + uy * a - ny * half, o.sill];
-        let mesh = box_mesh(o.id, origin, [ux * o.width, uy * o.width, 0.0], [nx * 2.0 * half, ny * 2.0 * half, 0.0], [0.0, 0.0, o.height]);
+        let mesh = box_mesh(o.id, origin, [ux * run, uy * run, 0.0], [nx * 2.0 * half, ny * 2.0 * half, 0.0], [0.0, 0.0, o.height]);
 
         let placement = ctx.placement_in_storey(slot);
         let body = ctx.body(&[&mesh], 0.0).map_or(P::Null, P::Ref);
@@ -155,6 +171,102 @@ pub(super) fn emit(ctx: &mut Ctx) {
         // reads NEW here, as it does in the drawing.
         let pset = if o.kind == OpeningKind::Window { "Pset_WindowCommon" } else { "Pset_DoorCommon" };
         ctx.status_pset(pset, "opening", o.id, &key, &[filling]);
+        if let Some(corner) = &o.corner {
+            ctx.pset(
+                "CADCraft_CornerWindow",
+                &format!("corner/{n}"),
+                vec![
+                    ("Partner", P::typed("IFCIDENTIFIER", P::str(format!("o{}", corner.other.0)))),
+                    (
+                        "End",
+                        P::typed(
+                            "IFCLABEL",
+                            P::str(match corner.end {
+                                cadcraft_doc::arch::WallEnd::Start => "start",
+                                cadcraft_doc::arch::WallEnd::End => "end",
+                            }),
+                        ),
+                    ),
+                    ("Post", P::typed("IFCLENGTHMEASURE", P::Real(corner.post))),
+                ],
+                &[filling],
+            );
+        }
+        // One IfcShadingDevice per shutter leaf (PredefinedType .SHUTTER.) with
+        // Pset_ShadingDeviceCommon (Status when the drawing is marked, IsExternal);
+        // kind, material, opening and hardware go in our own set, the standard having
+        // no property for them. A shutter without a material of its own is the dark
+        // painted default the 3D view shows, so the IFC names what is drawn.
+        if let Some(s) = &o.shutters {
+            let prefix = if o.kind == OpeningKind::Window { "window" } else { "door" };
+            for side in ["left", "right"] {
+                let leaf: Vec<&Mesh> = ctx
+                    .pieces
+                    .get("opening", o.id)
+                    .iter()
+                    .copied()
+                    .filter(|m| {
+                        let part = m.material.split(':').next().unwrap_or("");
+                        part.starts_with(&format!("{prefix}-shutter-"))
+                            && part.ends_with(&format!("-{side}"))
+                            && !part.contains("-hinge-")
+                            && !part.contains("-holdback-")
+                    })
+                    .collect();
+                if leaf.is_empty() {
+                    continue;
+                }
+                let name = format!("{prefix}-shutter-{}-{side}-o{n}", s.kind.key());
+                let element = ctx.element("IfcShadingDevice", &format!("shutter/{n}/{side}"), &name, slot, &leaf, vec![P::Null, P::Enum("SHUTTER")]);
+                let enums = ctx.status_word("opening", o.id).map_or_else(Vec::new, |word| vec![("Status", word)]);
+                ctx.pset_mixed(
+                    "Pset_ShadingDeviceCommon",
+                    &format!("shutter/{n}/{side}"),
+                    vec![("IsExternal", P::typed("IFCBOOLEAN", P::Bool(true)))],
+                    enums,
+                    &[element],
+                );
+                ctx.pset(
+                    "CADCraft_Shutter",
+                    &format!("shutter/{n}/{side}"),
+                    vec![
+                        ("Kind", P::typed("IFCLABEL", P::str(s.kind.key()))),
+                        ("Material", P::typed("IFCLABEL", P::str(s.material.as_deref().unwrap_or(cadcraft_arch::shutters::DEFAULT_MATERIAL)))),
+                        ("Opening", P::typed("IFCIDENTIFIER", P::str(format!("o{n}")))),
+                        ("Width", P::typed("IFCLENGTHMEASURE", P::Real(s.effective_width(o.width)))),
+                        ("Hardware", P::typed("IFCBOOLEAN", P::Bool(s.hardware))),
+                    ],
+                    &[element],
+                );
+            }
+        }
+        // One element for a window box: IFC4 has no class for a planter under a
+        // sill, so a proxy carries it, with our own set for its sizes and plants.
+        if let Some(b) = &o.window_box {
+            let parts: Vec<&Mesh> = ctx
+                .pieces
+                .get("opening", o.id)
+                .iter()
+                .copied()
+                .filter(|m| m.material.split(':').next().unwrap_or("").starts_with("window-box"))
+                .collect();
+            if !parts.is_empty() {
+                let element =
+                    ctx.element("IfcBuildingElementProxy", &format!("window-box/{n}"), &format!("window-box-o{n}"), slot, &parts, vec![P::Null]);
+                let mut props = vec![
+                    ("Width", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_width(o.width, o.frame_width)))),
+                    ("Depth", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_depth()))),
+                    ("Height", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_height()))),
+                    ("Opening", P::typed("IFCIDENTIFIER", P::str(format!("o{n}")))),
+                    ("Material", P::typed("IFCLABEL", P::str(b.material.as_deref().unwrap_or(cadcraft_arch::window_box::DEFAULT_MATERIAL)))),
+                ];
+                if let Some(p) = &b.plants {
+                    props.push(("Plants", P::typed("IFCLABEL", P::str(p.item.clone()))));
+                    props.push(("PlantCount", P::typed("IFCCOUNTMEASURE", P::Int(i64::try_from(p.count).unwrap_or(0)))));
+                }
+                ctx.pset("CADCraft_WindowBox", &format!("window-box/{n}"), props, &[element]);
+            }
+        }
     }
 }
 
@@ -549,6 +661,50 @@ mod tests {
     }
 
     /// A window with no sashes has no partitioning to report, which IFC4 spells `NOTDEFINED`.
+    #[test]
+    fn shutters_write_one_shading_device_each_with_their_material() {
+        let mut m = model(&[OpeningKind::Window]);
+        m.openings[0].shutters = Some(cadcraft_doc::arch::Shutters {
+            kind: cadcraft_doc::arch::ShutterKind::Panelled,
+            material: Some("oak".into()),
+            hardware: true,
+            ..Default::default()
+        });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCSHADINGDEVICE(").count(), 2, "{text}");
+        assert_eq!(text.matches(".SHUTTER.").count(), 2, "{text}");
+        assert!(text.contains("'window-shutter-panelled-left-o0'") && text.contains("'window-shutter-panelled-right-o0'"), "{text}");
+        assert!(text.contains("'Pset_ShadingDeviceCommon'") && text.contains("IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$)"), "{text}");
+        assert!(text.contains("'CADCraft_Shutter'") && text.contains("IFCLABEL('oak')"), "{text}");
+        assert!(text.contains("IFCLABEL('panelled')"), "{text}");
+        assert!(text.contains("IFCPROPERTYSINGLEVALUE('Hardware',$,IFCBOOLEAN(.T.),$)"), "{text}");
+        // A pair without a material of its own names the dark painted default.
+        let mut plain = model(&[OpeningKind::Window]);
+        plain.openings[0].shutters = Some(cadcraft_doc::arch::Shutters::default());
+        let text = export(&plain);
+        assert!(text.contains("IFCLABEL('colour:#2e4f42')"), "{text}");
+        // Without shutters the export has no shading devices and no proxies at all.
+        let plain = export(&model(&[OpeningKind::Window]));
+        assert!(!plain.contains("IFCSHADINGDEVICE(") && !plain.contains("IFCBUILDINGELEMENTPROXY("));
+    }
+
+    #[test]
+    fn a_window_box_writes_one_proxy_element_with_its_plants() {
+        let mut m = model(&[OpeningKind::Window]);
+        m.openings[0].window_box = Some(cadcraft_doc::arch::WindowBox {
+            plants: Some(cadcraft_doc::arch::BoxPlants { item: "local:Plants/herb".into(), symbol: "k".into(), count: 5 }),
+            ..Default::default()
+        });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCBUILDINGELEMENTPROXY(").count(), 1, "{text}");
+        assert!(text.contains("'window-box-o0'"), "{text}");
+        assert!(text.contains("'CADCraft_WindowBox'") && text.contains("IFCLABEL('local:Plants/herb')"), "{text}");
+        assert!(text.contains("IFCLABEL('finish:wood')"), "a box without a material names the wood default: {text}");
+        assert!(text.contains("IFCCOUNTMEASURE(5)"), "{text}");
+        let plain = export(&model(&[OpeningKind::Window]));
+        assert!(!plain.contains("IFCBUILDINGELEMENTPROXY("));
+    }
+
     #[test]
     fn a_window_with_no_sashes_is_not_defined() {
         let mut m = ArchModel::default();

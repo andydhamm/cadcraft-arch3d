@@ -114,7 +114,7 @@ impl FrameParts {
         match framed {
             Framed::Wall => self.walls,
             Framed::Ceiling => self.ceilings,
-            Framed::Roof => self.roofs,
+            Framed::Roof | Framed::Dormer => self.roofs,
             _ => self.floors,
         }
     }
@@ -125,7 +125,7 @@ pub fn layer_of(framed: Framed) -> &'static str {
     match framed {
         Framed::Wall => LAYER_FRAME_WALL,
         Framed::Ceiling => LAYER_FRAME_CEILING,
-        Framed::Roof => LAYER_FRAME_ROOF,
+        Framed::Roof | Framed::Dormer => LAYER_FRAME_ROOF,
         _ => LAYER_FRAME_FLOOR,
     }
 }
@@ -135,6 +135,7 @@ fn handle_of(m: &Member) -> Handle {
     match host.framed {
         Framed::Wall => arch_handle(host.id),
         Framed::Roof => roof_handle(host.id),
+        Framed::Dormer => cadcraft_doc::arch::dormer_handle(host.id),
         Framed::Floor | Framed::Ceiling => room_handle(host.id),
         // A level is no object to pick.
         Framed::Level => Handle(0),
@@ -306,7 +307,9 @@ struct Field {
 /// The distances the joists of `list` were laid at. Those of a floor are `set` for it; the rafters of a roof are spread
 /// evenly, at the distance that is there more than once.
 fn distances(list: &[Stick], set: &[f64]) -> Vec<f64> {
-    if list.first().is_none_or(|s| s.framed != Framed::Roof) {
+    // A roof's and a dormer's rafters are spread evenly, at the distance that is
+    // there more than once; the floors' joists take the spacing set for them.
+    if list.first().is_none_or(|s| !matches!(s.framed, Framed::Roof | Framed::Dormer)) {
         return set.to_vec();
     }
     let mut gaps: Vec<f64> = neighbours(list).into_iter().map(|(_, _, b)| b.gap).collect();
@@ -825,6 +828,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         let here = match host.framed {
             Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
             Framed::Roof => roofs.iter().any(|r| r.id == host.id),
+            Framed::Dormer => level.is_none() || model.dormer(host.id).map(|d| d.level) == level,
             Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
             _ => level.is_none() || floor_level(model, m) == level,
         };
@@ -1088,6 +1092,93 @@ mod tests {
             FrameParts::default().in_units_of(&d).inches
         };
         assert_eq!([of(2, 6), of(2, 4), of(2, 1), of(2, 2), of(4, 6), of(3, 1)], [false, false, true, true, true, true]);
+    }
+
+    /// A roof with a gable, a hip and a shed dormer: their rafters are drawn,
+    /// their ridge and hips are named, and no label stands over another.
+    #[test]
+    fn a_plan_with_dormers_names_their_ridge_and_hips_and_draws_their_rafters() {
+        use cadcraft_doc::arch::{Dormer, DormerKind, Level, Roof, RoofShape, RoofStyle, Wall, dormer_handle};
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, ceiling_height: 2.7, ..Default::default() });
+        let c = [(0.0, 0.0), (12.0, 0.0), (12.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+        for i in 0..4 {
+            m.push_wall(Wall { height: 2.7, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+        }
+        let seed = Roof {
+            pitch_rise: 6.0,
+            pitch_run: 12.0,
+            overhang: 0.5,
+            thickness: 0.25,
+            shape: RoofShape { style: RoofStyle::Gable, ..Default::default() },
+            ..Default::default()
+        };
+        m.push_roof(crate::roof::build_roof(&m, 0, &seed).unwrap());
+        for (kind, at, pitch) in
+            [(DormerKind::Gable, Vec2::new(2.2, 1.2), 6.0), (DormerKind::Hip, Vec2::new(6.0, 1.2), 6.0), (DormerKind::Shed, Vec2::new(9.8, 1.2), 2.0)]
+        {
+            m.push_dormer(Dormer { at, width: 2.0, pitch, wall_height: 0.6, window_width: 0.9, window_height: 0.48, ..Dormer::of(kind) });
+        }
+        assert_eq!(crate::dormer::standing_in(&m).len(), 3, "all three dormers stand");
+        m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
+        let house = HouseFrame::make(&m, None);
+        let plan = framing_plan(&m, &house, None, FrameParts::ALL);
+        let dormer_handles: Vec<Handle> = m.dormers.iter().map(|d| dormer_handle(d.id)).collect();
+        // The rafters of every dormer are drawn, under the dormer's own handle.
+        for h in &dormer_handles {
+            assert!(
+                plan.lines.iter().any(|l| l.handle == *h && matches!(l.kind, super::PlanLineKind::Member(MemberRole::Rafter))),
+                "no dormer rafter drawn for {h:?}"
+            );
+        }
+        // The gable's ridge and the hip's hips are named, by the dormer.
+        let named = |word: &str| plan.labels.iter().any(|l| l.text.contains(word) && dormer_handles.contains(&l.handle));
+        assert!(named("Ridge"), "no dormer ridge named: {:?}", plan.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+        assert!(named("Hip"), "no dormer hip named: {:?}", plan.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+        // A dormer's rafters take their own spacing note, not the main roof's:
+        // a note on a dormer handle names one of the dormer's own gaps.
+        for l in plan.labels.iter().filter(|l| dormer_handles.contains(&l.handle) && l.text.contains('@')) {
+            assert!(l.text.contains("610") || l.text.contains("591"), "dormer note mixes the main roof's spacing: {:?}", l.text);
+        }
+        // No label stands over another.
+        let box_of = |l: &PlanLabel| {
+            let (w, h) = (text_width(&l.text, l.height), text_height(&l.text, l.height));
+            let (s, c) = (l.rotation.to_radians().sin(), l.rotation.to_radians().cos());
+            [(Vec2::new(-w / 2.0, -h / 2.0), Vec2::new(w / 2.0, -h / 2.0)), (Vec2::new(w / 2.0, h / 2.0), Vec2::new(-w / 2.0, h / 2.0))]
+                .into_iter()
+                .flat_map(|(a, b)| [a, b])
+                .map(|p| l.at + Vec2::new(p.x * c - p.y * s, p.x * s + p.y * c))
+                .collect::<Vec<_>>()
+        };
+        // Separating axis test on the two rotated rectangles.
+        let apart = |a: &[Vec2], b: &[Vec2]| {
+            let axes: Vec<Vec2> = a
+                .iter()
+                .zip(a.iter().cycle().skip(1))
+                .map(|(p, q)| (*q - *p).perp().normalized())
+                .chain(b.iter().zip(b.iter().cycle().skip(1)).map(|(p, q)| (*q - *p).perp().normalized()))
+                .collect();
+            axes.iter().any(|axis| {
+                let (a0, a1) =
+                    (a.iter().map(|p| p.dot(*axis)).fold(f64::INFINITY, f64::min), a.iter().map(|p| p.dot(*axis)).fold(f64::NEG_INFINITY, f64::max));
+                let (b0, b1) =
+                    (b.iter().map(|p| p.dot(*axis)).fold(f64::INFINITY, f64::min), b.iter().map(|p| p.dot(*axis)).fold(f64::NEG_INFINITY, f64::max));
+                a1 <= b0 + 1e-9 || b1 <= a0 + 1e-9
+            })
+        };
+        for i in 0..plan.labels.len() {
+            for j in i + 1..plan.labels.len() {
+                if !dormer_handles.contains(&plan.labels[i].handle) && !dormer_handles.contains(&plan.labels[j].handle) {
+                    continue;
+                }
+                assert!(
+                    apart(&box_of(&plan.labels[i]), &box_of(&plan.labels[j])),
+                    "labels over each other: {:?} and {:?}",
+                    plan.labels[i].text,
+                    plan.labels[j].text
+                );
+            }
+        }
     }
 
     #[test]

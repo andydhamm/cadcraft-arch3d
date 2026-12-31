@@ -4,11 +4,12 @@
 
 use cadcraft_arch::opening_top;
 use cadcraft_arch::opening_trim::{PLINTH_PROUD, dressed};
-use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningTrim, Side, Wall};
+use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningTrim, Side, Wall, WallEnd};
 use cadcraft_geom::Vec2;
 
 use crate::boards::{append, named};
 use crate::mesh::Mesh;
+use crate::openings::{CornerBuild, FaceLine};
 use crate::solid::Frame;
 use crate::timber::{Grain, push_strip};
 
@@ -44,14 +45,29 @@ fn shape(o: &Opening, top: f64, roof_top: Option<&[Vec2]>) -> Option<Shape> {
 }
 
 /// One mesh per side the opening is dressed on, and one per keystone. `base` and `top` are the
-/// host wall's span.
-pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), roof_top: Option<&[Vec2]>, prefix: &str) -> Vec<Mesh> {
+/// host wall's span. Next to a window joined at a `corner` there is no side board, and the level ones run on to those of
+/// the other window.
+pub(crate) fn meshes(
+    o: &Opening,
+    wall: &Wall,
+    (base, top): (f64, f64),
+    roof_top: Option<&[Vec2]>,
+    prefix: &str,
+    corner: Option<&CornerBuild>,
+) -> Vec<Mesh> {
     let mut out = Vec::new();
     for side in [Side::Right, Side::Left] {
         let Some(t) = dressed(o, side) else { continue };
         let (Some(frame), Some(shape)) = (Frame::new(wall.start, wall.end - wall.start, base), shape(o, top - base, roof_top)) else { continue };
         let sign = if side == Side::Left { 1.0 } else { -1.0 };
-        let face = Face { sign, half: wall.thickness / 2.0, frame, top: top - base, roof: roof_top.unwrap_or_default() };
+        let face = Face {
+            sign,
+            half: wall.thickness / 2.0,
+            frame,
+            top: top - base,
+            roof: roof_top.unwrap_or_default(),
+            corner: corner.map(|c| (wall.start, c)),
+        };
         let name = |part: &str| named(&format!("{prefix}-trim-{part}"), t.material.as_deref());
         let mut boards = Mesh::new(&name(if side == Side::Left { "left" } else { "right" }), o.id);
         face.sides(&mut boards, o, t, &shape);
@@ -76,9 +92,44 @@ struct Face<'a> {
     /// The top of the wall over its foot, and the line of a sloped one.
     top: f64,
     roof: &'a [Vec2],
+    /// Where the wall starts, and the corner the window is joined at.
+    corner: Option<(Vec2, &'a CornerBuild)>,
 }
 
 impl Face<'_> {
+    /// Whether the side `sign` of the window (+1 towards the end of the wall) is the one at its corner.
+    fn is_joined(&self, sign: f64) -> bool {
+        self.corner.is_some_and(|(_, c)| (c.geo.end == WallEnd::End) == (sign > 0.0))
+    }
+
+    /// Runs the end of the level board `mesh` at `u` on to the board of the other window: each of its faces to the same
+    /// one of that.
+    fn to_the_corner(&self, mesh: &mut Mesh, u: (f64, f64)) {
+        let Some((start, c)) = self.corner else { return };
+        let (dir, normal) = (c.geo.dir, c.geo.normal);
+        let (at, way) = if c.geo.end == WallEnd::End { (u.1, 1.0) } else { (u.0, -1.0) };
+        let same = if self.sign == c.outer_sign { c.other_outer_sign } else { -c.other_outer_sign };
+        // How far along this wall a face `out` of its surface meets the other wall's.
+        let meets = |out: f64| {
+            let mine = FaceLine::new(start, dir, self.sign * (self.half + out));
+            mine.meeting(FaceLine::new(c.other_center, c.other_dir, same * (c.geo.other_thickness / 2.0 + out))).map(|(p, _)| p)
+        };
+        let Some(cut) = meets(0.0).zip(meets(1.0)).map(|(p, q)| (q - p).normalized().perp()) else { return };
+        let cut = if cut.dot(dir) * way < 0.0 { -cut } else { cut };
+        for (p, n) in mesh.positions.iter_mut().zip(&mut mesh.normals) {
+            let here = Vec2::new(f64::from(p[0]), f64::from(p[1]));
+            if ((here - start).dot(dir) - at).abs() > 1e-4 {
+                continue;
+            }
+            if let Some(q) = meets(self.sign * (here - start).dot(normal) - self.half) {
+                (p[0], p[1]) = (q.x as f32, q.y as f32);
+            }
+            if (f64::from(n[0]) * dir.x + f64::from(n[1]) * dir.y).abs() > 0.9 {
+                *n = [cut.x as f32, cut.y as f32, 0.0];
+            }
+        }
+    }
+
     /// `line` between the foot and the top of the wall.
     fn within(&self, line: &[Vec2]) -> Vec<Vec2> {
         let top = |u: f64| cadcraft_arch::boards::height_on(self.roof, u, u).unwrap_or(self.top);
@@ -112,7 +163,10 @@ impl Face<'_> {
     fn level(&self, mesh: &mut Mesh, u: (f64, f64), v: (f64, f64), depth: (f64, f64)) {
         let v = self.level_within(u, v);
         if u.1 - u.0 > 1e-4 && v.1 - v.0 > 1e-4 {
-            self.strip(mesh, &[Vec2::new(u.0, v.0), Vec2::new(u.1, v.0)], &[Vec2::new(u.0, v.1), Vec2::new(u.1, v.1)], depth);
+            let mut one = Mesh::new("", mesh.object);
+            self.strip(&mut one, &[Vec2::new(u.0, v.0), Vec2::new(u.1, v.0)], &[Vec2::new(u.0, v.1), Vec2::new(u.1, v.1)], depth);
+            self.to_the_corner(&mut one, u);
+            append(mesh, one);
         }
     }
 
@@ -126,7 +180,7 @@ impl Face<'_> {
     /// The boards up both sides, on their plinths where the opening stands on the floor.
     fn sides(&self, mesh: &mut Mesh, o: &Opening, t: &OpeningTrim, s: &Shape) {
         let block = if o.kind == OpeningKind::Window || s.foot > 1e-6 { 0.0 } else { t.plinth.min((s.left.min(s.right) - s.foot) / 2.0) };
-        for (sign, top) in [(-1.0, s.left), (1.0, s.right)] {
+        for (sign, top) in [(-1.0, s.left), (1.0, s.right)].into_iter().filter(|(sign, _)| !self.is_joined(*sign)) {
             let u = |out: f64| {
                 let (a, b) = (s.middle + sign * s.half, s.middle + sign * (s.half + out));
                 (a.min(b), a.max(b))
@@ -187,8 +241,12 @@ impl Face<'_> {
         if depth.1 - depth.0 < 1e-3 {
             return;
         }
-        self.upright(mesh, (s.middle - s.hole, s.middle - s.half), (s.foot, s.left), depth);
-        self.upright(mesh, (s.middle + s.half, s.middle + s.hole), (s.foot, s.right), depth);
+        if !self.is_joined(-1.0) {
+            self.upright(mesh, (s.middle - s.hole, s.middle - s.half), (s.foot, s.left), depth);
+        }
+        if !self.is_joined(1.0) {
+            self.upright(mesh, (s.middle + s.half, s.middle + s.hole), (s.foot, s.right), depth);
+        }
     }
 }
 
@@ -229,6 +287,47 @@ mod tests {
             assert_eq!((crate::object_key(m).kind, crate::probe::part_of(m)), (crate::ObjectKind::Opening, "casing"));
         }
         out
+    }
+
+    #[test]
+    fn the_boards_of_two_windows_at_a_corner_meet_and_leave_the_glass_free() {
+        use cadcraft_doc::arch::{ArchId, CornerWindow};
+        // The outside corner is the end of the first wall or its start, and square or not.
+        for (corners, turned) in [
+            ([(0.0, 0.0), (6.0, 0.0), (6.0, 5.0)], false),
+            ([(0.0, 0.0), (6.0, 0.0), (9.0, 3.0)], false),
+            ([(6.0, 5.0), (6.0, 0.0), (0.0, 0.0)], true),
+        ] {
+            let at = |k: usize| Vec2::new(corners[k].0, corners[k].1);
+            let mut m = ArchModel::default();
+            for (a, b) in [(0, 1), (1, 2)] {
+                m.push_wall(Wall { height: 2.7, exterior: true, thickness: 0.2, ..Wall::new(at(a), at(b), 0.2) });
+            }
+            // What closes the house, so that it is known which side is outside.
+            m.push_wall(Wall { height: 2.7, exterior: true, thickness: 0.2, ..Wall::new(at(2), at(0), 0.2) });
+            let trim = Some(OpeningTrim { sides: OpeningSides::BOTH, ..craftsman() });
+            for (host, end, offset) in [(0, WallEnd::End, m.walls[0].length() - 0.75), (1, WallEnd::Start, 0.75)] {
+                let corner = Some(Box::new(CornerWindow { other: ArchId(1 - host), end, ..Default::default() }));
+                let o = Opening::new(ArchId(host), offset, 1.5, 1.2, OpeningKind::Window);
+                m.push_opening(Opening { sill: 0.9, trim: trim.clone(), corner, ..o });
+            }
+            let found = trims(&m);
+            assert_eq!(found.len(), 4, "two faces of two windows, {corners:?}");
+            let corner = at(1);
+            let near = |m: &Mesh| -> Vec<[i64; 3]> {
+                let here = m.positions.iter().filter(|p| corner.dist(Vec2::new(f64::from(p[0]), f64::from(p[1]))) < 0.4);
+                let mut out: Vec<[i64; 3]> = here.map(|p| p.map(|v| (f64::from(v) * 1e4).round() as i64)).collect();
+                out.sort_unstable();
+                out.dedup();
+                out
+            };
+            for name in ["left", "right"] {
+                let ends: Vec<_> = found.iter().filter(|m| m.material.ends_with(name)).map(near).collect();
+                assert!(ends[0] == ends[1] && ends[0].len() >= 8, "{corners:?} {turned} {name}: {ends:?}");
+                // Nothing stands between the sill and the head.
+                assert!(ends[0].iter().all(|p| p[2] <= 9000 || p[2] >= 21000), "{corners:?} {name}: {ends:?}");
+            }
+        }
     }
 
     #[test]
@@ -283,7 +382,7 @@ mod tests {
         let mut m = wall_with(Opening { width: 0.9, height: 2.1, ..Default::default() });
         let o = Opening { trim: Some(craftsman()), ..m.openings.remove(0) };
         let line = [Vec2::new(0.0, 2.0), Vec2::new(2.5, 2.45), Vec2::new(5.0, 2.0)];
-        for t in meshes(&o, &m.walls[0], (0.0, 2.0), Some(&line), "door") {
+        for t in meshes(&o, &m.walls[0], (0.0, 2.0), Some(&line), "door", None) {
             for p in &t.positions {
                 let (u, z) = (f64::from(p[0]), f64::from(p[2]));
                 assert!(z <= 2.45 - (u - 2.5).abs() * 0.18 + 1e-5, "{} at {u}: {z}", t.material);

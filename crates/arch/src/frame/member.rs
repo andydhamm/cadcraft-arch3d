@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, EditPlace, EditSide, HeaderKind, LumberSize, PieceRef, opening_label, roof_label, room_label, wall_label};
+use cadcraft_doc::arch::{
+    ArchId, EditPlace, EditSide, HeaderKind, LumberSize, PieceRef, dormer_label, opening_label, roof_label, room_label, wall_label,
+};
 use cadcraft_geom::Vec2;
 
 use crate::boards::Board;
@@ -20,6 +22,8 @@ pub enum Framed {
     /// The flat ceiling of a room under a roof.
     Ceiling,
     Roof,
+    /// The roof of a dormer.
+    Dormer,
 }
 
 /// The object a member is in.
@@ -41,6 +45,7 @@ impl Host {
             Framed::Floor | Framed::Ceiling => room_label(self.id),
             Framed::Level => format!("level{}", self.id.0),
             Framed::Roof => roof_label(self.id),
+            Framed::Dormer => dormer_label(self.id),
         }
     }
 }
@@ -88,7 +93,7 @@ pub enum MemberRole {
 }
 
 /// Every role in its part of the house, with the word the names of its meshes end in.
-const PARTS: [(Framed, MemberRole, &str); 46] = [
+const PARTS: [(Framed, MemberRole, &str); 50] = [
     (Framed::Wall, MemberRole::Stud, "stud"),
     (Framed::Wall, MemberRole::Corner, "corner"),
     (Framed::Wall, MemberRole::Backing, "backing"),
@@ -135,6 +140,10 @@ const PARTS: [(Framed, MemberRole, &str); 46] = [
     (Framed::Roof, MemberRole::Hip, "hip"),
     (Framed::Roof, MemberRole::Valley, "valley"),
     (Framed::Roof, MemberRole::Purlin, "purlin"),
+    (Framed::Dormer, MemberRole::Rafter, "dormer-rafter"),
+    (Framed::Dormer, MemberRole::Ridge, "dormer-ridge"),
+    (Framed::Dormer, MemberRole::Hip, "dormer-hip"),
+    (Framed::Dormer, MemberRole::Valley, "dormer-valley"),
 ];
 
 /// What the name of a mesh `frame-<part>` says: the part of the house and the role.
@@ -317,6 +326,7 @@ fn host_of(label: &str, part: &str, framed: Framed) -> Result<Host, String> {
         Framed::Wall => "w",
         Framed::Floor | Framed::Ceiling | Framed::Roof => "r",
         Framed::Level => "level",
+        Framed::Dormer => "dm",
     };
     if letters != word {
         return Err(format!("`{label}` is no object of the kind `{part}`: one of those is `{word}<n>`"));
@@ -597,6 +607,15 @@ mod tests {
         if let Ok(roof) = crate::roof::build_roof(&m, 1, &Roof::default()) {
             m.push_roof(roof);
         }
+        m.push_dormer(cadcraft_doc::arch::Dormer {
+            level: 1,
+            at: Vec2::new(4.0, 0.5),
+            width: 1.6,
+            wall_height: 0.6,
+            pitch: 4.0,
+            window_height: 0.48,
+            ..cadcraft_doc::arch::Dormer::of(cadcraft_doc::arch::DormerKind::Gable)
+        });
         m.frame = Some(FrameSettings { enabled: true, whole: true, ..FrameSettings::default() });
         m
     }
@@ -622,9 +641,10 @@ mod tests {
         let keys: Vec<MemberKey> = frame.members().map(|x| x.key).collect();
         assert!(keys.len() > 10, "the house framed too little: {}", keys.len());
         let kinds: std::collections::BTreeSet<Framed> = keys.iter().map(|k| k.host.framed).collect();
-        for want in [Framed::Wall, Framed::Floor, Framed::Roof] {
+        for want in [Framed::Wall, Framed::Floor, Framed::Roof, Framed::Dormer] {
             assert!(kinds.contains(&want), "{want:?} framed nothing");
         }
+        assert!(keys.iter().any(|k| k.host.framed == Framed::Dormer && k.role == MemberRole::Rafter), "no dormer rafter named");
         assert!(keys.iter().any(|k| matches!(k.place, Place::Opening(..))), "no piece named by an opening");
         for key in &keys {
             let text = key.to_string();

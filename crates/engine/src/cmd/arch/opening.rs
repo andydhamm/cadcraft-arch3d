@@ -995,6 +995,13 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     }
     validate_top(&d.arch, &mut o).map_err(|e| crate::cmd::bad(cmd, e))?;
 
+    // A shutter in the way is named before the rough-span rule speaks: without this,
+    // a frame that also runs into a neighbour's rough span is refused with the
+    // generic overlap, and the person sees a free wall. With `fit`, the placed
+    // opening is checked below instead, once the fit has had its say.
+    if !fit {
+        cadcraft_arch::shutters::check_frame_room(&d.arch, &o, None).map_err(|e| crate::cmd::bad(cmd, e))?;
+    }
     let mut placed = place_opening(&d.arch, o, fit).map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
     // `fit` may have slid or narrowed a shaped window: a roof top's derived height belongs to its
     // final centre, so derive it again there.
@@ -1007,6 +1014,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         (placed.rough_width, placed.rough_height) = (placed.width, placed.height);
     }
     super::room::guard_door(&d.arch, &placed, cmd)?;
+    cadcraft_arch::shutters::check_frame_room(&d.arch, &placed, None).map_err(|e| crate::cmd::bad(cmd, e))?;
     let placed_width = placed.width;
     let resized = (placed_width - requested_width).abs() > 1e-9;
 
@@ -1121,6 +1129,12 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         None => return Err(crate::cmd::bad(cmd, format!("no opening {id}"))),
     };
     let host = clone.host;
+    if clone.corner.is_some() {
+        return Err(crate::cmd::bad(
+            cmd,
+            format!("`id`: {} is joined at a corner: it stays at the corner (take it apart with opening.uncorner first)", opening_label(id)),
+        ));
+    }
 
     // 3. New offset: explicit number, or a point projected onto the host wall.
     let new_offset = match crate::cmd::f64_req(cmd, p, "offset") {
@@ -1135,29 +1149,38 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         }
     };
 
-    // 4. Re-validate on the host wall. `ignore = Some(id)` so the opening is
-    // not compared against itself.
+    // The shutter check runs before the rough-span rule, so a move into a
+    // neighbour's shutters is refused naming them, not with the generic overlap.
     let check_h = cadcraft_arch::opening::check_height(&d.arch, &clone);
-    cadcraft_arch::opening::validate_placement(
-        &d.arch,
-        host,
-        new_offset,
-        clone.width,
-        clone.sill,
-        check_h,
-        clone.kind,
-        &clone.opening_type(),
-        Some(id),
-    )
-    .map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
+    clone.offset = new_offset;
+    if clone.shutters.is_some() {
+        cadcraft_arch::shutters::check(&d.arch, &clone).map_err(|e| crate::cmd::bad(cmd, e))?;
+    } else {
+        cadcraft_arch::shutters::check_frame_room(&d.arch, &clone, Some(id)).map_err(|e| crate::cmd::bad(cmd, e))?;
+    }
+    if clone.window_box.is_some() {
+        cadcraft_arch::window_box::check(&d.arch, &clone).map_err(|e| crate::cmd::bad(cmd, e))?;
+    }
+    if clone.corner.is_none() {
+        cadcraft_arch::opening::validate_placement(
+            &d.arch,
+            host,
+            new_offset,
+            clone.width,
+            clone.sill,
+            check_h,
+            clone.kind,
+            &clone.opening_type(),
+            Some(id),
+        )
+        .map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
+    }
     // A shaped top is checked, and a roof top's height derived, at the new centre.
     let shaped = clone.top != OpeningTop::Square;
     if shaped {
-        clone.offset = new_offset;
         validate_top(&d.arch, &mut clone).map_err(|e| crate::cmd::bad(cmd, e))?;
     }
 
-    clone.offset = new_offset;
     super::room::guard_door(&d.arch, &clone, cmd)?;
 
     // 5. Write the new offset back through the index (there is no setter).
@@ -1170,6 +1193,8 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
             }
         }
     }
+    // A corner window stays at its corner.
+    cadcraft_arch::corner::settle_corners(&mut d.arch);
     d.touch_arch();
 
     // 6. Summary.

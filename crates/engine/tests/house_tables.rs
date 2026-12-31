@@ -177,6 +177,9 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("opening.join", json!({"ids": ["o0", "o0"]})),
         ("opening.join", json!({"ids": ["o0", "o1"]})),
         ("opening.unjoin", json!({"id": "o0"})),
+        ("opening.corner", json!({"ids": ["o0", "o0"]})),
+        ("opening.corner", json!({"ids": ["o0", "o1"], "post": 0.05})),
+        ("opening.uncorner", json!({"id": "o0"})),
         ("opening.edit", json!({"id": "o0", "hardware": {"handle": "lever"}})),
         ("opening.edit", json!({"id": "o1", "grille": {"across": 2, "down": 2}})),
         ("opening.edit", json!({"id": "o1", "projection": "bay", "sashes": 3})),
@@ -446,6 +449,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("section", json!({"from": [4, -1], "to": [4, 8]})),
         ("view.edit", json!({"id": "v0"})),
         ("view.delete", json!({"id": "v0"})),
+        ("arch.next", json!({"at": [8, 2]})),
+        ("arch.next", json!({"at": [8, 2], "reach": 0.2})),
         ("view.note", json!({"view": "v0", "text": "Note", "at": [1, 1]})),
         ("view.note", json!({"view": "v0", "text": "Note", "attach": {"object": "o0", "corner": "topLeft"}})),
         ("view.dim", json!({"view": "v0", "from": [0, 0], "to": [2, 0]})),
@@ -580,6 +585,9 @@ fn forget(v: &mut Value) {
 /// again when it returns.
 fn outcome(s: &mut Session, id: &str, p: &Value) -> String {
     let before = s.doc().unwrap().clone();
+    // What ran before must not decide what this call answers: a command that sets the selection
+    // (arch.next) would otherwise read back its own last answer.
+    let selected = s.state().map(|state| state.selection.clone()).unwrap_or_default();
     let run = find_command(id).unwrap().run;
     let mut reply = run(s, p).map_err(|e| e.to_string());
     if let Ok(v) = &mut reply {
@@ -591,6 +599,7 @@ fn outcome(s: &mut Session, id: &str, p: &Value) -> String {
     let after = (arch.to_string(), doc.entity_count());
     let library = library(s);
     *s.doc_mut().unwrap() = before;
+    s.set_selection(selected);
     if id.starts_with("library") || id.starts_with("material.") {
         fill_library(s);
     }
@@ -802,6 +811,37 @@ const SHARED: &[(&str, &[&str])] = &[
     // Read only to say that they are the outlet's, or a new cabinet's.
     ("switch", &["counter", "ports"]),
     ("cabinet.edit", &["widths"]),
+    // `arch.next` answers with what lies under the point and reads nothing else; these names mean
+    // nothing to it.
+    (
+        "arch.next",
+        &[
+            "above",
+            "add",
+            "across",
+            "arc",
+            "archDepth",
+            "archWidth",
+            "capOverhang",
+            "capitalHeight",
+            "casingWidth",
+            "clear",
+            "clearcoatRoughness",
+            "closed",
+            "lowWall",
+            "lowerLevels",
+            "lumensPerMeter",
+            "memberDepth",
+            "members",
+            "method",
+            "parapetHeight",
+            "path",
+            "pfmStage",
+            "planCutHeight",
+            "plantedHeight",
+            "poche",
+        ],
+    ),
 ];
 
 /// The lookup of a material in the library reads every name of this ending, whatever the command.

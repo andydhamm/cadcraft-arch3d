@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole, RoofNote};
 use cadcraft_arch::plan::framing::FrameParts;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, LumberSize, Opening, Roof, RoofPlane, Room, ViewKind, Wall, roof_handle,
-    roof_label, room_handle,
+    ArchId, ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, LumberSize, Opening, Roof, RoofPlane, Room, ViewKind, Wall, dormer_handle,
+    roof_handle, roof_label, room_handle,
 };
 use cadcraft_doc::{Drawing, Handle};
 use cadcraft_geom::Vec2;
@@ -190,7 +190,11 @@ pub(super) fn house_rows(model: &ArchModel) -> Vec<ArchField> {
 }
 
 fn handle_of(n: &RoofNote) -> Handle {
-    if n.of.framed == Framed::Ceiling { room_handle(n.of.id) } else { roof_handle(n.of.id) }
+    match n.of.framed {
+        Framed::Ceiling => room_handle(n.of.id),
+        Framed::Dormer => dormer_handle(n.of.id),
+        _ => roof_handle(n.of.id),
+    }
 }
 
 /// What there is to say about the frame of the roof or the ceiling of the room `h`.
@@ -207,7 +211,7 @@ pub(super) fn notes_of(model: &ArchModel, h: Handle) -> Vec<String> {
 
 /// Whether the length `key` can be emptied, for the usual one to hold again.
 pub(super) fn can_be_empty(key: &str) -> bool {
-    matches!(key.rsplit(':').next(), Some("studSpacing" | "joistSpacing" | "rafterSpacing" | "ceilingJoistSpacing"))
+    matches!(key.rsplit(':').next(), Some("studSpacing" | "joistSpacing" | "rafterSpacing" | "ceilingJoistSpacing" | "shutterWidth"))
 }
 
 /// Which drawing the notes were last looked for in, and those that hold for each: one is said when it comes, and not again
@@ -236,7 +240,14 @@ pub(crate) fn tell_notes(app: &mut CadApp) {
     }
     let without_numbers = |t: &str| t.chars().filter(|c| !c.is_ascii_digit()).collect::<String>();
     let all: Vec<((Handle, String), String)> = in_frame(model, |f| {
-        let said = |n: &RoofNote| format!("{} {}: {}", if n.of.framed == Framed::Ceiling { "Room" } else { "Roof" }, n.of.label(), n.text);
+        let said = |n: &RoofNote| {
+            let kind = match n.of.framed {
+                Framed::Ceiling => "Room",
+                Framed::Dormer => "Dormer",
+                _ => "Roof",
+            };
+            format!("{kind} {}: {}", n.of.label(), n.text)
+        };
         f.roof_notes().map(|n| ((handle_of(n), without_numbers(&n.text)), said(n))).collect()
     });
     let before = app.framing_told.said.insert(uid, all.iter().map(|(key, _)| key.clone()).collect()).unwrap_or_default();
@@ -263,6 +274,7 @@ pub(crate) fn pick(d: &Drawing, p: Vec2, aperture: f64) -> Option<Handle> {
     let level = d.arch.plan_level;
     let shown = |m: &&Member| match m.key.host.framed {
         Framed::Roof => parts.roofs && d.arch.roof(m.key.host.id).is_some_and(|r| parts.roof_level.is_none_or(|l| l == r.level)),
+        Framed::Dormer => parts.roofs && d.arch.dormer(m.key.host.id).is_some_and(|dm| level.is_none_or(|l| l == dm.level)),
         Framed::Ceiling => parts.ceilings && d.arch.room(m.key.host.id).is_some_and(|r| level.is_none_or(|l| l == r.level)),
         _ => false,
     };
@@ -277,7 +289,11 @@ pub(crate) fn pick(d: &Drawing, p: Vec2, aperture: f64) -> Option<Handle> {
     in_frame(&d.arch, |f| {
         let there = f.members().filter(shown).map(|m| (near(m), m)).filter(|(off, _)| *off <= aperture);
         let (_, m) = there.min_by(|a, b| a.0.total_cmp(&b.0))?;
-        Some(if m.key.host.framed == Framed::Ceiling { room_handle(m.key.host.id) } else { roof_handle(m.key.host.id) })
+        Some(match m.key.host.framed {
+            Framed::Ceiling => room_handle(m.key.host.id),
+            Framed::Dormer => dormer_handle(m.key.host.id),
+            _ => roof_handle(m.key.host.id),
+        })
     })
 }
 

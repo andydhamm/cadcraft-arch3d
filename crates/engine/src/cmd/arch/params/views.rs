@@ -120,6 +120,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         "draws the frames of walls that have no drawing yet",
     ),
     table("view.delete", &[&[must("id", "\"v0\"", "")]], ""),
+    table("arch.next", &[&[must("at", "[x,y]", ""), may("reach", "m", "how far from the point still counts")]], ""),
     table(
         "view.note",
         &[&[

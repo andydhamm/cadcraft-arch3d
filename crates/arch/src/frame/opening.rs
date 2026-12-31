@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use cadcraft_doc::arch::{ArchId, HeaderKind, HeaderSide, LumberSize, Opening, OpeningFraming, OpeningKind, OpeningTop};
+use cadcraft_doc::arch::{ArchId, HeaderKind, HeaderSide, LumberSize, Opening, OpeningFraming, OpeningKind, OpeningTop, WallEnd};
 use cadcraft_geom::Vec2;
 
 use super::member::{Around, Fitted, MemberRole, Place};
@@ -213,18 +213,29 @@ pub(super) fn frame(s: &mut Studs, here: &[Rough], run: (f64, f64)) {
             }
             None => (beside_an_end(run.1 - g.u.1, g.wants(s), w), Beside::default()),
         };
-        group(s, g, &left, &right);
+        group(s, g, &left, &right, run);
         left = next;
     }
 }
 
-fn group(s: &mut Studs, g: &Group, left: &Beside, right: &Beside) {
+fn group(s: &mut Studs, g: &Group, left: &Beside, right: &Beside, run: (f64, f64)) {
     let w = s.w;
     let lead = g.lead();
     let ends = (g.u.0 - left.header, g.u.1 + right.header);
+    // A corner window runs to the corner: no stud, king or trimmer stands in its band there,
+    // and its header goes on past the wall's end to the outer face, where the other wall's
+    // header meets it. What is calculated for the corner itself is nothing.
+    let at_corner = |end: WallEnd, at: f64, run_end: f64| {
+        g.list.iter().any(|r| r.o.corner.as_ref().is_some_and(|c| c.end == end)) && (run_end - at).abs() <= w + 1e-6
+    };
+    let (corner_left, corner_right) = (at_corner(WallEnd::Start, g.u.0, run.0), at_corner(WallEnd::End, g.u.1, run.1));
+    let head_ends =
+        (if corner_left { ends.0 - s.i.wall.thickness / 2.0 } else { ends.0 }, if corner_right { ends.1 + s.i.wall.thickness / 2.0 } else { ends.1 });
     let (trimmers, kings) = (left.trimmers.len().min(right.trimmers.len()), left.full.min(right.full));
     let (wanted, full) = g.wants(s);
-    if trimmers == 0 && wanted > 0 {
+    if corner_left || corner_right {
+        s.note(Some(lead.o.id), "the corner has no post: nothing here is calculated".into());
+    } else if trimmers == 0 && wanted > 0 {
         s.note(Some(lead.o.id), "there is no room for a trimmer on each side of it".into());
     } else if trimmers < wanted || (kings < full && lead.own().is_some_and(|f| f.king_studs.is_some())) {
         let text = format!("there is only room for {trimmers} of {wanted} trimmers and {kings} of {full} studs of full height on one side of it");
@@ -237,7 +248,7 @@ fn group(s: &mut Studs, g: &Group, left: &Beside, right: &Beside) {
     s.pass((g.u.0 - out(left), g.u.1 + out(right)));
     let trimmers = left.trimmers.iter().map(|d| (g.u.0 - d - w, Around::Left)).chain(right.trimmers.iter().map(|d| (g.u.1 + d, Around::Right)));
     let trimmers: Vec<(f64, Around)> = trimmers.collect();
-    let head = head(s, g, ends);
+    let head = head(s, g, head_ends);
     let foot = s.base + w;
     for (u, side) in trimmers {
         let top = head.under((u, u + w), s);

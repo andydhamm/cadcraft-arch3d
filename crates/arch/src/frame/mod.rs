@@ -148,7 +148,7 @@ pub fn floor_level(model: &ArchModel, m: &Member) -> Option<u32> {
     match m.key.host.framed {
         Framed::Level => Some(m.key.host.id.0),
         Framed::Floor => model.room(m.key.host.id).map(|r| r.level),
-        Framed::Wall | Framed::Ceiling | Framed::Roof => None,
+        Framed::Wall | Framed::Ceiling | Framed::Roof | Framed::Dormer => None,
     }
 }
 
@@ -220,6 +220,8 @@ pub struct HouseFrame {
     /// By the index of the level.
     floors: Floors,
     roofs: BTreeMap<ArchId, Part<roof::RoofIn>>,
+    /// The roofs of the dormers that stand.
+    dormers: BTreeMap<ArchId, Part<roof::dormer::DormerIn>>,
     /// By the first of the rooms under each.
     ceilings: ceiling::Ceilings,
     /// Per level its walls and the outer footprints they make.
@@ -268,7 +270,7 @@ impl HouseFrame {
     pub fn make(model: &ArchModel, prev: Option<HouseFrame>) -> HouseFrame {
         let Some(f) = settings(model) else { return HouseFrame::default() };
         let timber = Timber { layout: f.layout(), standard: f.standard, material: f.material.clone(), joist_asked: f.joist.is_some() };
-        let prev = prev.filter(|p| p.timber == timber).unwrap_or_default();
+        let mut prev = prev.filter(|p| p.timber == timber).unwrap_or_default();
         let mut prints = PrintsOf::new(model, prev.footprints);
         let walls = WallAt::of(model, (f, &timber.layout), &mut prints);
         let floors = floors_of(model, &timber, (&walls, &mut prints), prev.floors);
@@ -303,9 +305,16 @@ impl HouseFrame {
         });
         let mut roofs: Vec<(ArchId, roof::RoofIn)> = roofs.collect();
         roof::not_too_many(roofs.iter_mut().map(|(_, i)| i));
+        let prev_dormers = std::mem::take(&mut prev.dormers);
         let roofs = parts(prev.roofs, roofs.into_iter(), |id, i| {
             let made = roof::lay(id, i, &timber);
             Made { members: made.members.into_iter().collect(), planes: made.planes, said: made.notes, ..Default::default() }
+        });
+        let dormer_inputs =
+            dormers.iter().filter_map(|b| model.roof(b.roof).map(|r| (b.id, roof::dormer::DormerIn { built: b.clone(), roof: r.clone() })));
+        let dormer_frames = parts(prev_dormers, dormer_inputs, |id, i| {
+            let made = roof::dormer::lay(id, i, &timber);
+            Made { members: made.members.into_iter().collect(), said: made.notes, ..Default::default() }
         });
         let over = |mut c: ceiling::CeilingIn| {
             c.on(&rests);
@@ -317,7 +326,18 @@ impl HouseFrame {
             c
         };
         let ceilings = ceiling::made(ceilings.into_iter().map(over).collect(), prev.ceilings, &timber);
-        HouseFrame { walls, floors, roofs, ceilings, footprints: prints.now, cut_notes: too_high(model, &cuts), open_notes, cuts, timber }
+        HouseFrame {
+            walls,
+            floors,
+            roofs,
+            dormers: dormer_frames,
+            ceilings,
+            footprints: prints.now,
+            cut_notes: too_high(model, &cuts),
+            open_notes,
+            cuts,
+            timber,
+        }
     }
 
     /// The members of the wall `id`, when it has a frame.
@@ -421,7 +441,12 @@ impl HouseFrame {
 
     /// What there is to say about the frames of the roofs and of the ceilings under them.
     pub fn roof_notes(&self) -> impl Iterator<Item = &RoofNote> {
-        self.roofs.values().flat_map(|p| &p.made.said).chain(self.ceilings.values().flat_map(|p| &p.made.notes)).chain(&self.open_notes)
+        self.roofs
+            .values()
+            .flat_map(|p| &p.made.said)
+            .chain(self.dormers.values().flat_map(|p| &p.made.said))
+            .chain(self.ceilings.values().flat_map(|p| &p.made.notes))
+            .chain(&self.open_notes)
     }
 
     /// The members over the flat ceiling of the room `id`, one under a roof.
@@ -437,6 +462,11 @@ impl HouseFrame {
     /// The members of the roof `id`.
     pub fn roof(&self, id: ArchId) -> Option<&Members> {
         self.roofs.get(&id).map(|p| &p.made.members)
+    }
+
+    /// The members of the roof of the dormer `id`, when it has a frame.
+    pub fn dormer(&self, id: ArchId) -> Option<&Members> {
+        self.dormers.get(&id).map(|p| &p.made.members)
     }
 
     /// Which planes of `roof` show their framing in place of their finish, by index: those with rafters. One that is too
@@ -492,12 +522,13 @@ impl HouseFrame {
         part.made.members.iter().zip(&part.made.planes).filter(|(_, on)| within(on)).map(|(m, _)| m.clone()).collect()
     }
 
-    /// Every member: the walls', the floors', the ceilings', then the roofs'.
+    /// Every member: the walls', the floors', the ceilings', then the roofs' and the dormers'.
     pub fn members(&self) -> impl Iterator<Item = &Member> {
         let walls = self.walls.values().flat_map(|p| p.made.members.iter());
         let floors = self.floors.values().flat_map(|f| f.made.rooms.values().chain([&f.made.loose]).flat_map(|m| m.iter()));
         let ceilings = self.ceilings.values().flat_map(|c| c.made.rooms.values().flat_map(|m| m.iter()));
-        walls.chain(floors).chain(ceilings).chain(self.roofs.values().flat_map(|p| p.made.members.iter()))
+        let roofs = self.roofs.values().flat_map(|p| p.made.members.iter());
+        walls.chain(floors).chain(ceilings).chain(roofs).chain(self.dormers.values().flat_map(|p| p.made.members.iter()))
     }
 
     /// What there is to say about the frames of the walls.
@@ -978,6 +1009,57 @@ mod tests {
 
     fn volume(b: &Board) -> f64 {
         crate::join::polygon_area(&b.ring) * (b.z.1 - b.z.0)
+    }
+
+    #[test]
+    fn corner_windows_have_no_stud_in_the_corner_band_and_their_headers_meet() {
+        use cadcraft_doc::arch::{CornerWindow, WallEnd};
+        let mut m = house();
+        let mut a = Opening {
+            host: ArchId(0),
+            offset: 7.4,
+            width: 1.2,
+            height: 1.2,
+            sill: 0.9,
+            kind: OpeningKind::Window,
+            style: "slider".into(),
+            corner: Some(Box::new(CornerWindow { other: ArchId(1), end: WallEnd::End, post: 0.0, ..Default::default() })),
+            ..Default::default()
+        };
+        let mut b = Opening {
+            host: ArchId(1),
+            offset: 0.6,
+            width: 1.2,
+            height: 1.2,
+            sill: 0.9,
+            kind: OpeningKind::Window,
+            style: "slider".into(),
+            corner: Some(Box::new(CornerWindow { other: ArchId(0), end: WallEnd::Start, post: 0.0, ..Default::default() })),
+            ..Default::default()
+        };
+        a.id = ArchId(0);
+        b.id = ArchId(1);
+        m.openings = vec![a, b];
+        let made = HouseFrame::make(&m, None);
+        let texts: Vec<String> = made.notes().map(|n| n.text.clone()).collect();
+        assert!(texts.iter().any(|t| t.contains("the corner has no post: nothing here is calculated")), "{texts:?}");
+        // No stud, king or trimmer stands in the band between sill and head at the corner.
+        let in_band = |boards: &[Board], corner: bool| {
+            boards.iter().any(|bd| {
+                matches!(bd.part, "stud" | "king" | "trimmer" | "corner")
+                    && bd.z.0 < 2.1 - 1e-9
+                    && bd.z.1 > 0.9 + 1e-9
+                    && bd.ring.iter().any(|p| if corner { p.x > 6.8 } else { p.y < 1.2 })
+            })
+        };
+        assert!(!in_band(&frame_of(&m, 0), true), "wall 0 keeps the corner band open");
+        assert!(!in_band(&frame_of(&m, 1), false), "wall 1 keeps the corner band open");
+        // Each header runs past its wall's end to the outer face, so the two meet at the corner.
+        let reaches = |boards: &[Board], corner: bool| {
+            boards.iter().any(|bd| bd.part == "header" && bd.ring.iter().any(|p| if corner { p.x > 8.0 + 1e-9 } else { p.y < 0.0 - 1e-9 }))
+        };
+        assert!(reaches(&frame_of(&m, 0), true), "wall 0's header runs to the outer face");
+        assert!(reaches(&frame_of(&m, 1), false), "wall 1's header runs to the outer face");
     }
 
     #[test]

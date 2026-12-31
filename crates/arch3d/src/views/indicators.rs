@@ -254,7 +254,16 @@ pub(crate) fn indicator_lines(model: &ArchModel, sc: &Scene3d, _view: &ArchView,
         if !matches!(o.kind, OpeningKind::Door | OpeningKind::Window) {
             continue;
         }
-        let Some(b) = opening_box(model, o, Some(ov)) else { continue };
+        let Some(mut b) = opening_box(model, o, Some(ov)) else { continue };
+        // A corner window's indicator runs to the wall's end at the corner.
+        if o.corner.is_some() {
+            if let Some(geo) = cadcraft_arch::corner::corner_geometry(model, o) {
+                match geo.end {
+                    cadcraft_doc::arch::WallEnd::End => b.s[1] = b.s[1].max(geo.len),
+                    cadcraft_doc::arch::WallEnd::Start => b.s[0] = b.s[0].min(0.0),
+                }
+            }
+        }
         for (p, q) in swing_lines(&o.opening_type(), o.hinge == Hinge::Left, b.s, b.z).into_iter().take(MAX_PER_ITEM) {
             segs.push(Seg3 { a: b.point(p[0], p[1]), b: b.point(q[0], q[1]), kind: ArchKind::Opening, object: o.id, ..Seg3::default() });
         }

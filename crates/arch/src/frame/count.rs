@@ -233,6 +233,7 @@ fn level_of(model: &ArchModel, m: &Member) -> Option<u32> {
         Framed::Floor | Framed::Ceiling => model.room(m.key.host.id).map(|r| r.level),
         Framed::Level => Some(m.key.host.id.0),
         Framed::Roof => model.roof(m.key.host.id).map(|r| r.level),
+        Framed::Dormer => model.dormer(m.key.host.id).map(|d| d.level),
     }
 }
 
