@@ -6,10 +6,8 @@ use std::path::{Path, PathBuf};
 use cadcraft_engine::cmd::{find_command, unknown_params};
 use serde_json::{Map, Value};
 
-/// What the checks send on purpose, or what only looks like a command. `arch.inspect`'s framing
-/// count is asked for by the phase-33 checks and is not a parameter of the command yet.
+/// What the checks send on purpose, or what only looks like a command.
 const MEANT: &[(&str, &str)] = &[
-    ("arch.inspect", "count"),
     ("close", "nearClip"),
     ("door", "swingAngle"),
     ("door", "topShape"),
