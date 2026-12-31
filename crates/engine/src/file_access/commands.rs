@@ -278,6 +278,7 @@ pub const NO_FILES: &[&str] = &[
     "walkthrough",
     "wall",
     "wall.gable",
+    "wall.length",
     "wall.roof",
     "wall.delete",
     "wall.edit",

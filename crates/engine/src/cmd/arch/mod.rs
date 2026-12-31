@@ -123,6 +123,7 @@ pub mod views;
 pub mod wall;
 pub(crate) mod wall_clip;
 pub mod wall_edit;
+pub mod wall_length;
 pub mod wall_split;
 pub mod walltype;
 
@@ -217,6 +218,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(terrain_query::specs());
     v.extend(plant::specs());
     v.extend(defaults::specs());
+    v.extend(wall_length::specs());
     v.extend(lightfixture::specs());
     v.extend(lightset::specs());
     v.extend(connections::specs());

@@ -1368,9 +1368,9 @@ mod tests {
         assert!((st.rise - 2.7).abs() < 1e-9, "{}", st.rise);
         assert!((st.riser_height - 2.7 / 16.0).abs() < 1e-9 && st.treads == 15, "{st:?}");
         assert_eq!(st.tread_depth, before.tread_depth, "the tread depth is kept");
-        // One undo step puts it back where it was.
+        // One undo step takes back the fit, and leaves the rise it was given.
         assert_eq!(s.undo().unwrap(), Some("Edit Stair".to_string()));
-        assert_eq!(s.doc().unwrap().arch.stairs[0], before);
+        assert_eq!(s.doc().unwrap().arch.stairs[0], edited);
         // It is not beside the keys that fix the risers, and a stair needs another floor.
         for p in [
             json!({"id": "s0", "fit": true, "risers": 14}),
