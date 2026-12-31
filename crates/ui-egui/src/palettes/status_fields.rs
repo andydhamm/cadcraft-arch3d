@@ -8,7 +8,7 @@
 //! opening follows its wall once more.
 
 use cadcraft_doc::Handle;
-use cadcraft_doc::arch::{ArchId, ArchModel, ObjectStatus};
+use cadcraft_doc::arch::{ArchId, ArchModel};
 use serde_json::{Value, json};
 
 use super::arch_fields::{ArchField, Input};
@@ -173,6 +173,5 @@ mod tests {
         }
         assert_eq!(word_of("*VARIES*"), None);
         assert_eq!(word_of("gone"), None);
-        let _ = ObjectStatus::Existing;
     }
 }
