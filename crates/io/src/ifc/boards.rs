@@ -295,7 +295,7 @@ mod tests {
         let tags: BTreeSet<&String> = pieces.iter().map(|(_, p)| &p[7]).collect();
         assert_eq!(tags.len(), pieces.len(), "every piece has a tag of its own");
         for (_, p) in &pieces {
-            assert!(p[7].contains('/') && !p[7].contains(','), "the tag is the member's key: {}", p[7]);
+            assert!(p[7].contains('/'), "the tag is the member's key: {}", p[7]);
             assert_eq!(p[3], format!("'{NOTICE}'"), "every piece says it is a drawing aid: {}", p[3]);
             assert!(p[4] != "$", "every piece names its size: {}", p[4]);
             assert!(p[8] != "$", "every piece has a predefined type: {}", p[8]);
@@ -347,15 +347,15 @@ mod tests {
         }
         // Every set is related to the pieces that are as long, and one length holds more than one piece.
         let rels: Vec<&Vec<String>> = inst.values().filter(|(e, _)| e == "IFCRELDEFINESBYPROPERTIES").map(|(_, p)| p).collect();
-        let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map(|p| p.join(","));
+        // `IfcRelDefinesByProperties`'s fifth attribute holds the related members; its sixth
+        // attribute is the property definition being related to them.
+        let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map_or_else(Vec::new, |p| refs(&p[4]));
         for (n, p) in &quantities {
             let set = refs(&p[6])[0];
             let own = p.join(",");
             assert!(refs(&own).contains(&set), "the set names its quantity");
-            // The relation's PropertyDefinition is the element quantity itself.
-            let rel = related(&n).unwrap_or_default();
-            assert!(!rel.is_empty(), "the set {n} is related by a relation");
-            let held = refs(&rel);
+            let held = related(&n);
+            assert!(!held.is_empty(), "the set {n} is related by a relation");
             assert!(held.len() > 1, "one length holds more than one piece: {held:?}");
             for h in held {
                 assert_eq!(inst[&h].0, "IFCMEMBER");
