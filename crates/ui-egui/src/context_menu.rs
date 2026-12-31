@@ -892,6 +892,32 @@ mod arch_tests {
         assert_eq!(app.session.last_command.as_deref(), Some("move"), "move runs with the answer");
     }
 
+    /// The earlier test name, kept with its new assertions: Rotate starts its tool, while Move asks
+    /// for the way to move and opens the field in the pane the menu came from.
+    #[test]
+    fn furnishing_context_menu_move_and_rotate_start_the_tools() {
+        let mut app = app_with_furnishing();
+        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+        let rotate = id_of(&app, "Rotate").expect("a furnishing entry");
+        assert!(rotate.starts_with(ARCH), "the furnishing's own entry comes first: {rotate}");
+        choose(&mut app, &rotate);
+        assert!(app.session.current_prompt().is_some(), "rotate waits for a point");
+        assert_eq!(app.session.last_command.as_deref(), Some("rotate"));
+
+        app.session.cancel();
+        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+        app.edit_bar.note_menu_pane("canvas");
+        let move_entry = id_of(&app, "Move...").expect("move asks for a number");
+        choose(&mut app, &move_entry);
+        assert!(app.session.current_prompt().is_none(), "nothing is started before an answer");
+        assert_eq!(app.edit_bar.pane_of_ask(), Some("canvas"), "the field opens in the pane the menu came from");
+
+        app.edit_bar.set_ask_text("2, 0");
+        let rows = crate::edit_bar::rows_for_app(&app);
+        crate::edit_bar::submit(rows.as_slice(), &mut app, "canvas");
+        assert_eq!(app.session.last_command.as_deref(), Some("move"), "move runs with the answer");
+    }
+
     #[test]
     fn wall_context_menu_has_a_gable_end_entry() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
