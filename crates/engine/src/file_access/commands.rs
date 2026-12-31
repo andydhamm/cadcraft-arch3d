@@ -183,6 +183,8 @@ pub const NO_FILES: &[&str] = &[
     "niche",
     "opening.edit",
     "opening.delete",
+    "opening.join",
+    "opening.unjoin",
     "outlet",
     "outlets.auto",
     "paint.material",
