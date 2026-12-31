@@ -484,6 +484,7 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
         "workspaceView": workspace_view(app, ctx),
         "popup": popup,
+        "editBar": app.edit_bar.inspect(),
         "menuBar": menu_bar,
         "popupRect": popup_rect,
         "planTabsRect": plan_tabs_rect,
