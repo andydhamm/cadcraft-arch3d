@@ -24,12 +24,35 @@ pub fn same_ring(a: &[Vec2], b: &[Vec2]) -> bool {
 }
 
 /// Whether `room` fills a face of the walls on its level (Room Detect made it, or could have).
+/// A stored room may have been detected from the walls as drawn, demolished ones included, or
+/// from the walls that stay (the `After` copy): it fills a face in either picture.
 pub fn fills_a_face(model: &ArchModel, room: &Room) -> bool {
-    detect_rooms_at_level(model, room.level).iter().any(|f| same_ring(&f.polygon, &room.polygon))
+    if detect_rooms_at_level(model, room.level).iter().any(|f| same_ring(&f.polygon, &room.polygon)) {
+        return true;
+    }
+    crate::stage::at_stage(model, crate::stage::Stage::After)
+        .is_some_and(|after| detect_rooms_at_level(&after, room.level).iter().any(|f| same_ring(&f.polygon, &room.polygon)))
 }
 
-/// The walls whose faces `room`'s outline runs along.
+/// The walls whose faces `room`'s outline runs along, in either picture: the walls as drawn,
+/// and the walls that stay (the `After` copy). A room detected from the walls as drawn is
+/// bounded by a demolished wall the `After` picture does not have, and one detected after the
+/// mark is not; asking both pictures keeps the two questions — [`fills_a_face`] and this —
+/// answered the same way.
 pub fn bounding_walls(model: &ArchModel, room: &Room) -> Vec<ArchId> {
+    let mut out = bounding_walls_in(model, room);
+    if let Some(after) = crate::stage::at_stage(model, crate::stage::Stage::After) {
+        for w in bounding_walls_in(&after, room) {
+            if !out.contains(&w) {
+                out.push(w);
+            }
+        }
+    }
+    out
+}
+
+/// The walls of `model` whose faces `room`'s outline runs along, in that picture alone.
+fn bounding_walls_in(model: &ArchModel, room: &Room) -> Vec<ArchId> {
     let n = room.polygon.len();
     let mids: Vec<Vec2> = (0..n).filter_map(|i| Some(room.polygon.get(i)?.lerp(*room.polygon.get((i + 1) % n)?, 0.5))).collect();
     let along = |w: &cadcraft_doc::Wall| {
@@ -70,66 +93,79 @@ fn overlap(pts: &[Vec2], was: f64, now: &Room) -> f64 {
 ///
 /// A room drawn free of the walls, an Open Below room, and a room whose face is gone stay as they are.
 /// The rooms' areas are worked out again. Returns the rooms whose outline changed.
+/// One picture of the walls: the drawing as it stands, or the `After` copy of it.
+struct Picture<'a> {
+    before: &'a ArchModel,
+    faces: Vec<Room>,
+    now_faces: Vec<Room>,
+}
+
 pub fn rooms_follow(model: &mut ArchModel, before: &ArchModel, moved: Option<(&[ArchId], &Mat3)>) -> Vec<ArchId> {
-    // Faces are read from the After copies of both drawings, not from the drawings as they
-    // stand: a demolished wall divides neither, so a stored room that roomdetect made
-    // without it follows the walls that stay. The stored rooms themselves are written
+    // A stored room fills a face in either picture of `before`: the walls as drawn (a room
+    // detected before the mark, divided by a demolished wall) or the After copy (a room
+    // roomdetect made after it, divided by the walls that stay). It follows the face it
+    // becomes in that same picture of `model`. The stored rooms themselves are written
     // back into `model`, as before.
     let before_stage = crate::stage::at_stage(before, crate::stage::Stage::After);
-    let before_eff: &ArchModel = before_stage.as_ref().unwrap_or(before);
+    let model_stage = crate::stage::at_stage(model, crate::stage::Stage::After);
     let mut levels: Vec<u32> = before.rooms.iter().map(|r| r.level).collect();
     levels.sort_unstable();
     levels.dedup();
     // Faces first, while `model` is borrowed for its own After copy; the rooms are
     // then written back into it.
-    let faces_by_level: Vec<(u32, Vec<Room>, Vec<Room>)> = {
-        let model_stage = crate::stage::at_stage(model, crate::stage::Stage::After);
-        let model_eff: &ArchModel = model_stage.as_ref().unwrap_or(model);
-        levels.iter().map(|&level| (level, detect_rooms_at_level(before_eff, level), detect_rooms_at_level(model_eff, level))).collect()
-    };
+    let mut pics: Vec<(u32, Vec<Picture<'_>>)> = Vec::new();
+    for &level in &levels {
+        let mut level_pics = vec![Picture { before, faces: detect_rooms_at_level(before, level), now_faces: detect_rooms_at_level(model, level) }];
+        if let (Some(before_after), Some(model_after)) = (&before_stage, &model_stage) {
+            level_pics.push(Picture {
+                before: before_after,
+                faces: detect_rooms_at_level(before_after, level),
+                now_faces: detect_rooms_at_level(model_after, level),
+            });
+        }
+        pics.push((level, level_pics));
+    }
     let mut changed = Vec::new();
-    for (level, faces, now) in &faces_by_level {
-        changed.extend(follow_on(model, before, before_eff, faces, now, *level, moved));
+    for (level, level_pics) in &pics {
+        changed.extend(follow_on(model, before, level_pics, *level, moved));
     }
     crate::area::refresh_areas(model);
     changed
 }
 
-fn follow_on(
-    model: &mut ArchModel,
-    before: &ArchModel,
-    before_eff: &ArchModel,
-    faces: &[Room],
-    now: &[Room],
-    level: u32,
-    moved: Option<(&[ArchId], &Mat3)>,
-) -> Vec<ArchId> {
-    // How well each room fits each new face, best first.
-    let mut fits: Vec<(f64, ArchId, usize)> = Vec::new();
+fn follow_on(model: &mut ArchModel, before: &ArchModel, pics: &[Picture<'_>], level: u32, moved: Option<(&[ArchId], &Mat3)>) -> Vec<ArchId> {
+    // How well each room fits each new face, best first: a room that fills a face in a
+    // picture of `before` is matched only against the faces of that picture in `model`.
+    let mut fits: Vec<(f64, ArchId, usize, usize)> = Vec::new();
     for room in before.rooms.iter().filter(|r| r.level == level && r.room_type != RoomType::OpenBelow) {
-        if !faces.iter().any(|f| same_ring(&f.polygon, &room.polygon)) || model.room(room.id).is_none_or(|r| r.polygon != room.polygon) {
+        if model.room(room.id).is_none_or(|r| r.polygon != room.polygon) {
             continue;
         }
-        let mut pts = samples(room);
-        if let Some((walls, m)) = moved
-            && bounding_walls(before_eff, room).iter().all(|w| walls.contains(w))
-        {
-            pts.iter_mut().for_each(|p| *p = m.apply(*p));
+        for (pi, pic) in pics.iter().enumerate() {
+            if !pic.faces.iter().any(|f| same_ring(&f.polygon, &room.polygon)) {
+                continue;
+            }
+            let mut pts = samples(room);
+            if let Some((walls, m)) = moved
+                && bounding_walls_in(pic.before, room).iter().all(|w| walls.contains(w))
+            {
+                pts.iter_mut().for_each(|p| *p = m.apply(*p));
+            }
+            let was = area(room);
+            fits.extend(pic.now_faces.iter().enumerate().map(|(i, f)| (overlap(&pts, was, f), room.id, pi, i)).filter(|(fit, ..)| *fit > 0.0));
         }
-        let was = area(room);
-        fits.extend(now.iter().enumerate().map(|(i, f)| (overlap(&pts, was, f), room.id, i)).filter(|(fit, ..)| *fit > 0.0));
     }
     fits.sort_by(|a, b| b.0.total_cmp(&a.0));
     let wells: Vec<Vec<Vec2>> =
         model.rooms.iter().filter(|r| r.level == level && r.room_type == RoomType::OpenBelow).map(|r| r.polygon.clone()).collect();
     let (mut rooms_done, mut faces_done, mut changed) = (Vec::new(), Vec::new(), Vec::new());
-    for (_, id, i) in fits {
-        if rooms_done.contains(&id) || faces_done.contains(&i) {
+    for (_, id, pi, i) in fits {
+        if rooms_done.contains(&id) || faces_done.contains(&(pi, i)) {
             continue;
         }
         rooms_done.push(id);
-        faces_done.push(i);
-        let (Some(face), Some(room)) = (now.get(i), model.rooms.iter_mut().find(|r| r.id == id)) else { continue };
+        faces_done.push((pi, i));
+        let (Some(face), Some(room)) = (pics.get(pi).and_then(|p| p.now_faces.get(i)), model.rooms.iter_mut().find(|r| r.id == id)) else { continue };
         // The holes of stair wells are the wells', wherever they are now, not the walls'.
         let in_face = |w: &&Vec<Vec2>| cadcraft_geom::region::interior_point(w).is_some_and(|p| point_in_polygon(&face.polygon, p));
         let mut holes: Vec<Vec<Vec2>> = wells.iter().filter(in_face).cloned().collect();
@@ -239,6 +275,34 @@ mod tests {
         m.walls[4].thickness = 0.2;
         rooms_follow(&mut m, &was, None);
         assert_eq!(m.rooms.iter().find(|r| r.name == "Right").unwrap().holes, vec![well]);
+    }
+
+    #[test]
+    fn rooms_detected_before_a_demolish_mark_follow_in_the_walls_as_drawn() {
+        // Rooms made while the divider stood, then the divider marked demolish: the rooms
+        // fill faces of the walls as drawn, not of the After copy, and follow from there.
+        let mut was = two_rooms(4.0);
+        was.set_status("wall", ArchId(4), Some(cadcraft_doc::arch::ObjectStatus::Demolish));
+        let mut m = was.clone();
+        let all: Vec<ArchId> = m.walls.iter().map(|w| w.id).collect();
+        let shift = Mat3::translate(v(6.5, 0.0));
+        for w in &mut m.walls {
+            (w.start, w.end) = (shift.apply(w.start), shift.apply(w.end));
+        }
+        assert_eq!(rooms_follow(&mut m, &was, Some((&all, &shift))).len(), 2);
+        for (r, o) in m.rooms.iter().zip(&was.rooms) {
+            let want: Vec<Vec2> = o.polygon.iter().map(|p| shift.apply(*p)).collect();
+            assert!(same_ring(&r.polygon, &want), "{} went elsewhere", r.name);
+        }
+        // A small move needs no `moved` hint: the raw faces still overlap.
+        let mut m = was.clone();
+        m.walls[1].start.x -= 1.0;
+        m.walls[1].end.x -= 1.0;
+        m.walls[0].end.x -= 1.0;
+        m.walls[2].start.x -= 1.0;
+        assert_eq!(rooms_follow(&mut m, &was, None).len(), 1, "only the east room takes the wall");
+        assert!((area_of(&m, "Right") - (area_of(&was, "Right") - 7.8)).abs() < 1e-6, "the east room takes the wall: {}", area_of(&m, "Right"));
+        assert_eq!(area_of(&m, "Left"), area_of(&was, "Left"), "the west room is untouched");
     }
 
     #[test]
