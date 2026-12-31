@@ -277,14 +277,24 @@ impl Shape {
             return None;
         }
         let (u0, u1) = if bu <= tu { (bu, tu) } else { (tu, bu) };
-        let foot = plane(0.0, d, u0, bottom);
-        let top_plane = plane(0.0, d, u0, top);
-        let trims = self.trim_intervals(d, 0.0, top, u0, u1);
-        let seats = if self.kind == TrussKind::Scissor { Vec::new() } else { vec![Seat::new((u0, u1), bottom)] };
-        Some(Bar {
-            piece: Piece::Web,
-            board: make_board("truss-web", ring(d, p, n, u0, u1, f64::from(self.size.width)), (bottom, top), d, seats, trims),
-        })
+        let mut board =
+            Board { part: "truss-web", ring: ring(d, p, n, u0, u1, f64::from(self.size.width)), z: (bottom, top), along: d, ..Board::default() };
+        board.bevel = 0.0;
+        board.material = None;
+        // A web stands on a level bottom chord, so its foot is cut level with a seat. A scissor truss's chords rise to
+        // the middle, and a seat cannot slope: the foot plane is set along the chord's top line instead, which is where
+        // the web's foot meets it.
+        if self.kind == TrussKind::Scissor {
+            let (a, b) = self.under_line(u0)?;
+            let slope = 0.5 * b;
+            let upright = slope_depth(f64::from(self.size.depth), slope);
+            let rise = slope * (u1 - u0);
+            board.trims.push(Trim::new((u0, u1), under_plane(bottom - rise, upright - rise * slope, d)));
+        } else {
+            board.seats.push(Seat::new((u0, u1), bottom));
+        }
+        board.trims.extend(self.trim_intervals(d, 0.0, top, u0, u1));
+        Some(Bar { piece: Piece::Web, board })
     }
 
     fn mono_top_panel(&self) -> f64 {
@@ -359,10 +369,13 @@ impl Shape {
                 web(0.5, 0.25);
                 web(0.5, 0.75);
             }
+            // Both chords rise at half the top chord's slope, so the foot of each lies on the top chord's underside at
+            // the quarter points: a web down from the chords' middle to those points would be inverted. The diagonals
+            // go up from the chords at 1/4 and 3/4 to the middle of the top chord.
             TrussKind::Scissor => {
                 web(0.5, 0.5);
-                web(0.5, 0.25);
-                web(0.5, 0.75);
+                web(0.25, 0.5);
+                web(0.75, 0.5);
             }
             TrussKind::Mono => {
                 web(0.5, 0.5);
@@ -440,18 +453,15 @@ mod tests {
         b.ring.iter().map(|p| p.x).sum::<f64>() / b.ring.len() as f64
     }
 
-    fn foot_z(b: &Board, p: Vec2) -> f64 {
-        let plain = b.tilt.map_or(b.z.0, |t| t[0][0] * p.x + t[0][1] * p.y + t[0][2]);
-        b.seats.iter().filter(|s| p.x >= s.from && p.x <= s.to).map(|s| plain.max(s.z)).fold(plain, f64::max)
+    /// A board's foot and top over the stretch of its own `along` that `u` lies in.
+    fn foot_z(b: &Board, u: f64) -> f64 {
+        let plain = b.tilt.map_or(b.z.0, |t| t[0][0] * u + t[0][2]);
+        b.seats.iter().filter(|s| u >= s.from && u <= s.to).map(|s| plain.max(s.z)).fold(plain, f64::max)
     }
 
-    fn top_z(b: &Board, p: Vec2) -> f64 {
-        let plain = b.tilt.map_or(b.z.1, |t| t[1][0] * p.x + t[1][1] * p.y + t[1][2]);
-        b.trims
-            .iter()
-            .filter(|t| p.x >= t.from && p.x <= t.to)
-            .map(|t| plain.min(t.plane[0] * p.x + t.plane[1] * p.y + t.plane[2]))
-            .fold(plain, f64::min)
+    fn top_z(b: &Board, u: f64) -> f64 {
+        let plain = b.tilt.map_or(b.z.1, |t| t[1][0] * u + t[1][2]);
+        b.trims.iter().filter(|t| u >= t.from && u <= t.to).map(|t| plain.min(t.plane[0] * u + t.plane[2])).fold(plain, f64::min)
     }
 
     #[test]
@@ -484,9 +494,9 @@ mod tests {
                                     Piece::BottomChord => s.foot,
                                     _ => s.bottom_top(at),
                                 };
-                                assert!(foot_z(&bar.board, *p) >= bottom - 1e-3, "{kind:?} {bar:?}");
-                                assert!(top_z(&bar.board, *p) <= under + 1e-3, "{kind:?} {bar:?} {under}");
-                                assert!(foot_z(&bar.board, *p) <= top_z(&bar.board, *p) + 1e-3, "{kind:?} {bar:?}");
+                                assert!(foot_z(&bar.board, at) >= bottom - 1e-3, "{kind:?} {bar:?}");
+                                assert!(top_z(&bar.board, at) <= under + 1e-3, "{kind:?} {bar:?} {under}");
+                                assert!(foot_z(&bar.board, at) <= top_z(&bar.board, at) + 1e-3, "{kind:?} {bar:?}");
                             }
                         }
                     }
