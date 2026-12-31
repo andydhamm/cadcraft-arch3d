@@ -18,6 +18,6 @@ The check refuses to write them with a program that has wall types.
 
 Phase 40, item B3, re-wrote the `showcase` entry only: its hip roof is the one house here with
 gutters, and its gutters now meet on the mitre at the outside corners. `glb` and `ifc` change in
-the gutter geometry itself (one gutter face set in the IFC); `dxf`, `again` and `svg` change only
-in the sheet pictures rendered from the 3D view during the replay. Every other house is as the
-version before made it.
+the gutter geometry itself (one gutter face set in the IFC). `svg` has 36 strokes fewer: in the
+elevations the gutter's lines run from corner to corner and the short lines of its open ends are
+gone. `dxf` and `again` hold the same views. Every other house is as the version before made it.
