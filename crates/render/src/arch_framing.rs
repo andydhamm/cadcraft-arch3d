@@ -61,8 +61,9 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
 /// What a plan of framing fills bearing walls with: between the ink of the studs in them and the paper, light or dark.
 const SHADE: Rgb = Rgb(150, 150, 150);
 /// The ink of a new wall's studs in the framing plan: apart from the layer ink of the existing
-/// ones, and dashed as well, so it reads apart in black and white print too.
-const NEW_WORK: Rgb = Rgb(31, 78, 160);
+/// ones, and dashed as well, so it reads apart in black and white print too. Amber, not blue:
+/// at least 3:1 against both the dark theme canvas (34, 40, 47) and paper white (see the test).
+const NEW_WORK: Rgb = Rgb(205, 105, 0);
 
 /// Whether a framing plan is open.
 fn framing_open(d: &Drawing) -> bool {
@@ -233,7 +234,28 @@ mod tests {
     }
 
     #[test]
-    fn a_new_walls_studs_are_blue_and_dashed_and_existing_ones_are_not() {
+    #[test]
+    fn new_work_ink_is_readable_on_dark_and_paper_grounds() {
+        // WCAG relative luminance and contrast ratio, the same measure the accessibility
+        // standard uses for text and controls.
+        fn luminance(c: Rgb) -> f64 {
+            let linear = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * linear(c.0) + 0.7152 * linear(c.1) + 0.0722 * linear(c.2)
+        }
+        let ratio = |a: Rgb, b: Rgb| {
+            let (hi, lo) = (luminance(a), luminance(b));
+            (hi.max(lo) + 0.05) / (hi.min(lo) + 0.05)
+        };
+        // The dark theme's canvas ground and paper white.
+        assert!(ratio(NEW_WORK, Rgb(34, 40, 47)) >= 3.0, "new-work ink on the dark ground: {}", ratio(NEW_WORK, Rgb(34, 40, 47)));
+        assert!(ratio(NEW_WORK, Rgb(255, 255, 255)) >= 3.0, "new-work ink on paper: {}", ratio(NEW_WORK, Rgb(255, 255, 255)));
+    }
+
+    #[test]
+    fn a_new_walls_studs_are_amber_and_dashed_and_existing_ones_are_not() {
         use cadcraft_doc::arch::{ArchId, ObjectStatus, arch_handle};
         let mut d = framed();
         d.arch.frame = Some(FrameSettings { enabled: true, ..Default::default() });
@@ -246,7 +268,7 @@ mod tests {
         assert!(!of(&build_arch(&d, &Options::default(), false), 0).any(|p| p.color == NEW_WORK), "no marks: no new-work ink");
         d.arch.set_status("wall", ArchId(0), Some(ObjectStatus::New));
         let drawn = build_arch(&d, &Options::default(), false);
-        assert!(of(&drawn, 0).any(|p| p.kind == Kind::Tris && p.color == NEW_WORK), "the new wall's studs are blue");
+        assert!(of(&drawn, 0).any(|p| p.kind == Kind::Tris && p.color == NEW_WORK), "the new wall's studs are amber");
         assert!(of(&drawn, 0).any(|p| p.kind != Kind::Tris), "and dashed round them");
         assert!(!of(&drawn, 1).any(|p| p.color == NEW_WORK), "the existing wall keeps the layer ink");
     }
