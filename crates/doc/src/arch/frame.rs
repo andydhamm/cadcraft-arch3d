@@ -559,7 +559,7 @@ pub struct RoofFraming {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system: Option<RoofSystem>,
     /// Which kind of truss to use; `None` is chosen by the span.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "trussKind", alias = "truss_kind", skip_serializing_if = "Option::is_none")]
     pub truss_kind: Option<TrussKind>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub planes: Vec<PlaneFraming>,
@@ -727,6 +727,81 @@ mod tests {
             assert_eq!(TrussKind::parse(k.key().to_ascii_uppercase().as_str()), Some(k));
         }
         assert_eq!(TrussKind::parse("unknown"), None);
+    }
+
+    #[test]
+    fn system_and_kind_keys_are_stable_case_insensitive_and_unique() {
+        let mut systems = Vec::new();
+        for system in RoofSystem::ALL {
+            let key = system.key();
+            assert!(!key.is_empty());
+            assert_eq!(RoofSystem::parse(key), Some(system));
+            assert_eq!(RoofSystem::parse(key.to_ascii_uppercase().as_str()), Some(system));
+            assert!(!systems.contains(&key), "{key} repeats");
+            systems.push(key);
+        }
+        assert_eq!(systems.len(), RoofSystem::ALL.len());
+        assert_eq!(RoofSystem::parse(""), None);
+        assert_eq!(RoofSystem::parse("rafters trusses"), None);
+
+        let mut kinds = Vec::new();
+        for kind in TrussKind::ALL {
+            let (key, label) = (kind.key(), kind.label());
+            assert!(!key.is_empty() && !label.is_empty());
+            assert_eq!(TrussKind::parse(key), Some(kind));
+            assert_eq!(TrussKind::parse(key.to_ascii_uppercase().as_str()), Some(kind));
+            assert!(!kinds.iter().any(|entry| entry.0 == key || entry.1 == label), "{key} or {label} repeats");
+            kinds.push((key, label));
+        }
+        assert_eq!(kinds.len(), TrussKind::ALL.len());
+        assert_eq!(TrussKind::parse(""), None);
+        assert_eq!(TrussKind::parse("king post"), None);
+    }
+
+    #[test]
+    fn stored_system_and_truss_kind_are_camel_case_and_round_trip() {
+        let f = RoofFraming { system: Some(RoofSystem::Trusses), truss_kind: Some(TrussKind::Howe), ..Default::default() };
+        let json = serde_json::to_string(&f).expect("json");
+        assert!(json.contains("\"system\":\"trusses\""), "{json}");
+        assert!(json.contains("\"trussKind\":\"howe\""), "{json}");
+        let back: RoofFraming = serde_json::from_str(&json).expect("loads");
+        assert_eq!(back, f);
+
+        let none = serde_json::to_string(&RoofFraming::default()).expect("json");
+        assert!(!none.contains("system") && !none.contains("trussKind") && !none.contains("truss_kind"), "{none}");
+    }
+
+    #[test]
+    fn hostile_system_and_truss_kind_json_is_refused() {
+        for bad in [
+            r#"{"system":""}"#,
+            r#"{"system":"trusses "}"#,
+            r#"{"system":1}"#,
+            r#"{"trussKind":""}"#,
+            r#"{"trussKind":"king post"}"#,
+            r#"{"trussKind":["kingPost"]}"#,
+            r#"{"trussKind":{"name":"fink"}}"#,
+        ] {
+            assert!(serde_json::from_str::<RoofFraming>(bad).is_err(), "{bad} accepted");
+        }
+    }
+
+    #[test]
+    fn null_system_and_truss_kind_load_as_no_choice_and_stay_out_of_json() {
+        let f: RoofFraming = serde_json::from_str(r#"{"system":null,"trussKind":null}"#).expect("loads");
+        assert_eq!(f, RoofFraming::default());
+        assert_eq!(f.system, None);
+        assert_eq!(f.truss_kind, None);
+        let json = serde_json::to_string(&f).expect("json");
+        assert!(!json.contains("system") && !json.contains("trussKind") && !json.contains("truss_kind"), "{json}");
+    }
+
+    #[test]
+    fn roof_framing_with_a_truss_choice_refuses_a_non_finite_plane_point() {
+        let mut f = RoofFraming { system: Some(RoofSystem::Trusses), truss_kind: Some(TrussKind::Mono), ..Default::default() };
+        assert!(f.check().is_ok());
+        f.planes.push(PlaneFraming { at: Vec2::new(f64::NAN, 0.0), rafter: None, rafter_spacing: None });
+        assert!(f.check().is_err());
     }
 
     #[test]
