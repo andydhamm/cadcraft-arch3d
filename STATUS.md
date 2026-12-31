@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 02:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 02:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 3 of 18 segments merged · 1 of 11 acceptance checks**
 
@@ -43,9 +43,9 @@ Updated 2026-12-31 02:00 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 15.1 h so far · expected done Jan 02 05:25–Jan 15 14:07 UTC |
-| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 15.1 h so far · expected done Dec 31 03:27–Feb 06 00:23 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 1.9 h so far · expected done Dec 31 03:44–Feb 09 03:25 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 15.4 h so far · expected done Jan 02 05:40–Jan 15 14:22 UTC |
+| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 15.4 h so far · expected done Dec 31 03:42–Feb 06 00:38 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 2.1 h so far · expected done Dec 31 03:59–Feb 09 03:40 UTC |
 | 36 | The project browser and your own toolbars | planned | — | — |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
@@ -101,7 +101,7 @@ Updated 2026-12-31 02:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2209 |
 | qwen4-mac2 | qwen4 | idle | 10 |
-| qwen4-ws1 | qwen4 | gate | 665 |
+| qwen4-ws1 | qwen4 | gate | 666 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | gate | 297 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1810 |
+| qwen4-ws5 | qwen4 | gate | 298 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1810 |
