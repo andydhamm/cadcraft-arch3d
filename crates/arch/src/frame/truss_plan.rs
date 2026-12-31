@@ -1,6 +1,6 @@
 //! Which roofs get trusses, and why not.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room, Wall};
+use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room};
 use cadcraft_geom::Vec2;
 
 use super::roof::slope::Slope;
@@ -51,7 +51,7 @@ pub(super) fn plan(
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
     let system = roof.framing.as_ref().and_then(|f| f.system.as_ref())?;
-    if !matches!(system, cadcraft_doc::arch::framing::FramingSystem::Trusses) {
+    if !matches!(system, cadcraft_doc::arch::FramingSystem::Trusses) {
         return None;
     }
 
@@ -59,37 +59,34 @@ pub(super) fn plan(
     if slopes.is_empty() {
         return Some(Err("its slope is too flat for trusses".into()));
     }
-    if slopes.iter().any(|s| s.is_curved()) {
+
+    // Check for curved slopes. A slope is curved if it has a profile.
+    if slopes.iter().any(|s| s.profile.is_some()) {
         return Some(Err("a curved roof is not framed with trusses".into()));
     }
-    if slopes.iter().any(|s| s.rise() < 0.06) {
+
+    // Check rise. Slope has `grad` (gradient vector) and `z0`.
+    // `grad` is the direction up the slope. Its length is the rise per unit horizontal distance.
+    if slopes.iter().any(|s| s.grad.length() < 0.06) {
         return Some(Err("its slope is too flat for trusses".into()));
     }
 
     // 2. Hip check
-    // A hip roof has slopes that are not all rising towards a single ridge from parallel eaves.
-    // We check if the roof style is explicitly Hip, or if the geometry implies it (more than 2 slopes, or non-parallel eaves).
     if roof.shape.style == RoofStyle::Hip {
         return Some(Err("a hip is not framed with trusses".into()));
     }
-    // Check for hips by looking at slope orientations. Gable roofs have 2 slopes rising towards each other.
-    // Shed roofs have 1 slope.
+
     if slopes.len() > 2 {
         return Some(Err("its outline is not one rectangle".into()));
     }
+
     if slopes.len() == 2 {
-        // Check if they rise towards each other from parallel eaves.
-        // This is a simplified check: if the ridge is not parallel to both eaves, it's likely a hip or irregular.
-        // For now, rely on style and basic geometry. If style is Gable, we assume it's valid for now unless other checks fail.
-        // If style is not Gable and not Shed, it might be a hip or irregular.
         if roof.shape.style != RoofStyle::Gable && roof.shape.style != RoofStyle::Shed {
             return Some(Err("a hip is not framed with trusses".into()));
         }
     }
 
     // 3. Outline check
-    // Must be one rectangle.
-    // Check for other roofs beside it.
     let beside_roofs = beside(&model.roofs);
     if beside_roofs(roof).iter().any(|r| r.id != roof.id) {
         return Some(Err("it runs into another roof".into()));
@@ -110,7 +107,11 @@ pub(super) fn plan(
     let rooms: Vec<&Room> = model
         .rooms
         .iter()
-        .filter(|r| r.level == roof.level && r.room_type.has_ceiling() && slopes.iter().any(|s| s.contains(crate::poly::centre(&r.polygon))))
+        .filter(|r| {
+            r.level == roof.level
+                && r.room_type.has_ceiling()
+                && slopes.iter().any(|s| s.rings.iter().any(|ring| cadcraft_geom::point_in_polygon(ring, crate::poly::centre(&r.polygon))))
+        })
         .collect();
 
     if rooms.is_empty() {
@@ -151,12 +152,17 @@ pub(super) fn plan(
     }
 
     // Check for floors of higher levels inside the roof outline
-    let higher_levels: Vec<u32> =
-        model.levels.iter().filter(|l| l.elevation > model.level(roof.level).map_or(0.0, |l| l.elevation)).map(|l| l.index).collect();
+    let roof_level_elev = model.level(roof.level).map_or(0.0, |l| l.elevation);
+    let higher_levels: Vec<u32> = model.levels.iter().filter(|l| l.elevation > roof_level_elev).map(|l| l.index).collect();
+
+    // Combine all rings from all slopes to form the roof outline
+    let roof_outline: Vec<Vec2> = slopes.iter().flat_map(|s| s.rings.iter().flat_map(|r| r.clone())).collect();
+
     for level in higher_levels {
-        let has_floor = model.rooms.iter().any(|r| {
-            r.level == level && r.room_type.has_floor() && cadcraft_geom::point_in_polygon(&slopes[0].outline, crate::poly::centre(&r.polygon))
-        });
+        let has_floor = model
+            .rooms
+            .iter()
+            .any(|r| r.level == level && r.room_type.has_floor() && cadcraft_geom::point_in_polygon(&roof_outline, crate::poly::centre(&r.polygon)));
         if has_floor {
             return Some(Err("a floor lies in it".into()));
         }
@@ -164,43 +170,31 @@ pub(super) fn plan(
 
     // Calculate span and bearing walls
     // We need to find the two walls that carry the roof at the eaves.
-    // For a gable, these are the walls parallel to the ridge.
-    // For a shed, one wall.
 
-    let ridge_dir = if slopes.len() == 2 {
-        // Ridge is the intersection of the two slopes.
-        // For a simple gable, it's parallel to the eaves.
-        slopes[0].ridge_dir()
-    } else {
-        slopes[0].eave_dir()
-    };
+    // Determine the direction up the slope (square to the ridge).
+    let d = slopes[0].grad.normalized();
 
-    // Find walls parallel to the ridge (or perpendicular to the slope direction)
-    let mut bearing_walls: Vec<(ArchId, f64)> = Vec::new(); // (wall_id, distance from center along slope normal)
+    // Find bearing walls. These are walls that run along the eaves.
+    let mut bearing_walls: Vec<(ArchId, f64)> = Vec::new();
 
-    // This is a simplified heuristic. We look for walls that are "framed" (have studs) and lie along the eaves.
-    // The eaves are the lowest points of the slopes.
+    // The ridge direction is perpendicular to `d`.
+    let ridge_dir = d.perp();
 
-    // Let's find the eave lines.
-    let eave_lines: Vec<(Vec2, Vec2)> = slopes.iter().flat_map(|s| s.eave_edges()).collect();
-
-    // Find walls that align with these eaves
     for w in walls {
         if w.stud.is_none() {
             continue;
-        } // Must have studs to bear load
+        }
 
         let w_dir = (w.wall.end - w.wall.start).normalized();
-        // Check if wall is parallel to any eave
-        for (a, b) in &eave_lines {
-            let e_dir = (*b - *a).normalized();
-            if (w_dir.cross(e_dir)).abs() < 0.01 {
-                // Check if wall is close to the eave line
-                let dist = crate::poly::point_segment_dist(w.wall.start, *a, *b);
-                if dist < 0.5 {
-                    // Within 0.5m of the eave
-                    bearing_walls.push((w.wall.id, 0.0));
-                }
+
+        // Check if wall is parallel to the ridge (i.e., perpendicular to the slope direction `d`)
+        if (w_dir.cross(ridge_dir)).abs() < 0.01 {
+            // Check if wall is close to the eave.
+            let mid = w.wall.start.mid(w.wall.end);
+            let dist = crate::poly::point_polygon_dist(&roof_outline, mid);
+
+            if dist < 0.5 {
+                bearing_walls.push((w.wall.id, 0.0));
             }
         }
     }
@@ -213,46 +207,32 @@ pub(super) fn plan(
         return Some(Err("nothing carries it at one side".into()));
     }
 
-    // If we have only one bearing wall and it's a gable, we might be missing the other side or it's a shed.
-    // If we have 2, good. If more than 2, it's complex (maybe a T-junction or irregular).
-    // For now, assume 2 for gable, 1 for shed.
-
     let (bearing, span) = if slopes.len() == 1 {
-        // Shed roof: one bearing wall? Or two? Shed usually has one high wall and one low wall.
-        // Trusses span between them.
         if bearing_walls.len() < 2 {
-            // Try to find the opposite wall even if not explicitly "bearing" in our list?
-            // For now, if we don't find 2, we fail.
             return Some(Err("nothing carries it at one side".into()));
         }
-        // Take the two furthest apart?
         let ids: Vec<ArchId> = bearing_walls.iter().map(|(id, _)| *id).collect();
-        // Calculate span between them.
-        // This requires projecting their positions onto the slope normal.
-        let normal = slopes[0].normal();
         let pos = |id: ArchId| -> f64 {
-            let w = model.wall(id).expect("wall exists");
+            let w = model.wall(id)?;
             let mid = w.start.mid(w.end);
-            mid.dot(normal)
+            Some(mid.dot(d))
         };
-        let p0 = pos(ids[0]);
-        let p1 = pos(ids[1]);
+        let p0 = pos(ids[0]).unwrap_or(0.0);
+        let p1 = pos(ids[1]).unwrap_or(0.0);
         let span = (p0.min(p1), p0.max(p1));
         ([ids[0], ids[1]], span)
     } else {
-        // Gable: two bearing walls
         if bearing_walls.len() < 2 {
             return Some(Err("nothing carries it at one side".into()));
         }
         let ids: Vec<ArchId> = bearing_walls.iter().map(|(id, _)| *id).collect();
-        let normal = slopes[0].normal();
         let pos = |id: ArchId| -> f64 {
-            let w = model.wall(id).expect("wall exists");
+            let w = model.wall(id)?;
             let mid = w.start.mid(w.end);
-            mid.dot(normal)
+            Some(mid.dot(d))
         };
-        let p0 = pos(ids[0]);
-        let p1 = pos(ids[1]);
+        let p0 = pos(ids[0]).unwrap_or(0.0);
+        let p1 = pos(ids[1]).unwrap_or(0.0);
         let span = (p0.min(p1), p0.max(p1));
         ([ids[0], ids[1]], span)
     };
@@ -265,10 +245,7 @@ pub(super) fn plan(
     // Determine kind
     let asked = roof.framing.as_ref().and_then(|f| f.truss_kind);
     let kind = if let Some(k) = asked {
-        // Validate asked kind
-        // Map doc kind to local kind
-        let doc_kind = k;
-        match doc_kind {
+        match k {
             cadcraft_doc::arch::TrussKind::Mono if slopes.len() != 1 => return Some(Err("a mono truss needs a shed roof".into())),
             cadcraft_doc::arch::TrussKind::Mono => TrussKind::Mono,
             _ if slopes.len() == 1 => return Some(Err("a shed roof takes mono trusses".into())),
@@ -286,7 +263,6 @@ pub(super) fn plan(
             }
         }
     } else {
-        // Auto-select
         if slopes.len() == 1 {
             TrussKind::Mono
         } else if is_vaulted {
@@ -304,10 +280,7 @@ pub(super) fn plan(
     let foot = if kind == TrussKind::Scissor {
         None
     } else {
-        // The bottom chord lies on the ceiling board.
-        // For flat ceilings, this is the ceiling height.
         if is_vaulted {
-            // Should have been caught by validation if not scissor
             return Some(Err("over a vaulted ceiling only a scissor truss fits".into()));
         }
         heights.first().copied()
@@ -316,21 +289,13 @@ pub(super) fn plan(
     // Check if ceiling is higher than eaves
     if let Some(f) = foot {
         // Eave height is the lowest point of the roof.
-        let eave_z = slopes.iter().map(|s| s.eave_height()).fold(f64::INFINITY, f64::min);
+        let eave_z = slopes.iter().map(|s| s.z0).fold(f64::INFINITY, f64::min);
         if f > eave_z + 0.002 {
             return Some(Err("its ceiling is higher than its eaves".into()));
         }
     }
 
-    Some(Ok(TrussPlan {
-        kind,
-        d: slopes[0].normal(), // Direction up the slope? No, "Up the first slope, square to the ridge".
-        // The spec says "Up the first slope, square to the ridge".
-        // This is likely the direction vector perpendicular to the ridge, pointing up the slope.
-        span,
-        foot,
-        bearing,
-    }))
+    Some(Ok(TrussPlan { kind, d, span, foot, bearing }))
 }
 
 #[cfg(test)]
@@ -338,8 +303,7 @@ mod tests {
     use super::*;
     use crate::frame::HouseFrame;
     use crate::frame::roof::slopes;
-    use cadcraft_doc::arch::framing::FramingSystem;
-    use cadcraft_doc::arch::{ArchModel, FrameSettings, Level, Roof, RoofStyle, Room, RoomType, Wall};
+    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, Roof, RoofStyle, Room, RoomType, Wall};
     use cadcraft_geom::Vec2;
 
     fn house() -> ArchModel {
@@ -369,31 +333,20 @@ mod tests {
         m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
 
         let frame = HouseFrame::make(&m, None);
-        let walls = frame.walls.values().map(|p| &p.input).collect::<Vec<_>>(); // Simplified access
-        // We need WallAt objects. HouseFrame doesn't expose them directly in a simple way for this test.
-        // We'll use the internal API or reconstruct them.
-        // For the test, we can call the plan function directly if we can get the slopes and walls.
-
-        // Let's use the public API of HouseFrame to get the frame, then extract what we need.
-        // Actually, `plan` is `pub(super)`, so it's accessible in tests within the crate.
-
-        let slopes = slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
             .walls
             .iter()
-            .map(|w| {
-                // Construct a minimal WallAt for testing
-                WallAt {
-                    wall: w,
-                    span: Some((0.0, 2.4)),
-                    stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
-                    outer: cadcraft_doc::arch::Side::Right,
-                    strips: vec![],
-                }
+            .map(|w| WallAt {
+                wall: w,
+                span: Some((0.0, 2.4)),
+                stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
+                outer: cadcraft_doc::arch::Side::Right,
+                strips: vec![],
             })
             .collect();
 
         let dormers = vec![];
+        let slopes = slopes(&m.roofs[0], &Default::default()).0;
 
         let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
         assert!(result.is_some());
