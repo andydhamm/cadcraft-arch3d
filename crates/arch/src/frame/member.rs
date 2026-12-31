@@ -431,9 +431,6 @@ pub struct Member {
 
 /// The longest edge of `b` along its grain.
 pub(super) fn length_of(b: &Board) -> f64 {
-    // (body unchanged; only the visibility is noted here)
-    #[length_of_body]
-}
     let at = |plane: [f64; 3], p: &Vec2| plane[0] * p.x + plane[1] * p.y + plane[2];
     if b.along == Vec2::ZERO {
         return match b.tilt {
@@ -652,7 +649,7 @@ mod tests {
             assert!(back.piece().is_some(), "{text}");
         }
         // A piece laid by hand is called by its own count, reads back to itself, and is stored by nothing.
-        let _added = MemberKey { host: Host::new(Framed::Wall, ArchId(0)), role: MemberRole::Stud, place: Place::Added(3), nth: 0 };
+        let added = MemberKey { host: Host::new(Framed::Wall, ArchId(0)), role: MemberRole::Stud, place: Place::Added(3), nth: 0 };
         assert_eq!(added.to_string(), "w0/stud@added3");
         assert_eq!(added.to_string().parse::<MemberKey>().unwrap_or_else(|e| panic!("{e}")), added);
         assert!(added.piece().is_none());
