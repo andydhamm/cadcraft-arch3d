@@ -541,16 +541,21 @@ fn write_entities(w: &mut W, d: &Drawing, ms_br: &str, ps_brs: &[(String, String
             }
             w.t.extend(tags);
         };
-        for tags in crate::dxf_arch::proxy_polylines(&d.arch).into_iter().chain(crate::dxf_arch::proxy_layer_lines(&d.arch)) {
+        // The proxy geometry is the house as it will be: a demolished wall, opening,
+        // room or roof is not drawn for a foreign reader. The drawing's own model
+        // (and its CADCRAFT_ARCH record) keeps every mark.
+        let staged = cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After);
+        let proxy_model = staged.as_ref().unwrap_or(&d.arch);
+        for tags in crate::dxf_arch::proxy_polylines(proxy_model).into_iter().chain(crate::dxf_arch::proxy_layer_lines(proxy_model)) {
             proxy("LWPOLYLINE", crate::dxf_arch::ARCH_PROXY_LAYER, tags);
         }
-        for (layer, tags) in crate::dxf_arch::proxy_opening_polylines(&d.arch) {
+        for (layer, tags) in crate::dxf_arch::proxy_opening_polylines(proxy_model) {
             proxy("LWPOLYLINE", &layer, tags);
         }
-        for tags in crate::dxf_arch::proxy_room_polylines(&d.arch) {
+        for tags in crate::dxf_arch::proxy_room_polylines(proxy_model) {
             proxy("LWPOLYLINE", crate::dxf_arch::ARCH_ROOM_LAYER, tags);
         }
-        for tags in crate::dxf_arch::proxy_roof_polylines(&d.arch) {
+        for tags in crate::dxf_arch::proxy_roof_polylines(proxy_model) {
             proxy("LWPOLYLINE", crate::dxf_arch::ARCH_ROOF_LAYER, tags);
         }
         for (kind, layer, tags) in crate::dxf_arch::proxy_view_entities(&d.arch) {

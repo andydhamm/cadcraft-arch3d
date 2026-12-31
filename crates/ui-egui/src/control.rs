@@ -9,6 +9,7 @@
 //! - `plan.see {target}`: whether an arch object is drawn in the plan where a click takes it
 //! - `view3d.see {target}`: whether a click at the target's projected centre strikes it in the 3D panel
 //! - `view3d.blank {on}`: draw the 3D panel's frame without the scene's meshes
+//! - `view3d.stage {stage}`: show the 3D panel's house as built, or as it will be after the remodel
 //! - `engine.commands`: every command with menu path, aliases, params and enablement
 //! - `drawing.inspect {entities?, layers?, …, limit?}`: drawing summary; entities and full lists opt-in (verifies agent work)
 //! - `ui.inspect`: UI state, canvas rect, view, performance
@@ -282,6 +283,11 @@ const METHODS: &[(&str, &str, &str)] = &[
         "{on}",
         "While on, the 3D panel draws its frame without the scene's meshes (backdrop, horizon and tone mapping stay; exposure held). Not saved.",
     ),
+    (
+        "view3d.stage",
+        "{stage: \"asBuilt\"|\"after\"}",
+        "Show the 3D panel's house as built, or as it will be after the remodel. View state only: no command, no undo step, not saved.",
+    ),
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
     (
@@ -478,6 +484,7 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         "ui": serde_json::to_value(&app.ui).unwrap_or_default(),
         "workspaceView": workspace_view(app, ctx),
         "popup": popup,
+        "editBar": app.edit_bar.inspect(),
         "menuBar": menu_bar,
         "popupRect": popup_rect,
         "planTabsRect": plan_tabs_rect,
@@ -630,6 +637,19 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             app.pane3d.blank = on;
             ctx.request_repaint();
             ok(json!({"on": on}))
+        }
+        "view3d.stage" => {
+            let Some(word) = p.get("stage").and_then(Value::as_str) else { return err("missing `stage` (\"asBuilt\" or \"after\")") };
+            let on = if word.eq_ignore_ascii_case("asBuilt") {
+                true
+            } else if word.eq_ignore_ascii_case("after") {
+                false
+            } else {
+                return err(format!("unknown stage `{word}` (asBuilt or after)"));
+            };
+            app.pane3d.set_as_built(on);
+            ctx.request_repaint();
+            ok(json!({"stage": if on { "asBuilt" } else { "after" }}))
         }
         "plan.see" => {
             let Some(target) = s("target") else { return err("missing `target`") };

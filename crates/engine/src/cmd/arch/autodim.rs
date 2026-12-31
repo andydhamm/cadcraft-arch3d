@@ -279,7 +279,12 @@ fn reconcile(doc: &mut Drawing, level: u32, kinds: &[AutoRowKind], old: &[AutoDi
     let mut changed = false;
     let mut out: Vec<AutoDimRow> = old.iter().filter(|r| r.edited).cloned().collect();
     let mut used = vec![false; old.len()];
-    for row in exterior_rows(&doc.arch, level, kinds) {
+    // The rows come from the house as it will be: marking a wall demolish takes its
+    // dimension points away, unmarking brings them back. `run_dimauto` and `regenerate`
+    // both come through here, so both see the After copy.
+    let staged = cadcraft_arch::stage::at_stage(&doc.arch, cadcraft_arch::stage::Stage::After);
+    let model = staged.as_ref().unwrap_or(&doc.arch);
+    for row in exterior_rows(model, level, kinds) {
         if old.iter().any(|o| o.edited && o.side == row.side && o.kind == row.kind) {
             continue;
         }

@@ -41,6 +41,9 @@ pub mod credits;
 pub mod dialogs;
 pub mod docking;
 mod drawing_fonts;
+/// The one table of what can be done with what is selected (phase 35).
+pub(crate) mod edit_actions;
+pub mod edit_bar;
 pub mod fault;
 pub mod floor_control;
 pub mod framework;
@@ -174,6 +177,8 @@ pub struct UiState {
     pub show_palettes: bool,
     pub show_toolbar: bool,
     pub show_file_tabs: bool,
+    /// Whether the edit toolbar lies over the bottom of the plan and the 3D view.
+    pub show_edit_bar: bool,
     pub show_status_bar: bool,
     pub show_command_line: bool,
     pub show_viewcube: bool,
@@ -290,6 +295,7 @@ impl Default for UiState {
             show_palettes: true,
             show_toolbar: true,
             show_file_tabs: true,
+            show_edit_bar: true,
             show_status_bar: true,
             show_command_line: true,
             show_viewcube: true,
@@ -460,6 +466,8 @@ pub struct CadApp {
     pub opening: opening::Opening,
     /// The electrical tools armed in the plan and the 3D pane.
     pub electrical: electrical_tools::ElectricalTools,
+    /// What the edit toolbar drew last in each pane, and the place clicked last ([`edit_bar`]).
+    pub(crate) edit_bar: edit_bar::EditBar,
     /// The Save As dialog's choices while it is open ([`saveas`]).
     pub saveas: Option<saveas::SaveAsState>,
     /// LISP files named at launch that wait for the drawings being read ([`Self::open_lisp_files_after_reads`]).
@@ -676,6 +684,7 @@ impl CadApp {
             preview_generation: 0,
             opening: opening::Opening::default(),
             electrical: electrical_tools::ElectricalTools::default(),
+            edit_bar: edit_bar::EditBar::default(),
             saveas: None,
             launch_lisp: LaunchLisp::default(),
             integrated_titlebar: false,

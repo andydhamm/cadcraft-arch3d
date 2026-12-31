@@ -182,6 +182,18 @@ fn tableexport_writes_csv() {
 }
 
 #[test]
+fn tableexport_writes_html_with_escaped_text() {
+    let (mut s, h) = session();
+    set(&mut s, &h, 0, 0, "Status");
+    set(&mut s, &h, 1, 0, "demolish <&>");
+    let r = s.execute("tableexport", &json!({ "handle": h, "format": "html" })).unwrap();
+    assert!(r["html"].as_str().unwrap().contains("<table>"));
+    assert!(r["html"].as_str().unwrap().contains("demolish &lt;&amp;&gt;"));
+    assert!(r.get("csv").is_none());
+    assert!(s.execute("tableexport", &json!({ "handle": h, "format": "xml" })).is_err());
+}
+
+#[test]
 fn hostile_formulas_never_panic() {
     let (mut s, h) = session();
     let long = format!("={}", "A1+".repeat(2000));

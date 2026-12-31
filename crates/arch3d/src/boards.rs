@@ -362,13 +362,39 @@ fn plain_def(base: &str) -> Option<MaterialDef> {
     Some(MaterialDef { base_color: c, roughness, ..Default::default() })
 }
 
+/// The timber of a new wall's frame: lighter than the existing timber (`plain_def`), so the
+/// two read apart in the 3D view and in greyscale. The mesh keeps its name; only the material
+/// carries the status, through the `:new` suffix `materials` writes below.
+const NEW_FRAME: [f32; 4] = [0.85, 0.66, 0.38, 1.0];
+
 /// Add the definitions, with their pictures, of the materials of these parts to `scene`.
 pub(crate) fn materials(model: &ArchModel, scene: &mut Scene3d) {
+    // A frame mesh of a host that reads new carries the status in its material, so the
+    // definition below can colour it apart from the existing timber. A drawing without
+    // marks renames nothing and writes the same materials as before.
+    for mesh in &mut scene.meshes {
+        if mesh.material.starts_with("frame-") && !mesh.material.contains(':') {
+            let kind = match crate::incremental::object_kind_of(mesh) {
+                crate::ObjectKind::Wall => "wall",
+                crate::ObjectKind::Room => "room",
+                crate::ObjectKind::Roof => "roof",
+                _ => "",
+            };
+            if !kind.is_empty() && model.effective_status(kind, mesh.object) == Some(cadcraft_doc::arch::ObjectStatus::New) {
+                mesh.material.push_str(":new");
+            }
+        }
+    }
     let ours = |n: &&String| OURS.iter().any(|p| n.starts_with(p));
     let names: std::collections::BTreeSet<String> = scene.meshes.iter().map(|m| &m.material).filter(ours).cloned().collect();
     for name in names {
         let (base, key) = name.split_once(':').unwrap_or((&name, ""));
-        let Some(def) = MaterialRef::parse(key).map(|m| crate::paint::ref_def(model, &m)).or_else(|| plain_def(base)) else { continue };
+        let def = if base.starts_with("frame-") && key == "new" {
+            Some(MaterialDef { base_color: NEW_FRAME, roughness: 0.7, ..Default::default() })
+        } else {
+            MaterialRef::parse(key).map(|m| crate::paint::ref_def(model, &m)).or_else(|| plain_def(base))
+        };
+        let Some(def) = def else { continue };
         crate::paint::add_images(model, scene, &def);
         scene.materials.insert(name, def);
     }
@@ -483,6 +509,29 @@ mod tests {
         let bare = Scene3d::build(&ArchModel { frame: None, ..m.clone() });
         let roof = bare.meshes.iter().filter(|m| m.material.starts_with("roof")).map(|m| m.bounds().max[2]).fold(0.0, f64::max);
         assert!(top("frame-rafter") <= roof + 1e-4, "{} {roof}", top("frame-rafter"));
+    }
+
+    #[test]
+    fn a_new_walls_frame_is_coloured_apart_through_its_material() {
+        let m = framed();
+        let bare = Scene3d::build(&m);
+        assert!(!bare.materials.keys().any(|k| k.contains(":new")), "no marks: no new-work material");
+        let mut marked = m.clone();
+        marked.set_status("wall", ArchId(1), Some(cadcraft_doc::arch::ObjectStatus::New));
+        let scene = Scene3d::build(&marked);
+        let (existing, fresh) =
+            (scene.materials.get("frame-stud").expect("existing timber"), scene.materials.get("frame-stud:new").expect("new-work timber"));
+        assert!(
+            fresh.base_color[..3].iter().zip(existing.base_color[..3].iter()).all(|(a, b)| a > b),
+            "new studs are lighter: {fresh:?} vs {existing:?}"
+        );
+        let fresh_mesh = scene.meshes.iter().find(|m| m.material == "frame-stud:new").expect("a new-work stud mesh");
+        assert_eq!(crate::object_key(fresh_mesh).kind, crate::ObjectKind::Wall, "the mesh is still found as its wall's");
+        assert_eq!(
+            scene.meshes.iter().filter(|m| m.material.starts_with("frame-stud")).count(),
+            bare.meshes.iter().filter(|m| m.material.starts_with("frame-stud")).count(),
+            "colouring adds no stud"
+        );
     }
 
     /// What stands on a wall goes with the wall's finish, not with the floor's.

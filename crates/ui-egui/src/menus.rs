@@ -148,9 +148,13 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.animations", "Animation Effects", &[], None),
     ("ui.toggle.toolbar", "Tool Bar", &["Window", "Tool Bar"], None),
     ("ui.toggle.filetabs", "File Tab", &["Window", "File Tab"], None),
+    ("ui.toggle.editbar", "Edit Toolbar", &["Window", "Edit Toolbar"], None),
     ("ui.toggle.statusbar", "Status Bar", &["Window", "Status Bar"], None),
     ("ui.toggle.cmdline", "Command Line", &["Window", "Command Line"], Some("Cmd+9")),
     ("ui.show3d", "3D View", &["View", "3D View"], None),
+    ("view3d.stage.asbuilt", "As Built", &["View", "3D Stage", "As Built"], None),
+    ("view3d.stage.after", "After", &["View", "3D Stage", "After"], None),
+    ("view3d.stage", "3D Stage", &[], None),
     ("ui.maximize", "Maximize Pane", &["View", "Maximize Pane"], Some("Cmd+Shift+M")),
     ("ui.toggle.viewcube", "ViewCube", &["View", "ViewCube", "On"], None),
     ("ui.toggle.ucsicon", "UCS Icon", &["View", "UCS Icon", "On"], None),
@@ -410,6 +414,10 @@ fn run_ui_toggle_command(app: &mut CadApp, id: &str, params: &Value) -> Option<R
             toggle(&mut app.ui.show_file_tabs, params);
             Ok(Value::Null)
         }
+        "ui.toggle.editbar" => {
+            toggle(&mut app.ui.show_edit_bar, params);
+            Ok(Value::Null)
+        }
         "ui.toggle.statusbar" => {
             toggle(&mut app.ui.show_status_bar, params);
             Ok(Value::Null)
@@ -556,7 +564,33 @@ fn user_qsave(app: &mut CadApp) -> Option<Result<Value, String>> {
     app.hold_changed_save(&path, crate::save_changed::Save::Qsave).then_some(Ok(Value::Null))
 }
 
+/// The 3D panel's stage, typed or from the View menu: `view3d.stage.asbuilt` /
+/// `view3d.stage.after`, or `view3d.stage` with `{"stage": ...}` (and no parameters
+/// reports the stage shown). View state only — `set_as_built` runs no command and
+/// takes no undo step.
+fn run_stage_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    let on = match id {
+        "view3d.stage.asbuilt" => Some(true),
+        "view3d.stage.after" => Some(false),
+        "view3d.stage" => match params.get("stage").and_then(Value::as_str) {
+            Some(word) if word.eq_ignore_ascii_case("asBuilt") => Some(true),
+            Some(word) if word.eq_ignore_ascii_case("after") => Some(false),
+            Some(word) => return Some(Err(format!("unknown stage \"{word}\" (asBuilt or after)"))),
+            None => match params.get("on").and_then(Value::as_bool) {
+                Some(on) => Some(on),
+                None => return Some(Ok(json!({"stage": if app.pane3d.as_built { "asBuilt" } else { "after" }}))),
+            },
+        },
+        _ => return None,
+    }?;
+    app.pane3d.set_as_built(on);
+    Some(Ok(json!({"stage": if on { "asBuilt" } else { "after" }})))
+}
+
 fn run_settings_and_close_command(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
+    if let Some(result) = run_stage_command(app, id, params) {
+        return Some(result);
+    }
     if let Some(result) = run_preference_command(app, id, params) {
         return Some(result);
     }

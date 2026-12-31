@@ -43,6 +43,7 @@ const SETTINGS: &[Param] = &[
         may("color", "#rrggbb", ""),
         may("transparency", "0..90", ""),
     ]]),
+    may("stage", "\"asBuilt\"|\"demolition\"|\"new\"|null", "remodel stage, floor plans only"),
     may("zoom", "\"current\"|null", "part shown").of(&[&[
         must("center", "[x,y]", ""),
         must("width", "m", "width shown"),
@@ -172,6 +173,7 @@ pub(super) const TABLES: &[ParamTable] = &[
     table("planview.open", &[&[must("name", "text", "")]], ""),
     table("planview.close", &[&[may("name", "text", "default: the active view")]], ""),
     table("planview.list", &[], ""),
+    table("planview.stages", &[], "makes As Built, Demolition and New Work plan views"),
     table(
         "viewsheet",
         &[&[may("name", "text", ""), must("views", "[name|label, ...]", ""), may("paper", "paper name", ""), may("landscape", "bool", "")]],
@@ -216,7 +218,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         &[&[
             must(
                 "kind",
-                "door|window|cabinet|room|electrical|fixture|sheet|legend|material",
+                "door|window|cabinet|room|electrical|fixture|sheet|legend|material|demolition",
                 "legend: the symbols a plan view shows; material: swatches of the materials",
             ),
             may("columns", "[word, ...]", ""),
@@ -226,6 +228,11 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("group", "none|type", "rows by type"),
             may("view", "plan view name|all", "legend: whose symbols; default the open plan view"),
             may("room", "\"r0\"|name|all", "material: the room whose materials are listed"),
+            may(
+                "status",
+                "existing|demolish|new|null",
+                "door, window, cabinet or fixture: only objects that read as this status; null for no filter",
+            ),
         ]],
         "",
     ),
@@ -240,6 +247,11 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("group", "none|type", "rows by type"),
             may("view", "plan view name|all", "legend: whose symbols"),
             may("room", "\"r0\"|name|all", "material: whose materials"),
+            may(
+                "status",
+                "existing|demolish|new|null",
+                "door, window, cabinet or fixture: only objects that read as this status; null for no filter",
+            ),
         ]],
         "",
     ),
@@ -285,6 +297,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("beams", "bool", ""),
             may("framing", "bool", ""),
             may("members", "bool", "with framing: each piece of it"),
+            may("count", "bool", "with framing: the count of the frame, one row for each size and board"),
             may("foundations", "bool", ""),
             may("soffits", "bool", ""),
             may("trays", "bool", ""),
@@ -317,6 +330,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("dimensions", "bool", ""),
             may("poche", "bool", "the fills between wall faces"),
             may("plan", "true|view name", "what the plan shows"),
+            may("stage", "\"asBuilt\"|\"after\"", "rooms and roofs as built, or as they will be"),
         ]],
         "",
     ),

@@ -16,6 +16,7 @@ pub const DEFAULT_INT_THICKNESS: f64 = 0.1;
 pub const DEFAULT_WALL_HEIGHT: f64 = 2.7;
 
 pub mod archdetect;
+pub mod as_built;
 pub mod autodim;
 pub mod backdrop;
 pub mod backsplash;
@@ -76,6 +77,7 @@ pub mod niche;
 pub mod opening;
 pub mod opening_center;
 pub mod opening_edit;
+pub mod opening_join;
 pub mod outlets_auto;
 pub mod paint;
 pub(crate) mod params;
@@ -105,7 +107,9 @@ pub mod sheets;
 pub mod site;
 pub(crate) mod site_inspect;
 pub mod soffit;
+pub mod stage_param;
 pub mod stair;
+pub mod status;
 pub mod stretch;
 pub mod sun;
 pub mod sunangle;
@@ -219,6 +223,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(plant::specs());
     v.extend(defaults::specs());
     v.extend(opening_center::specs());
+    v.extend(opening_join::specs());
     v.extend(lightfixture::specs());
     v.extend(lightset::specs());
     v.extend(connections::specs());
@@ -243,6 +248,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(cabinet_face::specs());
     v.extend(schedule::specs());
     v.extend(title_block::specs());
+    v.extend(status::specs());
     v
 }
 

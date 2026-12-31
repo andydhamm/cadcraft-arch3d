@@ -188,11 +188,14 @@ pub struct PlanFill {
     pub role: MemberRole,
     pub ring: Vec<Vec2>,
     pub handle: Handle,
+    /// The status of the wall the piece belongs to, when the drawing has marks; `None` for a
+    /// drawing without marks and for pieces of a host that carries no status.
+    pub status: Option<cadcraft_doc::arch::ObjectStatus>,
 }
 
 impl PlanFill {
     pub fn new(layer: &str, role: MemberRole, ring: Vec<Vec2>, handle: Handle) -> PlanFill {
-        PlanFill { layer: layer.to_string(), role, ring, handle }
+        PlanFill { layer: layer.to_string(), role, ring, handle, status: None }
     }
 }
 
@@ -256,6 +259,18 @@ pub fn active_view(model: &ArchModel) -> Option<&PlanView> {
 /// The level `view` opens at: its own level when set and in range, else `model.plan_level`.
 pub fn opened_level(model: &ArchModel, view: Option<&PlanView>) -> Option<u32> {
     view.and_then(|v| v.level).filter(|l| usize::try_from(*l).is_ok_and(|i| i < model.levels.len())).or(model.plan_level)
+}
+
+/// Everything `view` adds at plan level `level`, from the staged copy of `model` when the
+/// view carries a remodel stage, so its labels are those of the stage, not of the live model.
+pub fn annotate_staged(model: &ArchModel, view: Option<&PlanView>, level: Option<u32>) -> PlanAnnotation {
+    match view.and_then(|v| v.stage) {
+        Some(stage) => {
+            let staged = crate::stage::view_model(model, stage);
+            annotate(&staged, view, level)
+        }
+        None => annotate(model, view, level),
+    }
 }
 
 /// Everything `view` (the plan with no view when `None`) adds at plan level `level`.

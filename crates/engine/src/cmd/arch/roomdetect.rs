@@ -78,21 +78,25 @@ fn run_roomdetect(s: &mut Session, p: &Value) -> Result<Value> {
     if dry {
         // Dry run: read-only. Must not call `doc_mut()` or `touch_arch()`.
         let d = s.doc()?;
-        let all = cadcraft_arch::room::detect_rooms(&d.arch);
+        // Rooms count with existing and new objects only.
+        let staged = cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After);
+        let model = staged.as_ref().unwrap_or(&d.arch);
+        let all = cadcraft_arch::room::detect_rooms(model);
         let detected: Vec<cadcraft_arch::Room> = match level_filter {
             Some(l) => all.into_iter().filter(|r| r.level == l).collect(),
             None => all,
         };
         let rooms: Vec<Value> = detected
             .iter()
-            .map(|r| {
-                room_json(r.level, r.room_type, cadcraft_arch::area::interior_area(r), cadcraft_arch::area::standard_area(&d.arch, r), &r.polygon)
-            })
+            .map(|r| room_json(r.level, r.room_type, cadcraft_arch::area::interior_area(r), cadcraft_arch::area::standard_area(model, r), &r.polygon))
             .collect();
         Ok(json!({"rooms": rooms, "count": detected.len()}))
     } else {
         let d = s.doc_mut()?;
-        let all = cadcraft_arch::room::detect_rooms(&d.arch);
+        // Rooms count with existing and new objects only.
+        let staged = cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After);
+        let model = staged.as_ref().unwrap_or(&d.arch);
+        let all = cadcraft_arch::room::detect_rooms(model);
         let mut detected: Vec<cadcraft_arch::Room> = match level_filter {
             Some(l) => all.into_iter().filter(|r| r.level == l).collect(),
             None => all,
@@ -210,6 +214,7 @@ fn run_roomdetect(s: &mut Session, p: &Value) -> Result<Value> {
                 tray.room = room.id;
             }
         }
+        // Standard areas are measured against the walls that stay: `refresh_areas` stages.
         cadcraft_arch::area::refresh_areas(&mut d.arch);
         d.touch_arch();
 

@@ -36,6 +36,14 @@ pub struct LegendRow {
     pub lines: Lines,
     /// A surface that shows the row's material.
     pub swatch: Option<Surface>,
+    /// The ink of the sample's lines, when it is not the table's own: grey for what stays.
+    /// What goes or is built keeps the object's own ink in the plan, so its sample takes
+    /// the table's own ink (`None`), white on a dark background and black on paper.
+    pub ink: Option<[u8; 3]>,
+    /// The fill of the sample's closed shape, when it is filled: new work only.
+    pub fill: Option<[u8; 3]>,
+    /// The sample is filled in the table's own ink, as its lines are: new work only.
+    pub fill_own: bool,
 }
 
 /// Which of `columns` shows symbols or swatches.
@@ -64,8 +72,31 @@ impl Legend {
 }
 
 /// The rows of any schedule of a drawing. A legend asks the drawing which layers its view shows; the other kinds go by
-/// the model alone.
+/// the model alone. Schedules count with existing and new objects only: the drawing is staged once here,
+/// and the staged drawing's rows are the same rows the unmarked drawing gives.
 pub fn rows_in(d: &Drawing, s: &Schedule) -> Vec<LegendRow> {
+    // A schedule filtered to what is to be demolished lists the demolished objects, so it
+    // reads the drawing as stored; every other schedule lists what will stand.
+    if s.status == Some(cadcraft_doc::arch::ObjectStatus::Demolish) {
+        return match s.kind {
+            ScheduleKind::Legend => legend_rows(d, s),
+            ScheduleKind::Material => crate::material_rows::rows(&d.arch, s),
+            _ => schedule::rows(&d.arch, s).into_iter().map(|row| LegendRow { row, ..LegendRow::default() }).collect(),
+        };
+    }
+    // A demolition list reads the drawing as stored: staging to what will stand would take
+    // everything it lists out of it.
+    if s.kind == ScheduleKind::Demolition {
+        return schedule::rows(&d.arch, s).into_iter().map(|row| LegendRow { row, ..LegendRow::default() }).collect();
+    }
+    // A legend stages itself by its view, so it must see the drawing as stored.
+    if s.kind != ScheduleKind::Legend
+        && let Some(arch) = crate::stage::at_stage(&d.arch, crate::stage::Stage::After)
+    {
+        let mut staged = d.clone();
+        staged.arch = arch;
+        return rows_in(&staged, s);
+    }
     match s.kind {
         ScheduleKind::Legend => legend_rows(d, s),
         ScheduleKind::Material => crate::material_rows::rows(&d.arch, s),
@@ -83,15 +114,22 @@ pub fn symbol_drawing(lines: &Lines) -> Option<CellDrawing> {
 }
 
 fn legend_rows(d: &Drawing, s: &Schedule) -> Vec<LegendRow> {
-    let model = &d.arch;
+    let original = &d.arch;
     let view = match &s.view {
         // A legend of a view that is gone shows nothing: there is no such drawing to explain.
-        Some(name) => match model.plan_view(name) {
+        Some(name) => match original.plan_view(name) {
             Some(v) => Some(v),
             None => return Vec::new(),
         },
         None => None,
     };
+    // The symbols are those of the model the view draws: its stage's model when it has one,
+    // else what will stand, as `rows_in` used to stage for every legend.
+    let staged = match view.and_then(|v| v.stage) {
+        Some(stage) => Some(crate::stage::view_model(original, stage)),
+        None => crate::stage::at_stage(original, crate::stage::Stage::After),
+    };
+    let model = staged.as_ref().unwrap_or(original);
     let layers = layers_of(d, view);
     let shown = |name: &str| layers.iter().find(|l| l.name.eq_ignore_ascii_case(name)).is_none_or(|l| l.on && !l.frozen);
     let level = s.level.or_else(|| view.and_then(|v| v.level));
@@ -115,7 +153,78 @@ fn legend_rows(d: &Drawing, s: &Schedule) -> Vec<LegendRow> {
     for stair in model.stairs.iter().filter(|x| shown(if x.layer.is_empty() { "A-STAIR" } else { &x.layer })) {
         add_stair(&mut out, model, stair, level);
     }
-    out.0.into_values().map(|e| into_row(e, &s.columns)).collect()
+    let mut rows: Vec<LegendRow> = out.0.into_values().map(|e| into_row(e, &s.columns)).collect();
+    // The stage's own rows come last: one for each status the view really shows, with the
+    // sample the stage look draws. As Built draws both its statuses in the normal ink, so
+    // it gets none; a view without a stage draws as today, so it gets none either.
+    if let Some(view) = view {
+        rows.extend(status_rows(original, view, &s.columns));
+    }
+    rows
+}
+
+/// One row for each status a demolition or new-work view really shows, in the order the
+/// plan draws them: what stays, then what goes or is built.
+fn status_rows(model: &cadcraft_doc::arch::ArchModel, view: &PlanView, columns: &[String]) -> Vec<LegendRow> {
+    use cadcraft_doc::arch::{ObjectStatus, PlanViewStage};
+    let (staged, statuses) = match view.stage {
+        Some(PlanViewStage::Demolition) => (crate::stage::as_built_model(model), [ObjectStatus::Existing, ObjectStatus::Demolish]),
+        Some(PlanViewStage::NewWork) => {
+            (crate::stage::at_stage(model, crate::stage::Stage::After).unwrap_or_else(|| model.clone()), [ObjectStatus::Existing, ObjectStatus::New])
+        }
+        _ => return Vec::new(),
+    };
+    let mut rows = Vec::new();
+    for status in statuses {
+        let members: Vec<String> = staged
+            .status_objects()
+            .into_iter()
+            .filter(|&(kind, id)| model.effective_status(kind, id).filter(|s| s.is_known()).unwrap_or(ObjectStatus::Existing) == status)
+            .filter_map(|(kind, id)| ArchModel::status_key(kind, id))
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        let (code, name, lines, ink, fill, fill_own) = match status {
+            ObjectStatus::Existing => {
+                ("EX", status.display(), vec![vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)]], Some([128, 128, 128]), None, false)
+            }
+            ObjectStatus::Demolish => (
+                "DE",
+                status.display(),
+                vec![
+                    vec![Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.0)],
+                    vec![Vec2::new(0.9, 0.0), Vec2::new(1.5, 0.0)],
+                    vec![Vec2::new(1.8, 0.0), Vec2::new(2.4, 0.0)],
+                ],
+                // Dashed in the object's own ink, hollow: the table's own ink, not black.
+                None,
+                None,
+                false,
+            ),
+            ObjectStatus::New => (
+                "NW",
+                status.display(),
+                vec![vec![Vec2::new(-0.5, -0.5), Vec2::new(0.5, -0.5), Vec2::new(0.5, 0.5), Vec2::new(-0.5, 0.5), Vec2::new(-0.5, -0.5)]],
+                // Filled in the object's own ink, as in the plan: the table's own ink, not black.
+                None,
+                None,
+                true,
+            ),
+            ObjectStatus::Unknown(_) => continue,
+        };
+        let cells = columns
+            .iter()
+            .map(|c| match c.as_str() {
+                SYMBOL_COLUMN | "code" => code.to_string(),
+                "name" => name.to_string(),
+                "count" => members.len().to_string(),
+                _ => String::new(),
+            })
+            .collect();
+        rows.push(LegendRow { row: ScheduleRow::new(code.to_string(), members, cells), lines, ink, fill, fill_own, ..Default::default() });
+    }
+    rows
 }
 
 fn into_row(e: Entry, columns: &[String]) -> LegendRow {
@@ -129,7 +238,7 @@ fn into_row(e: Entry, columns: &[String]) -> LegendRow {
             _ => String::new(),
         })
         .collect();
-    LegendRow { row: ScheduleRow::new(e.code.to_string(), e.members, cells), lines: e.lines, swatch: None }
+    LegendRow { row: ScheduleRow::new(e.code.to_string(), e.members, cells), lines: e.lines, ..Default::default() }
 }
 
 /// The layers as a sheet shows them for `view`: as they were before any plan view was opened, then by its rules.
@@ -337,6 +446,35 @@ mod tests {
         let ceiling = names(&d, &legend(Some("Reflected Ceiling")));
         assert_eq!(ceiling, ["Single-pole switch", "Three-way switch", "Ceiling light"], "it shows E-LITE, and with it the switches");
         assert!(names(&d, &legend(Some("no such view"))).is_empty());
+    }
+
+    #[test]
+    fn a_stage_legend_has_a_row_for_each_status_the_view_shows() {
+        use cadcraft_doc::arch::{ObjectStatus, PlanView, PlanViewStage};
+        let mut d = house();
+        // A second wall, demolished, and a cabinet, new: the kinds differ, the rows do not.
+        let w2 = d.arch.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(8.0, 0.0), thickness: 0.2, height: 2.4, ..Wall::default() });
+        d.arch.set_status("wall", w2, Some(ObjectStatus::Demolish));
+        d.arch.cabinets.push(cadcraft_doc::arch::Cabinet::default());
+        d.arch.set_status("cabinet", ArchId(0), Some(ObjectStatus::New));
+        d.arch.plan_views.push(PlanView { name: "Demolition".into(), stage: Some(PlanViewStage::Demolition), ..PlanView::default() });
+        d.arch.plan_views.push(PlanView { name: "New Work".into(), stage: Some(PlanViewStage::NewWork), ..PlanView::default() });
+        let rows = rows_in(&d, &legend(Some("Demolition")));
+        let status: Vec<_> = rows.iter().filter(|r| ["Existing", "To be demolished"].contains(&r.row.cells[1].as_str())).collect();
+        assert_eq!(status.len(), 2);
+        assert_eq!(status[0].ink, Some([128, 128, 128]));
+        assert_eq!(status[0].fill, None);
+        assert_eq!(status[0].lines.len(), 1, "existing is one solid line");
+        assert_eq!(status[1].ink, None, "demolished takes the table's own ink, not fixed black");
+        assert!(!status[1].fill_own, "demolished is hollow");
+        assert!(status[1].lines.len() > 1, "demolished is dashed");
+        let rows = rows_in(&d, &legend(Some("New Work")));
+        let status: Vec<_> = rows.iter().filter(|r| ["Existing", "New"].contains(&r.row.cells[1].as_str())).collect();
+        assert_eq!(status.len(), 2);
+        assert_eq!(status[1].ink, None, "new work takes the table's own ink, not fixed black");
+        assert!(status[1].fill_own, "new work is filled in the table's own ink");
+        // A view without a stage gets no status row.
+        assert!(rows_in(&d, &legend(Some("Floor Plan"))).iter().all(|r| !["Existing", "New", "To be demolished"].contains(&r.row.cells[1].as_str())));
     }
 
     #[test]

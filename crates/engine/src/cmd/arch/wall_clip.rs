@@ -36,6 +36,8 @@ pub(crate) fn part_of(m: &ArchModel, ids: &[ArchId]) -> ArchModel {
     out.electrical = m.electrical.iter().filter(|e| held.contains(&e.wall)).cloned().collect();
     let own = |kind, id: ArchId| ((kind, id), id);
     let kept = out.walls.iter().map(|w| own("wall", w.id)).chain(out.openings.iter().map(|o| own("opening", o.id)));
+    let kept_map: std::collections::HashMap<_, _> = kept.clone().collect();
+    out.statuses = m.status_of_copies(&kept_map).into_iter().collect();
     out.paints = m.paint_of_copies(&kept.chain(out.electrical.iter().map(|e| own("electrical", e.id))).collect()).into_iter().collect();
     // Types, and those below them: a type below has none below itself.
     let mut names: Vec<&str> = Vec::new();
@@ -160,6 +162,21 @@ fn put(m: &mut ArchModel, part: &ArchModel, by: Vec2) -> Result<Vec<ArchId>> {
         let (Some(id), Some(group)) = (openings.get(&o.id), o.mull_group.and_then(|g| openings.get(&g))) else { continue };
         m.openings.iter_mut().filter(|x| x.id == *id).for_each(|x| x.mull_group = Some(*group));
     }
+    for (_, id) in &walls {
+        if let Some(f) = m.walls.iter_mut().find(|w| w.id == *id).and_then(|w| w.framing.as_mut()) {
+            // A paste moves a wall rigidly, so its changes by hand keep their distances from the start;
+            // only an opening they name becomes the paste's own.
+            for edit in &mut f.edits {
+                cadcraft_doc::arch::frame_edits::each_place_mut(edit, |p| {
+                    if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                        if let Some(new) = openings.get(opening) {
+                            *opening = *new;
+                        }
+                    }
+                });
+            }
+        }
+    }
     let mut now = HashMap::new();
     for e in &part.electrical {
         let Some(wall) = walls.get(&e.wall) else { continue };
@@ -169,6 +186,7 @@ fn put(m: &mut ArchModel, part: &ArchModel, by: Vec2) -> Result<Vec<ArchId>> {
     }
     now.extend(walls.iter().map(|(was, id)| (("wall", *was), *id)).chain(openings.iter().map(|(was, id)| (("opening", *was), *id))));
     m.paints.extend(part.paint_of_copies(&now));
+    m.statuses.extend(part.status_of_copies(&now));
     Ok(made)
 }
 

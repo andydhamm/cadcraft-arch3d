@@ -60,6 +60,23 @@ fn every_listed_method_is_answered() {
 }
 
 #[test]
+fn view3d_stage_switches_the_pane_by_agent_and_by_typed_command() {
+    let mut app = app();
+    assert_eq!(call(&mut app, "view3d.stage", json!({"stage": "asBuilt"})), json!({"ok": true, "result": {"stage": "asBuilt"}}));
+    assert!(app.pane3d.as_built, "the control method flips the pane");
+    assert_eq!(call(&mut app, "view3d.stage", json!({"stage": "after"}))["result"]["stage"], "after");
+    assert!(!app.pane3d.as_built);
+    assert_eq!(call(&mut app, "view3d.stage", json!({"stage": "future"}))["ok"], false);
+    assert!(!app.pane3d.as_built, "an unknown stage changes nothing");
+    let undo = app.session.state().map(|s| s.undo.len()).unwrap_or_default();
+    assert!(app.run("view3d.stage.asbuilt", json!({})).is_ok(), "typed form");
+    assert!(app.pane3d.as_built);
+    assert!(app.run("view3d.stage.after", json!({})).is_ok(), "typed form");
+    assert!(!app.pane3d.as_built);
+    assert_eq!(app.session.state().map(|s| s.undo.len()).unwrap_or_default(), undo, "a stage switch takes no undo step");
+}
+
+#[test]
 fn ping_answers() {
     assert_eq!(call(&mut app(), "ping", json!({})), json!({"ok": true, "result": "pong"}));
 }

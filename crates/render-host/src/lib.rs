@@ -61,8 +61,8 @@ struct State {
     /// The `arch_revision` and light set key the scene below was built for, and the scene.
     scene: Option<(u64, String, Scene3d)>,
     /// The scene with the cutaway's hidden objects removed, and the (revision, light-set key,
-    /// hidden-set key) it was made for; rebuilt only when one of the three changes.
-    filtered: Option<((u64, String, u64), Scene3d)>,
+    /// hidden-set key, as-built) it was made for; rebuilt only when one of the four changes.
+    filtered: Option<((u64, String, u64, bool), Scene3d)>,
     /// The compute device, requested once on the first path request (`Some(None)`: none available);
     /// replaced once by a device with ray queries on the first `rt` request (see `compute_of`).
     compute: Option<Option<ComputeGpu>>,
@@ -113,7 +113,7 @@ fn denoiser_info() -> Result<Value, String> {
     let mut info = cadcraft_render3d::tza::info();
     let (available, reason) = {
         let mut guard = renderer();
-        let state = ready(&mut guard, &cadcraft_engine::doc::Drawing::new_metric(), (64, 64), None)?;
+        let state = ready(&mut guard, &cadcraft_engine::doc::Drawing::new_metric(), (64, 64), None, cadcraft_arch::stage::Stage::After)?;
         match compute_of(state, false)? {
             None => (false, "no compute shaders".to_string()),
             Some(gpu) => match cadcraft_render3d::pathtrace::learned::available(&gpu) {
@@ -164,6 +164,7 @@ fn ready<'a>(
     drawing: &cadcraft_engine::doc::Drawing,
     size: (u32, u32),
     light_set: Option<&str>,
+    stage: cadcraft_arch::stage::Stage,
 ) -> Result<&'a mut State, String> {
     if guard.is_none() {
         let off = Offscreen::create_with(adapter_choice(), size).map_err(gpu)?;
@@ -180,7 +181,14 @@ fn ready<'a>(
         });
     }
     let state = guard.as_mut().ok_or("renderer unavailable")?;
-    let key = drawing.arch_revision;
+    // The stage is part of the scene key: the as-built house is a different scene.
+    let key = set_scene_key(
+        drawing.arch_revision,
+        match stage {
+            cadcraft_arch::stage::Stage::AsBuilt => "asBuilt",
+            cadcraft_arch::stage::Stage::After => "after",
+        },
+    );
 
     // Derive a key for the light set to invalidate the scene cache when it changes.
     // We hash the set name and its contents (lights and their states) to ensure
@@ -208,7 +216,7 @@ fn ready<'a>(
     let needs_rebuild = state.scene.as_ref().map_or(true, |(k, lsk, _)| *k != key || *lsk != ls_key);
 
     if needs_rebuild {
-        let mut scene = cadcraft_arch3d::build(&drawing.arch);
+        let mut scene = cadcraft_arch3d::build_at(&drawing.arch, stage);
         if let Some(set_name) = light_set {
             if let Some(set) = drawing.arch.light_sets.iter().find(|s| s.name == set_name) {
                 set_lights(&mut scene, scene_lights_with(&drawing.arch, &set.lights));
@@ -300,6 +308,16 @@ fn still_spp(req: &RenderRequest, on_cpu: bool) -> u32 {
     if crate::photo::keeps_spp(&req.photo) { req.path.spp } else { software_spp(&req.path, on_cpu) }
 }
 
+/// The upload/shadow-map key of the scene of `revision`: a light set lights and darkens
+/// lenses, so its scene is another, and so is a stage of a remodel.
+fn scene_base_key(revision: u64, light_key: &str, stage: cadcraft_arch::stage::Stage) -> u64 {
+    let stage = match stage {
+        cadcraft_arch::stage::Stage::AsBuilt => "asBuilt",
+        cadcraft_arch::stage::Stage::After => "after",
+    };
+    if light_key.is_empty() { set_scene_key(revision, stage) } else { set_scene_key(revision, &format!("{stage}|{light_key}")) }
+}
+
 /// The scene key of `revision` with the light set `set` (its name and contents).
 fn set_scene_key(revision: u64, set: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -378,7 +396,7 @@ fn environment_cached(
 fn render_one(req: &RenderRequest) -> Result<Value, String> {
     let style = parse_style(&req.style).ok_or_else(|| format!("`{}` is not one of {}", req.style, STYLE_NAMES))?;
     let mut guard = renderer();
-    let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref())?;
+    let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref(), req.stage)?;
     let device = state.off.device().clone();
     let watch = Watch::on(&device);
     let done = still(state, req, style, None);
@@ -417,7 +435,7 @@ pub fn picture(req: &RenderRequest, watch: &mut dyn FnMut(PictureStep) -> bool) 
     if stopped {
         return Err(PictureError::Cancelled);
     }
-    let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref()).map_err(failed)?;
+    let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref(), req.stage).map_err(failed)?;
     (state.compute, state.rt_asked) = (compute, req.path.rt);
     let device = state.off.device().clone();
     let faults = Watch::on(&device);
@@ -462,8 +480,7 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
         }
         None => {
             let (k, s) = scene.as_mut().map(|(_, k, s)| (k.clone(), s)).ok_or("renderer unavailable")?;
-            // A light set lights and darkens lenses, so its scene is another.
-            let key = if k.is_empty() { revision } else { set_scene_key(revision, &k) };
+            let key = scene_base_key(revision, &k, req.stage);
             (k, key, s)
         }
     };
@@ -485,7 +502,7 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
         (base, base_key)
     } else {
         let hidden_key = hidden_set_key(&filter);
-        let want = (revision, base_light_key, hidden_key);
+        let want = (revision, base_light_key, hidden_key, matches!(req.stage, cadcraft_arch::stage::Stage::AsBuilt));
         if filtered.as_ref().is_none_or(|(k, _)| *k != want) {
             *filtered = Some((want, filter.apply(base)));
         }
@@ -762,7 +779,7 @@ fn visible_samples(
 /// are `{"probes": [...]}`.
 fn illuminance_one(req: &IlluminanceRequest) -> Result<Value, String> {
     let mut guard = renderer();
-    let state = ready(&mut guard, req.drawing, (64, 64), None)?;
+    let state = ready(&mut guard, req.drawing, (64, 64), None, cadcraft_arch::stage::Stage::After)?;
     let Some(device) = compute_of(state, req.path.rt)? else {
         return Err("path-traced illuminance needs compute shaders on this GPU".into());
     };
@@ -839,8 +856,12 @@ mod tests {
     use cadcraft_geom::Vec2;
 
     /// The picture of the window is the picture `render` writes, and it can be stopped.
+    ///
+    /// Takes the crate's lock: the renderer is one device for the whole process, and
+    /// `a_panic_or_a_lost_card_does_not_end_rendering` destroys it while it holds that lock.
     #[test]
     fn a_picture_is_what_render_makes() {
+        let _g = reset();
         let mut d = room();
         // The renderer of `render` is shared and knows a scene by this number: one of its own beside the other tests.
         d.arch_revision = 990_001;

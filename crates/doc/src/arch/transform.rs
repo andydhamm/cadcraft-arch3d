@@ -76,6 +76,9 @@ impl Placing {
                 std::mem::swap(&mut sides.left, &mut sides.right);
             }
         }
+        if self.mirror {
+            o.joined = None;
+        }
     }
 
     /// The side of a wall along `now` a device on `side` of a wall along `was` comes to.
@@ -178,6 +181,7 @@ impl ArchModel {
         out.left.extend(all.iter().filter(|(k, _)| !ORDER.contains(k)));
         if copy {
             self.copy_paint(&now);
+            self.copy_status(&now);
         }
         for i in areas {
             if let Some(a) = self.frame.as_mut().and_then(|f| f.areas.get_mut(i)) {
@@ -258,11 +262,22 @@ impl ArchModel {
     fn place_one(&mut self, kind: &str, id: ArchId, by: &Placing, copy: bool, now: &HashMap<ObjectId, ArchId>) -> Option<ArchId> {
         let new = |kind: &'static str, id: ArchId| now.get(&(kind, id)).copied();
         match kind {
-            "wall" => place!(self, walls, push_wall, id, copy, |w: &mut super::Wall| by.wall(w)),
+            "wall" => {
+                let w = self.walls.iter().find(|w| w.id == id)?;
+                let long = w.length();
+                place!(self, walls, push_wall, id, copy, |w: &mut super::Wall| {
+                    by.wall(w);
+                    if by.mirror {
+                        if let Some(f) = w.framing.as_mut() {
+                            super::frame_edits::reverse(&mut f.edits, long);
+                        }
+                    }
+                })
+            }
             "opening" => {
                 let o = self.opening(id)?;
                 let (host, long) = (new("wall", o.host)?, self.wall(o.host)?.length());
-                place!(self, openings, push_opening, id, copy, |o: &mut Opening| {
+                let new_id = place!(self, openings, push_opening, id, copy, |o: &mut Opening| {
                     o.host = host;
                     if by.mirror {
                         o.offset = long - o.offset;
@@ -271,7 +286,23 @@ impl ArchModel {
                     if copy {
                         o.mull_group = o.mull_group.and_then(|g| new("opening", g));
                     }
-                })
+                })?;
+                if copy {
+                    if let Some(w) = self.walls.iter_mut().find(|w| w.id == host) {
+                        if let Some(f) = w.framing.as_mut() {
+                            for edit in f.edits.iter_mut() {
+                                super::frame_edits::each_place_mut(edit, |p| {
+                                    if let super::frame_edits::EditPlace::Opening { opening, .. } = p {
+                                        if *opening == id {
+                                            *opening = new_id;
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+                Some(new_id)
             }
             "electrical" => {
                 let wall = self.electrical.iter().find(|e| e.id == id)?.wall;
@@ -307,6 +338,9 @@ impl ArchModel {
             "roof" => place!(self, roofs, push_roof, id, copy, |r: &mut super::Roof| {
                 by.roof(r);
                 r.framing.iter_mut().flat_map(|f| &mut f.planes).for_each(|p| by.at(&mut p.at));
+                if let Some(f) = r.framing.as_mut() {
+                    super::frame_edits::map_points(&mut f.edits, |p| by.m.apply(p));
+                }
                 r.hand_edited = !r.manual;
                 let onto = |w: Option<ArchId>| w.and_then(|w| if copy { new("wall", w) } else { Some(w) });
                 r.planes.iter_mut().for_each(|p| p.eave_wall = onto(p.eave_wall));
@@ -416,6 +450,7 @@ impl ArchModel {
                 for way in [&mut f.joist_direction, &mut f.ceiling_joist_direction] {
                     *way = way.map(|a| by.degrees(a).rem_euclid(180.0));
                 }
+                super::frame_edits::map_points(&mut f.edits, |p| by.m.apply(p));
             }
         });
         if open {
@@ -548,6 +583,52 @@ fn same_corners(a: &[Vec2], b: &[Vec2]) -> bool {
     a.len() == b.len() && a.iter().all(|p| b.iter().any(|q| q.near(*p, 1e-6)))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::super::frame_edits;
+    use super::super::{Opening, Wall, WallFraming};
+    use super::*;
+
+    /// A mirrored copy of a wall has its framing edits reversed, and the opening IDs
+    /// in the edits are updated to the copy's openings.
+    #[test]
+    fn a_mirrored_copy_has_the_changes_mirrored_on_its_own_openings() {
+        let mut model = ArchModel::default();
+        let wall_id = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Default::default() });
+        model.walls[0].framing = Some(Box::new(WallFraming::default()));
+        let opening_id = model.push_opening(Opening { host: wall_id, offset: 5.0, ..Default::default() });
+        model.walls[0].framing.as_mut().expect("wall framing").edits.push(frame_edits::MemberEdit::Change {
+            on: frame_edits::PieceRef {
+                role: "stud".into(),
+                place: frame_edits::EditPlace::Opening { opening: opening_id, side: frame_edits::EditSide::Left },
+                nth: 0,
+            },
+            to: None,
+            size: None,
+        });
+
+        let m = cadcraft_geom::Mat3::scale(-1.0, 1.0);
+        let placing = Placing::new(&m).expect("placing");
+        let objs = vec![("wall", wall_id), ("opening", opening_id)];
+        let placed = model.transform_objects(&objs, &placing, true);
+
+        let new_wall_id = placed.of("wall", wall_id).expect("new wall");
+        let new_opening_id = placed.of("opening", opening_id).expect("new opening");
+        let new_wall = model.wall(new_wall_id).expect("new wall");
+        assert_eq!(new_wall.framing.as_ref().expect("wall framing").edits.len(), 1);
+        if let frame_edits::MemberEdit::Change { on, .. } = &new_wall.framing.as_ref().expect("wall framing").edits[0] {
+            if let frame_edits::EditPlace::Opening { opening, side } = &on.place {
+                assert_eq!(*opening, new_opening_id);
+                assert_eq!(*side, frame_edits::EditSide::Right);
+            } else {
+                panic!("expected Opening place");
+            }
+        } else {
+            panic!("expected Change edit");
+        }
+    }
+}
+
 impl Placing {
     /// A mirrored wall runs the other way, so its outside face and every "left" stay what they were.
     fn wall(&self, w: &mut super::Wall) {
@@ -576,5 +657,31 @@ impl Placing {
             self.at(&mut e.a);
             self.at(&mut e.b);
         }
+    }
+
+    /// Transform a room in place, as [`ArchModel::transform_objects`] does for a room that
+    /// goes whole: the outline, its holes and the directions of its deck boards, beams and
+    /// framing. The id, name, finishes and heights stay.
+    pub fn transform_room(&self, r: &mut super::Room) {
+        self.ring(&mut r.polygon, &mut r.deck_rails);
+        r.holes.iter_mut().for_each(|h| self.outline(h));
+        r.deck_boards = r.deck_boards.map(|a| self.degrees(a).rem_euclid(180.0));
+        if let Some(c) = &mut r.ceiling_beams {
+            c.direction = c.direction.map(|a| self.degrees(a).rem_euclid(180.0));
+        }
+        if let Some(f) = &mut r.framing {
+            for way in [&mut f.joist_direction, &mut f.ceiling_joist_direction] {
+                *way = way.map(|a| self.degrees(a).rem_euclid(180.0));
+            }
+        }
+    }
+
+    /// Transform a roof in place, as [`ArchModel::transform_objects`] does for a roof that
+    /// goes whole. The id, pitch, covering and shape stay; a manual roof stays manual and a
+    /// hand-edited one stays hand-edited.
+    pub fn transform_roof(&self, r: &mut super::Roof) {
+        self.roof(r);
+        r.framing.iter_mut().flat_map(|f| &mut f.planes).for_each(|p| self.at(&mut p.at));
+        r.hand_edited = !r.manual;
     }
 }

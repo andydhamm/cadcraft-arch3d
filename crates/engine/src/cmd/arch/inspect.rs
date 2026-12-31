@@ -107,6 +107,7 @@ fn kind_label(k: OpeningKind) -> &'static str {
 /// levels from the current drawing's arch model. This is a read-only command: it never
 /// calls `doc_mut()` or `touch_arch()`, so no revision is bumped.
 fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
+    let stage = super::stage_param::parse_stage("arch.inspect", p)?;
     let d = s.doc()?;
 
     // Accept both the Unicode `poché` key and the ASCII `poche` key (JSON clients that
@@ -163,11 +164,29 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         let rows = d.arch.openings.iter().map(|o| opening_row(&d.arch, o, &schedule_numbers, symbols_flag)).collect();
         out.insert("openings".to_string(), Value::Array(rows));
     }
+    // `stage: "asBuilt"` answers the rooms and roofs from the kept part (ids, names, finishes
+    // and hand edits as they stood before the first mark); every other section stays the drawing
+    // as stored. With no kept part, the drawing as it is is answered, with a note.
+    let kept = if stage == cadcraft_arch::stage::Stage::AsBuilt { d.arch.as_built.as_ref() } else { None };
+    if p.get("stage").is_some() {
+        out.insert("stage".to_string(), json!(super::stage_param::stage_word(stage)));
+        if stage == cadcraft_arch::stage::Stage::AsBuilt && kept.is_none() {
+            out.insert("note".to_string(), json!("no remodel marks yet: the drawing as it is"));
+        }
+    }
     if rooms_flag {
-        out.insert("rooms".to_string(), Value::Array(d.arch.rooms.iter().map(|r| room_row(&d.arch, r, labels_flag)).collect()));
+        let rooms: Vec<Value> = match kept {
+            Some(kept) => kept.rooms.iter().map(|r| room_row(&d.arch, r, labels_flag)).collect(),
+            None => d.arch.rooms.iter().map(|r| room_row(&d.arch, r, labels_flag)).collect(),
+        };
+        out.insert("rooms".to_string(), Value::Array(rooms));
     }
     if flag("roofs") {
-        out.insert("roofs".to_string(), Value::Array(d.arch.roofs.iter().map(roof_row).collect()));
+        let roofs: Vec<Value> = match kept {
+            Some(kept) => kept.roofs.iter().map(roof_row).collect(),
+            None => d.arch.roofs.iter().map(roof_row).collect(),
+        };
+        out.insert("roofs".to_string(), Value::Array(roofs));
     }
     if flag("stairs") {
         out.insert("stairs".to_string(), Value::Array(d.arch.stairs.iter().map(stair_row).collect()));
@@ -265,6 +284,9 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
     }
     obj.insert("type".to_string(), json!(w.wall_type.to_string()));
     obj.insert("level".to_string(), json!(w.base_level));
+    if let Some(status) = d.arch.effective_status("wall", w.id) {
+        obj.insert("status".to_string(), json!(status.name()));
+    }
     if detail {
         use cadcraft_doc::arch::RoofDirective as Ends;
         let roof = match w.roof_directive {
@@ -456,6 +478,9 @@ fn opening_row(
     obj.insert("swing".to_string(), json!(o.swing));
     obj.insert("layer".to_string(), json!(o.layer));
     obj.insert("hardware".to_string(), door_hardware_json(arch, o));
+    if let Some(status) = arch.effective_status("opening", o.id) {
+        obj.insert("status".to_string(), json!(status.name()));
+    }
 
     if symbols {
         if let Some(sym) = opening_symbol(arch, o) {
