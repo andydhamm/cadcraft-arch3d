@@ -129,6 +129,10 @@ pub fn as_built_model(model: &ArchModel) -> ArchModel {
         out.rooms = kept.rooms.clone();
         out.roofs = kept.roofs.clone();
         out.covered_roofs = kept.covered_roofs.clone();
+        // The kept rooms and roofs take their paints with them, not the live ones: the
+        // same `room/` and `roof/` keys name the After rooms and roofs in `out`.
+        out.paints.retain(|key, _| !key.starts_with("room/") && !key.starts_with("roof/"));
+        out.paints.extend(kept.paints.iter().map(|(key, paint)| (key.clone(), paint.clone())));
     }
     out.statuses.clear();
     out.as_built = None;
@@ -222,6 +226,23 @@ mod tests {
         );
         assert!(built.statuses.is_empty(), "a staged model carries no marks");
         assert!(built.as_built.is_none());
+    }
+
+    #[test]
+    fn as_built_model_takes_the_kept_paints_not_the_live_ones() {
+        use cadcraft_doc::arch::{Finish, MaterialRef, Paint, Room};
+        let mut m = house();
+        m.rooms.push(Room { id: ArchId(0), name: "A".into(), ..Room::default() });
+        let red = Paint { material: Some(MaterialRef::Colour([255, 0, 0])), ..Paint::default() };
+        m.paints.insert("room/r0/floor".into(), red.clone());
+        m.paints.insert("wall/w0/left".into(), Paint { material: Some(MaterialRef::Finish(Finish::Wood)), ..Paint::default() });
+        m.set_status("wall", ArchId(2), Some(ObjectStatus::Demolish));
+        m.snapshot_as_built();
+        // The live room is repainted green after the mark.
+        m.paints.insert("room/r0/floor".into(), Paint { material: Some(MaterialRef::Colour([0, 255, 0])), ..Paint::default() });
+        let built = as_built_model(&m);
+        assert_eq!(built.paints.get("room/r0/floor"), Some(&red), "the kept paint, not the live one");
+        assert_eq!(built.paints.get("wall/w0/left"), m.paints.get("wall/w0/left"), "other paints stay live");
     }
 
     #[test]

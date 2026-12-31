@@ -438,4 +438,33 @@ if rc != 0 or len(errors(se)) != 1 or 'keep their size' not in errors(se)[0].low
 if room_sig(rr) != pre_sig:
     fail(f"a refused scale leaves the as-built rooms: {room_sig(rr)}")
 print("ok: a refused scale moves nothing in either state")
+
+# 20. Paint is kept with the kept rooms and roofs. The floor of the east room is red before the
+#     mark; after the remodel the same surface key names a different room, painted green live.
+#     The as-built digest is still the red one.
+PAINTED = setup + [cmd('paint.material', {"target": f"room/{east_id}/floor", "material": "#ff0000", "scope": "component"})]
+pre_paint = st_go(PAINTED + [INSPECT_RR, DIGEST], "paint the east floor red, before the mark")
+pre_paint_digest = reply_with(pre_paint, 'digest')['digest']
+if pre_paint_digest == pre_digest:
+    fail("painting the floor changes the digest (control: the paint took)")
+live_rooms = st_go(PAINTED + [MARK_W4, NEW_WALL, 'roomdetect {}', INSPECT_RR], "remodel, new rooms")
+live_east_id = room_by_x(live_rooms, 8.0)['id']
+rr = st_go(PAINTED + [MARK_W4, NEW_WALL, 'roomdetect {}',
+                      cmd('paint.material', {"target": f"room/{live_east_id}/floor", "material": "#00ff00", "scope": "component"}),
+                      DIGEST_AB, DIGEST], "repaint the live east floor green")
+if reply_with(rr, 'digest', 0)['digest'] != pre_paint_digest:
+    fail(f"asBuilt keeps the red floor paint of before the mark: {reply_with(rr, 'digest', 0)['digest']} != {pre_paint_digest}")
+if reply_with(rr, 'digest', 1)['digest'] == pre_paint_digest:
+    fail("the live digest changed with the green paint (control)")
+# The same for a roof: red before the mark, green on the rebuilt live roof.
+PAINTED_ROOF = ROOF_HOUSE + [cmd('paint.material', {"target": "roof/r0", "material": "#ff0000", "scope": "component"})]
+pre_roof = st_go(PAINTED_ROOF + [DIGEST], "paint the roof red, before the mark")
+rr = st_go(PAINTED_ROOF + [cmd('arch.status', {"ids": ["w0"], "status": "demolish"}),
+                           cmd('paint.material', {"target": "roof/r0", "material": "#00ff00", "scope": "component"}),
+                           DIGEST_AB, DIGEST], "repaint the live roof green")
+if reply_with(rr, 'digest', 0)['digest'] != reply_with(pre_roof, 'digest')['digest']:
+    fail("asBuilt keeps the red roof paint of before the mark")
+if reply_with(rr, 'digest', 1)['digest'] == reply_with(pre_roof, 'digest')['digest']:
+    fail("the live roof digest changed with the green paint (control)")
+print("ok: asBuilt keeps the paints of its rooms and roofs")
 print("PASS 03")
