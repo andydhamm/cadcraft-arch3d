@@ -97,6 +97,10 @@ pub(super) fn emit(ctx: &mut Ctx) {
         };
         let space = ctx.w.add("IfcSpace", params);
         ctx.aggregate_space(slot, space);
+        // Only a deck room carries a status; IFC4 has no Common set for a space's status.
+        if room.room_type == RoomType::Deck {
+            ctx.status_pset("CADCraft_Status", "room", room.id, &format!("space/{}", n), &[space]);
+        }
 
         // CADCraft_RoomAreas property set (only when at least one area is finite).
         let mut props = Vec::new();
@@ -174,6 +178,21 @@ mod tests {
         assert!(text.contains("StandardArea"), "StandardArea missing: {text}");
         assert!(text.contains("NetFloorArea"), "NetFloorArea missing: {text}");
         assert!(text.contains("GrossFloorArea"), "GrossFloorArea missing: {text}");
+    }
+
+    #[test]
+    fn a_marked_deck_room_carries_its_status_on_the_space() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut m = room_model();
+        m.rooms[0].room_type = RoomType::Deck;
+        m.set_status("room", cadcraft_doc::arch::ArchId(m.rooms[0].id.0), Some(ObjectStatus::New));
+        let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
+        assert!(text.contains("'CADCraft_Status'"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        // A living room has no status, marked or not.
+        let mut plain = room_model();
+        plain.set_status("room", cadcraft_doc::arch::ArchId(plain.rooms[0].id.0), Some(ObjectStatus::New));
+        assert!(!write_model(&plain, &Scene3d::build(&plain), &IfcOptions::default()).contains("'Status'"), "only decks carry a room status");
     }
 
     #[test]

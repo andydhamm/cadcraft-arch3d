@@ -29,8 +29,11 @@ pub enum P {
     Derived,
     /// An aggregate, `(a,b,…)`.
     List(Vec<P>),
-    /// A typed value (a defined type in a SELECT), `IFCLABEL('x')`.
+    /// A typed value (a defined type in a SELECT), `IFCLABEL('x')`; the name is written in capitals.
     Typed(&'static str, Box<P>),
+    /// A typed value whose name is written exactly as given, for defined types whose schema
+    /// name is not all capitals, such as `PEnum_ElementStatus(.EXISTING.)`.
+    TypedExact(&'static str, Box<P>),
 }
 
 impl P {
@@ -202,6 +205,12 @@ fn write_param(out: &mut String, p: &P) {
         }
         P::Typed(name, value) => {
             out.push_str(&name.to_ascii_uppercase());
+            out.push('(');
+            write_param(out, value);
+            out.push(')');
+        }
+        P::TypedExact(name, value) => {
+            out.push_str(name);
             out.push('(');
             write_param(out, value);
             out.push(')');

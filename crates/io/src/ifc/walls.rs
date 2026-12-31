@@ -17,7 +17,9 @@ pub(super) fn emit(ctx: &mut Ctx) {
         let n = wall.id.0;
         let slot = ctx.storey_for(wall.base_level);
         let r = ctx.element("IfcWall", &format!("wall/{n}"), &format!("wall-w{n}"), slot, &meshes, vec![P::Null, P::Enum("STANDARD")]);
-        ctx.pset("Pset_WallCommon", &format!("wall/{n}"), vec![("IsExternal", P::typed("IFCBOOLEAN", P::Bool(wall.exterior)))], &[r]);
+        // Status only in a marked drawing; an unmarked one writes the same Pset_WallCommon as before.
+        let enums = ctx.status_word("wall", wall.id).map_or_else(Vec::new, |word| vec![("Status", word)]);
+        ctx.pset_mixed("Pset_WallCommon", &format!("wall/{n}"), vec![("IsExternal", P::typed("IFCBOOLEAN", P::Bool(wall.exterior)))], enums, &[r]);
         ctx.walls.insert(n, r);
     }
 }
@@ -42,6 +44,24 @@ mod tests {
             });
         }
         m
+    }
+
+    #[test]
+    fn a_marked_wall_carries_its_status_as_an_enumerated_value() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut m = model();
+        m.set_status("wall", cadcraft_doc::arch::ArchId(1), Some(ObjectStatus::New));
+        let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.EXISTING.)),$)"), "the unmarked wall reads existing");
+        assert_eq!(text.matches("=IFCPROPERTYENUMERATEDVALUE(").count(), 2, "one Status per wall");
+    }
+
+    #[test]
+    fn an_unmarked_drawing_writes_no_status_at_all() {
+        let text = write_model(&model(), &Scene3d::build(&model()), &IfcOptions::default());
+        assert!(!text.contains("Status"), "no marks, no Status property: {text}");
+        assert!(!text.contains("IFCPROPERTYENUMERATEDVALUE"), "{text}");
     }
 
     #[test]

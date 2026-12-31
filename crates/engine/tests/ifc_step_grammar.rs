@@ -518,6 +518,7 @@ fn entities_have_ifc4_attribute_counts() {
     expected_counts.insert("IFCRELDEFINESBYPROPERTIES", 6);
     expected_counts.insert("IFCPROPERTYSET", 5);
     expected_counts.insert("IFCPROPERTYSINGLEVALUE", 4);
+    expected_counts.insert("IFCPROPERTYENUMERATEDVALUE", 4);
     expected_counts.insert("IFCELEMENTQUANTITY", 6);
     expected_counts.insert("IFCQUANTITYAREA", 5);
     expected_counts.insert("IFCFURNITURE", 9);

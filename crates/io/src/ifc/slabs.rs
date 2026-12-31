@@ -36,6 +36,9 @@ pub(super) fn emit(ctx: &mut Ctx) {
         ];
         let r = ctx.w.add("IfcSlab", params);
         ctx.contain(slot, r);
+        if ctx.model.room(id).is_some_and(|room| room.room_type == cadcraft_doc::arch::RoomType::Deck) {
+            ctx.status_pset("Pset_SlabCommon", "room", id, &format!("deck/{n}"), &[r]);
+        }
     }
     for id in ctx.pieces.ids("slab") {
         let meshes = ctx.pieces.get("slab", id).to_vec();

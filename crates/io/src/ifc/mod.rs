@@ -43,12 +43,15 @@ pub struct IfcOptions {
     pub timestamp: i64,
     /// The file name written in the header (`FILE_NAME`), e.g. `house.ifc`.
     pub file_name: String,
+    /// Keep demolished objects in the file, marked `DEMOLISH`, instead of exporting the house
+    /// as it will be. The rooms and other stored data stay as the drawing holds them.
+    pub include_demolished: bool,
 }
 
 impl IfcOptions {
     /// `SOURCE_DATE_EPOCH` when set, else the current time (0 in the web build, which has no clock).
     pub fn from_env(file_name: &str) -> IfcOptions {
-        IfcOptions { timestamp: source_date_epoch().unwrap_or_else(now), file_name: file_name.to_string() }
+        IfcOptions { timestamp: source_date_epoch().unwrap_or_else(now), file_name: file_name.to_string(), ..Default::default() }
     }
 }
 
@@ -69,28 +72,40 @@ pub fn write_drawing(d: &Drawing, opts: &IfcOptions) -> String {
 
 /// `model` (with `scene`, its 3D build) as an IFC4 file.
 pub fn write_model(model: &ArchModel, scene: &Scene3d, opts: &IfcOptions) -> String {
-    // Until the exports item, the export holds the house as it will be: existing and new only.
+    if opts.include_demolished {
+        // The house as it stands, demolished objects included and marked; the scene is built
+        // unstaged to match, so their bodies are there too.
+        let scene = Scene3d::build_unstaged(model);
+        let mut ctx = Ctx::new(model, &scene);
+        emit_all(&mut ctx);
+        return ctx.finish(opts);
+    }
+    // The export holds the house as it will be: existing and new only.
     let staged = cadcraft_arch::stage::at_stage(model, cadcraft_arch::stage::Stage::After);
     let model = staged.as_ref().unwrap_or(model);
     let mut ctx = Ctx::new(model, scene);
-    walls::emit(&mut ctx);
-    materials::emit(&mut ctx);
-    openings::emit(&mut ctx);
-    slabs::emit(&mut ctx);
-    decks::emit(&mut ctx);
-    foundations::emit(&mut ctx);
-    framing::emit(&mut ctx);
-    roofs::emit(&mut ctx);
-    stairs::emit(&mut ctx);
-    spaces::emit(&mut ctx);
-    site::emit(&mut ctx);
-    lights::emit(&mut ctx);
-    moldings::emit(&mut ctx);
-    boards::emit(&mut ctx);
-    casework::emit(&mut ctx);
-    furnishing::emit(&mut ctx);
-    electrical::emit(&mut ctx);
+    emit_all(&mut ctx);
     ctx.finish(opts)
+}
+
+fn emit_all(ctx: &mut Ctx) {
+    walls::emit(ctx);
+    materials::emit(ctx);
+    openings::emit(ctx);
+    slabs::emit(ctx);
+    decks::emit(ctx);
+    foundations::emit(ctx);
+    framing::emit(ctx);
+    roofs::emit(ctx);
+    stairs::emit(ctx);
+    spaces::emit(ctx);
+    site::emit(ctx);
+    lights::emit(ctx);
+    moldings::emit(ctx);
+    boards::emit(ctx);
+    casework::emit(ctx);
+    furnishing::emit(ctx);
+    electrical::emit(ctx);
 }
 
 /// A storey of the export: the level it stands for and its entities.
@@ -345,6 +360,41 @@ impl<'a> Ctx<'a> {
         set
     }
 
+    /// A property set `name` with single values and enumerated values (`enums` are the
+    /// `PEnum_*` words, e.g. `("Status", "EXISTING")`), in one `IfcPropertySet`.
+    pub(crate) fn pset_mixed(&mut self, name: &str, owner: &str, singles: Vec<(&str, P)>, enums: Vec<(&str, &'static str)>, related: &[Ref]) -> Ref {
+        let mut values: Vec<Ref> =
+            singles.into_iter().map(|(n, v)| self.w.add("IfcPropertySingleValue", vec![P::str(n), P::Null, v, P::Null])).collect();
+        values.extend(enums.into_iter().map(|(n, word)| {
+            let value = P::List(vec![P::TypedExact("PEnum_ElementStatus", Box::new(P::Enum(word)))]);
+            self.w.add("IfcPropertyEnumeratedValue", vec![P::str(n), P::Null, value, P::Null])
+        }));
+        let set =
+            self.w.add("IfcPropertySet", vec![P::str(global_id(&format!("pset/{name}/{owner}"))), P::Null, P::str(name), P::Null, P::refs(&values)]);
+        self.rel("IfcRelDefinesByProperties", &format!("rel/props/{name}/{owner}"), vec![P::refs(related), P::Ref(set)]);
+        set
+    }
+
+    /// The `PEnum_ElementStatus` word the object `id` of `kind` reads as in the export model,
+    /// or `None` when the drawing has no marks at all (then no Status is written, and an
+    /// unmarked export is the same bytes as before). An unmarked opening follows its wall.
+    pub(crate) fn status_word(&self, kind: &str, id: cadcraft_doc::arch::ArchId) -> Option<&'static str> {
+        match self.model.effective_status(kind, id)? {
+            cadcraft_doc::arch::ObjectStatus::Existing => Some("EXISTING"),
+            cadcraft_doc::arch::ObjectStatus::Demolish => Some("DEMOLISH"),
+            cadcraft_doc::arch::ObjectStatus::New => Some("NEW"),
+            cadcraft_doc::arch::ObjectStatus::Unknown(_) => None,
+        }
+    }
+
+    /// A property set `name` holding only the `Status` of the object `id` of `kind`, when the
+    /// drawing has marks. Nothing is written for an unmarked drawing.
+    pub(crate) fn status_pset(&mut self, name: &str, kind: &str, id: cadcraft_doc::arch::ArchId, owner: &str, related: &[Ref]) {
+        if let Some(word) = self.status_word(kind, id) {
+            self.pset_mixed(name, owner, Vec::new(), vec![("Status", word)], related);
+        }
+    }
+
     fn finish(mut self, opts: &IfcOptions) -> String {
         for (slot, spaces) in std::mem::take(&mut self.spaces) {
             if let Some(s) = self.storeys.get(slot) {
@@ -384,7 +434,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn export(model: &ArchModel) -> String {
-        write_model(model, &Scene3d::build(model), &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() })
+        write_model(model, &Scene3d::build(model), &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() })
     }
 
     /// (entity name, raw parameter text) by instance number, from the DATA section.
@@ -422,6 +472,72 @@ mod tests {
 
     fn count(inst: &BTreeMap<u32, (String, String)>, name: &str) -> usize {
         inst.values().filter(|(n, _)| n == name).count()
+    }
+
+    #[test]
+    fn include_demolished_keeps_a_demolished_wall_marked_demolish() {
+        use cadcraft_doc::arch::{ArchId, ObjectStatus, Wall};
+        let mut model = ArchModel::default();
+        model.push_wall(Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.4,
+            ..Wall::default()
+        });
+        model.push_wall(Wall {
+            start: cadcraft_geom::Vec2::new(10.0, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 8.0),
+            thickness: 0.2,
+            height: 2.4,
+            ..Wall::default()
+        });
+        model.set_status("wall", ArchId(1), Some(ObjectStatus::Demolish));
+        let scene = Scene3d::build(&model);
+        let plain = write_model(&model, &scene, &IfcOptions::default());
+        assert_eq!(plain.matches("=IFCWALL(").count(), 1, "demolished walls are out by default");
+        let mut opts = IfcOptions::default();
+        opts.include_demolished = true;
+        let all = write_model(&model, &scene, &opts);
+        assert_eq!(all.matches("=IFCWALL(").count(), 2, "both walls with the choice");
+        assert!(all.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.DEMOLISH.)),$)"), "{all}");
+        assert!(all.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.EXISTING.)),$)"), "{all}");
+        // Every reference is defined, with and without the choice.
+        for (name, text) in [("default", &plain), ("with demolished", &all)] {
+            let inst = instances(text);
+            let defined: BTreeSet<u32> = inst.keys().copied().collect();
+            for (n, (_e, params)) in &inst {
+                for r in refs_in(params) {
+                    assert!(defined.contains(&r), "{name}: #{n} refers to #{r}, which is not defined");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_model_where_everything_is_demolished_still_writes_a_file() {
+        use cadcraft_doc::arch::{ArchId, ObjectStatus, Wall};
+        let mut model = ArchModel::default();
+        model.push_wall(Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.4,
+            ..Wall::default()
+        });
+        model.set_status("wall", ArchId(0), Some(ObjectStatus::Demolish));
+        let scene = Scene3d::build(&model);
+        let text = write_model(&model, &scene, &IfcOptions::default());
+        assert!(text.contains("FILE_SCHEMA(('IFC4'));"), "{text}");
+        assert_eq!(text.matches("=IFCWALL(").count(), 0);
+        let inst = instances(&text);
+        assert!(!inst.is_empty());
+        let defined: BTreeSet<u32> = inst.keys().copied().collect();
+        for (_n, (_e, params)) in &inst {
+            for r in refs_in(params) {
+                assert!(defined.contains(&r), "a reference to #{r} is not defined");
+            }
+        }
     }
 
     #[test]
@@ -680,7 +796,7 @@ mod tests {
         model.backsplashes.push(Backsplash { id: ArchId(2), counter: Some(CounterRef::Countertop(ArchId(1))), level: 0, ..Backsplash::default() });
 
         let scene = Scene3d::build(&model);
-        let text = write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         // The wall should be exported
         assert!(text.contains("IFCWALL("), "wall missing: {text}");

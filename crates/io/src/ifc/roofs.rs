@@ -32,6 +32,10 @@ pub(super) fn emit(ctx: &mut Ctx) {
         };
         let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
         let roof = ctx.element("IfcRoof", &format!("roof/{n}"), &format!("roof-r{n}"), slot, &[], vec![P::Null, P::Enum("NOTDEFINED")]);
+        // IFC4 has no Common property set for a roof; the status goes in our own set.
+        if ctx.model.roof(id).is_some() {
+            ctx.status_pset("CADCraft_Status", "roof", id, &format!("roof/{n}"), &[roof]);
+        }
         let mut parts: Vec<Ref> = Vec::new();
         let planes = ctx.pieces.get("roof", id).to_vec();
         for (i, mesh) in planes.iter().enumerate() {
@@ -170,6 +174,20 @@ mod tests {
         for name in ["dormer-dm0", "dormer-dm0-wall-2", "dormer-dm0-glass", "dormer-dm1-frame"] {
             assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
         }
+    }
+
+    #[test]
+    fn a_marked_roof_carries_its_status() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut m = ArchModel::default();
+        let mut roof = Roof { level: 0, fascia: false, soffit: false, ..Roof::default() };
+        roof.planes.push(plane(0.0, 4.0));
+        roof.planes.push(plane(8.0, 4.0));
+        m.push_roof(roof);
+        m.set_status("roof", cadcraft_doc::arch::ArchId(0), Some(ObjectStatus::New));
+        let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
+        assert!(text.contains("'CADCraft_Status'"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
     }
 
     #[test]

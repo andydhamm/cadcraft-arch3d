@@ -16,7 +16,10 @@ pub(super) fn emit(ctx: &mut Ctx) {
         }
         let (class, ty) = if kind == "post" { ("IfcColumn", "COLUMN") } else { ("IfcBeam", "BEAM") };
         let slot = ctx.storey_for(level);
-        ctx.element(class, &format!("{kind}/{}", id.0), &format!("{kind}-{prefix}{}", id.0), slot, &meshes, vec![P::Null, P::Enum(ty)]);
+        let r = ctx.element(class, &format!("{kind}/{}", id.0), &format!("{kind}-{prefix}{}", id.0), slot, &meshes, vec![P::Null, P::Enum(ty)]);
+        if kind == "post" {
+            ctx.status_pset("Pset_ColumnCommon", "post", id, &format!("post/{}", id.0), &[r]);
+        }
     }
 }
 
@@ -45,6 +48,19 @@ mod tests {
         }
         assert_eq!((text.matches("=IFCCOLUMN(").count(), text.matches("=IFCBEAM(").count()), (2, 1));
         assert_eq!(crate::glb::node_names(&scene), ["post-pt0", "post-pt1", "beam-bm0"]);
+    }
+
+    #[test]
+    fn a_marked_post_carries_its_status_as_a_column() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut m = ArchModel::default();
+        m.push_post(Post::default());
+        m.push_beam(Beam { end: Vec2::new(3.0, 0.0), ..Beam::default() });
+        m.set_status("post", cadcraft_doc::arch::ArchId(0), Some(ObjectStatus::New));
+        let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
+        assert!(text.contains("'Pset_ColumnCommon'"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(!text.contains("'Pset_BeamCommon'"), "beams carry no status");
     }
 
     #[test]

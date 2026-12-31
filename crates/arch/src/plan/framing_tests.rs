@@ -81,6 +81,22 @@ fn studs_are_filled_headers_dashed_and_joists_double_lines_on_their_layers() {
 }
 
 #[test]
+fn a_new_walls_studs_carry_new_and_a_demolished_walls_have_none() {
+    use cadcraft_doc::arch::{ArchId, ObjectStatus, arch_handle};
+    let mut m = house(0.0);
+    let plain = plan(&m, 0, ALL);
+    let of = |p: &PlanAnnotation, id: u32| p.fills.iter().filter(|f| f.handle == arch_handle(ArchId(id))).count();
+    m.set_status("wall", ArchId(0), Some(ObjectStatus::New));
+    m.set_status("wall", ArchId(1), Some(ObjectStatus::Demolish));
+    let marked = plan(&m, 0, ALL);
+    assert_eq!(of(&marked, 0), of(&plain, 0), "colouring a wall adds no stud");
+    assert!(marked.fills.iter().filter(|f| f.handle == arch_handle(ArchId(0))).all(|f| f.status == Some(ObjectStatus::New)));
+    assert!(marked.fills.iter().filter(|f| f.handle == arch_handle(ArchId(2))).all(|f| f.status == Some(ObjectStatus::Existing)));
+    assert_eq!(of(&marked, 1), 0, "a demolished wall has no framing");
+    assert!(of(&plain, 1) > 0, "the unmarked house frames it");
+}
+
+#[test]
 fn the_layers_a_view_turns_on_say_which_parts_it_shows() {
     let views = template_plan_views();
     let of = |name: &str| FrameParts::of_view(views.iter().find(|v| v.name == name).unwrap());

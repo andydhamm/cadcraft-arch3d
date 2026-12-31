@@ -38,10 +38,14 @@ pub(super) fn emit(ctx: &mut Ctx) {
                 other => format!("deck-r{n}-{}-{k}", other.strip_prefix("deck-").unwrap_or(other)),
             };
             let one: [&Mesh; 1] = [mesh];
-            ctx.element("IfcMember", &format!("deck/{n}/member/{i}"), &name, slot, &one, vec![P::Null, P::Enum("MEMBER")]);
+            let r = ctx.element("IfcMember", &format!("deck/{n}/member/{i}"), &name, slot, &one, vec![P::Null, P::Enum("MEMBER")]);
+            // The piece takes the status of its deck room.
+            deck_status(ctx, "Pset_MemberCommon", id, &format!("deck/{n}/member/{i}"), &[r]);
         }
     }
-    for (kind, entity, word, predefined) in [("deck-post", "IfcColumn", "post", "COLUMN"), ("deck-pier", "IfcFooting", "pier", "PAD_FOOTING")] {
+    for (kind, entity, word, predefined, pset) in
+        [("deck-post", "IfcColumn", "post", "COLUMN", "Pset_ColumnCommon"), ("deck-pier", "IfcFooting", "pier", "PAD_FOOTING", "Pset_FootingCommon")]
+    {
         for id in ctx.pieces.ids(kind) {
             let meshes = ctx.pieces.get(kind, id).to_vec();
             let n = id.0;
@@ -49,9 +53,18 @@ pub(super) fn emit(ctx: &mut Ctx) {
             for (k, mesh) in meshes.iter().enumerate() {
                 let one: [&Mesh; 1] = [mesh];
                 let tail = vec![P::Null, P::Enum(predefined)];
-                ctx.element(entity, &format!("deck/{n}/{word}/{k}"), &format!("deck-r{n}-{word}-{k}"), slot, &one, tail);
+                let r = ctx.element(entity, &format!("deck/{n}/{word}/{k}"), &format!("deck-r{n}-{word}-{k}"), slot, &one, tail);
+                deck_status(ctx, pset, id, &format!("deck/{n}/{word}/{k}"), &[r]);
             }
         }
+    }
+}
+
+/// The `Status` of the deck room `id`, in `pset`, when the drawing has marks. A non-deck
+/// room carries no status.
+fn deck_status(ctx: &mut Ctx, pset: &str, id: ArchId, owner: &str, related: &[crate::step::Ref]) {
+    if ctx.model.room(id).is_some_and(|r| r.room_type == cadcraft_doc::arch::RoomType::Deck) {
+        ctx.status_pset(pset, "room", id, owner, related);
     }
 }
 
@@ -99,6 +112,17 @@ mod tests {
         assert!(text.contains(",'deck-r0-joist-0',"), "{text}");
         assert!(text.contains(",'deck-r0-post-0',"), "{text}");
         assert!(text.contains(",'deck-r0-pier-0',"), "{text}");
+    }
+
+    #[test]
+    fn a_marked_deck_carries_its_status_on_its_pieces() {
+        use cadcraft_doc::arch::{ArchId, ObjectStatus};
+        let mut m = deck_model();
+        m.set_status("room", ArchId(0), Some(ObjectStatus::New));
+        let text = export(&m);
+        assert!(text.contains("'Pset_MemberCommon'") && text.contains("'Pset_ColumnCommon'"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(!export(&deck_model()).contains("'Status'"), "an unmarked deck carries no Status");
     }
 
     #[test]

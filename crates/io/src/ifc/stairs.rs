@@ -15,7 +15,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
         }
         let n = stair.id.0;
         let slot = ctx.storey_for(stair.from_level);
-        let _ = ctx.element(
+        let r = ctx.element(
             "IfcStair",
             &format!("stair/{n}"),
             &format!("stair-s{n}"),
@@ -30,6 +30,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
                 },
             ],
         );
+        ctx.status_pset("Pset_StairCommon", "stair", stair.id, &format!("stair/{n}"), &[r]);
     }
     for railing in &ctx.model.railings {
         let meshes = ctx.pieces.get("railing", railing.id).to_vec();
@@ -146,6 +147,17 @@ mod tests {
             let set = text.lines().find(|l| l.contains("=IFCTRIANGULATEDFACESET(")).expect("one face set");
             assert_eq!(set.matches("),(").count() + 1, triangles);
         }
+    }
+
+    #[test]
+    fn a_marked_stair_carries_its_status() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut m = stairs_model();
+        m.set_status("stair", cadcraft_doc::arch::ArchId(1), Some(ObjectStatus::New));
+        let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
+        assert!(text.contains("'Pset_StairCommon'"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.EXISTING.)),$)"), "the unmarked stairs read existing");
     }
 
     #[test]

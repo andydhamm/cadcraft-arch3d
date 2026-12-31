@@ -79,6 +79,9 @@ pub(crate) fn emit(ctx: &mut Ctx<'_>) {
         ];
         let r = ctx.w.add("IfcFurniture", params);
         ctx.contain(slot, r);
+        if cabinet.is_some() {
+            ctx.status_pset("CADCraft_Status", "cabinet", cadcraft_doc::arch::ArchId(id), &key, &[r]);
+        }
     }
 
     for ct in &ctx.model.countertops {
@@ -158,7 +161,10 @@ pub(crate) fn emit(ctx: &mut Ctx<'_>) {
         let level = ctx.model.fixtures.iter().find(|f| f.id == id).map(|f| f.level).unwrap_or(0);
         let slot = ctx.storey_for(level);
         let tail = vec![P::Null, P::Enum(predef_type)];
-        ctx.element(entity, &key, &name, slot, &meshes, tail);
+        let r = ctx.element(entity, &key, &name, slot, &meshes, tail);
+        if ctx.model.fixtures.iter().any(|f| f.id == id) {
+            ctx.status_pset("CADCraft_Status", "fixture", id, &key, &[r]);
+        }
     }
 }
 
@@ -172,7 +178,7 @@ mod tests {
 
     fn export(model: &ArchModel) -> String {
         let scene = Scene3d::build(model);
-        crate::ifc::write_model(model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() })
+        crate::ifc::write_model(model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() })
     }
 
     #[test]
@@ -192,11 +198,46 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         assert!(text.contains("IFCFURNITURE"), "Expected IFCFURNITURE in output");
         assert!(text.contains(".USERDEFINED."), "Expected USERDEFINED enum");
         assert!(text.contains("'BASE CABINET'"), "Expected BASE CABINET object type");
+    }
+
+    #[test]
+    fn a_marked_cabinet_and_fixture_carry_their_status() {
+        use cadcraft_doc::arch::{Cabinet, CabinetKind, Fixture, FixtureKind, ObjectStatus};
+        let mut model = ArchModel::default();
+        model.levels = vec![Level::default()];
+        model.cabinets.push(Cabinet {
+            id: ArchId(0),
+            kind: CabinetKind::Base,
+            position: cadcraft_geom::Vec2::new(0.0, 0.0),
+            width: 0.6,
+            depth: 0.6,
+            height: 0.9,
+            ..Cabinet::default()
+        });
+        model.fixtures.push(Fixture {
+            id: ArchId(0),
+            kind: FixtureKind::Toilet,
+            position: cadcraft_geom::Vec2::new(2.0, 2.0),
+            width: 0.4,
+            depth: 0.5,
+            height: 0.8,
+            ..Fixture::default()
+        });
+        model.set_status("cabinet", ArchId(0), Some(ObjectStatus::New));
+        model.set_status("fixture", ArchId(0), Some(ObjectStatus::Demolish));
+        // The default (After) export drops the demolished fixture; with it, both are there.
+        let mut opts = IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() };
+        opts.include_demolished = true;
+        let scene = Scene3d::build(&model);
+        let text = crate::ifc::write_model(&model, &scene, &opts);
+        assert_eq!(text.matches("'CADCraft_Status'").count(), 2, "cabinet and fixture: {text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.DEMOLISH.)),$)"), "{text}");
     }
 
     #[test]
@@ -235,7 +276,7 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         assert!(text.contains("IFCSANITARYTERMINAL"), "Expected IFCSANITARYTERMINAL in output");
         assert!(text.contains(".SINK."), "Expected SINK enum");
@@ -253,7 +294,7 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         assert!(text.contains("IFCELECTRICAPPLIANCE"), "Expected IFCELECTRICAPPLIANCE in output");
         assert!(text.contains(".ELECTRICCOOKER."), "Expected ELECTRICCOOKER enum");
@@ -287,7 +328,7 @@ mod tests {
         bs.object = ArchId(2);
         scene.meshes.push(bs);
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
         let cabinet_line = text.lines().find(|l| l.contains("'cabinet-cb0'") && l.contains("IFCFURNITURE")).unwrap();
         assert!(cabinet_line.contains("IFCFURNITURE"), "cabinet should be an IFC furniture");
         assert!(text.matches("=IFCFURNITURE(").count() >= 1, "furniture count should be at least one");
@@ -308,7 +349,7 @@ mod tests {
         };
         scene.meshes.push(m.clone());
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
         assert!(text.contains("'countertop-ct4'"), "orphan countertop becomes its own furniture");
         assert!(text.contains("'COUNTERTOP'"), "object type should be COUNTERTOP");
     }
@@ -328,7 +369,7 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
         assert!(text.contains("'cabinet-cb2'"), "filler cabinet is emitted");
         assert!(text.contains("'FILLER'"), "filler object type is FILLER");
     }
@@ -345,7 +386,7 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         assert!(!text.contains("IFCSANITARYTERMINAL"), "unknown fixture should not emit sanitary terminal");
         assert!(!text.contains("IFCELECTRICAPPLIANCE"), "unknown fixture should not emit appliance");
@@ -365,7 +406,7 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         assert!(text.contains("IFCFURNITURE"), "Expected cabinet furniture");
         // Cabinet defaults to level 0, so contained in first storey
@@ -398,7 +439,7 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         assert!(text.contains(".SINK."), "Expected SINK enum");
         assert!(text.contains(".TOILETPAN."), "Expected TOILETPAN enum");
@@ -422,7 +463,7 @@ mod tests {
             ..Mesh::default()
         });
 
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
 
         // Check that there is a containment relationship
         assert!(text.contains("IFCRELCONTAINEDINSPATIALSTRUCTURE"), "Expected containment relationship");
@@ -446,7 +487,7 @@ mod tests {
         });
         // Scene has no meshes for this cabinet
         let scene = Scene3d::default();
-        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = crate::ifc::write_model(&model, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
         assert!(!text.contains("IFCFURNITURE("), "cabinet without meshes should not be exported: {text}");
     }
 }

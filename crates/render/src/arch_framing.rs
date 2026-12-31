@@ -60,6 +60,9 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
 
 /// What a plan of framing fills bearing walls with: between the ink of the studs in them and the paper, light or dark.
 const SHADE: Rgb = Rgb(150, 150, 150);
+/// The ink of a new wall's studs in the framing plan: apart from the layer ink of the existing
+/// ones, and dashed as well, so it reads apart in black and white print too.
+const NEW_WORK: Rgb = Rgb(31, 78, 160);
 
 /// Whether a framing plan is open.
 fn framing_open(d: &Drawing) -> bool {
@@ -108,7 +111,22 @@ pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool, ho
         crate::arch_plan::push_plan_lines(d, list, plotting, &on, false);
     }
     for f in &plan.fills {
-        push_fill(list, f.handle, &ink_of(d, &f.layer), &f.ring, layer_transparency(d, &f.layer));
+        let new_work = f.status == Some(cadcraft_doc::arch::ObjectStatus::New);
+        let ink = if new_work { crate::ink(Color::True(NEW_WORK), Color::Index(7), Color::Index(7)) } else { ink_of(d, &f.layer) };
+        push_fill(list, f.handle, &ink, &f.ring, layer_transparency(d, &f.layer));
+        if new_work {
+            // A dashed outline as well as the colour, so new and existing studs read apart
+            // in black and white print too.
+            let mut ring = f.ring.clone();
+            if let Some(first) = ring.first().copied() {
+                ring.push(first);
+            }
+            for dash in dashed_segments(d, &f.layer, &ring) {
+                if dash.len() >= 2 {
+                    push_polyline_with_transparency(list, f.handle, &ink, &dash, layer_transparency(d, &f.layer));
+                }
+            }
+        }
         on_layer(d, list, plotting, &f.layer);
     }
     for l in plan.labels.iter().filter(|l| l.masked) {
@@ -212,6 +230,25 @@ mod tests {
         assert!(on_room > plan.lines.iter().filter(|l| l.handle == room_handle(ArchId(0))).count(), "the lines and the letters");
         // The strokes of the letters stay within the places they were given.
         assert!(list.verts.iter().all(|p| p.is_finite()) && list.bounds.min.y < -0.4, "the notice is under the house");
+    }
+
+    #[test]
+    fn a_new_walls_studs_are_blue_and_dashed_and_existing_ones_are_not() {
+        use cadcraft_doc::arch::{ArchId, ObjectStatus, arch_handle};
+        let mut d = framed();
+        d.arch.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        for name in cadcraft_doc::arch::FRAME_LAYERS {
+            d.ensure_layer(name);
+        }
+        fn of<'a>(list: &'a crate::DisplayList, id: u32) -> impl Iterator<Item = &'a crate::DPrim> {
+            list.prims.iter().filter(move |p| p.handle == arch_handle(ArchId(id)))
+        }
+        assert!(!of(&build_arch(&d, &Options::default(), false), 0).any(|p| p.color == NEW_WORK), "no marks: no new-work ink");
+        d.arch.set_status("wall", ArchId(0), Some(ObjectStatus::New));
+        let drawn = build_arch(&d, &Options::default(), false);
+        assert!(of(&drawn, 0).any(|p| p.kind == Kind::Tris && p.color == NEW_WORK), "the new wall's studs are blue");
+        assert!(of(&drawn, 0).any(|p| p.kind != Kind::Tris), "and dashed round them");
+        assert!(!of(&drawn, 1).any(|p| p.color == NEW_WORK), "the existing wall keeps the layer ink");
     }
 
     #[test]
