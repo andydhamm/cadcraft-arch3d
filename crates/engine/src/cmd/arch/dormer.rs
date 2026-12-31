@@ -60,51 +60,128 @@ fn stands(model: &ArchModel, d: &Dormer) -> std::result::Result<Built, String> {
 /// `d` with what `p` leaves open fitted to the roof under it: the main roof's pitch, and side walls (with
 /// the window in them) as high as there is room for.
 fn fitted(model: &ArchModel, d: Dormer, p: &Value) -> std::result::Result<Dormer, String> {
-    fit(model, d.clone(), p).map_err(|e| advised(model, &d, e))
+    fit(model, d.clone(), p).map_err(|e| advised(model, &d, p, e))
 }
 
 /// `why` a dormer does not fit its slope, with the changes that would each make it fit.
-fn advised(model: &ArchModel, d: &Dormer, why: String) -> String {
-    if !why.contains("does not fit on the roof plane") {
+///
+/// Every value named is tried through `fit`, the same path a retry of the command with
+/// only that value added would take (pitch fitted to the roof when the retry leaves it
+/// open, a lower wall height when the retry leaves it open), and kept to whole
+/// centimetres rounded away from the value given, so the value as printed is the value
+/// that was tried.
+fn advised(model: &ArchModel, d: &Dormer, p: &Value, why: String) -> String {
+    let Some(host) =
+        model.roofs.iter().filter(|r| r.level == d.level).flat_map(|r| &r.planes).find(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at))
+    else {
         return why;
-    }
-    // The first of 50 even steps from `from` to `to` at which it fits, kept to whole centimetres.
-    let first = |from: f64, to: f64, with: &dyn Fn(f64) -> Dormer| {
-        let step = |k: u32| ((from + (to - from) * f64::from(k) / 50.0) * 100.0).floor() / 100.0;
-        (1..=50).map(step).find(|v| stands(model, &with(*v)).is_ok())
+    };
+    let down = -Vec2::new(host.base_edge[2] - host.base_edge[0], host.base_edge[3] - host.base_edge[1]).normalized().perp();
+    let with_param = |key: &str, value: Value| -> Value {
+        let mut p2 = p.clone();
+        if let Value::Object(m) = &mut p2 {
+            m.insert(key.to_string(), value);
+        }
+        p2
+    };
+    let attempt = |cand: Dormer, p2: &Value| fit(model, cand, p2).is_ok();
+    // The first of 50 even steps from `from` to `to` at which it fits, kept to whole
+    // centimetres rounded away from `from`: a smaller value when going down, a
+    // further one when going up.
+    let first = |from: f64, to: f64, with: &dyn Fn(f64) -> (Dormer, Value)| -> Option<f64> {
+        (1..=50).find_map(|k| {
+            let raw = from + (to - from) * f64::from(k) / 50.0;
+            let v = if to > from { (raw * 100.0).ceil() / 100.0 } else { (raw * 100.0).floor() / 100.0 };
+            let (cand, p2) = with(v);
+            attempt(cand, &p2).then_some(v)
+        })
     };
     let upto = |name: &str, v: Option<f64>| v.map(|v| format!("`{name}` {v}"));
-    let host = model.roofs.iter().filter(|r| r.level == d.level).flat_map(|r| &r.planes).find(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at));
-    let down = host.map_or(Vec2::ZERO, |q| -Vec2::new(q.base_edge[2] - q.base_edge[0], q.base_edge[3] - q.base_edge[1]).normalized().perp());
-    let moved = |by: f64| Dormer { at: d.at + down * by, ..d.clone() };
     let skylight = d.kind == DormerKind::Skylight;
+    let at_way = |by: Option<f64>, sign: f64, word: &str| {
+        by.filter(|by| *by > 0.0).map(|by| {
+            let at = d.at + down * (sign * by);
+            format!("`at` [{:.2}, {:.2}], {by} m {word} the slope", at.x, at.y)
+        })
+    };
     let ways = [
-        if skylight { None } else { upto("wallHeight", first(d.wall_height, 0.0, &|v| Dormer { wall_height: v, ..d.clone() })) },
-        if skylight { None } else { upto("pitch", first(d.pitch, 0.0, &|v| Dormer { pitch: v, ..d.clone() })) },
-        upto("width", first(d.width, 0.2, &|v| Dormer { width: v, ..d.clone() })),
-        if skylight { upto("length", first(d.window_height, 0.2, &|v| Dormer { window_height: v, ..d.clone() })) } else { None },
-        first(0.0, 3.0, &moved)
-            .filter(|by| *by > 0.0)
-            .map(|by| (moved(by).at, by))
-            .map(|(at, by)| format!("`at` [{:.2}, {:.2}], {by} m down the slope", at.x, at.y)),
-        first(0.0, 3.0, &|by| moved(-by))
-            .filter(|by| *by > 0.0)
-            .map(|by| (moved(-by).at, by))
-            .map(|(at, by)| format!("`at` [{:.2}, {:.2}], {by} m up the slope", at.x, at.y)),
+        if skylight {
+            None
+        } else {
+            upto("wallHeight", first(d.wall_height, 0.0, &|v| (Dormer { wall_height: v, ..d.clone() }, with_param("wallHeight", json!(v)))))
+        },
+        if skylight {
+            None
+        } else {
+            upto(
+                "wallHeight",
+                first(d.wall_height, (d.wall_height + 1.5).min(10.0), &|v| {
+                    (Dormer { wall_height: v, ..d.clone() }, with_param("wallHeight", json!(v)))
+                }),
+            )
+        },
+        if skylight {
+            None
+        } else {
+            upto("overhang", first(d.overhang, 0.0, &|v| (Dormer { overhang: v, ..d.clone() }, with_param("overhang", json!(v)))))
+        },
+        if skylight || d.kind.is_curved() {
+            None
+        } else {
+            upto("pitch", first(d.pitch, 0.0, &|v| (Dormer { pitch: v, ..d.clone() }, with_param("pitch", json!(v)))))
+        },
+        upto("width", first(d.width, 0.2, &|v| (Dormer { width: v, ..d.clone() }, with_param("width", json!(v))))),
+        if skylight {
+            upto("length", first(d.window_height, 0.2, &|v| (Dormer { window_height: v, ..d.clone() }, with_param("length", json!(v)))))
+        } else if d.kind.is_curved() {
+            upto("rise", first(d.rise, 0.05, &|v| (Dormer { rise: v, ..d.clone() }, with_param("rise", json!(v)))))
+        } else {
+            None
+        },
+        at_way(
+            first(0.0, 3.0, &|by| {
+                (Dormer { at: d.at + down * by, ..d.clone() }, with_param("at", json!([d.at.x + down.x * by, d.at.y + down.y * by])))
+            }),
+            1.0,
+            "down",
+        ),
+        at_way(
+            first(0.0, 3.0, &|by| {
+                (Dormer { at: d.at - down * by, ..d.clone() }, with_param("at", json!([d.at.x - down.x * by, d.at.y - down.y * by])))
+            }),
+            -1.0,
+            "up",
+        ),
     ];
     let ways: Vec<String> = ways.into_iter().flatten().collect();
-    if ways.is_empty() { format!("{why}; make it smaller, lower or flatter") } else { format!("{why}; it would fit with {}", ways.join(", or ")) }
+    if !ways.is_empty() {
+        return format!("{why}; it would fit with {}", ways.join(", or "));
+    }
+    if why.contains("does not fit on the roof plane") || why.contains("does not fit on the flat roof") {
+        format!("{why}; make it smaller, lower or flatter")
+    } else {
+        why
+    }
 }
 
 fn fit(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Dormer, String> {
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
+    // A window left to the kind's own size does not fit a narrower dormer:
+    // a shed's window is sized for its usual width, so fit it to the width
+    // given, as the other kinds' windows already fit theirs.
+    if !given("windowWidth") && d.window_width > 0.0 {
+        d.window_width = d.window_width.min((d.width - 0.2).max(0.0));
+    }
     let host = model.roofs.iter().filter(|r| r.level == d.level).flat_map(|r| &r.planes);
+    let deck = host.clone().filter(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at)).any(|q| q.part == cadcraft_doc::arch::PlanePart::Deck);
     let slope = host.filter(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at)).map(|q| q.slope).next();
-    if let Some(slope) = slope.filter(|_| !given("pitch")) {
-        match d.kind {
-            DormerKind::Gable | DormerKind::Hip => d.pitch = (slope * 12.0).clamp(3.0, 14.0),
-            DormerKind::Shed => d.pitch = d.pitch.min(slope * 6.0),
-            _ => {}
+    if !deck {
+        if let Some(slope) = slope.filter(|_| !given("pitch")) {
+            match d.kind {
+                DormerKind::Gable | DormerKind::Hip => d.pitch = (slope * 12.0).clamp(3.0, 14.0),
+                DormerKind::Shed => d.pitch = d.pitch.min(slope * 6.0),
+                _ => {}
+            }
         }
     }
     let first = match stands(model, &d) {
@@ -124,6 +201,24 @@ fn fit(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Dorme
         let lower = Dormer { wall_height: wall, window_height: if given("windowHeight") { window } else { window.min(wall - 0.12) }, ..d.clone() };
         if stands(model, &lower).is_ok() {
             return Ok(lower);
+        }
+    }
+    // Lower walls do not help everywhere: on a steep roof a dormer whose
+    // eaves cut into the roof in front of it needs higher walls, and a
+    // smaller overhang lifts its front edge clear.
+    let heights = [d.wall_height + 0.3, d.wall_height + 0.6, d.wall_height + 1.0, d.wall_height + 1.5];
+    let overhangs: Vec<f64> = if given("overhang") { vec![d.overhang] } else { [d.overhang, d.overhang * 0.5, 0.0].into_iter().collect() };
+    for wall in heights.into_iter().filter(|w| *w <= 10.0 && *w > d.wall_height) {
+        for overhang in &overhangs {
+            let higher = Dormer {
+                wall_height: wall,
+                overhang: *overhang,
+                window_height: if given("windowHeight") { window } else { window.min(wall - 0.12) },
+                ..d.clone()
+            };
+            if stands(model, &higher).is_ok() {
+                return Ok(higher);
+            }
         }
     }
     Err(first)
@@ -253,7 +348,8 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let changed = kind != old.kind;
     let mut d = if changed { Dormer { id, level: old.level, at, width: old.width, ..Dormer::of(kind) } } else { Dormer { at, ..old } };
     sizes(cmd, p, &mut d)?;
-    let d = if changed { fitted(model, d, p) } else { stands(model, &d).map_err(|e| advised(model, &d, e)).map(|_| d) }.map_err(|e| bad(cmd, e))?;
+    let d =
+        if changed { fitted(model, d, p) } else { stands(model, &d).map_err(|e| advised(model, &d, p, e)).map(|_| d) }.map_err(|e| bad(cmd, e))?;
     change(s, d.level, |m| m.dormers.iter_mut().filter(|x| x.id == id).for_each(|x| *x = d.clone()))?;
     reply(s, id)
 }
@@ -601,6 +697,79 @@ mod tests {
         let d = arch(&s).dormers;
         assert!(d.len() == 2 && d.iter().all(|d| d.kind == DormerKind::Shed && d.width == 2.0), "{d:?}");
         assert!(arch(&s).walls.iter().any(|w| w.roof_directive == RoofDirective::Auto));
+    }
+
+    /// On a mansard the pitch is fitted to the steep lower slope, so advice worked
+    /// out on the raw dormer names a wall height that the fitted pitch then refuses.
+    /// Every change the message offers is tried as a retry of the command and stands.
+    #[test]
+    fn mansard_advice_is_tried_as_a_retry() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "height": 2.7 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("roofauto", &json!({ "style": "mansard", "overhang": 0.5, "pitch": 30 })).unwrap();
+        let params = json!({ "at": [5, 0.3], "kind": "gable", "width": 2.0 });
+        let bare = arch(&s);
+        let e = s.execute("dormer", &params).unwrap_err().to_string();
+        assert!(e.contains("it would fit with "), "{e}");
+        assert_eq!(arch(&s), bare);
+        for way in e.split("it would fit with ").nth(1).unwrap().split(", or ") {
+            let (name, value) = way.split_once("` ").map(|(n, v)| (n.trim_start_matches('`'), v)).unwrap();
+            let mut p = params.clone();
+            p[name] = serde_json::from_str(&value.split(", ").take(if name == "at" { 2 } else { 1 }).collect::<Vec<_>>().join(", ")).unwrap();
+            s.execute("dormer", &p).unwrap_or_else(|e| panic!("{way}: {e}"));
+            s.execute("undo", &json!({})).unwrap();
+        }
+    }
+
+    /// A shed with only `at`, `kind` and `width` fits itself, as the other
+    /// kinds do: its window is sized for its usual width, and its wall
+    /// height is fitted to the roof under it.
+    #[test]
+    fn a_shed_with_only_at_kind_and_width_builds_on_every_roof() {
+        for (style, pitch, at) in [
+            ("gable", 6, json!([5.0, 0.8])),
+            ("arched", 6, json!([5.0, 0.3])),
+            ("curved", 6, json!([5.0, 1.2])),
+            ("flat", 6, json!([5.0, 2.0])),
+            ("gambrel", 20, json!([5.0, 0.6])),
+            ("mansard", 30, json!([5.0, 0.3])),
+        ] {
+            let mut s = Session::new();
+            s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "height": 2.7 })).unwrap();
+            s.execute("roomdetect", &json!({})).unwrap();
+            s.execute("roofauto", &json!({ "style": style, "pitch": pitch, "overhang": 0.5 })).unwrap();
+            let r = s.execute("dormer", &json!({ "at": at, "kind": "shed", "width": 1.6 })).unwrap_or_else(|e| panic!("{style}: {e}"));
+            assert_eq!(r["built"], json!(true), "{style}: {r}");
+            assert_eq!(built(&s), [true], "{style}");
+        }
+    }
+
+    /// A dormer whose window is too tall for its wall says a higher wall
+    /// would fit, and every change it offers builds as a retry.
+    #[test]
+    fn advice_names_a_higher_wall_height_and_every_way_builds() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "height": 2.7 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("roofauto", &json!({ "style": "gable", "pitch": 12, "overhang": 0.5 })).unwrap();
+        let params = json!({ "at": [5.0, 0.8], "kind": "shed", "width": 1.6, "wallHeight": 0.3, "pitch": 3, "overhang": 0.2, "windowWidth": 0.9, "windowHeight": 0.48 });
+        let bare = arch(&s);
+        let e = s.execute("dormer", &params).unwrap_err().to_string();
+        assert_eq!(arch(&s), bare);
+        assert!(e.contains("it would fit with "), "{e}");
+        let mut higher = false;
+        for way in e.split("it would fit with ").nth(1).unwrap().split(", or ") {
+            let (name, value) = way.split_once("` ").map(|(n, v)| (n.trim_start_matches('`'), v)).unwrap();
+            let mut p = params.clone();
+            p[name] = serde_json::from_str(&value.split(", ").take(if name == "at" { 2 } else { 1 }).collect::<Vec<_>>().join(", ")).unwrap();
+            if name == "wallHeight" && p[name].as_f64().is_some_and(|v| v > 0.3) {
+                higher = true;
+            }
+            s.execute("dormer", &p).unwrap_or_else(|e| panic!("{way}: {e}"));
+            s.execute("undo", &json!({})).unwrap();
+        }
+        assert!(higher, "no higher wall height is named: {e}");
     }
 
     /// The message names the limit that fails, and every change it offers does fit.

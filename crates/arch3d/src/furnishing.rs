@@ -323,7 +323,9 @@ pub fn furnishing_box(model: &ArchModel, f: &Furnishing) -> Option<FurnishingBox
 /// has a valid one.
 pub fn symbol_materials(model: &ArchModel, scene: &mut Scene3d) {
     crate::stand_in::materials(model, scene);
-    let furnishing_keys: BTreeSet<&str> = model.furnishings.iter().map(|f| f.symbol.as_str()).collect();
+    let mut furnishing_keys: BTreeSet<&str> = model.furnishings.iter().map(|f| f.symbol.as_str()).collect();
+    // A window box's plants share their symbol's materials with furnishings.
+    furnishing_keys.extend(model.openings.iter().filter_map(|o| o.window_box.as_ref()?.plants.as_ref().map(|p| p.symbol.as_str())));
     let pull_keys: BTreeSet<&str> = model.cabinets.iter().filter_map(|c| c.pull_symbol.as_deref()).collect();
     for key in furnishing_keys {
         if let Some(symbol) = symbol_for(model, key) {

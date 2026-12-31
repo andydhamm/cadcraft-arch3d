@@ -5,6 +5,8 @@
   {"cmd": "door", "params": {"wall": "w0", "offset": 5.75, "width": 1.05, "height": 2.15, "swing": "in", "leaf": "glazed", "hardware": {"handle": "lever", "deadbolt": true, "finish": "black"}}},
   {"cmd": "window", "params": {"wall": "w0", "offset": 2.3, "width": 2.1, "height": 1.45, "sill": 0.85, "sashes": 3, "grille": {"across": 3, "down": 1, "part": "top"}}},
   {"cmd": "window", "params": {"wall": "w0", "offset": 9.2, "width": 2.1, "height": 1.45, "sill": 0.85, "sashes": 3, "grille": {"across": 3, "down": 1, "part": "top"}}},
+  {"cmd": "opening.edit", "params": {"id": "o1", "windowBox": {}}},
+  {"cmd": "opening.edit", "params": {"id": "o2", "windowBox": {}}},
   {"cmd": "window", "params": {"wall": "w1", "offset": 2.2, "width": 1.3, "height": 1.45, "sill": 0.85, "grille": {"across": 2, "down": 1, "part": "top"}}},
   {"cmd": "window", "params": {"wall": "w1", "offset": 6.2, "width": 1.3, "height": 1.45, "sill": 0.85, "grille": {"across": 2, "down": 1, "part": "top"}}},
   {"cmd": "roofauto", "params": {"style": "gable", "pitch": 8, "overhang": 0.55, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}, {"wall": "w0", "roof": "hip", "overhang": 0.04}], "gableTrim": "truss", "rafterTailSpacing": 0.6, "thickness": 0.1}},

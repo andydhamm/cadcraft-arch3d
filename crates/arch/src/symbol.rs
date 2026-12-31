@@ -221,6 +221,44 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
         OpeningKind::Niche => return None,
         OpeningKind::CasedOpening => frame.push_jambs(&mut polys)?,
     }
+    // A pair of shutters shows as its two footprints on the wall's outside face.
+    if o.shutters.is_some() && matches!(o.kind, OpeningKind::Window | OpeningKind::Door) && !frame.path.is_curved() {
+        let wall = model.wall(o.host)?;
+        let outer = crate::outer_side::outer_side(model, wall);
+        let sign = if outer == cadcraft_doc::arch::Side::Left { 1.0 } else { -1.0 };
+        let face = crate::shutters::outer_face(model, wall, o);
+        let (back, front) = (sign * (face + crate::shutters::AIR), sign * (face + crate::shutters::AIR + crate::shutters::DEPTH));
+        for (a, b) in crate::shutters::spans(o, outer)? {
+            polys.push(vec![frame.point(a, back)?, frame.point(b, back)?, frame.point(b, front)?, frame.point(a, front)?, frame.point(a, back)?]);
+        }
+    }
+
+    // A window box shows as its footprint on the wall's outside face, from the
+    // outer surface out by its depth.
+    if o.window_box.is_some() && o.kind == OpeningKind::Window && !frame.path.is_curved() {
+        let wall = model.wall(o.host)?;
+        let outer = crate::outer_side::outer_side(model, wall);
+        let sign = if outer == cadcraft_doc::arch::Side::Left { 1.0 } else { -1.0 };
+        let face = crate::shutters::outer_face(model, wall, o);
+        let depth = o.window_box.as_ref().map_or(0.2, |b| b.effective_depth());
+        let (back, front) = (sign * face, sign * (face + depth));
+        if let Some((a, b)) = crate::window_box::span(o) {
+            polys.push(vec![frame.point(a, back)?, frame.point(b, back)?, frame.point(b, front)?, frame.point(a, front)?, frame.point(a, back)?]);
+        }
+    }
+
+    // A corner window shows its mitre: the line across the wall thickness where the two
+    // walls meet, from the outside face to the inside face.
+    if o.corner.is_some() && !frame.path.is_curved() {
+        if let (Some(wall), Some(geo)) = (model.wall(o.host), crate::corner::corner_geometry(model, o)) {
+            let sign = if crate::outer_side::outer_side(model, wall) == cadcraft_doc::arch::Side::Left { 1.0 } else { -1.0 };
+            let (outer_tau, inner_tau) = (sign * wall.thickness / 2.0, -sign * wall.thickness / 2.0);
+            let rel = |tau: f64| crate::corner::corner_u_end(&geo, tau);
+            if let (Some(a), Some(b)) = (frame.point(rel(outer_tau), outer_tau), frame.point(rel(inner_tau), inner_tau)) {
+                polys.push(vec![a, b]);
+            }
+        }
+    }
 
     if polys.len() > MAX_POLYLINES {
         return None;
@@ -508,6 +546,30 @@ mod tests {
         let idx = opening_on(m, h, 3.0, width, OpeningKind::Window, "casement");
         m.openings[idx].window_type = Some(cadcraft_doc::arch::WindowType { operation: op, sashes, ..Default::default() });
         idx
+    }
+
+    #[test]
+    fn a_shuttered_window_draws_its_two_footprints_outside_the_face() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = opening_on(&mut m, h, 5.0, 1.2, OpeningKind::Window, "slider");
+        m.openings[idx].casing_sides = cadcraft_doc::arch::OpeningSides::NONE;
+        m.openings[idx].shutters = Some(cadcraft_doc::arch::Shutters::default());
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let rects: Vec<&Vec<Vec2>> = s.polylines.iter().filter(|p| p.len() == 5 && p.first() == p.last()).collect();
+        assert_eq!(rects.len(), 2, "{:?}", s.polylines);
+        for (rect, (x0, x1)) in rects.iter().zip([(3.77, 4.37), (5.63, 6.23)]) {
+            let xs: Vec<f64> = rect.iter().map(|p| p.x).collect();
+            let ys: Vec<f64> = rect.iter().map(|p| p.y).collect();
+            assert!((xs.iter().copied().fold(f64::INFINITY, f64::min) - x0).abs() < 1e-9, "{xs:?}");
+            assert!((xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) - x1).abs() < 1e-9, "{xs:?}");
+            assert!((ys.iter().copied().fold(f64::INFINITY, f64::min) + 0.145).abs() < 1e-9, "{ys:?}");
+            assert!((ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) + 0.105).abs() < 1e-9, "{ys:?}");
+        }
+        // Without shutters the same window draws no footprint.
+        m.openings[idx].shutters = None;
+        let plain = opening_symbol(&m, &m.openings[idx]).unwrap();
+        assert!(plain.polylines.iter().all(|p| p.len() != 5 || p.first() != p.last()));
     }
 
     #[test]

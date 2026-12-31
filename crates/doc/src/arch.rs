@@ -38,11 +38,13 @@ pub mod packs;
 pub mod paint;
 pub mod photo;
 pub mod planview;
+pub mod project;
 pub mod remove;
 pub mod roof_shape;
 pub mod roof_trim;
 pub mod shared_map;
 pub mod sheet;
+pub mod shutters;
 pub mod site;
 pub mod status;
 pub mod timber;
@@ -50,6 +52,7 @@ pub mod transform;
 pub mod trim;
 mod validate;
 pub mod wall_type;
+pub mod window_box;
 pub use as_built::*;
 pub use autodim::*;
 pub use backdrop::*;
@@ -80,16 +83,19 @@ pub use packs::*;
 pub use paint::*;
 pub use photo::*;
 pub use planview::*;
+pub use project::*;
 pub use remove::*;
 pub use roof_shape::*;
 pub use roof_trim::*;
 pub use shared_map::SharedMap;
 pub use sheet::*;
+pub use shutters::*;
 pub use site::*;
 pub use status::*;
 pub use timber::*;
 pub use trim::*;
 pub use wall_type::*;
+pub use window_box::*;
 
 /// A stable identifier for an architectural object.
 ///
@@ -1018,6 +1024,15 @@ pub struct Opening {
     /// The two doors this double door was joined from; `None` for a single door.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<Box<JoinedDoors>>,
+    /// A pair of shutters beside the frame, on the wall's outside face; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutters: Option<Shutters>,
+    /// The box under the sill, on the wall's outside face; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_box: Option<WindowBox>,
+    /// The other window this one meets glass to glass at a corner; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner: Option<Box<CornerWindow>>,
 }
 
 impl Default for Opening {
@@ -1063,8 +1078,41 @@ impl Default for Opening {
             frame_material: None,
             framing: None,
             joined: None,
+            shutters: None,
+            window_box: None,
+            corner: None,
         }
     }
+}
+
+/// Which end of a wall: the end a corner window meets the other wall at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WallEnd {
+    #[default]
+    Start,
+    End,
+}
+
+impl WallEnd {
+    /// The other end of the same wall.
+    pub fn other(self) -> WallEnd {
+        match self {
+            WallEnd::Start => WallEnd::End,
+            WallEnd::End => WallEnd::Start,
+        }
+    }
+}
+
+/// Two windows joined glass to glass at an outside corner. Each window carries one, and the two
+/// answer each other: `other` is the other window and `end` is the end of this window's own wall
+/// the corner is at. `post` is the width of the post between the panes, 0 for glass meeting glass.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CornerWindow {
+    pub other: ArchId,
+    pub end: WallEnd,
+    #[serde(default)]
+    pub post: f64,
 }
 
 impl Opening {
@@ -1125,6 +1173,9 @@ impl Opening {
             frame_material: None,
             framing: None,
             joined: None,
+            shutters: None,
+            window_box: None,
+            corner: None,
         }
     }
 }
@@ -2552,6 +2603,9 @@ pub struct ArchModel {
     /// Sheet-set project data.
     #[serde(default, skip_serializing_if = "SheetSet::is_default")]
     pub sheet_set: SheetSet,
+    /// Item names the project browser pins, in the order they were pinned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_pins: Vec<String>,
     /// The catalog packages the drawing's library items come from, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "packs::read_packs")]
     pub packs: Vec<PlanPack>,
@@ -2641,6 +2695,7 @@ impl Default for ArchModel {
             next_schedule_id: 0,
             sheets: Vec::new(),
             sheet_set: SheetSet::default(),
+            project_pins: Vec::new(),
             packs: Vec::new(),
             sky_luminance: std::collections::BTreeMap::new(),
             plant_species: Vec::new(),

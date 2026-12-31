@@ -53,6 +53,7 @@ impl ArchModel {
         self.check_walls(&mut messages);
         self.repair_joined_doors(&mut messages);
         self.check_openings(&mut messages);
+        self.repair_corners(&mut messages);
         self.repair_floor_heights(&mut messages);
         self.check_rooms(&mut messages);
         self.check_roofs(&mut messages);
@@ -97,6 +98,21 @@ impl ArchModel {
             if let Some(Err(e)) = o.trim.as_ref().map(OpeningTrim::check) {
                 o.trim = None;
                 drop(super::opening_label(o.id), "trim", e);
+            }
+            // Shutters only belong on a window or a door; an unusable pair goes with a message.
+            if let Some(Err(e)) = o.shutters.as_ref().map(super::Shutters::check) {
+                o.shutters = None;
+                drop(super::opening_label(o.id), "shutters", e);
+            } else if o.shutters.is_some() && !matches!(o.kind, super::OpeningKind::Window | super::OpeningKind::Door) {
+                o.shutters = None;
+                drop(super::opening_label(o.id), "shutters", "shutters belong to a window or an outside door".to_string());
+            }
+            if let Some(Err(e)) = o.window_box.as_ref().map(super::WindowBox::check) {
+                o.window_box = None;
+                drop(super::opening_label(o.id), "windowBox", e);
+            } else if o.window_box.is_some() && o.kind != super::OpeningKind::Window {
+                o.window_box = None;
+                drop(super::opening_label(o.id), "windowBox", "a window box belongs to a window".to_string());
             }
             if let Some(Err(e)) = o.framing.as_ref().map(|f| f.check()) {
                 o.framing = None;
@@ -325,6 +341,37 @@ impl ArchModel {
 
         for id in repeated(self.openings.iter().map(|x| x.id)) {
             messages.push(format!("duplicate opening id {}", id));
+        }
+    }
+
+    /// Drop a corner link that is not answered by the other window, or whose walls no longer
+    /// meet at the named end: a window left at a corner it does not have is pulled back to the
+    /// least distance from its wall's end, as when its partner is deleted.
+    fn repair_corners(&mut self, messages: &mut Vec<String>) {
+        use super::{ArchId, WallEnd};
+        let answered = |o: &super::Opening, other: &super::Opening| -> bool {
+            let (Some(c), Some(d)) = (&o.corner, &other.corner) else { return false };
+            if d.other != o.id || (c.post - d.post).abs() > 1e-9 {
+                return false;
+            }
+            let (Some(w), Some(w2)) = (self.wall(o.host), self.wall(other.host)) else { return false };
+            let at = |w: &super::Wall, end: WallEnd| if end == WallEnd::Start { w.start } else { w.end };
+            at(w, c.end).dist(at(w2, d.end)) <= 1e-6
+        };
+        let mut drop: Vec<(ArchId, WallEnd)> = Vec::new();
+        for o in &self.openings {
+            let Some(c) = &o.corner else { continue };
+            let ok = self.openings.iter().find(|x| x.id == c.other).is_some_and(|other| answered(o, other));
+            if !ok {
+                messages.push(format!("{}: corner window dropped: its partner does not answer it", o.id));
+                drop.push((o.id, c.end));
+            }
+        }
+        for (id, end) in drop {
+            if let Some(o) = self.openings.iter_mut().find(|o| o.id == id) {
+                o.corner = None;
+            }
+            self.pull_back(id, end);
         }
     }
 

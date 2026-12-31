@@ -50,6 +50,27 @@ pub(super) fn paint_arch_plan(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32)
             pen.rect(6.0, 8.0, 12.0, 8.0, a);
             pen.l(12.0, 8.0, 12.0, 16.0);
         }
+        ArchShutter => {
+            pen.rect(5.0, 7.0, 10.0, 10.0, a);
+            pen.l(5.0, 9.7, 15.0, 9.7);
+            pen.l(5.0, 12.4, 15.0, 12.4);
+            pen.l(15.0, 7.0, 15.0, 17.0);
+            pen.rect(17.0, 8.0, 3.0, 8.0, b);
+        }
+        ArchWindowBox => {
+            pen.rect(6.0, 8.0, 12.0, 8.0, a);
+            pen.l(3.0, 20.0, 21.0, 20.0);
+            pen.rect(5.0, 17.0, 14.0, 3.0, b);
+            pen.l(8.0, 20.0, 8.0, 22.0);
+            pen.l(16.0, 20.0, 16.0, 22.0);
+        }
+        ArchCorner => {
+            pen.l(3.0, 21.0, 21.0, 21.0);
+            pen.l(3.0, 21.0, 3.0, 3.0);
+            pen.l(3.0, 3.0, 21.0, 3.0);
+            pen.l(8.0, 21.0, 8.0, 8.0);
+            pen.l(8.0, 8.0, 21.0, 8.0);
+        }
         ArchRoom | ArchLabel | ArchMolding => {
             pen.rect(3.0, 4.0, 18.0, 16.0, b);
             match icon {
@@ -98,6 +119,14 @@ pub(super) fn paint_arch_build(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32
         ArchSkylight => {
             pen.poly(&[(2.0, 18.0), (7.0, 5.0), (22.0, 5.0), (17.0, 18.0)], true, b);
             pen.poly(&[(8.0, 15.0), (10.5, 8.0), (16.5, 8.0), (14.0, 15.0)], true, a);
+        }
+        ArchGutter => {
+            pen.l(2.0, 8.0, 22.0, 8.0);
+            pen.l(2.0, 12.0, 22.0, 12.0);
+            pen.l(2.0, 8.0, 2.0, 12.0);
+            pen.l(22.0, 8.0, 22.0, 12.0);
+            pen.l(6.0, 12.0, 6.0, 21.0);
+            pen.l(18.0, 12.0, 18.0, 21.0);
         }
         ArchCeiling | ArchSoffit => {
             pen.rect(3.0, 4.0, 18.0, 4.0, b);

@@ -145,87 +145,12 @@ pub(crate) fn steps(events: &[egui::Event]) -> Vec<Step> {
         .collect()
 }
 
-/// Distance from `p` to the closed ring `ring` (zero inside it) and the ring's area.
-fn ring_distance(ring: &[cadcraft_geom::Vec2], p: cadcraft_geom::Vec2) -> Option<(f64, f64)> {
-    if ring.len() < 3 || ring.iter().any(|v| !v.is_finite()) {
-        return None;
-    }
-    let (mut inside, mut area, mut best) = (false, 0.0, f64::INFINITY);
-    for (i, a) in ring.iter().enumerate() {
-        let b = ring[(i + 1) % ring.len()];
-        area += a.x * b.y - b.x * a.y;
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        let ab = b - *a;
-        let t = if ab.dot(ab) > 0.0 { ((p - *a).dot(ab) / ab.dot(ab)).clamp(0.0, 1.0) } else { 0.0 };
-        best = best.min(p.dist(*a + ab * t));
-    }
-    Some((if inside { 0.0 } else { best }, (area / 2.0).abs()))
-}
-
 /// The arch object whose plan outline holds `p` or lies within `aperture` of it: the smallest
 /// outline wins where several overlap. Walls count by their footprint, openings by their rough
 /// opening in the wall, and the other plan objects by their symbol's outline. What stands on a level the plan does not
 /// show is not there to be picked.
 pub(crate) fn arch_pick(model: &cadcraft_doc::arch::ArchModel, p: cadcraft_geom::Vec2, aperture: f64) -> Option<cadcraft_doc::Handle> {
-    use cadcraft_doc::arch as ids;
-    use cadcraft_geom::Vec2;
-    let mut best: Option<(f64, cadcraft_doc::Handle)> = None;
-    let mut offer = |ring: &[Vec2], h: cadcraft_doc::Handle| {
-        if let Some((d, area)) = ring_distance(ring, p)
-            && d <= aperture
-            && best.is_none_or(|(a, _)| area < a)
-        {
-            best = Some((area, h));
-        }
-    };
-    let on_level = |w: &cadcraft_doc::Wall| model.plan_level.is_none_or(|l| cadcraft_arch::room::wall_on_level(model, w, l));
-    let shown = |level: u32| model.plan_level.is_none_or(|l| l == level);
-    for w in model.walls.iter().filter(|w| on_level(w)) {
-        if let Some(ring) = cadcraft_arch::wall::wall_polygon(w) {
-            offer(&ring, ids::arch_handle(w.id));
-        }
-    }
-    for o in &model.openings {
-        let Some(w) = model.wall(o.host).filter(|w| on_level(w)) else { continue };
-        let Some(dir) = cadcraft_arch::wall::wall_dir(w) else { continue };
-        let (hw, ht) = (o.width.max(o.rough_width) / 2.0, w.thickness / 2.0);
-        let c = w.start + dir * o.offset;
-        let n = dir.perp();
-        offer(&[c - dir * hw - n * ht, c + dir * hw - n * ht, c + dir * hw + n * ht, c - dir * hw + n * ht], ids::opening_handle(o.id));
-    }
-    let items = model
-        .cabinets
-        .iter()
-        .filter(|c| shown(c.level))
-        .map(|c| ids::cabinet_handle(c.id))
-        .chain(model.fixtures.iter().filter(|f| shown(f.level)).map(|f| ids::fixture_handle(f.id)))
-        .chain(model.furnishings.iter().filter(|f| shown(f.level)).map(|f| ids::furnishing_handle(f.id)));
-    for h in items {
-        if let Some(ring) = cadcraft_arch::dimension::object_outline(model, h) {
-            offer(&ring, h);
-        }
-    }
-    for bs in model.backsplashes.iter().filter(|b| shown(b.level)) {
-        for band in cadcraft_arch::backsplash::plan_bands(model, bs) {
-            offer(&band, ids::backsplash_handle(bs.id));
-        }
-    }
-    // A stair shows on the level it leaves and on the one it reaches.
-    for s in model.stairs.iter().filter(|s| shown(s.from_level) || shown(s.to_level)) {
-        if let Some(parts) = cadcraft_arch::stair_layout::stair_parts(model, s) {
-            offer(&parts.outline(), ids::stair_handle(s.id));
-        }
-    }
-    for l in model.lights.iter().filter(|l| shown(l.level)) {
-        let pts: Vec<Vec2> = cadcraft_arch::light_symbol::plan_symbol(l).into_iter().flatten().collect();
-        let Some(first) = pts.first().copied() else { continue };
-        let lo = pts.iter().fold(first, |a, v| Vec2::new(a.x.min(v.x), a.y.min(v.y)));
-        let hi = pts.iter().fold(first, |a, v| Vec2::new(a.x.max(v.x), a.y.max(v.y)));
-        offer(&[lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)], ids::light_handle(l.id));
-    }
-    best.map(|(_, h)| h)
+    cadcraft_arch::plan_hit::objects_at(model, p, aperture).first().copied()
 }
 
 #[cfg(test)]
@@ -360,6 +285,26 @@ mod tests {
         model.push_wall(wall);
         let hit = arch_pick(&model, cadcraft_geom::Vec2::new(5.0, 0.0), 1.0);
         assert_eq!(hit, None, "a wall with NaN coordinates must not be picked");
+    }
+
+    #[test]
+    fn a_click_picks_what_it_picked_before() {
+        let mut model = cadcraft_doc::arch::ArchModel::default();
+        let big = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(0.0, 0.0),
+            end: cadcraft_geom::Vec2::new(20.0, 0.0),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        let small = cadcraft_doc::arch::Wall {
+            start: cadcraft_geom::Vec2::new(8.0, 0.0),
+            end: cadcraft_geom::Vec2::new(12.0, 0.0),
+            thickness: 0.2,
+            ..Default::default()
+        };
+        model.push_wall(big);
+        model.push_wall(small);
+        assert_eq!(arch_pick(&model, cadcraft_geom::Vec2::new(10.0, 0.0), 1.0), Some(cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))));
     }
 
     #[test]

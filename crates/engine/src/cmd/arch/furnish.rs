@@ -194,10 +194,14 @@ fn host_json(h: &FurnishingHost) -> Value {
     }
 }
 
-/// Drop the symbols no furnishing and no cabinet pull uses any more.
+/// Drop the symbols no furnishing, cabinet pull or window box's plants use any more.
 pub(super) fn drop_unused_symbols(a: &mut ArchModel) {
-    let ArchModel { symbols, furnishings, cabinets, .. } = a;
-    symbols.retain(|key, _| furnishings.iter().any(|f| f.symbol == *key) || cabinets.iter().any(|c| c.pull_symbol.as_deref() == Some(key.as_str())));
+    let ArchModel { symbols, furnishings, cabinets, openings, .. } = a;
+    symbols.retain(|key, _| {
+        furnishings.iter().any(|f| f.symbol == *key)
+            || cabinets.iter().any(|c| c.pull_symbol.as_deref() == Some(key.as_str()))
+            || openings.iter().any(|o| o.window_box.as_ref().and_then(|b| b.plants.as_ref()).is_some_and(|p| p.symbol == *key))
+    });
 }
 
 // ---------- library.place ----------

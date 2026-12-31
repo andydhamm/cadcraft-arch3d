@@ -42,9 +42,9 @@ pub struct SashPane {
 }
 
 /// Sash frame member width (metres).
-const MEMBER: f64 = 0.05;
+pub(crate) const MEMBER: f64 = 0.05;
 /// Sash frame depth (metres).
-const SASH_DEPTH: f64 = 0.04;
+pub(crate) const SASH_DEPTH: f64 = 0.04;
 /// Mullion width (metres).
 const MULLION_W: f64 = 0.06;
 /// Track spacing (metres).

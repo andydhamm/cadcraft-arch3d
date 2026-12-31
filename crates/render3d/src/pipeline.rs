@@ -388,6 +388,15 @@ pub fn material_albedo(material: &str) -> [f32; 3] {
     if is_bare_opening_prefix(&m) {
         return [0.75, 0.75, 0.75];
     }
+    // Shutters and window boxes carry a material of their own (their default when none is
+    // set); read them before the opening's part table, which would call a shutter a door.
+    if m.contains("-shutter") || m.starts_with("shutter") {
+        // The dark painted default, `colour:#2e4f42`, in linear light.
+        return [0.027, 0.078, 0.055];
+    }
+    if m.starts_with("window-box") {
+        return [0.45, 0.30, 0.16];
+    }
     // An opening's part is read before the whole name, so `door-glass` is glass and not the door's
     // brown; a rest that names no part (a leaf, an unknown word) falls to the whole name.
     if let Some(part) = opening_part(&m)
@@ -1803,6 +1812,19 @@ mod tests {
             assert_eq!(p._p2, [0.0, 0.0, 1.0, 1.0], "style {style}: no emissive and no texture");
             assert_eq!(p.roughness, if style == STYLE_CLAY { CLAY_ROUGHNESS } else { roughness }, "style {style}");
         }
+    }
+
+    #[test]
+    fn shutters_and_window_boxes_take_their_own_tones() {
+        // A default shutter is the dark painted green, a window box is wood: neither is the
+        // grey of an unknown name nor the white of a frame, and a shutter is not the door's brown.
+        let shutter = material_albedo("window-shutter-louvred-left:colour:#2e4f42");
+        assert!(shutter.iter().all(|&c| c < 0.1), "{shutter:?}");
+        assert_ne!(shutter, material_albedo("door-leaf"));
+        assert_ne!(material_albedo("door-shutter-panelled-right:colour:#2e4f42"), material_albedo("door-leaf"));
+        let box_albedo = material_albedo("window-box:finish:wood");
+        assert!(box_albedo[0] > box_albedo[1] && box_albedo[1] > box_albedo[2] && box_albedo[0] < 0.6, "{box_albedo:?}");
+        assert_ne!(box_albedo, material_albedo("something-new"));
     }
 
     #[test]

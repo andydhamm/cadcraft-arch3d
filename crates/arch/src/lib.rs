@@ -36,6 +36,7 @@ pub mod casework_symbol;
 pub mod cast;
 pub mod ceiling;
 pub mod connections;
+pub mod corner;
 pub mod countertop;
 pub mod countertop_edit;
 pub mod deck;
@@ -83,6 +84,7 @@ pub mod outlets;
 pub mod paint;
 pub mod panelling;
 pub mod plan;
+pub mod plan_hit;
 pub mod plant;
 pub mod poly;
 pub mod projection;
@@ -100,6 +102,7 @@ pub mod room_finish;
 pub mod room_follow;
 pub mod room_sets;
 pub mod schedule;
+pub mod shutters;
 pub mod site;
 pub mod stage;
 pub mod stair;
@@ -117,6 +120,7 @@ pub mod wall_layers;
 pub mod wall_shift;
 pub mod wall_top;
 pub mod wall_trim;
+pub mod window_box;
 
 #[cfg(test)]
 mod tests {

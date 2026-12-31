@@ -24,13 +24,20 @@ pub(crate) const MAX_PROBE_TRIANGLES: usize = 1_000_000;
 fn opening_extra_part(m: &str) -> Option<&'static str> {
     let (rest, window) =
         if let Some(r) = m.strip_prefix("window-") { (r, true) } else { (m.strip_prefix("door-").or_else(|| m.strip_prefix("garage-"))?, false) };
-    let word = |w: &str| rest == w || rest.strip_prefix(w).is_some_and(|r| r.starts_with('-'));
+    // A material after a colon (`window-box:finish:wood`) still names its part.
+    let word = |w: &str| rest == w || rest.strip_prefix(w).is_some_and(|r| r.starts_with('-') || r.starts_with(':'));
     if word("sash") {
         Some("sash")
     } else if word("mullion") {
         Some("mullion")
     } else if word("trim") {
         Some("casing")
+    } else if word("shutter") {
+        Some("shutter")
+    } else if word("post") {
+        Some("post")
+    } else if window && word("box") {
+        Some("window-box")
     } else if window && word("seat") {
         Some("seat")
     } else if window && word("headboard") {
@@ -54,6 +61,7 @@ fn framing_part(material: &str) -> Option<&'static str> {
         },
         Framed::Ceiling => "ceiling",
         Framed::Roof => "roof",
+        Framed::Dormer => "dormer",
     })
 }
 

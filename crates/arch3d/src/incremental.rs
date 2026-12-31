@@ -228,6 +228,8 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
     } else if m == "window-roof" || m.starts_with("window-roof-") {
         // A bay window's roof carries the part `roof` but its opening's id.
         ObjectKind::Opening
+    } else if m.starts_with("window-shutter-") || m.starts_with("door-shutter-") || m.starts_with("window-post") {
+        ObjectKind::Opening
     } else {
         ObjectKind::from_part(part_of(mesh))
     }
@@ -308,6 +310,14 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
             }
             for c in prev.cabinets.iter().chain(&next.cabinets).filter(|c| c.pull_symbol.as_deref() == Some(key.as_str())) {
                 changes.insert(ObjectKey { kind: ObjectKind::Cabinet, id: c.id });
+            }
+            for o in prev
+                .openings
+                .iter()
+                .chain(&next.openings)
+                .filter(|o| o.window_box.as_ref().and_then(|b| b.plants.as_ref()).is_some_and(|p| p.symbol == *key))
+            {
+                changes.insert(ObjectKey { kind: ObjectKind::Opening, id: o.id });
             }
         }
     }
@@ -702,6 +712,11 @@ struct OpeningIn {
     paints: Vec<(String, Paint)>,
     /// Whether its wall shows its framing, with a header of its own over the opening.
     framed: bool,
+    /// Where its shutters stand, when it has them: the wall's outside side and its outer surface.
+    place: Option<crate::shutters::Place>,
+    /// The plant symbol of its window box, when it has one, and whether the model has it:
+    /// a symbol arriving or going rebuilds the box without the opening itself changing.
+    plant_symbol: Option<(String, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1133,14 +1148,31 @@ impl Sections {
                 let span = host.and_then(|w| opening_span(model, w, o));
                 let paints = paints_under(model, &Surface::Casing(o.id).object_key());
                 let framed = host.is_some_and(|w| house.shows(model, w));
-                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed };
+                let place = host.and_then(|w| {
+                    (o.shutters.is_some() || o.window_box.is_some()).then(|| {
+                        crate::shutters::Place::new(cadcraft_arch::outer_side::outer_side(model, w), cadcraft_arch::shutters::outer_face(model, w, o))
+                    })
+                });
+                let plant_symbol =
+                    o.window_box.as_ref().and_then(|b| b.plants.as_ref()).map(|p| (p.symbol.clone(), model.symbols.contains_key(&p.symbol)));
+                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed, place, plant_symbol };
                 (o.id, input)
             })
             .collect();
         let openings = parts(po, opening_items, |i| {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
-            let mut made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
+            let corner = i
+                .opening
+                .corner
+                .as_ref()
+                .and_then(|_| openings::corner_build(model, &i.opening, i.span.map_or(0.0, |s| s.0), i.span.map_or(0.0, |s| s.1)));
+            let mut made = openings::opening_meshes_with_corner(&map, &i.opening, i.span, i.roof_top.as_deref(), i.place.as_ref(), corner);
+            if i.opening.window_box.is_some()
+                && let (Some(w), Some(span), Some(place)) = (i.host.as_ref(), i.span, i.place.as_ref())
+            {
+                made.extend(crate::window_box::meshes(model, &i.opening, w, span, place));
+            }
             if i.framed {
                 made.retain(|m| !m.material.ends_with("-header"));
             }
@@ -1405,8 +1437,16 @@ impl Sections {
         let foundation_items = model.foundations.iter().map(|f| (f.id, crate::foundation::foundation_input(model, f))).collect();
         let foundations = parts(pfd, foundation_items, |i| painted(model, crate::foundation::foundation_meshes(i)));
 
-        let dormer_items = built_dormers.iter().map(|b| (b.id, crate::dormer::DormerIn::new(model, b))).collect();
-        let dormers = parts(pdm, dormer_items, crate::dormer::dormer_meshes);
+        let dormer_items = built_dormers
+            .iter()
+            .map(|b| (b.id, crate::dormer::DormerIn::new(model, b, house.dormer(b.id).map(|m| m.iter().cloned().collect()).unwrap_or_default())))
+            .collect();
+        let dormers = parts(pdm, dormer_items, |i| {
+            let (frame, rest) = crate::dormer::dormer_meshes(i).into_iter().partition(|m| m.material.starts_with("frame-"));
+            let mut out: Vec<Mesh> = rest;
+            out.extend(laid(model, frame));
+            out
+        });
         let post_items = model.posts.iter().map(|p| (p.id, crate::framing::post_input(model, p))).collect();
         let posts = parts(ppt, post_items, |i| painted(model, crate::framing::post_meshes(i)));
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();

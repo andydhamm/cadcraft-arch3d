@@ -72,6 +72,7 @@ mod roof_trim;
 pub mod sash;
 pub mod section;
 mod shared_pictures;
+pub(crate) mod shutters;
 pub mod site;
 pub mod sky;
 pub(crate) mod soffit;
@@ -95,6 +96,7 @@ pub mod wall_faces;
 pub(crate) mod wall_rise;
 mod wall_wedge;
 pub mod walls;
+pub(crate) mod window_box;
 
 pub use crate::electrical::PlateBox;
 pub use crate::furnishing::FurnishingBox;
@@ -742,8 +744,25 @@ impl DirtyParts<'_> {
         for opening in &self.model.openings {
             let span = wall_map.get(&opening.host).and_then(|w| opening_span(self.model, w, opening));
             if self.dirty.contains(&opening.id) {
-                let o_meshes: Vec<Mesh> =
-                    openings::opening_meshes(&wall_map, opening, span).into_iter().filter(|m| !m.positions.is_empty()).collect();
+                let place = wall_map.get(&opening.host).and_then(|w| {
+                    (opening.shutters.is_some() || opening.window_box.is_some()).then(|| {
+                        crate::shutters::Place::new(
+                            cadcraft_arch::outer_side::outer_side(self.model, w),
+                            cadcraft_arch::shutters::outer_face(self.model, w, opening),
+                        )
+                    })
+                });
+                let (base, top) = span.unwrap_or((0.0, wall_map.get(&opening.host).map_or(0.0, |w| w.height)));
+                let corner = opening.corner.as_ref().and_then(|_| openings::corner_build(self.model, opening, base, top));
+                let mut o_meshes: Vec<Mesh> = openings::opening_meshes_with_corner(&wall_map, opening, span, None, place.as_ref(), corner)
+                    .into_iter()
+                    .filter(|m| !m.positions.is_empty())
+                    .collect();
+                if opening.window_box.is_some()
+                    && let (Some(w), Some((base, _top)), Some(place)) = (wall_map.get(&opening.host), span, place.as_ref())
+                {
+                    o_meshes.extend(crate::window_box::meshes(self.model, opening, w, (base, _top), place));
+                }
                 if !o_meshes.is_empty() {
                     built += 1;
                     meshes.extend(o_meshes);

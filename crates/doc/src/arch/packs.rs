@@ -447,6 +447,11 @@ impl ArchModel {
         let mut add = |id| *out.entry(id).or_insert(0) += 1;
         self.furnishings.iter().map(|f| f.item.as_str()).filter(|id| !id.is_empty()).for_each(&mut add);
         self.cabinets.iter().flat_map(|c| [&c.pull, &c.hinge, &c.latch]).flatten().map(String::as_str).for_each(&mut add);
+        self.openings
+            .iter()
+            .filter_map(|o| o.window_box.as_ref()?.plants.as_ref().map(|p| p.item.as_str()))
+            .filter(|id| !id.is_empty())
+            .for_each(&mut add);
         self.pictured_items().for_each(&mut add);
         out
     }
@@ -512,6 +517,12 @@ impl ArchModel {
         for f in &self.furnishings {
             let to = if items.contains_key(f.item.as_str()) { &mut out } else { &mut kept };
             to.insert(f.symbol.clone());
+        }
+        for o in &self.openings {
+            if let Some(p) = o.window_box.as_ref().and_then(|b| b.plants.as_ref()) {
+                let to = if items.contains_key(p.item.as_str()) { &mut out } else { &mut kept };
+                to.insert(p.symbol.clone());
+            }
         }
         for c in &self.cabinets {
             let pull = c.pull_symbol.iter().map(|key| (key, c.pull.as_deref()));
