@@ -1,6 +1,6 @@
 //! Which roofs get trusses, and why not.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, FramingSystem, Roof, RoofStyle, Room};
+use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room};
 use cadcraft_geom::Vec2;
 
 use super::roof::slope::Slope;
@@ -51,7 +51,7 @@ pub(super) fn plan(
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
     let framing = roof.framing.as_ref()?;
-    if framing.system.as_ref().is_none_or(|s| !matches!(s, FramingSystem::Trusses)) {
+    if framing.system.as_ref().is_none_or(|s| !matches!(s, cadcraft_doc::arch::FramingSystem::Trusses)) {
         return None;
     }
 
@@ -327,7 +327,7 @@ mod tests {
     use super::*;
     use crate::frame::HouseFrame;
     use crate::frame::roof::slopes as get_slopes;
-    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, RoofStyle, Room, RoomType, Wall};
+    use cadcraft_doc::arch::{ArchModel, FrameSettings, Level, RoofStyle, Room, RoomType, Wall};
     use cadcraft_geom::Vec2;
 
     fn house() -> ArchModel {
