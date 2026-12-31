@@ -60,7 +60,6 @@ pub mod picture;
 pub mod planar;
 pub mod plant;
 pub mod probe;
-pub mod probes;
 pub mod railing;
 pub mod railing_parts;
 pub mod ray;

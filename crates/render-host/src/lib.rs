@@ -104,7 +104,9 @@ fn renderer() -> std::sync::MutexGuard<'static, Option<State>> {
 /// that runs `render`, `render.ladder`, `sunstudy` or path-traced `illuminance` calls it at start:
 /// `cadcraft-cli run`, `cadcraft-cli mcp` and the desktop app.
 pub fn install() {
-    set_render_hooks(RenderHooks::new(render_one, stats).with_illuminance(illuminance_one).with_denoiser_info(denoiser_info));
+    set_render_hooks(
+        RenderHooks::new(render_one, stats).with_illuminance(illuminance_one).with_probes(probes_one).with_denoiser_info(denoiser_info),
+    );
 }
 
 /// The embedded denoiser weights and whether the learned denoiser can run on the session's
@@ -799,6 +801,49 @@ fn illuminance_one(req: &IlluminanceRequest) -> Result<Value, String> {
                 "lux": luminance(*c), "rgb": c, "method": "path",
                 "spp": opts.spp, "bounces": opts.bounces, "seed": opts.seed,
                 "point": point, "normal": normal,
+            })
+        })
+        .collect();
+    match results.len() {
+        1 => Ok(results.into_iter().next().unwrap_or(Value::Null)),
+        _ => Ok(json!({ "probes": results })),
+    }
+}
+
+/// Irradiance probes at the request's probes (phase 41): the whole light at each point, the grid
+/// plus its own direct light through glass. CPU only: no device is asked for, the scene is built
+/// as `illuminance_one` builds it, and the lighting is resolved the same way, so the sky, sun,
+/// moon and lamps cannot differ from the path tracer's.
+fn probes_one(req: &IlluminanceRequest) -> Result<Value, String> {
+    let scene = cadcraft_arch3d::build_at(&req.drawing.arch, cadcraft_arch::stage::Stage::After);
+    let (look, sun_dir) = req.resolved_sun();
+    let moon_dir = moon_dir_for(&req.drawing.arch, &look);
+    let mut lighting = lighting_for(&look, sun_dir, 8).with_moon(moon_dir);
+    lighting.environment = environment_cached(&req.drawing.arch, req.drawing.arch_revision, &look, sun_dir);
+    let options = cadcraft_render3d::probes::ProbeOptions {
+        bounces: req.path.bounces,
+        threads: req.threads,
+        ..cadcraft_render3d::probes::ProbeOptions::default()
+    };
+    let results: Vec<Value> = req
+        .probes
+        .iter()
+        .map(|[point, normal]| {
+            let answer =
+                cadcraft_render3d::probes::probe_illuminance(&scene, &lighting, Vec3::new(point[0], point[1], point[2]), Vec3::new(normal[0], normal[1], normal[2]), &options);
+            let stats = &answer.stats;
+            json!({
+                "lux": answer.lux,
+                "rgb": answer.rgb,
+                "method": "probes",
+                "inRoom": answer.in_room,
+                "point": point,
+                "normal": normal,
+                "seconds": stats.seconds,
+                "rays": stats.rays,
+                "probes": stats.probes,
+                "rooms": stats.rooms,
+                "threads": stats.threads,
             })
         })
         .collect();

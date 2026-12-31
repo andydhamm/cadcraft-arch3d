@@ -84,61 +84,37 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
     let threads = whole("threads", 0, 8, 0)?;
 
     if method == "probes" {
+        // The probes' own answer is the whole light at the point (grid plus its own direct light
+        // through glass); the direct method's numbers below only report the sun, moon and fixtures
+        // and stand in when the point is in no room, or its room has no grid.
         let (total, sun_lux, moon_lux, contributions, lights) = direct_components(&doc, point, normal, &look, sun, sun_dir, params);
-        // The probes are measured under the same sun as the path tracer: an absent `sun` is night,
-        // and with no direction the path tracer's default sun from the south-west stands.
-        let active = params.get("sun").is_some() && look.sun.on;
-        let settings = cadcraft_arch3d::probes::ProbeSettings {
-            sun: active.then(|| sun_dir.map_or(Vec3::new(-0.20006001, -0.75022507, 0.63018906), |d| Vec3::new(d[0], d[1], d[2])).normalized()),
-            sun_lux: look.sun.intensity,
-            sun_shadows: look.sun.shadows,
-            sky: active && look.sky.on,
-            turbidity: look.sky.turbidity,
-            threads: threads as usize,
-            ..cadcraft_arch3d::probes::ProbeSettings::default()
-        };
-        let scene = cadcraft_arch3d::build(&doc.arch);
-        let answer = cadcraft_arch3d::probes::probe_illuminance(&scene, point, normal, &settings);
-        let stats = &answer.stats;
-        if answer.in_room {
-            Ok(json!({
-                "lux": answer.lux + total,
-                "rgb": answer.rgb,
-                "method": "probes",
-                "inRoom": true,
-                "point": [point.x, point.y, point.z],
-                "normal": [normal.x, normal.y, normal.z],
-                "sun": sun_lux,
-                "moon": moon_lux,
-                "lights": lights,
-                "direct": false,
-                "contributions": contributions,
-                "seconds": stats.seconds,
-                "rays": stats.rays,
-                "probes": stats.probes,
-                "rooms": stats.rooms,
-                "threads": stats.threads,
-            }))
-        } else {
-            Ok(json!({
-                "lux": total,
-                "rgb": null,
-                "method": "probes",
-                "inRoom": false,
-                "point": [point.x, point.y, point.z],
-                "normal": [normal.x, normal.y, normal.z],
-                "sun": sun_lux,
-                "moon": moon_lux,
-                "lights": lights,
-                "direct": true,
-                "contributions": contributions,
-                "seconds": stats.seconds,
-                "rays": stats.rays,
-                "probes": stats.probes,
-                "rooms": stats.rooms,
-                "threads": stats.threads,
-            }))
+        let hooks = render_hooks()
+            .ok_or_else(|| bad("illuminance", "probe illuminance needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)"))?;
+        let probes_fn = hooks
+            .probes
+            .as_ref()
+            .ok_or_else(|| bad("illuminance", "probe illuminance needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)"))?;
+        let path = PathParams { bounces: bounces as u32, ..PathParams::default() };
+        let request = IlluminanceRequest::new(&doc, vec![[[point.x, point.y, point.z], [normal.x, normal.y, normal.z]]], sun, path)
+            .with_look(look, sun_dir)
+            .with_threads(threads as usize);
+        let mut reply = (probes_fn)(&request).map_err(|e| bad("illuminance", e))?;
+        let in_room = reply.get("inRoom").and_then(Value::as_bool).unwrap_or(false);
+        if let Some(obj) = reply.as_object_mut() {
+            obj.insert("sun".into(), json!(sun_lux));
+            obj.insert("moon".into(), json!(moon_lux));
+            obj.insert("lights".into(), json!(lights));
+            obj.insert("contributions".into(), json!(contributions));
+            if in_room {
+                obj.insert("direct".into(), json!(false));
+            } else {
+                // In no room, or no grid: the direct method's answer, as before.
+                obj.insert("lux".into(), json!(total));
+                obj.insert("rgb".into(), Value::Null);
+                obj.insert("direct".into(), json!(true));
+            }
         }
+        Ok(reply)
     } else if method == "path" {
         let path = PathParams {
             spp: spp as u32,
