@@ -1169,26 +1169,27 @@ impl OpeningBoxes<'_> {
         }
     }
 
-    /// The sash boxes of a corner window, with the sash next to the corner on the base track
-    /// in a slider: `sash::build` puts the sash nearer the wall's start on the base track and
-    /// the next on the inner track, so a corner at the end would leave its pane a track off
-    /// the other window's. Hung windows keep both halves on their own tracks.
+    /// The sash boxes of a corner window. The sashes of a slider take the two tracks in turn from the start of the wall;
+    /// where that puts the sash next to the corner on the inner one, they all change over: it runs on the base track in
+    /// both windows, so that their panes meet. Hung windows keep both halves on their own tracks.
     fn corner_sash_boxes(&self, mut boxes: Vec<crate::sash::SashBox>, panes: &[crate::sash::SashPane], glass_off: f64) -> Vec<crate::sash::SashBox> {
-        let Some(cb) = self.corner else { return boxes };
-        if cb.track <= 0.0 {
-            return boxes;
-        }
-        let corner_pane = match cb.geo.end {
-            WallEnd::End => panes.iter().max_by(|a, b| a.centre_u.total_cmp(&b.centre_u)),
-            WallEnd::Start => panes.iter().min_by(|a, b| a.centre_u.total_cmp(&b.centre_u)),
+        let Some(cb) = self.corner.filter(|cb| cb.track > 0.0) else { return boxes };
+        let by_place = |a: &&crate::sash::SashPane, b: &&crate::sash::SashPane| a.centre_u.total_cmp(&b.centre_u);
+        let last = match cb.geo.end {
+            WallEnd::End => panes.iter().max_by(by_place),
+            WallEnd::Start => panes.iter().min_by(by_place),
         };
-        let Some(pane) = corner_pane else { return boxes };
-        // The panel is the pane grown by a member on each side, as `build_sash` built it.
-        let (lo, hi) = (pane.centre_u - pane.width / 2.0 - crate::sash::MEMBER, pane.centre_u + pane.width / 2.0 + crate::sash::MEMBER);
-        for b in &mut boxes {
-            let centre = (b.u0 + b.u1) / 2.0;
-            if centre >= lo - 1e-9 && centre <= hi + 1e-9 && (b.off - (glass_off + cb.track)).abs() < 1e-9 {
-                b.off = glass_off;
+        let Some(last) = last else { return boxes };
+        let inner = glass_off + cb.track;
+        let is_on = |b: &crate::sash::SashBox, track: f64| (b.off - track).abs() < 1e-9;
+        let pane = |b: &crate::sash::SashBox| b.material.ends_with("-glass") && b.u0 < last.centre_u && b.u1 > last.centre_u;
+        if boxes.iter().any(|b| pane(b) && is_on(b, inner)) {
+            for b in &mut boxes {
+                if is_on(b, inner) {
+                    b.off = glass_off;
+                } else if is_on(b, glass_off) {
+                    b.off = inner;
+                }
             }
         }
         boxes
@@ -1398,7 +1399,8 @@ impl OpeningBoxes<'_> {
             let header_off = band_offset(0.0, header_depth, wall_t);
             let header_mat = format!("{}-header", self.kind_prefix);
             if let Some(cb) = self.corner {
-                if let Some(ring) = self.header_polygon(w, header_off, header_depth / 2.0, cb) {
+                let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 - fw } else { w / 2.0 + fw };
+                if let Some(ring) = self.mitred_polygon(u_far, header_off, header_depth / 2.0, cb.other_header_off, cb.other_header_half) {
                     self.push_mitred(&header_mat, ring, z0, header_top);
                     return;
                 }
@@ -1410,29 +1412,6 @@ impl OpeningBoxes<'_> {
                 self.meshes.insert(header_mat, mesh);
             }
         }
-    }
-
-    /// The ring of a header at a corner. The lower-numbered header goes over to the other
-    /// header's outer face; the other header ends against this header's outer face. The two
-    /// share the meeting point of the outer faces and neither overlaps the other.
-    fn header_polygon(&self, w: f64, header_off: f64, header_half: f64, cb: CornerBuild) -> Option<[Vec2; 4]> {
-        let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 - self.o.frame_width } else { w / 2.0 + self.o.frame_width };
-        let (outer_tau, inner_tau) = (header_off + cb.outer_sign * header_half, header_off - cb.outer_sign * header_half);
-        let (o_outer, o_inner) =
-            (cb.other_header_off + cb.other_outer_sign * cb.other_header_half, cb.other_header_off - cb.other_outer_sign * cb.other_header_half);
-        // The first header goes over to the other header's outer face. The other header
-        // ends against the first header's face it approaches from: its inner face.
-        let cut = if cb.first { o_outer } else { o_inner };
-        let cornerward = |u: f64| match cb.geo.end {
-            WallEnd::End => u > u_far + 1e-9,
-            WallEnd::Start => u < u_far - 1e-9,
-        };
-        let (p1, u1) = FaceLine::new(self.center, self.dir, outer_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cut))?;
-        let (p2, u2) = FaceLine::new(self.center, self.dir, inner_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cut))?;
-        if !cornerward(u1) || !cornerward(u2) || p1.dist(p2) < 1e-9 {
-            return None;
-        }
-        Some([self.at(u_far, outer_tau), p1, p2, self.at(u_far, inner_tau)])
     }
 }
 
