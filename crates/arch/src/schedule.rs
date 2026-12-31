@@ -1635,7 +1635,7 @@ mod tests {
         assert_eq!(default_columns(ScheduleKind::Door), &["number", "count", "width", "height", "style"]);
         assert_eq!(
             columns(ScheduleKind::Window),
-            &["number", "count", "width", "height", "sill", "style", "level", "shutters", "windowBox", "type", "status"]
+            &["number", "count", "width", "height", "sill", "style", "level", "shutters", "windowBox", "corner", "type", "status"]
         );
         assert_eq!(default_columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style"]);
         assert_eq!(
