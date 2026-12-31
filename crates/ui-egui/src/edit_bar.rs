@@ -267,6 +267,8 @@ mod tests {
     use cadcraft_engine::Session;
     use serde_json::json;
 
+    use crate::Services;
+
     use super::*;
 
     /// The window the tests draw in: 1600 × 900 points.
