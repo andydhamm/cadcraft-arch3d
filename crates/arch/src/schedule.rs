@@ -75,6 +75,17 @@ fn level_name(model: &ArchModel, level: u32) -> String {
     model.levels.iter().find(|l| l.index == level).map_or(level.to_string(), |l| l.name.clone())
 }
 
+/// The demolition schedule's bucket for an opening kind: the four that go through a wall.
+/// A niche is a recess in one face, not an opening to take out, so it has no bucket. The match
+/// is exhaustive, so a kind added later is left out until it is given a bucket here.
+fn demolition_bucket(kind: OpeningKind) -> Option<&'static str> {
+    match kind {
+        OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => Some("door"),
+        OpeningKind::Window => Some("window"),
+        OpeningKind::Niche => None,
+    }
+}
+
 fn opening_prefix(kind: OpeningKind) -> Option<char> {
     match kind {
         OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening => Some('D'),
@@ -369,9 +380,9 @@ fn demolition_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
     }
     let built = crate::stage::as_built_model(model);
     let numbers = numbers(&built);
-    let opening_number = |kinds: &[OpeningKind], kind: &'static str| -> Vec<ScheduleRow> {
+    let opening_number = |bucket: &'static str, kind: &'static str| -> Vec<ScheduleRow> {
         let listed = model.openings.iter().filter(|o| {
-            kinds.contains(&o.kind)
+            demolition_bucket(o.kind) == Some(bucket)
                 && read_status(model, "opening", o.id) == ObjectStatus::Demolish
                 && model.wall(o.host).is_some_and(|w| on_level(w.base_level))
         });
@@ -396,8 +407,8 @@ fn demolition_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             })
             .collect()
     };
-    rows.extend(opening_number(&[OpeningKind::Door, OpeningKind::GarageDoor, OpeningKind::CasedOpening], "door"));
-    rows.extend(opening_number(&[OpeningKind::Window], "window"));
+    rows.extend(opening_number("door", "door"));
+    rows.extend(opening_number("window", "window"));
     let listed = model.cabinets.iter().filter(|c| read_status(model, "cabinet", c.id) == ObjectStatus::Demolish && on_level(c.level));
     for (number, members) in by_number(&numbers, ArchKind::Cabinet, listed.map(|c| c.id)) {
         let Some(first) = members.first().and_then(|id| model.cabinets.iter().find(|c| &c.id == id)) else { continue };
@@ -463,28 +474,65 @@ fn demolition_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                 },
             ))
         };
-    let stairs: Vec<ArchId> =
-        model.stairs.iter().filter(|x| read_status(model, "stair", x.id) == ObjectStatus::Demolish && on_level(x.from_level)).map(|x| x.id).collect();
-    if let Some(row) = kind_row(
+    // Stairs and posts: one row per kind, level and height, so each row's height and level are
+    // the ones of every member in it. Sorted by level, then height.
+    let grouped = |kind: &'static str, label: fn(ArchId) -> String, mut groups: Vec<(u32, f64, Vec<ArchId>)>| -> Vec<ScheduleRow> {
+        groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        groups
+            .into_iter()
+            .map(|(level, height, ids)| {
+                demo_row(
+                    model,
+                    s,
+                    DemoRow {
+                        number: kind.to_string(),
+                        kind,
+                        members: ids.iter().map(|id| label(*id)).collect(),
+                        length: None,
+                        height: Some(height),
+                        area: None,
+                        net_area: None,
+                        level: Some(level),
+                    },
+                )
+            })
+            .collect()
+    };
+    let by_level_height = |mut items: Vec<(u32, f64, ArchId)>| -> Vec<(u32, f64, Vec<ArchId>)> {
+        items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        let mut groups: Vec<(u32, f64, Vec<ArchId>)> = Vec::new();
+        for (level, height, id) in items {
+            match groups.last_mut().filter(|(l, h, _)| *l == level && *h == height) {
+                Some((_, _, ids)) => ids.push(id),
+                None => groups.push((level, height, vec![id])),
+            }
+        }
+        groups
+    };
+    rows.extend(grouped(
         "stair",
-        stairs.clone(),
         stair_label,
-        model.stairs.iter().find(|x| x.id == stairs.first().copied().unwrap_or_default()).map(|x| x.rise),
-        model.stairs.iter().find(|x| x.id == stairs.first().copied().unwrap_or_default()).map(|x| x.from_level),
-    ) {
-        rows.push(row);
-    }
-    let posts: Vec<ArchId> =
-        model.posts.iter().filter(|x| read_status(model, "post", x.id) == ObjectStatus::Demolish && on_level(x.level)).map(|x| x.id).collect();
-    if let Some(row) = kind_row(
+        by_level_height(
+            model
+                .stairs
+                .iter()
+                .filter(|x| read_status(model, "stair", x.id) == ObjectStatus::Demolish && on_level(x.from_level))
+                .map(|x| (x.from_level, x.rise, x.id))
+                .collect(),
+        ),
+    ));
+    rows.extend(grouped(
         "post",
-        posts.clone(),
         post_label,
-        model.posts.iter().find(|x| x.id == posts.first().copied().unwrap_or_default()).map(|x| x.height),
-        model.posts.iter().find(|x| x.id == posts.first().copied().unwrap_or_default()).map(|x| x.level),
-    ) {
-        rows.push(row);
-    }
+        by_level_height(
+            model
+                .posts
+                .iter()
+                .filter(|x| read_status(model, "post", x.id) == ObjectStatus::Demolish && on_level(x.level))
+                .map(|x| (x.level, x.height, x.id))
+                .collect(),
+        ),
+    ));
     let roofs: Vec<ArchId> = model
         .roofs
         .iter()
@@ -1189,6 +1237,98 @@ mod tests {
         assert_eq!(got[2].cells[2], "fixture");
         assert_eq!(got[3].cells[1], "1", "posts aggregate by kind");
         assert!(got[3].members.contains(&"pt0".to_string()));
+    }
+
+    #[test]
+    fn a_demolition_schedule_lists_only_doors_garage_doors_cased_openings_and_windows() {
+        use cadcraft_geom::Vec2;
+        // Every OpeningKind, demolished: the four that go through get a row by number, a niche
+        // (a recess in one face) never does, whatever its mark.
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall {
+            id: ArchId(0),
+            base_level: 0,
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        for (id, kind) in
+            [OpeningKind::Door, OpeningKind::Window, OpeningKind::GarageDoor, OpeningKind::CasedOpening, OpeningKind::Niche].into_iter().enumerate()
+        {
+            opening_with_id(&mut model, id as u32, 0, 0.9, 2.1, 0.0, kind, "hinged");
+            model.set_status("opening", ArchId(id as u32), Some(ObjectStatus::Demolish));
+        }
+        let sched = Schedule {
+            kind: ScheduleKind::Demolition,
+            columns: vec!["number".into(), "count".into(), "kind".into(), "height".into()],
+            ..Schedule::default()
+        };
+        let got = rows(&model, &sched);
+        let kinds: Vec<(&str, usize)> = got.iter().map(|r| (r.cells[2].as_str(), r.count)).collect();
+        assert_eq!(kinds, [("door", 1), ("door", 1), ("door", 1), ("window", 1)], "{got:?}");
+        assert!(!got.iter().any(|r| r.members.contains(&"o4".to_string())), "the niche is not listed: {got:?}");
+        // A niche alone, demolished, lists nothing at all.
+        let mut niche_only = ArchModel::default();
+        niche_only.walls.push(Wall {
+            id: ArchId(0),
+            base_level: 0,
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        opening_with_id(&mut niche_only, 0, 0, 0.9, 2.1, 0.0, OpeningKind::Niche, "niche");
+        niche_only.set_status("opening", ArchId(0), Some(ObjectStatus::Demolish));
+        assert!(rows(&niche_only, &sched).is_empty(), "a demolished niche alone has no demolition row");
+    }
+
+    #[test]
+    fn a_demolition_schedule_splits_stairs_and_posts_by_level_and_height() {
+        // One row per kind and level and height: two stairs on a level with different rises are
+        // two rows, and each row's height and level are its own, not the first one's for all.
+        use cadcraft_doc::arch::{Post, Stair, StairShape};
+        use cadcraft_geom::Vec2;
+        let mut model = ArchModel::default();
+        model.levels[0].name = "Ground".into();
+        model.levels.push(Level { index: 1, name: "Upper".into(), ..Level::default() });
+        let mut stair = |from_level: u32, rise: f64| {
+            let id = model.stairs.len() as u32;
+            model.stairs.push(Stair { id: ArchId(id), from_level, rise, shape: StairShape::Straight, ..Stair::default() });
+            model.set_status("stair", ArchId(id), Some(ObjectStatus::Demolish));
+        };
+        stair(0, 2.7);
+        stair(0, 3.0);
+        stair(1, 2.7);
+        let mut post = |level: u32, height: f64| {
+            let id = model.posts.len() as u32;
+            model.posts.push(Post { id: ArchId(id), level, height, at: Vec2::ZERO, ..Post::default() });
+            model.set_status("post", ArchId(id), Some(ObjectStatus::Demolish));
+        };
+        post(0, 2.4);
+        post(0, 2.7);
+        post(1, 2.4);
+        let sched = Schedule {
+            kind: ScheduleKind::Demolition,
+            columns: vec!["number".into(), "count".into(), "kind".into(), "height".into(), "level".into()],
+            ..Schedule::default()
+        };
+        let got = rows(&model, &sched);
+        let (stairs, posts): (Vec<_>, Vec<_>) = got.iter().partition(|r| r.cells[2] == "stair");
+        assert_eq!(stairs.len(), 3, "one stair row per level and rise: {got:?}");
+        assert_eq!(posts.len(), 3, "one post row per level and height: {got:?}");
+        let of = |rows: &[&ScheduleRow], level: &str, height: &str| {
+            rows.iter().find(|r| r.cells[4] == level && r.cells[3] == height).map(|r| r.members.clone())
+        };
+        assert_eq!(of(&stairs, "Ground", "2.700"), Some(vec!["s0".to_string()]));
+        assert_eq!(of(&stairs, "Ground", "3.000"), Some(vec!["s1".to_string()]));
+        assert_eq!(of(&stairs, "Upper", "2.700"), Some(vec!["s2".to_string()]));
+        assert_eq!(of(&posts, "Ground", "2.400"), Some(vec!["pt0".to_string()]));
+        assert_eq!(of(&posts, "Ground", "2.700"), Some(vec!["pt1".to_string()]));
+        assert_eq!(of(&posts, "Upper", "2.400"), Some(vec!["pt2".to_string()]));
     }
 
     #[test]
