@@ -61,6 +61,8 @@ pub struct TablePicture {
     pub at: Vec2,
     pub side: f64,
     pub fill: [u8; 3],
+    /// Filled in the table's own ink instead of `fill` (a legend's new-work sample).
+    pub own_ink: bool,
     /// Its name among the drawing's rasters.
     pub picture: Option<String>,
 }
@@ -416,11 +418,17 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
 
 /// A cell's drawing around `center`, as large as `room` lets them be.
 fn draw_cell(g: &mut TableGeom, drawing: &cadcraft_doc::CellDrawing, center: Vec2, room: Vec2) {
-    if let Some(fill) = drawing.fill {
+    if drawing.fill.is_some() || drawing.fill_own {
         let side = room.x.min(room.y);
         if side.is_finite() && side > 0.0 {
             let at = center - Vec2::new(side, side) * 0.5;
-            g.pictures.push(TablePicture { at, side, fill, picture: drawing.picture.clone() });
+            g.pictures.push(TablePicture {
+                at,
+                side,
+                fill: drawing.fill.unwrap_or([0, 0, 0]),
+                own_ink: drawing.fill_own,
+                picture: drawing.picture.clone(),
+            });
         }
     }
     let size = drawing.size();
@@ -490,9 +498,14 @@ fn draw_picture(b: &mut Builder, ctx: &Ctx, p: &TablePicture, rgb: Ink) {
         };
         b.image(ctx, rgb, ctx.top, &image, raster);
     } else {
-        let [r, g, bl] = p.fill;
         let [a, c, d, e] = p.corners();
-        b.tris(ctx, style_ink(Color::True(cadcraft_color::Rgb(r, g, bl)), rgb), &[a, c, d, a, d, e]);
+        let ink = if p.own_ink {
+            rgb
+        } else {
+            let [r, g, bl] = p.fill;
+            style_ink(Color::True(cadcraft_color::Rgb(r, g, bl)), rgb)
+        };
+        b.tris(ctx, ink, &[a, c, d, a, d, e]);
     }
 }
 

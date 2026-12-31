@@ -36,11 +36,14 @@ pub struct LegendRow {
     pub lines: Lines,
     /// A surface that shows the row's material.
     pub swatch: Option<Surface>,
-    /// The ink of the sample's lines, when it is not the table's own: grey for what stays,
-    /// black for what goes or is built.
+    /// The ink of the sample's lines, when it is not the table's own: grey for what stays.
+    /// What goes or is built keeps the object's own ink in the plan, so its sample takes
+    /// the table's own ink (`None`), white on a dark background and black on paper.
     pub ink: Option<[u8; 3]>,
     /// The fill of the sample's closed shape, when it is filled: new work only.
     pub fill: Option<[u8; 3]>,
+    /// The sample is filled in the table's own ink, as its lines are: new work only.
+    pub fill_own: bool,
 }
 
 /// Which of `columns` shows symbols or swatches.
@@ -80,6 +83,11 @@ pub fn rows_in(d: &Drawing, s: &Schedule) -> Vec<LegendRow> {
             ScheduleKind::Material => crate::material_rows::rows(&d.arch, s),
             _ => schedule::rows(&d.arch, s).into_iter().map(|row| LegendRow { row, ..LegendRow::default() }).collect(),
         };
+    }
+    // A demolition list reads the drawing as stored: staging to what will stand would take
+    // everything it lists out of it.
+    if s.kind == ScheduleKind::Demolition {
+        return schedule::rows(&d.arch, s).into_iter().map(|row| LegendRow { row, ..LegendRow::default() }).collect();
     }
     // A legend stages itself by its view, so it must see the drawing as stored.
     if s.kind != ScheduleKind::Legend
@@ -177,25 +185,31 @@ fn status_rows(model: &cadcraft_doc::arch::ArchModel, view: &PlanView, columns: 
         if members.is_empty() {
             continue;
         }
-        let (code, name, lines, ink, fill) = match status {
-            ObjectStatus::Existing => ("EX", "Existing", vec![vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)]], Some([128, 128, 128]), None),
+        let (code, name, lines, ink, fill, fill_own) = match status {
+            ObjectStatus::Existing => {
+                ("EX", status.display(), vec![vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0)]], Some([128, 128, 128]), None, false)
+            }
             ObjectStatus::Demolish => (
                 "DE",
-                "To be demolished",
+                status.display(),
                 vec![
                     vec![Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.0)],
                     vec![Vec2::new(0.9, 0.0), Vec2::new(1.5, 0.0)],
                     vec![Vec2::new(1.8, 0.0), Vec2::new(2.4, 0.0)],
                 ],
-                Some([0, 0, 0]),
+                // Dashed in the object's own ink, hollow: the table's own ink, not black.
                 None,
+                None,
+                false,
             ),
             ObjectStatus::New => (
                 "NW",
-                "New",
+                status.display(),
                 vec![vec![Vec2::new(-0.5, -0.5), Vec2::new(0.5, -0.5), Vec2::new(0.5, 0.5), Vec2::new(-0.5, 0.5), Vec2::new(-0.5, -0.5)]],
-                Some([0, 0, 0]),
-                Some([0, 0, 0]),
+                // Filled in the object's own ink, as in the plan: the table's own ink, not black.
+                None,
+                None,
+                true,
             ),
             ObjectStatus::Unknown(_) => continue,
         };
@@ -208,7 +222,7 @@ fn status_rows(model: &cadcraft_doc::arch::ArchModel, view: &PlanView, columns: 
                 _ => String::new(),
             })
             .collect();
-        rows.push(LegendRow { row: ScheduleRow::new(code.to_string(), members, cells), lines, ink, fill, ..Default::default() });
+        rows.push(LegendRow { row: ScheduleRow::new(code.to_string(), members, cells), lines, ink, fill, fill_own, ..Default::default() });
     }
     rows
 }
@@ -451,12 +465,14 @@ mod tests {
         assert_eq!(status[0].ink, Some([128, 128, 128]));
         assert_eq!(status[0].fill, None);
         assert_eq!(status[0].lines.len(), 1, "existing is one solid line");
-        assert_eq!(status[1].ink, Some([0, 0, 0]));
+        assert_eq!(status[1].ink, None, "demolished takes the table's own ink, not fixed black");
+        assert!(!status[1].fill_own, "demolished is hollow");
         assert!(status[1].lines.len() > 1, "demolished is dashed");
         let rows = rows_in(&d, &legend(Some("New Work")));
         let status: Vec<_> = rows.iter().filter(|r| ["Existing", "New"].contains(&r.row.cells[1].as_str())).collect();
         assert_eq!(status.len(), 2);
-        assert_eq!(status[1].fill, Some([0, 0, 0]), "new work is filled");
+        assert_eq!(status[1].ink, None, "new work takes the table's own ink, not fixed black");
+        assert!(status[1].fill_own, "new work is filled in the table's own ink");
         // A view without a stage gets no status row.
         assert!(rows_in(&d, &legend(Some("Floor Plan"))).iter().all(|r| !["Existing", "New", "To be demolished"].contains(&r.row.cells[1].as_str())));
     }

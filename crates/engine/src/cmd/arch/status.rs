@@ -32,7 +32,10 @@ fn run_demolition(s: &mut Session, _p: &Value) -> Result<Value> {
         "walls": summary.walls.iter().map(|w| json!({
             "id": cadcraft_doc::arch::wall_label(w.id),
             "length": w.length,
+            // `area` is the face area with the openings still in it; `netArea` takes
+            // the openings that go with the wall out of it.
             "area": w.area,
+            "netArea": w.net_area,
         })).collect::<Vec<_>>(),
         "openings": summary.openings,
         "stairs": summary.stairs,
@@ -344,7 +347,8 @@ mod tests {
         assert_eq!(r["walls"].as_array().map(Vec::len), Some(1));
         assert_eq!(r["walls"][0]["id"], "w4");
         assert!((r["walls"][0]["length"].as_f64().unwrap() - 7.8).abs() < 1e-9);
-        assert!((r["walls"][0]["area"].as_f64().unwrap() - 7.8 * 2.7).abs() < 1e-9);
+        assert!((r["walls"][0]["area"].as_f64().unwrap() - 7.8 * 2.7).abs() < 1e-9, "area is gross, openings in it");
+        assert!((r["walls"][0]["netArea"].as_f64().unwrap() - 7.8 * 2.7).abs() < 1e-9, "no opening in it: net is gross");
         assert_eq!(r["openings"], 0);
     }
 

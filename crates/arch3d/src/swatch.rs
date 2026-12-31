@@ -139,6 +139,7 @@ pub fn cell_drawing(model: &ArchModel, rasters: &mut Rasters, row: &LegendRow) -
             let mut drawing = cadcraft_arch::legend::symbol_drawing(&row.lines)?;
             drawing.ink = row.ink;
             drawing.fill = row.fill;
+            drawing.fill_own = row.fill_own;
             Some(drawing)
         }
     }

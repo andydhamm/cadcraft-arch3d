@@ -243,6 +243,10 @@ pub struct CellDrawing {
     /// The square's colour, the average of its picture.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<[u8; 3]>,
+    /// The square is filled in the table's own ink (ByBlock) instead of `fill`, so it is
+    /// white on a dark background and black on paper, as the lines of a sample are.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fill_own: bool,
     /// The picture's name among the drawing's rasters. Where it isn't loaded the colour shows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
