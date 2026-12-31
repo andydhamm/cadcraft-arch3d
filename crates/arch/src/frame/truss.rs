@@ -184,7 +184,7 @@ impl Shape {
             return self.foot + f64::from(self.size.depth);
         }
         let slope = self.under_line(u).map_or(0.0, |(a, b)| 0.5 * b);
-        let depth = slope_depth(f64::from(self.size.depth), 0.5 * slope);
+        let depth = slope_depth(f64::from(self.size.depth), slope);
         self.chord_foot(u) + depth
     }
 
@@ -231,17 +231,16 @@ impl Shape {
         let foot = plane(slope, d, u0, z0);
         let top = plane(slope, d, u0, z0 + upright);
         let trims = self.trim_intervals(d, slope, z0 + upright, u0, u1);
-        Some(Bar {
-            piece: Piece::BottomChord,
-            board: make_board(
-                "truss-bottom-chord",
-                ring(d, p, n, u0, u1, f64::from(self.size.width)),
-                (z_on(&foot, point(d, p, n, u0, 0.0)), z_on(&top, point(d, p, n, u0, 0.0))),
-                d,
-                Vec::new(),
-                trims,
-            ),
-        })
+        let mut board = make_board(
+            "truss-bottom-chord",
+            ring(d, p, n, u0, u1, f64::from(self.size.width)),
+            (z_on(&foot, point(d, p, n, u0, 0.0)), z_on(&top, point(d, p, n, u0, 0.0))),
+            d,
+            Vec::new(),
+            trims,
+        );
+        board.tilt = Some([foot, top]);
+        Some(Bar { piece: Piece::BottomChord, board })
     }
 
     fn heel(&self, d: Vec2, n: f64, outer: f64, inner: f64, always: bool) -> Option<Bar> {
@@ -275,19 +274,38 @@ impl Shape {
         let bu = self.panel(bt);
         let tu = if tt.is_nan() { self.mono_top_panel() } else { self.panel(tt) };
         let bottom = self.bottom_top(bu);
-        // A flat-topped web lies under the top chord's underside at both ends of its run.
-        let top = if self.kind == TrussKind::Scissor { self.under_at(bu).min(self.under_at(tu)) } else { self.under_at(tu) };
+        let top = self.under_at(tu);
         if top <= bottom + 1e-3 {
             return None;
         }
         let (u0, u1) = if bu <= tu { (bu, tu) } else { (tu, bu) };
+        if self.kind == TrussKind::Scissor && u1 - u0 > EPS {
+            // The foot plane follows the rising bottom chord, then the top plane is cut by the top chord's underside.
+            let z0 = self.bottom_top(u0);
+            let z1 = self.bottom_top(u1);
+            let slope = (z1 - z0) / (u1 - u0);
+            let upright = slope_depth(f64::from(self.size.depth), slope);
+            let foot = plane(slope, d, u0, z0);
+            let top_plane = plane(slope, d, u0, z0 + upright);
+            let mut board = Board {
+                part: "truss-web",
+                ring: ring(d, p, n, u0, u1, f64::from(self.size.width)),
+                z: (z0, z0 + upright),
+                along: d,
+                ..Board::default()
+            };
+            board.bevel = 0.0;
+            board.material = None;
+            board.tilt = Some([foot, top_plane]);
+            board.trims.extend(self.trim_intervals(d, slope, z0 + upright, u0, u1));
+            return Some(Bar { piece: Piece::Web, board });
+        }
         let mut board =
             Board { part: "truss-web", ring: ring(d, p, n, u0, u1, f64::from(self.size.width)), z: (bottom, top), along: d, ..Board::default() };
         board.bevel = 0.0;
         board.material = None;
         // A web stands on a level bottom chord, so its foot is cut level with a seat. A scissor truss's chords rise to
-        // the middle and a seat cannot slope, so its web keeps its flat foot: it lies on the chord's top at the lower
-        // end of the run and above it at the other.
+        // the middle; its diagonal webs follow the bottom chord's top instead.
         if self.kind != TrussKind::Scissor {
             board.seats.push(Seat::new((u0, u1), bottom));
         }
@@ -318,7 +336,9 @@ impl Shape {
                 let Some((a, b)) = self.under.get(side).copied() else { continue };
                 let bearing = if side == 0 { lo } else { hi };
                 let dir = if side == 0 { 1.0 } else { -1.0 };
-                let diff0 = a - self.foot;
+                // The top chord's underside at the bearing, not at the plane's intercept: the right half's intercept
+                // is above the bearing.
+                let diff0 = a + b * bearing - self.foot;
                 let rate = 0.5 * b * dir;
                 let start = if diff0 >= MIN_THICK {
                     bearing
