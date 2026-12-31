@@ -190,6 +190,10 @@ pub struct ProjectItem {
 }
 
 impl ArchModel {
+    /// The most pins a list reads, and the most one is stored: a longer list is truncated by the
+    /// readers and never grows the drawing's payload.
+    pub const MAX_PINS: usize = 256;
+
     /// Rename a pin when an item is renamed.
     pub fn rename_pin(&mut self, kind: ProjectKind, old: &str, new: &str) {
         let from = ProjectRef { kind, key: old.to_string() }.to_string();
@@ -219,7 +223,7 @@ pub fn group_of(d: &Drawing, group: ProjectGroup) -> Vec<ProjectRef> {
 /// The one project list for the browser, commands and the old tab-like places.
 pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
     let model = !space.is_paper();
-    let current_layout = if space.is_paper() { layout_index(space) } else { None };
+    let current_layout = space.layout().map(str::to_string);
     let sheet_names: HashSet<String> = d.arch.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect();
     let mut items = Vec::new();
 
@@ -269,7 +273,7 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
         if sheet_names.contains(&layout.name.to_ascii_lowercase()) {
             continue;
         }
-        let open = current_layout == Some(index);
+        let open = current_layout.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&layout.name));
         items.push(ProjectItem {
             item: ProjectRef { kind: ProjectKind::Layout, key: layout.name.clone() },
             group: ProjectGroup::Sheets,
@@ -282,7 +286,7 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
         });
     }
     for sheet in &d.arch.sheets {
-        let open = current_layout.is_some_and(|index| sheet_is_current(d, index, sheet));
+        let open = current_layout.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&sheet.name));
         items.push(ProjectItem {
             item: ProjectRef { kind: ProjectKind::Sheet, key: sheet.name.clone() },
             group: ProjectGroup::Sheets,
@@ -403,7 +407,7 @@ fn apply_pins(d: &Drawing, items: &mut Vec<ProjectItem>) {
         item.pinned = true;
         out.push(item);
     }
-    for item in items.into_iter().filter(|item| !pinned.contains(&item.item)) {
+    for item in std::mem::take(items).into_iter().filter(|item| !pinned.contains(&item.item)) {
         out.push(item);
     }
     *items = out;
@@ -418,7 +422,7 @@ fn floors(d: &Drawing) -> Vec<&Level> {
 fn plan_item(d: &Drawing, space: &Space, view: &PlanView, group: ProjectGroup) -> ProjectItem {
     let key = view.name.trim();
     let open = d.arch.open_plan_views.iter().any(|name| name.trim().eq_ignore_ascii_case(key));
-    let active = space.is_model() && d.arch.active_plan_view.as_deref().is_some_and(|name| name.trim().eq_ignore_ascii_case(key));
+    let active = !space.is_paper() && d.arch.active_plan_view.as_deref().is_some_and(|name| name.trim().eq_ignore_ascii_case(key));
     ProjectItem {
         item: ProjectRef { kind: ProjectKind::Plan, key: view.name.clone() },
         group,
@@ -482,17 +486,6 @@ fn space_is_model(space: &Space) -> bool {
     !space.is_paper()
 }
 
-fn layout_index(space: &Space) -> Option<usize> {
-    match space {
-        Space::Layout(index) => Some(*index),
-        _ => None,
-    }
-}
-
-fn sheet_is_current(d: &Drawing, index: usize, sheet: &Sheet) -> bool {
-    d.layouts.get(index).is_some_and(|layout| layout.name.eq_ignore_ascii_case(&sheet.name))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -536,13 +529,15 @@ mod tests {
             columns: vec!["number".into()],
             ..Default::default()
         });
-        let mut saved = Default::default();
-        saved.name = "Plan view".into();
-        d.views.push(saved);
-        let mut layout = Default::default();
-        layout.name = "Sheet1".into();
-        layout.tab_order = 0;
-        d.layouts.push(layout);
+        d.views.push(Default::default());
+        if let Some(view) = d.views.last_mut() {
+            view.name = "Plan view".into();
+        }
+        d.layouts.push(Default::default());
+        if let Some(layout) = d.layouts.last_mut() {
+            layout.name = "Sheet1".into();
+            layout.tab_order = 0;
+        }
 
         let items = project_items(&d, &Space::Model);
         let mut seen = HashSet::new();
@@ -578,14 +573,14 @@ mod tests {
     fn a_layout_that_is_a_sheet_is_not_listed_again() {
         let mut d = drawing();
         d.arch.sheets.push(Sheet { name: "A101".into(), number: "1".into(), ..Default::default() });
-        let mut layout = Default::default();
-        layout.name = "a101".into();
-        layout.tab_order = 0;
-        d.layouts.push(layout);
-        let mut plain = Default::default();
-        plain.name = "Other".into();
-        plain.tab_order = 1;
-        d.layouts.push(plain);
+        d.layouts.push(Default::default());
+        d.layouts.push(Default::default());
+        if let (Some(sheet), Some(plain)) = (d.layouts.first_mut(), d.layouts.get_mut(1)) {
+            sheet.name = "a101".into();
+            sheet.tab_order = 0;
+            plain.name = "Other".into();
+            plain.tab_order = 1;
+        }
 
         let sheets = refs(&project_items(&d, &Space::Model), ProjectGroup::Sheets);
         assert_eq!(sheets, vec!["sheet:A101", "layout:Other"]);
