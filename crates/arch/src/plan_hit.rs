@@ -183,6 +183,8 @@ mod tests {
         let all = all_at(&model, p, 0.0);
         assert_eq!(only.len(), 1);
         assert_eq!(all.len(), 2);
-        assert_eq!(all.last().copied(), only.first().copied());
+        // Smallest first: the room's outline is the larger of the two, so it is added behind.
+        assert_eq!(all.first().copied(), only.first().copied(), "objects_at keeps its place");
+        assert_eq!(all.last().copied(), Some(cadcraft_doc::room_handle(ArchId(0))), "the room is added behind them");
     }
 }

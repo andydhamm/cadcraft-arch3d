@@ -570,6 +570,9 @@ fn forget(v: &mut Value) {
 /// again when it returns.
 fn outcome(s: &mut Session, id: &str, p: &Value) -> String {
     let before = s.doc().unwrap().clone();
+    // What ran before must not decide what this call answers: a command that sets the selection
+    // (arch.next) would otherwise read back its own last answer.
+    let selected = s.state().map(|state| state.selection.clone()).unwrap_or_default();
     let run = find_command(id).unwrap().run;
     let mut reply = run(s, p).map_err(|e| e.to_string());
     if let Ok(v) = &mut reply {
@@ -581,6 +584,7 @@ fn outcome(s: &mut Session, id: &str, p: &Value) -> String {
     let after = (arch.to_string(), doc.entity_count());
     let library = library(s);
     *s.doc_mut().unwrap() = before;
+    s.set_selection(selected);
     if id.starts_with("library") || id.starts_with("material.") {
         fill_library(s);
     }
@@ -792,6 +796,37 @@ const SHARED: &[(&str, &[&str])] = &[
     // Read only to say that they are the outlet's, or a new cabinet's.
     ("switch", &["counter", "ports"]),
     ("cabinet.edit", &["widths"]),
+    // `arch.next` answers with what lies under the point and reads nothing else; these names mean
+    // nothing to it.
+    (
+        "arch.next",
+        &[
+            "above",
+            "add",
+            "across",
+            "arc",
+            "archDepth",
+            "archWidth",
+            "capOverhang",
+            "capitalHeight",
+            "casingWidth",
+            "clear",
+            "clearcoatRoughness",
+            "closed",
+            "lowWall",
+            "lowerLevels",
+            "lumensPerMeter",
+            "memberDepth",
+            "members",
+            "method",
+            "parapetHeight",
+            "path",
+            "pfmStage",
+            "planCutHeight",
+            "plantedHeight",
+            "poche",
+        ],
+    ),
 ];
 
 /// The lookup of a material in the library reads every name of this ending, whatever the command.
