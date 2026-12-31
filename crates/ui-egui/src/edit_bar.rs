@@ -571,6 +571,10 @@ fn submit_ask(app: &mut CadApp, pane: &str) {
                 map.insert(key.to_string(), answer);
             }
             let _ = app.run(command, params);
+            if app.session.summary()["running"].is_null() {
+                app.session.echo(format!("{command} {params}"));
+                app.start(command);
+            }
         }
         Err(why) => app.session.echo(why),
     }
@@ -910,8 +914,13 @@ mod tests {
                 break;
             }
         }
-        assert!(reached.is_some(), "the arrows reach the buttons behind More buttons");
-        assert_eq!(reached, rows.iter().rposition(|row| row.enabled()), "and End is the last of them");
+        assert!(reached.is_some_and(|index| index >= shown), "the arrows reach the buttons behind More buttons");
+        super::step_focus(&mut focus, "canvas", &rows, isize::MAX, &mut press);
+        assert_eq!(
+            rows.iter().position(|row| focus.as_ref().is_some_and(|(_, id)| row.id == *id)),
+            rows.iter().rposition(|row| row.enabled()),
+            "and End is the last of them"
+        );
     }
 
     /// The rows that do not fit go behind a last button; a wide pane shows them all.

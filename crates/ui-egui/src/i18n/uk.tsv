@@ -388,8 +388,12 @@
 	File	Файл
 	File Tab	Вкладка файлу
 	Edit Toolbar	Панель редагування
+	Go to Edit Toolbar	Перейти до панелі редагування
 	{n} selected	Вибрано: {n}
 	More buttons	Інші кнопки
+	Enter a number.	Введіть число.
+	Not a number.	Це не число.
+	Enter x, y.	Введіть x, y.
 	Rotate the selection	Повернути вибране
 	Mirror the selection	Відобразити вибране
 	Fillet	Спряження
