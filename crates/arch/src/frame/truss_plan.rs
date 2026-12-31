@@ -3,7 +3,8 @@
 use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room, Wall};
 use cadcraft_geom::Vec2;
 
-use super::roof::{Slope, beside, in_the_way};
+use super::roof::slope::Slope;
+use super::roof::{beside, in_the_way};
 use crate::ceiling;
 use crate::frame::WallAt;
 use crate::poly;
@@ -50,7 +51,7 @@ pub(super) fn plan(
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
     let system = roof.framing.as_ref().and_then(|f| f.system.as_ref())?;
-    if !matches!(system, cadcraft_doc::arch::FramingSystem::Trusses) {
+    if !matches!(system, cadcraft_doc::arch::framing::FramingSystem::Trusses) {
         return None;
     }
 
@@ -336,8 +337,9 @@ pub(super) fn plan(
 mod tests {
     use super::*;
     use crate::frame::HouseFrame;
-    use crate::roof;
-    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, Roof, RoofStyle, Room, RoomType, Wall};
+    use crate::frame::roof::slopes;
+    use cadcraft_doc::arch::framing::FramingSystem;
+    use cadcraft_doc::arch::{ArchModel, FrameSettings, Level, Roof, RoofStyle, Room, RoomType, Wall};
     use cadcraft_geom::Vec2;
 
     fn house() -> ArchModel {
@@ -375,13 +377,13 @@ mod tests {
         // Let's use the public API of HouseFrame to get the frame, then extract what we need.
         // Actually, `plan` is `pub(super)`, so it's accessible in tests within the crate.
 
-        let slopes = roof::slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<super::super::wall::WallAt> = m
+        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let walls_at: Vec<WallAt> = m
             .walls
             .iter()
             .map(|w| {
                 // Construct a minimal WallAt for testing
-                super::super::wall::WallAt {
+                WallAt {
                     wall: w,
                     span: Some((0.0, 2.4)),
                     stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
@@ -413,11 +415,11 @@ mod tests {
         m.roofs[0] = roof;
         m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
 
-        let slopes = roof::slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<super::super::wall::WallAt> = m
+        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let walls_at: Vec<WallAt> = m
             .walls
             .iter()
-            .map(|w| super::super::wall::WallAt {
+            .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
                 stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
@@ -446,11 +448,11 @@ mod tests {
         m.roofs[0].style = RoofStyle::Hip;
         m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
 
-        let slopes = roof::slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<super::super::wall::WallAt> = m
+        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let walls_at: Vec<WallAt> = m
             .walls
             .iter()
-            .map(|w| super::super::wall::WallAt {
+            .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
                 stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
@@ -474,11 +476,11 @@ mod tests {
         let built = crate::dormer::resolve(&m2);
         let dormers: Vec<_> = built.iter().filter_map(|(_, r)| r.as_ref().ok().cloned()).collect();
 
-        let slopes = roof::slopes(&m2.roofs[0], &Default::default()).0;
-        let walls_at: Vec<super::super::wall::WallAt> = m2
+        let slopes = slopes(&m2.roofs[0], &Default::default()).0;
+        let walls_at: Vec<WallAt> = m2
             .walls
             .iter()
-            .map(|w| super::super::wall::WallAt {
+            .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
                 stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
@@ -501,11 +503,11 @@ mod tests {
         // Set ceiling very high
         m.rooms[0].ceiling_height = 3.0; // Higher than eaves (2.4)
 
-        let slopes = roof::slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<super::super::wall::WallAt> = m
+        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let walls_at: Vec<WallAt> = m
             .walls
             .iter()
-            .map(|w| super::super::wall::WallAt {
+            .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
                 stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
@@ -525,11 +527,11 @@ mod tests {
         add_gable_roof(&mut m);
         m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
 
-        let slopes = roof::slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<super::super::wall::WallAt> = m
+        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let walls_at: Vec<WallAt> = m
             .walls
             .iter()
-            .map(|w| super::super::wall::WallAt {
+            .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
                 stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
