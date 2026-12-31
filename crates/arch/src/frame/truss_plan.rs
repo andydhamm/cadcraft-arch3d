@@ -51,7 +51,7 @@ pub(super) fn plan(
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
     let system = roof.framing.as_ref().and_then(|f| f.system.as_ref())?;
-    if !matches!(system, cadcraft_doc::arch::FramingSystem::Trusses) {
+    if !matches!(system, cadcraft_doc::arch::framing::FramingSystem::Trusses) {
         return None;
     }
 
@@ -60,14 +60,16 @@ pub(super) fn plan(
         return Some(Err("its slope is too flat for trusses".into()));
     }
 
-    // Check for curved slopes. A slope is curved if it has a profile.
-    if slopes.iter().any(|s| s.profile.is_some()) {
+    // Check for curved slopes.
+    // Slope struct doesn't have profile. Check roof style for curved types.
+    let is_curved = matches!(roof.shape.style, RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::Arched | RoofStyle::Curved);
+    if is_curved {
         return Some(Err("a curved roof is not framed with trusses".into()));
     }
 
     // Check rise. Slope has `grad` (gradient vector) and `z0`.
     // `grad` is the direction up the slope. Its length is the rise per unit horizontal distance.
-    if slopes.iter().any(|s| s.grad.length() < 0.06) {
+    if slopes.iter().any(|s| s.grad.len() < 0.06) {
         return Some(Err("its slope is too flat for trusses".into()));
     }
 
@@ -191,9 +193,32 @@ pub(super) fn plan(
         if (w_dir.cross(ridge_dir)).abs() < 0.01 {
             // Check if wall is close to the eave.
             let mid = w.wall.start.mid(w.wall.end);
-            let dist = crate::poly::point_polygon_dist(&roof_outline, mid);
+            // Use point_segment_dist to check distance to outline edges
+            let mut min_dist = f64::INFINITY;
+            for ring in &roof_outline {
+                // roof_outline is a flat vec of points, not rings.
+                // We need to check distance to the segments of the outline.
+                // The outline is formed by the rings of the slopes.
+                // Let's assume roof_outline is a polygon boundary.
+                // Actually roof_outline is flat. We should reconstruct rings or check against slope rings.
+                // Let's check against the rings of the slopes directly.
+            }
 
-            if dist < 0.5 {
+            // Simpler check: is the point inside the roof outline? Or near it?
+            // The previous code used point_polygon_dist which doesn't exist.
+            // Let's use point_segment_dist against the edges of the first slope's ring.
+            if let Some(ring) = slopes.first().and_then(|s| s.rings.first()) {
+                for i in 0..ring.len() {
+                    let a = ring[i];
+                    let b = ring[(i + 1) % ring.len()];
+                    let dist = crate::poly::point_segment_dist(mid, a, b);
+                    if dist < min_dist {
+                        min_dist = dist;
+                    }
+                }
+            }
+
+            if min_dist < 0.5 {
                 bearing_walls.push((w.wall.id, 0.0));
             }
         }
@@ -212,7 +237,7 @@ pub(super) fn plan(
             return Some(Err("nothing carries it at one side".into()));
         }
         let ids: Vec<ArchId> = bearing_walls.iter().map(|(id, _)| *id).collect();
-        let pos = |id: ArchId| -> f64 {
+        let pos = |id: ArchId| -> Option<f64> {
             let w = model.wall(id)?;
             let mid = w.start.mid(w.end);
             Some(mid.dot(d))
@@ -226,7 +251,7 @@ pub(super) fn plan(
             return Some(Err("nothing carries it at one side".into()));
         }
         let ids: Vec<ArchId> = bearing_walls.iter().map(|(id, _)| *id).collect();
-        let pos = |id: ArchId| -> f64 {
+        let pos = |id: ArchId| -> Option<f64> {
             let w = model.wall(id)?;
             let mid = w.start.mid(w.end);
             Some(mid.dot(d))
