@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 11:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 11:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 4 of 18 segments merged · 1 of 11 acceptance checks**
 
@@ -43,10 +43,10 @@ Updated 2026-12-31 11:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 24.4 h so far · expected done Jan 03 06:27–Feb 12 12:28 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 24.4 h so far · expected done Jan 03 06:27–Feb 12 12:28 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 11.1 h so far · expected done Jan 02 14:03–Jan 15 05:37 UTC |
-| 36 | The project browser and your own toolbars | building | 0 / 11 | 7.1 h so far · expected done Dec 31 13:17–Feb 12 15:43 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 24.7 h so far · expected done Jan 03 06:42–Feb 12 12:43 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 24.6 h so far · expected done Jan 03 06:42–Feb 12 12:43 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 11.4 h so far · expected done Jan 02 15:27–Jan 15 13:52 UTC |
+| 36 | The project browser and your own toolbars | building | 0 / 11 | 7.3 h so far · expected done Dec 31 13:32–Feb 12 15:58 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | planned | — | — |
@@ -104,5 +104,5 @@ Updated 2026-12-31 11:15 UTC. This page and the card in the README are regenerat
 | qwen4-mac2 | qwen4 | idle | 10 |
 | qwen4-ws1 | qwen4 | merging | 691 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | gate | 321 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1823 |
+| qwen4-ws5 | qwen4 | gate | 322 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1823 |
