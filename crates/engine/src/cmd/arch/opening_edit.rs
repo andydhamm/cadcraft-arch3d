@@ -144,7 +144,7 @@ fn parse_window_box(
     let Some(obj) = v.as_object() else {
         return Err(bad(
             CMD,
-            "`windowBox` must be null or an object like {\"width\":1.26,\"depth\":0.2,\"height\":0.2,\"material\":\"oak\",\"plants\":{\"item\":\"local:Plants/herb\",\"count\":5}}",
+            "`windowBox` must be null or an object like {\"width\":1.26,\"depth\":0.2,\"height\":0.2,\"material\":\"oak\",\"plants\":{\"item\":\"plant-small\",\"count\":5}}; other plant models are listed by `library` (Plants)",
         ));
     };
     let size = |key: &str| -> Result<Option<f64>, EngineError> {
@@ -174,7 +174,10 @@ fn parse_window_box(
     let mut symbol = None;
     if let Some(pv) = obj.get("plants").filter(|v| !v.is_null()) {
         let Some(pobj) = pv.as_object() else {
-            return Err(bad(CMD, "`windowBox.plants` must be null or an object like {\"item\":\"local:Plants/herb\",\"count\":5}"));
+            return Err(bad(
+                CMD,
+                "`windowBox.plants` must be null or an object like {\"item\":\"plant-small\",\"count\":5}; other plant models are listed by `library` (Plants)",
+            ));
         };
         let item = match pobj.get("item").and_then(Value::as_str) {
             Some(raw) if !raw.trim().is_empty() => raw.trim().to_string(),

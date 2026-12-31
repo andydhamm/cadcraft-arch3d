@@ -158,7 +158,8 @@ pub(super) fn emit(ctx: &mut Ctx) {
         // One IfcShadingDevice per shutter leaf (PredefinedType .SHUTTER.) with
         // Pset_ShadingDeviceCommon (Status when the drawing is marked, IsExternal);
         // kind, material, opening and hardware go in our own set, the standard having
-        // no property for them. A shutter without a material of its own is wood.
+        // no property for them. A shutter without a material of its own is the dark
+        // painted default the 3D view shows, so the IFC names what is drawn.
         if let Some(s) = &o.shutters {
             let prefix = if o.kind == OpeningKind::Window { "window" } else { "door" };
             for side in ["left", "right"] {
@@ -193,7 +194,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
                     &format!("shutter/{n}/{side}"),
                     vec![
                         ("Kind", P::typed("IFCLABEL", P::str(s.kind.key()))),
-                        ("Material", P::typed("IFCLABEL", P::str(s.material.as_deref().unwrap_or("wood")))),
+                        ("Material", P::typed("IFCLABEL", P::str(s.material.as_deref().unwrap_or(cadcraft_arch::shutters::DEFAULT_MATERIAL)))),
                         ("Opening", P::typed("IFCIDENTIFIER", P::str(format!("o{n}")))),
                         ("Width", P::typed("IFCLENGTHMEASURE", P::Real(s.effective_width(o.width)))),
                         ("Hardware", P::typed("IFCBOOLEAN", P::Bool(s.hardware))),
@@ -220,6 +221,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
                     ("Depth", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_depth()))),
                     ("Height", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_height()))),
                     ("Opening", P::typed("IFCIDENTIFIER", P::str(format!("o{n}")))),
+                    ("Material", P::typed("IFCLABEL", P::str(b.material.as_deref().unwrap_or(cadcraft_arch::window_box::DEFAULT_MATERIAL)))),
                 ];
                 if let Some(p) = &b.plants {
                     props.push(("Plants", P::typed("IFCLABEL", P::str(p.item.clone()))));
@@ -639,6 +641,11 @@ mod tests {
         assert!(text.contains("'CADCraft_Shutter'") && text.contains("IFCLABEL('oak')"), "{text}");
         assert!(text.contains("IFCLABEL('panelled')"), "{text}");
         assert!(text.contains("IFCPROPERTYSINGLEVALUE('Hardware',$,IFCBOOLEAN(.T.),$)"), "{text}");
+        // A pair without a material of its own names the dark painted default.
+        let mut plain = model(&[OpeningKind::Window]);
+        plain.openings[0].shutters = Some(cadcraft_doc::arch::Shutters::default());
+        let text = export(&plain);
+        assert!(text.contains("IFCLABEL('colour:#2e4f42')"), "{text}");
         // Without shutters the export has no shading devices and no proxies at all.
         let plain = export(&model(&[OpeningKind::Window]));
         assert!(!plain.contains("IFCSHADINGDEVICE(") && !plain.contains("IFCBUILDINGELEMENTPROXY("));
@@ -655,6 +662,7 @@ mod tests {
         assert_eq!(text.matches("=IFCBUILDINGELEMENTPROXY(").count(), 1, "{text}");
         assert!(text.contains("'window-box-o0'"), "{text}");
         assert!(text.contains("'CADCraft_WindowBox'") && text.contains("IFCLABEL('local:Plants/herb')"), "{text}");
+        assert!(text.contains("IFCLABEL('finish:wood')"), "a box without a material names the wood default: {text}");
         assert!(text.contains("IFCCOUNTMEASURE(5)"), "{text}");
         let plain = export(&model(&[OpeningKind::Window]));
         assert!(!plain.contains("IFCBUILDINGELEMENTPROXY("));

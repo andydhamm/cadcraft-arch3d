@@ -39,7 +39,10 @@ pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), place: &
     let mut out = Vec::new();
     for (i, &(u0, u1)) in pair.iter().enumerate() {
         let side = if i == 0 { "left" } else { "right" };
-        let mat = |part: &str| named(&format!("{prefix}-shutter-{part}-{side}"), s.material.as_deref());
+        // A pair without a material of its own is painted the default dark green, so it
+        // stands out from the wall; a material set on the pair wins.
+        let material = s.material.as_deref().or(Some(cadcraft_arch::shutters::DEFAULT_MATERIAL));
+        let mat = |part: &str| named(&format!("{prefix}-shutter-{part}-{side}"), material);
         let mut leaf = Mesh::new(&mat(s.kind.key()), o.id);
         let mut extra: Vec<Mesh> = Vec::new();
         match s.kind {
@@ -82,7 +85,7 @@ pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), place: &
             }
         }
         if s.hardware {
-            let mut hinges = Mesh::new(&format!("{prefix}-shutter-hinge-{side}"), o.id);
+            let mut hinges = Mesh::new(&named(&format!("{prefix}-shutter-hinge-{side}"), material), o.id);
             let edge = if i == 0 { u0 } else { u1 - 0.03 };
             for z in [z0 + 0.22, z1 - 0.28] {
                 frame.push_box(&mut hinges, (edge, edge + 0.03), centre_off + sign * (DEPTH / 2.0 + 0.006), (z - 0.03, z + 0.03), 0.012);
@@ -90,7 +93,7 @@ pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), place: &
             if !hinges.indices.is_empty() {
                 extra.push(hinges);
             }
-            let mut holdback = Mesh::new(&format!("{prefix}-shutter-holdback-{side}"), o.id);
+            let mut holdback = Mesh::new(&named(&format!("{prefix}-shutter-holdback-{side}"), material), o.id);
             let mid = (z0 + z1) / 2.0;
             let free = if i == 0 { (u0, u0 + 0.045) } else { (u1 - 0.045, u1) };
             frame.push_box(&mut holdback, free, centre_off + sign * (DEPTH / 2.0 + 0.006), (mid - 0.035, mid + 0.035), 0.012);
@@ -171,8 +174,10 @@ mod tests {
     fn leaves_stand_outside_the_face_with_five_mm_of_air() {
         let (m, o) = model();
         let out = meshes(&o, &m.walls[0], (0.0, 2.7), &Place { outer: Side::Right, face: 0.1 });
-        let leaves: Vec<&Mesh> =
-            out.iter().filter(|x| x.material == "window-shutter-louvred-left" || x.material == "window-shutter-louvred-right").collect();
+        let leaves: Vec<&Mesh> = out
+            .iter()
+            .filter(|x| x.material.starts_with("window-shutter-louvred-left") || x.material.starts_with("window-shutter-louvred-right"))
+            .collect();
         assert_eq!(leaves.len(), 2);
         assert_eq!(out.len(), 4, "each leaf carries its slats");
         for (leaf, (x0, x1)) in leaves.iter().zip([(3.77, 4.37), (5.63, 6.23)]) {
@@ -182,6 +187,26 @@ mod tests {
             assert!((b.min[2] - 0.9).abs() < 1e-6 && (b.max[2] - 2.1).abs() < 1e-6, "{b:?}");
             assert!(leaf.is_manifold());
         }
+    }
+
+    #[test]
+    fn a_pair_without_a_material_is_painted_the_dark_default_and_a_set_material_wins() {
+        let (m, o) = model();
+        let place = &Place { outer: Side::Right, face: 0.1 };
+        let out = meshes(&o, &m.walls[0], (0.0, 2.7), place);
+        assert!(
+            out.iter().any(|x| x.material == "window-shutter-louvred-left:colour:#2e4f42"),
+            "{:?}",
+            out.iter().map(|x| x.material.as_str()).collect::<Vec<_>>()
+        );
+        let set = Opening { shutters: Some(Shutters { material: Some("oak".into()), ..Default::default() }), ..o.clone() };
+        let out = meshes(&set, &m.walls[0], (0.0, 2.7), place);
+        assert!(
+            out.iter().any(|x| x.material == "window-shutter-louvred-left:item:oak"),
+            "{:?}",
+            out.iter().map(|x| x.material.as_str()).collect::<Vec<_>>()
+        );
+        assert!(!out.iter().any(|x| x.material.contains("colour:#2e4f42")));
     }
 
     #[test]
@@ -196,10 +221,10 @@ mod tests {
             );
             let names: Vec<&str> = out.iter().map(|x| x.material.as_str()).collect();
             assert!(names.iter().any(|n| n.starts_with(&format!("window-shutter-{}-left", kind.key()))), "{kind:?}: {names:?}");
-            assert!(names.iter().any(|n| *n == "window-shutter-hinge-left"), "{kind:?}: {names:?}");
-            assert!(names.iter().any(|n| *n == "window-shutter-holdback-left"), "{kind:?}: {names:?}");
+            assert!(names.iter().any(|n| n.starts_with("window-shutter-hinge-left")), "{kind:?}: {names:?}");
+            assert!(names.iter().any(|n| n.starts_with("window-shutter-holdback-left")), "{kind:?}: {names:?}");
             if kind == ShutterKind::Louvred {
-                assert!(names.iter().any(|n| *n == "window-shutter-louvred-slats-left"), "{names:?}");
+                assert!(names.iter().any(|n| n.starts_with("window-shutter-louvred-slats-left")), "{names:?}");
             }
         }
     }

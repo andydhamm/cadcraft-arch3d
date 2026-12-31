@@ -24,7 +24,7 @@ pub const MAX_BOX_PLANTS: usize = 12;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BoxPlants {
-    /// The library item's id, e.g. `local:Plants/herb`.
+    /// The library item's id, e.g. `plant-small`.
     pub item: String,
     /// The key of the symbol the drawing keeps for the item.
     pub symbol: String,

@@ -16,6 +16,9 @@ use cadcraft_doc::arch::{Opening, OpeningKind, Side};
 pub const MIN_END: f64 = 0.15;
 /// How clear of the floor under the window a box's bottom stands (m).
 pub const MIN_FLOOR: f64 = 0.05;
+/// The material a box without one of its own is made of: the built-in wood finish, so it
+/// reads as timber against the wall. A material set on the box wins.
+pub const DEFAULT_MATERIAL: &str = "finish:wood";
 
 /// The box's span along its wall from the wall's start, or `None` without a box.
 pub fn span(o: &Opening) -> Option<(f64, f64)> {

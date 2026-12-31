@@ -17,6 +17,9 @@ pub const AIR: f64 = 0.005;
 pub const DEPTH: f64 = 0.04;
 /// How much wall must stay between a shutter and the wall's end (m).
 pub const MIN_END: f64 = 0.15;
+/// The material a shutter without one of its own is painted: a dark green, so it stands out
+/// from an ordinary (light) wall and from a dark one alike. A material set on the pair wins.
+pub const DEFAULT_MATERIAL: &str = "colour:#2e4f42";
 
 /// The width of each shutter of `o` (half the opening's, unless it has one of its own).
 pub fn width_of(o: &Opening) -> f64 {

@@ -40,7 +40,10 @@ pub(crate) fn meshes(model: &cadcraft_doc::ArchModel, o: &Opening, wall: &Wall, 
     let sign = if place.outer == Side::Left { 1.0 } else { -1.0 };
     let frame = Frame { wall, dir };
     let centre = sign * (place.face + depth / 2.0);
-    let mat = |part: &str| named(&format!("window-box{part}"), b.material.as_deref());
+    // A box without a material of its own is wood, so it stands out from the wall; a
+    // material set on the box wins.
+    let material = b.material.as_deref().or(Some(cadcraft_arch::window_box::DEFAULT_MATERIAL));
+    let mat = |part: &str| named(&format!("window-box{part}"), material);
     let mut out = Vec::new();
     let mut r#box = Mesh::new(&mat(""), o.id);
     frame.push_box(&mut r#box, (u0, u1), centre, (z0, z1), depth);
@@ -172,5 +175,17 @@ mod tests {
         assert!((b.min[2] - 0.68).abs() < 1e-6 && (b.max[2] - 0.88).abs() < 1e-6, "{b:?}");
         assert!(out[0].is_manifold() && out[1].is_manifold());
         assert!(out[1].bounds().min[2] < 0.68, "the brackets reach below the box");
+    }
+
+    #[test]
+    fn a_box_without_a_material_is_wood_and_a_set_material_wins() {
+        let (m, o) = model();
+        let place = &Place { outer: Side::Right, face: 0.1 };
+        let out = meshes(&m, &o, &m.walls[0], (0.0, 2.7), place);
+        assert_eq!(out[0].material, "window-box:finish:wood", "{:?}", out.iter().map(|x| x.material.as_str()).collect::<Vec<_>>());
+        assert_eq!(out[1].material, "window-box-bracket:finish:wood");
+        let set = Opening { window_box: Some(WindowBox { material: Some("oak".into()), ..Default::default() }), ..o.clone() };
+        let out = meshes(&m, &set, &m.walls[0], (0.0, 2.7), place);
+        assert_eq!(out[0].material, "window-box:item:oak");
     }
 }
