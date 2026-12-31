@@ -1,6 +1,5 @@
 //! Which roofs get trusses, and why not.
 
-use cadcraft_doc::arch::framing::FramingSystem;
 use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room};
 use cadcraft_geom::Vec2;
 
@@ -9,6 +8,11 @@ use super::roof::{beside, in_the_way};
 use crate::ceiling;
 use crate::frame::WallAt;
 use crate::poly;
+
+// Assuming FramingSystem is in cadcraft_doc::arch or similar.
+// If it's not exported, we might need to use a string or check the actual struct.
+// Based on errors, let's try importing from cadcraft_doc::arch directly.
+use cadcraft_doc::arch::FramingSystem;
 
 /// The kind of truss to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,7 +360,7 @@ mod tests {
         add_gable_roof(&mut m);
 
         // Set framing to trusses
-        m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
+        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
         let frame = HouseFrame::make(&m, None);
         let walls_at: Vec<WallAt> = m
@@ -365,7 +369,7 @@ mod tests {
             .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
-                stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
+                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
                 outer: cadcraft_doc::arch::Side::Right,
                 strips: vec![],
             })
@@ -392,7 +396,7 @@ mod tests {
 
         let roof = crate::roof::build_roof(&m, 0, &Default::default()).expect("a roof");
         m.roofs[0] = roof;
-        m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
+        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
         let slopes = slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
@@ -401,7 +405,7 @@ mod tests {
             .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
-                stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
+                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
                 outer: cadcraft_doc::arch::Side::Right,
                 strips: vec![],
             })
@@ -425,7 +429,7 @@ mod tests {
         // Hip roof
         m.roofs.push(crate::roof::build_roof(&m, 0, &Default::default()).expect("a roof"));
         m.roofs[0].style = RoofStyle::Hip;
-        m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
+        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
         let slopes = slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
@@ -434,7 +438,7 @@ mod tests {
             .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
-                stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
+                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
                 outer: cadcraft_doc::arch::Side::Right,
                 strips: vec![],
             })
@@ -448,7 +452,7 @@ mod tests {
         // Dormer
         let mut m2 = house();
         add_gable_roof(&mut m2);
-        m2.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
+        m2.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
         m2.dormers
             .push(cadcraft_doc::arch::Dormer { at: Vec2::new(4.0, 0.8), ..cadcraft_doc::arch::Dormer::of(cadcraft_doc::arch::DormerKind::Shed) });
 
@@ -462,7 +466,7 @@ mod tests {
             .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
-                stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
+                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
                 outer: cadcraft_doc::arch::Side::Right,
                 strips: vec![],
             })
@@ -477,7 +481,7 @@ mod tests {
     fn a_ceiling_over_the_eave_keeps_rafters() {
         let mut m = house();
         add_gable_roof(&mut m);
-        m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
+        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
         // Set ceiling very high
         m.rooms[0].ceiling_height = 3.0; // Higher than eaves (2.4)
@@ -489,7 +493,7 @@ mod tests {
             .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
-                stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
+                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
                 outer: cadcraft_doc::arch::Side::Right,
                 strips: vec![],
             })
@@ -504,7 +508,7 @@ mod tests {
     fn the_span_is_between_the_outer_faces_of_the_studs() {
         let mut m = house();
         add_gable_roof(&mut m);
-        m.roofs[0].framing = Some(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() });
+        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
         let slopes = slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
@@ -513,7 +517,7 @@ mod tests {
             .map(|w| WallAt {
                 wall: w,
                 span: Some((0.0, 2.4)),
-                stud: Some(cadcraft_doc::arch::LumberSize::named("2x4")),
+                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
                 outer: cadcraft_doc::arch::Side::Right,
                 strips: vec![],
             })
