@@ -158,6 +158,8 @@ pub(super) const TABLES: &[ParamTable] = &[
         ]],
         "",
     ),
+    table("opening.join", &[&[must("ids", "[\"o0\", \"o2\"]", "the two single swing doors")]], ""),
+    table("opening.unjoin", &[&[must("id", "\"o0\"", "the double door")]], ""),
     table(
         "niche",
         &[&[

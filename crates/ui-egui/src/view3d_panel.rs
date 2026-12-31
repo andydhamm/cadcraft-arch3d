@@ -4,6 +4,7 @@ use crate::{electrical_tools, pane3d, picture};
 
 /// Draw the panel body: sync the scene with the drawing, the controls, the viewport and the clicks it reports.
 pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
+    let area = ui.max_rect();
     // Rebuilds only when the arch model's revision (or the document) changed.
     app.sync_view3d();
     if app.picture.is_shown() {
@@ -47,5 +48,9 @@ pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     }
     if pane3d::apply_look(&mut app.pane3d, &mut app.session) > 0 {
         ui.ctx().request_repaint();
+    }
+    // The bar of the same selection, over the bottom of the picture; not while one is being traced.
+    if !app.picture.is_shown() {
+        crate::edit_bar::show(app, ui, "view3d", area);
     }
 }
