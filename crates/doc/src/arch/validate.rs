@@ -46,6 +46,7 @@ impl ArchModel {
         self.repair_roof_curves(&mut messages);
         self.repair_wall_types(&mut messages);
         self.check_walls(&mut messages);
+        self.repair_joined_doors(&mut messages);
         self.check_openings(&mut messages);
         self.repair_floor_heights(&mut messages);
         self.check_rooms(&mut messages);
@@ -229,6 +230,22 @@ impl ArchModel {
             if dupes.remove(&w.id) {
                 messages.push(format!("duplicate wall id {}", w.id));
             }
+        }
+    }
+
+    /// A joined door whose parts are not doors, or whose numbers are not right, is taken apart: the
+    /// opening keeps itself and forgets the two it was made of.
+    fn repair_joined_doors(&mut self, messages: &mut Vec<String>) {
+        let is_door = |o: &Opening| matches!(o.kind, super::OpeningKind::Door);
+        let sound = |o: &Opening| {
+            is_door(o) && o.width.is_finite() && o.width > 0.0 && o.height.is_finite() && o.height > 0.0 && o.offset.is_finite() && o.joined.is_none()
+        };
+        for o in &mut self.openings {
+            if o.joined.as_ref().is_some_and(|j| sound(&j.doors[0]) && sound(&j.doors[1])) {
+                continue;
+            }
+            messages.push(format!("{}: its joined doors are not sound, taken apart", o.id));
+            o.joined = None;
         }
     }
 

@@ -925,6 +925,16 @@ pub fn level_by_index(levels: &[Level], index: u32) -> Option<&Level> {
     levels.iter().find(|l| l.index == index)
 }
 
+/// The two doors a double door was joined from (`opening.join`), kept so that it can be taken apart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JoinedDoors {
+    /// As they were, the one nearer the wall's start first. Neither has `joined` itself.
+    pub doors: [Opening; 2],
+    /// Their paints, by the keys of `ArchModel::paints`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub paints: std::collections::BTreeMap<String, paint::Paint>,
+}
+
 /// An architectural opening (door, window, garage door, or cased opening).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1001,6 +1011,9 @@ pub struct Opening {
     /// Where the lumber round it differs from the house's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framing: Option<Box<OpeningFraming>>,
+    /// The two doors this double door was joined from; `None` for a single door.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined: Option<Box<JoinedDoors>>,
 }
 
 impl Default for Opening {
@@ -1045,6 +1058,7 @@ impl Default for Opening {
             trim: None,
             frame_material: None,
             framing: None,
+            joined: None,
         }
     }
 }
@@ -1106,6 +1120,7 @@ impl Opening {
             trim: None,
             frame_material: None,
             framing: None,
+            joined: None,
         }
     }
 }
@@ -2926,6 +2941,23 @@ impl ArchModel {
         o.id = id;
         self.openings.push(o);
         id
+    }
+
+    /// Insert an opening with its id before the first opening with a higher id, raising
+    /// `next_opening_id` above it. Returns `false` (and changes nothing) when the id is taken.
+    pub fn put_opening(&mut self, mut o: Opening) -> bool {
+        if self.openings.iter().any(|x| x.id == o.id) {
+            return false;
+        }
+        o.id = o.id;
+        let pos = self.openings.iter().position(|x| x.id > o.id);
+        let slot = match pos {
+            Some(p) => p,
+            None => self.openings.len(),
+        };
+        self.openings.insert(slot, o);
+        self.next_opening_id = self.next_opening_id.max(o.id.0.saturating_add(1));
+        true
     }
 
     /// Look up an opening by id.
@@ -6261,6 +6293,110 @@ mod tests {
     /// Every phase-17 detail field keeps its value through a drawing round trip and is written in
     /// its own spelling: the setting enums lower case, `RailingHost` camelCase, the rest the field
     /// name.
+    #[test]
+    fn a_door_that_was_never_joined_writes_nothing_new() {
+        let o = Opening::new(ArchId(1), 1.0, 0.9, 2.1, OpeningKind::Door);
+        let v = serde_json::to_value(&o).unwrap();
+        assert!(v.get("joined").is_none(), "joined written for a single door: {v}");
+        let back: Opening = serde_json::from_value(v).unwrap();
+        assert_eq!(back, o);
+        assert!(back.joined.is_none());
+    }
+
+    #[test]
+    fn a_joined_door_reads_back() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let left = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
+        let right = Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door);
+        let mut joined = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        joined.joined = Some(Box::new(JoinedDoors { doors: [left, right], paints: std::collections::BTreeMap::new() }));
+        let id = m.push_opening(joined);
+        let json = serde_json::to_string(&m).unwrap();
+        let back: ArchModel = serde_json::from_str(&json).unwrap();
+        let o = back.opening(id).expect("the joined door");
+        assert!(o.joined.is_some());
+        let j = o.joined.as_ref().unwrap();
+        assert_eq!(j.doors.len(), 2);
+        assert_eq!(j.doors[0].offset, 1.0);
+        assert_eq!(j.doors[1].offset, 2.0);
+        assert!(j.doors[0].joined.is_none());
+        assert!(j.doors[1].joined.is_none());
+    }
+
+    #[test]
+    fn hostile_joined_doors_are_dropped() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        // A joined door whose first part is a window: dropped.
+        let mut bad = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        bad.joined = Some(Box::new(JoinedDoors {
+            doors: [Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Window), Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door)],
+            paints: std::collections::BTreeMap::new(),
+        }));
+        let id = m.push_opening(bad);
+        let msgs = m.validate();
+        assert!(msgs.iter().any(|s| s.contains("joined doors")), "bad joined doors not noted: {msgs:?}");
+        assert!(m.opening(id).unwrap().joined.is_none());
+        // A joined door with a NaN width: dropped.
+        let mut bad2 = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        let mut nan = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
+        nan.width = f64::NAN;
+        bad2.joined = Some(Box::new(JoinedDoors {
+            doors: [nan, Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door)],
+            paints: std::collections::BTreeMap::new(),
+        }));
+        let id2 = m.push_opening(bad2);
+        let msgs2 = m.validate();
+        assert!(msgs2.iter().any(|s| s.contains("joined doors")));
+        assert!(m.opening(id2).unwrap().joined.is_none());
+        // A joined door whose parts are themselves joined: dropped.
+        let mut nested = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
+        nested.joined = Some(Box::new(JoinedDoors {
+            doors: [Opening::new(w, 0.0, 0.4, 2.1, OpeningKind::Door), Opening::new(w, 0.5, 0.4, 2.1, OpeningKind::Door)],
+            paints: std::collections::BTreeMap::new(),
+        }));
+        let mut bad3 = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        bad3.joined = Some(Box::new(JoinedDoors {
+            doors: [nested, Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door)],
+            paints: std::collections::BTreeMap::new(),
+        }));
+        let id3 = m.push_opening(bad3);
+        m.validate();
+        assert!(m.opening(id3).unwrap().joined.is_none());
+    }
+
+    #[test]
+    fn an_opening_is_put_back_in_its_place() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        m.push_opening(Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door));
+        m.push_opening(Opening::new(w, 3.0, 0.9, 2.1, OpeningKind::Door));
+        m.push_opening(Opening::new(w, 5.0, 0.9, 2.1, OpeningKind::Door));
+        assert_eq!(m.openings.len(), 3);
+        // Put a new opening with id 1 (between 0 and 2).
+        let mut o = Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door);
+        o.id = ArchId(1);
+        assert!(m.put_opening(o));
+        assert_eq!(m.openings.len(), 4);
+        assert_eq!(m.openings[0].id, ArchId(0));
+        assert_eq!(m.openings[1].id, ArchId(1));
+        assert_eq!(m.openings[2].id, ArchId(2));
+        assert_eq!(m.openings[3].id, ArchId(3));
+        assert_eq!(m.next_opening_id, 4);
+        // Duplicate id is refused.
+        let mut dup = Opening::new(w, 4.0, 0.9, 2.1, OpeningKind::Door);
+        dup.id = ArchId(1);
+        assert!(!m.put_opening(dup));
+        assert_eq!(m.openings.len(), 4);
+        // An id past the end is appended.
+        let mut last = Opening::new(w, 6.0, 0.9, 2.1, OpeningKind::Door);
+        last.id = ArchId(10);
+        assert!(m.put_opening(last));
+        assert_eq!(m.openings[4].id, ArchId(10));
+        assert_eq!(m.next_opening_id, 11);
+    }
+
     #[test]
     fn phase17_detail_fields_round_trip_in_their_own_spelling() {
         let mut m = ArchModel::default();
