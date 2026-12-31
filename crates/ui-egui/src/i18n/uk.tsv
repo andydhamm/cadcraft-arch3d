@@ -1144,6 +1144,7 @@
 	Start, End, Direction	Початок, кінець, напрямок
 	Start, End, Radius	Початок, кінець, радіус
 	Status	Стан
+	No mark	Без позначки
 	Status Bar	Рядок стану
 	Stretch	Розтягнути
 	Style: Standard	Стиль: Standard

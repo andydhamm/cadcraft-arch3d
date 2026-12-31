@@ -893,6 +893,7 @@
 	Start, End, Direction	起点、端点、方向
 	Start, End, Radius	起点、端点、半径
 	Status	状态
+	No mark	无标记
 	Status Bar	状态栏
 	Stretch	拉伸
 	Style: Standard	样式: Standard

@@ -366,8 +366,19 @@ fn dormer_rows(d: &Dormer) -> Vec<ArchField> {
 }
 
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
-/// (or one the Properties palette has no rows for).
+/// (or one the Properties palette has no rows for). Objects that carry a remodel status get
+/// the Status row last, in [`super::status_fields`].
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
+    let mut obj = describe_inner(model, h)?;
+    if let Some(object) = cadcraft_doc::arch::arch_object(h)
+        && let Some(field) = super::status_fields::status_field(model, object.kind, object.id)
+    {
+        obj.fields.push(field);
+    }
+    Some(obj)
+}
+
+fn describe_inner(model: &ArchModel, h: Handle) -> Option<ArchObject> {
     let make = |title, id: String, f: Vec<ArchField>| Some(ArchObject { title, id, fields: f });
     if let Some(w) = model.walls.iter().find(|w| arch_handle(w.id) == h) {
         let mut f = fields(w, WALL, Some("wall.edit"));
@@ -586,6 +597,11 @@ pub(super) fn display(f: &ArchField, lunits: i64, luprec: i64) -> String {
 pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'static str, Value)> {
     let f = obj.fields.iter().find(|f| f.key == key)?;
     let cmd = f.command?;
+    if cmd == "arch.status" {
+        // The row shows the display names; `arch.status` takes the word, as a list of ids.
+        let word = value.as_str().and_then(super::status_fields::word_of)?;
+        return Some((cmd, json!({ "ids": [obj.id], "status": word })));
+    }
     if cmd == "wall.gable" {
         return Some((cmd, json!({ "id": obj.id, "gable": value })));
     }
@@ -757,8 +773,10 @@ mod tests {
         for key in ["handle", "function", "deadbolt", "hinges", "finish"] {
             assert!(door.fields.iter().any(|f| f.key == key), "{key} is a hardware row of a hinged door");
         }
-        // The rows of its trim and frame name their part before a colon and have commands of their own.
-        assert!(door.fields.iter().filter(|f| !f.key.contains(':')).all(|f| f.command == Some("opening.edit")));
+        // The rows of its trim and frame name their part before a colon and have commands of their own;
+        // the Status row is `arch.status`, not `opening.edit`.
+        assert!(door.fields.iter().filter(|f| !f.key.contains(':') && f.key != "status").all(|f| f.command == Some("opening.edit")));
+        assert!(door.fields.iter().any(|f| f.key == "status" && f.command == Some("arch.status")));
 
         let window = object(&app, cadcraft_doc::arch::opening_handle(ArchId(1)));
         assert_eq!(window.title, "Window");
@@ -934,6 +952,20 @@ mod tests {
         assert_eq!(row(&app).value, json!("hip"), "a hip directive reads back as stored");
     }
 
+    /// The Status row queues one `arch.status` with the object's id as a list, the display
+    /// name translated to the command's word, and No mark as `none`.
+    #[test]
+    fn status_row_queues_one_arch_status_with_ids() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).expect("a wall");
+        let obj = object(&app, cadcraft_doc::arch::arch_handle(ArchId(0)));
+        let row = obj.fields.iter().find(|f| f.key == "status").expect("a Status row");
+        assert_eq!(row.value, json!("Existing"), "before the first mark it reads existing");
+        assert_eq!(edit_call(&obj, "status", json!("To be demolished")), Some(("arch.status", json!({ "ids": ["w0"], "status": "demolish" }))));
+        assert_eq!(edit_call(&obj, "status", json!("No mark")), Some(("arch.status", json!({ "ids": ["w0"], "status": "none" }))));
+        assert_eq!(edit_call(&obj, "status", json!("gone")), None, "a word the row does not offer queues nothing");
+    }
+
     /// A row with no command never queues one, however it is edited; the object's editable rows
     /// still do.
     #[test]
@@ -1030,7 +1062,10 @@ mod tests {
         assert_eq!(obj.title, "Wall");
         assert_eq!(obj.id, "w0");
         let editable: Vec<&str> = obj.fields.iter().filter_map(|f| f.command.map(|_| f.key)).collect();
-        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type", "trim:style", "cast:style"]);
+        assert_eq!(
+            editable,
+            ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type", "trim:style", "cast:style", "status"]
+        );
         for f in obj.fields.iter().filter(|f| f.command.is_none()) {
             assert!(edit_call(&obj, f.key, json!(1)).is_none(), "the read-only row {} queues nothing", f.key);
         }

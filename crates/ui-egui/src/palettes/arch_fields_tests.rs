@@ -603,7 +603,7 @@ fn an_automatic_roof_is_edited_in_properties() {
     assert!(now.contains(&"upperPitch") && now.contains(&"breakHeight") && !now.contains(&"parapetHeight"), "{now:?}");
     app.run("roofplane", json!({ "polygon": [[20, 0], [24, 0], [24, 3], [20, 3]], "baseEdge": [20, 0, 24, 0] })).unwrap();
     let drawn = describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(1))).unwrap();
-    assert_eq!(keys(&drawn), ["returnLength", "rafterTailSpacing", "gableTrim", "gutters", "fascia", "soffit"]);
+    assert_eq!(keys(&drawn), ["returnLength", "rafterTailSpacing", "gableTrim", "gutters", "fascia", "soffit", "status"]);
     assert!(drawn.fields.iter().any(|f| f.key == "thickness"));
     let (cmd, params) = edit_call(&drawn, "gutters", json!(true)).unwrap();
     app.run(cmd, params).unwrap();

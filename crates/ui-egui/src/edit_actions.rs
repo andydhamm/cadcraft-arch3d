@@ -16,6 +16,7 @@ pub(crate) mod frame;
 pub(crate) mod openings;
 pub(crate) mod roofs;
 pub(crate) mod rooms;
+pub(crate) mod status;
 pub(crate) mod walls;
 
 /// The kind name of a selection that is not one kind.
@@ -55,10 +56,7 @@ impl<'a> Subject<'a> {
             let this = kind_of(doc, object.kind, &object.label);
             match kind {
                 None => kind = Some(this),
-                Some(k) if k != this => {
-                    kind = Some(MIXED);
-                    break;
-                }
+                Some(k) if k != this => kind = Some(MIXED),
                 _ => {}
             }
             ids.push(object.label);
@@ -210,6 +208,7 @@ pub(crate) fn actions(subject: &Subject) -> Vec<(&'static Action, Does)> {
         .chain(rooms::ROWS.iter())
         .chain(roofs::ROWS.iter())
         .chain(frame::ROWS.iter())
+        .chain(status::ROWS.iter())
         .chain(every::ROWS.iter());
     for action in rows {
         let offered = action.kinds.iter().any(|k| *k == ALL[0] || *k == subject.kind);
@@ -298,6 +297,7 @@ mod tests {
             .chain(rooms::ROWS.iter())
             .chain(roofs::ROWS.iter())
             .chain(frame::ROWS.iter())
+            .chain(status::ROWS.iter())
             .chain(every::ROWS.iter())
             .collect()
     }
@@ -366,7 +366,12 @@ mod tests {
         let table: Vec<String> = actions(&subject)
             .into_iter()
             .filter(|(_, does)| !matches!(does, Does::No(_) | Does::Ask { .. }))
-            .map(|(action, _)| menu_label(action).to_string())
+            .flat_map(|(action, does)| match does {
+                Does::Choose { choices, .. } => {
+                    std::iter::once(menu_label(action).to_string()).chain(choices.into_iter().map(|(label, _, _)| label)).collect()
+                }
+                _ => vec![menu_label(action).to_string()],
+            })
             .collect();
         let menu: Vec<String> = context_menu::arch_entries(&app)
             .into_iter()
@@ -394,7 +399,9 @@ mod tests {
         let offered = actions(&subject);
         assert!(!offered.is_empty(), "a mixture still has rows");
         for (action, _) in &offered {
-            assert!(action.kinds.iter().any(|k| *k == ALL[0]), "{} is not offered for a mixture", action.id);
+            // Status is the one row named for mixtures: every status kind shares it, and it
+            // is greyed when one of them has no status.
+            assert!(action.id == "all.status" || action.kinds.iter().any(|k| *k == ALL[0]), "{} is not offered for a mixture", action.id);
             assert!(action.several, "{} is not offered for several objects", action.id);
         }
         // A drawing entity among them leaves the table out: their menu is the drafting one.
