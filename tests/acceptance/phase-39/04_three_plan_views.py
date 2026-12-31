@@ -339,11 +339,20 @@ st_go(ST_HOUSE + [cmd('planview', {"name": "Demolition", "stage": "demolition"})
 pls, _ = house_svg(unmarked)
 if not any(pl['stroke'] == GREY for pl in pls) or short_segments(pls, 5.88, 6.12, -0.12, 8.12):
     fail("a demolition view with no marks is all grey and nothing dashed")
-# planview.stages refuses whole when a name is taken.
+# planview.stages refuses whole when a name is taken by a view with no stage.
 rr = refused(ST_HOUSE + [cmd('planview', {"name": "Demolition"})], STAGES, ['Demolition'], "stages with a taken name")
 if stages_of(rr).get('Demolition') is not None or 'As Built' in stages_of(rr) or 'New Work' in stages_of(rr):
     fail("a refused planview.stages makes none of the three")
-print("ok: hostile stages are refused whole; a stage with no marks shows all existing")
+# planview.stages again makes nothing new, and a deleted view comes back by the same item.
+rr = st_go(ST_HOUSE + [STAGES, STAGES, LIST], "planview.stages twice")
+if {k: v for k, v in stages_of(rr).items() if k in ('As Built', 'Demolition', 'New Work')} \
+        != {'As Built': 'asBuilt', 'Demolition': 'demolition', 'New Work': 'new'}:
+    fail(f"a second planview.stages keeps exactly the three: {stages_of(rr)}")
+rr = st_go(ST_HOUSE + [STAGES, cmd('planview.delete', {"name": "Demolition"}), STAGES, LIST],
+           "a deleted stage view comes back")
+if stages_of(rr).get('Demolition') != 'demolition':
+    fail(f"planview.stages remakes the deleted Demolition: {stages_of(rr)}")
+print("ok: hostile stages are refused whole; a stage with no marks shows all existing; stages remakes only the missing")
 
 # 8. Draw while a stage view is open, set a demolished wall back, copy, rename, undo and save.
 rr = st_go(ST_HOUSE + [MARK_W4, NEW_WALL, STAGES, cmd('planview.open', {"name": "Demolition"}),

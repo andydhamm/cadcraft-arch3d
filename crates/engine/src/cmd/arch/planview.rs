@@ -731,25 +731,36 @@ fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Make the three remodel plan views at once: As Built, Demolition and New Work, each a floor
-/// plan of the same base as Floor Plan, opened with the last one active. Refused whole when a
-/// name is taken or the drawing is full, so a second call never leaves a partial set.
+/// plan of the same base as Floor Plan. A view of one of those names that already has the right
+/// stage and kind is kept; only the missing ones are made, so a deleted view comes back by the
+/// same menu item. Refused whole, naming it, when a name is taken by a view of another kind or
+/// another stage, or when the drawing would go past its plan-view limit.
 fn run_stages(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.stages";
     params_object(CMD, p)?;
     let d = s.doc()?;
     let wanted: [(&str, PlanViewStage); 3] =
         [("As Built", PlanViewStage::AsBuilt), ("Demolition", PlanViewStage::Demolition), ("New Work", PlanViewStage::NewWork)];
-    for (name, _) in &wanted {
-        if d.arch.plan_views.iter().any(|v| same_name(&v.name, name)) {
-            return Err(bad(CMD, format!("`name`: plan view `{name}` already exists")));
+    let mut missing: Vec<(&str, PlanViewStage)> = Vec::new();
+    for (name, stage) in wanted {
+        match d.arch.plan_views.iter().find(|v| same_name(&v.name, name)) {
+            None => missing.push((name, stage)),
+            Some(v) if v.kind == PlanKind::Floor && v.stage == Some(stage) => {}
+            Some(v) => {
+                let what = match v.stage {
+                    Some(s) => format!("a {} plan with stage `{}`", v.kind.key(), s.key()),
+                    None => format!("a {} plan with no stage", v.kind.key()),
+                };
+                return Err(bad(CMD, format!("`name`: plan view `{name}` already exists as {what}")));
+            }
         }
     }
-    if d.arch.plan_views.len() + wanted.len() > MAX_PLAN_VIEWS {
+    if d.arch.plan_views.len() + missing.len() > MAX_PLAN_VIEWS {
         return Err(bad(CMD, format!("a drawing holds at most {MAX_PLAN_VIEWS} plan views")));
     }
     let base = d.arch.plan_view("Floor Plan").cloned().unwrap_or_default();
-    let mut views = Vec::with_capacity(wanted.len());
-    for (name, stage) in wanted {
+    let mut views = Vec::with_capacity(missing.len());
+    for (name, stage) in missing {
         let mut view = base.clone();
         view.name = name.to_string();
         view.kind = PlanKind::Floor;
@@ -765,7 +776,7 @@ fn run_stages(s: &mut Session, p: &Value) -> Result<Value> {
         apply_plan_view(d, view);
     }
     let mut out = tabs(d);
-    out["planViews"] = json!(views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>());
+    out["planViews"] = json!(wanted.iter().map(|(name, _)| *name).collect::<Vec<_>>());
     Ok(out)
 }
 
@@ -1404,9 +1415,35 @@ mod tests {
             ]
         );
         assert!(d.arch.open_plan_views.iter().all(|n| ["As Built", "Demolition", "New Work"].contains(&n.as_str())));
-        // A second call refuses whole.
-        assert!(s.execute("planview.stages", &json!({})).unwrap_err().to_string().contains("already exists"));
+        // A second call makes nothing new and refuses nothing: all three are already right.
+        let v = s.execute("planview.stages", &json!({})).unwrap();
+        assert_eq!(v["planViews"], json!(["As Built", "Demolition", "New Work"]));
         assert_eq!(s.doc().unwrap().arch.plan_views.iter().filter(|v| v.name == "As Built").count(), 1);
+    }
+
+    #[test]
+    fn planview_stages_makes_only_the_missing_and_refuses_a_clash() {
+        // One already right, one deleted: the missing two are made, the right one is kept.
+        let mut s = session_with_house();
+        s.execute("planview", &json!({"name": "Demolition", "stage": "demolition", "open": false})).unwrap();
+        let v = s.execute("planview.stages", &json!({})).unwrap();
+        assert_eq!(v["planViews"], json!(["As Built", "Demolition", "New Work"]));
+        let d = s.doc().unwrap();
+        assert_eq!(d.arch.plan_views.iter().filter(|v| v.name == "Demolition").count(), 1);
+        assert_eq!(d.arch.plan_view("Demolition").unwrap().stage, Some(PlanViewStage::Demolition));
+        assert_eq!(d.arch.plan_view("As Built").unwrap().stage, Some(PlanViewStage::AsBuilt));
+        // A name taken by a view of another kind, or another stage, refuses whole, naming it.
+        let mut clash = session_with_house();
+        clash.execute("planview", &json!({"name": "Demolition", "kind": "roof", "open": false})).unwrap();
+        let before = clash.doc().unwrap().arch.plan_views.len();
+        let err = clash.execute("planview.stages", &json!({})).unwrap_err().to_string();
+        assert!(err.contains("Demolition"), "{err}");
+        assert_eq!(clash.doc().unwrap().arch.plan_views.len(), before, "a clash makes none of the three");
+        let mut wrong_stage = session_with_house();
+        wrong_stage.execute("planview", &json!({"name": "New Work", "stage": "demolition", "open": false})).unwrap();
+        let err = wrong_stage.execute("planview.stages", &json!({})).unwrap_err().to_string();
+        assert!(err.contains("New Work"), "{err}");
+        assert!(wrong_stage.doc().unwrap().arch.plan_view("As Built").is_none(), "a wrong-stage clash makes none");
     }
 
     #[test]
