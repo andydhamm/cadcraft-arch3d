@@ -1012,6 +1012,57 @@ mod tests {
     }
 
     #[test]
+    fn corner_windows_have_no_stud_in_the_corner_band_and_their_headers_meet() {
+        use cadcraft_doc::arch::{CornerWindow, WallEnd};
+        let mut m = house();
+        let mut a = Opening {
+            host: ArchId(0),
+            offset: 7.4,
+            width: 1.2,
+            height: 1.2,
+            sill: 0.9,
+            kind: OpeningKind::Window,
+            style: "slider".into(),
+            corner: Some(Box::new(CornerWindow { other: ArchId(1), end: WallEnd::End, post: 0.0, ..Default::default() })),
+            ..Default::default()
+        };
+        let mut b = Opening {
+            host: ArchId(1),
+            offset: 0.6,
+            width: 1.2,
+            height: 1.2,
+            sill: 0.9,
+            kind: OpeningKind::Window,
+            style: "slider".into(),
+            corner: Some(Box::new(CornerWindow { other: ArchId(0), end: WallEnd::Start, post: 0.0, ..Default::default() })),
+            ..Default::default()
+        };
+        a.id = ArchId(0);
+        b.id = ArchId(1);
+        m.openings = vec![a, b];
+        let made = HouseFrame::make(&m, None);
+        let texts: Vec<String> = made.notes().map(|n| n.text.clone()).collect();
+        assert!(texts.iter().any(|t| t.contains("the corner has no post: nothing here is calculated")), "{texts:?}");
+        // No stud, king or trimmer stands in the band between sill and head at the corner.
+        let in_band = |boards: &[Board], corner: bool| {
+            boards.iter().any(|bd| {
+                matches!(bd.part, "stud" | "king" | "trimmer" | "corner")
+                    && bd.z.0 < 2.1 - 1e-9
+                    && bd.z.1 > 0.9 + 1e-9
+                    && bd.ring.iter().any(|p| if corner { p.x > 6.8 } else { p.y < 1.2 })
+            })
+        };
+        assert!(!in_band(&frame_of(&m, 0), true), "wall 0 keeps the corner band open");
+        assert!(!in_band(&frame_of(&m, 1), false), "wall 1 keeps the corner band open");
+        // Each header runs past its wall's end to the outer face, so the two meet at the corner.
+        let reaches = |boards: &[Board], corner: bool| {
+            boards.iter().any(|bd| bd.part == "header" && bd.ring.iter().any(|p| if corner { p.x > 8.0 + 1e-9 } else { p.y < 0.0 - 1e-9 }))
+        };
+        assert!(reaches(&frame_of(&m, 0), true), "wall 0's header runs to the outer face");
+        assert!(reaches(&frame_of(&m, 1), false), "wall 1's header runs to the outer face");
+    }
+
+    #[test]
     fn a_plain_wall_has_plates_studs_on_centre_and_posts_at_its_corners() {
         let m = house();
         let b = frame_of(&m, 0);
