@@ -53,9 +53,10 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
 
     let method = match params.get("method") {
         None => "direct",
-        Some(val) => {
-            val.as_str().filter(|s| *s == "direct" || *s == "path").ok_or_else(|| bad("illuminance", "`method` must be \"direct\" or \"path\""))?
-        }
+        Some(val) => val
+            .as_str()
+            .filter(|s| *s == "direct" || *s == "path" || *s == "probes")
+            .ok_or_else(|| bad("illuminance", "`method` must be \"direct\", \"path\" or \"probes\""))?,
     };
 
     // The look the light is measured under (sun intensity, cast shadows, sky) and the sun it asks
@@ -79,8 +80,66 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
     let spp = whole("spp", 1, 65536, 1024)?;
     let bounces = whole("bounces", 0, 32, 4)?;
     let seed = whole("seed", 0, 4294967295, 0)?;
+    // The probes' threads; 0 asks for as many as the machine has, up to 8. Only `probes` uses it.
+    let threads = whole("threads", 0, 8, 0)?;
 
-    if method == "path" {
+    if method == "probes" {
+        let (total, sun_lux, moon_lux, contributions, lights) = direct_components(&doc, point, normal, &look, sun, sun_dir, params);
+        // The probes are measured under the same sun as the path tracer: an absent `sun` is night,
+        // and with no direction the path tracer's default sun from the south-west stands.
+        let active = params.get("sun").is_some() && look.sun.on;
+        let settings = cadcraft_arch3d::probes::ProbeSettings {
+            sun: active.then(|| sun_dir.map_or(Vec3::new(-0.20006001, -0.75022507, 0.63018906), |d| Vec3::new(d[0], d[1], d[2])).normalized()),
+            sun_lux: look.sun.intensity,
+            sun_shadows: look.sun.shadows,
+            sky: active && look.sky.on,
+            turbidity: look.sky.turbidity,
+            threads: threads as usize,
+            ..cadcraft_arch3d::probes::ProbeSettings::default()
+        };
+        let scene = cadcraft_arch3d::build(&doc.arch);
+        let answer = cadcraft_arch3d::probes::probe_illuminance(&scene, point, normal, &settings);
+        let stats = &answer.stats;
+        if answer.in_room {
+            Ok(json!({
+                "lux": answer.lux + total,
+                "rgb": answer.rgb,
+                "method": "probes",
+                "inRoom": true,
+                "point": [point.x, point.y, point.z],
+                "normal": [normal.x, normal.y, normal.z],
+                "sun": sun_lux,
+                "moon": moon_lux,
+                "lights": lights,
+                "direct": false,
+                "contributions": contributions,
+                "seconds": stats.seconds,
+                "rays": stats.rays,
+                "probes": stats.probes,
+                "rooms": stats.rooms,
+                "threads": stats.threads,
+            }))
+        } else {
+            Ok(json!({
+                "lux": total,
+                "rgb": null,
+                "method": "probes",
+                "inRoom": false,
+                "point": [point.x, point.y, point.z],
+                "normal": [normal.x, normal.y, normal.z],
+                "sun": sun_lux,
+                "moon": moon_lux,
+                "lights": lights,
+                "direct": true,
+                "contributions": contributions,
+                "seconds": stats.seconds,
+                "rays": stats.rays,
+                "probes": stats.probes,
+                "rooms": stats.rooms,
+                "threads": stats.threads,
+            }))
+        }
+    } else if method == "path" {
         let path = PathParams {
             spp: spp as u32,
             bounces: bounces as u32,
@@ -103,49 +162,64 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
 
         (illuminance_fn)(&request).map_err(|e| bad("illuminance", e))
     } else {
-        let scene = cadcraft_arch3d::build(&doc.arch);
-        let illumination = cadcraft_arch3d::light::illuminance(&scene, point, normal);
-        let contributions = doc
-            .arch
-            .lights
-            .iter()
-            .map(|light| {
-                let lux = illumination.per_light.iter().find(|(id, _)| *id == light.id).map(|(_, v)| *v).unwrap_or(0.0);
-                json!({
-                    "id": light_label(light.id),
-                    "lux": lux,
-                })
-            })
-            .collect::<Vec<_>>();
-
-        // The sun's direct light: 0 when it is off or `sun` is absent; a shadow ray when cast shadows are on.
-        let toward_sun = match sun {
-            SunChoice::Off => None,
-            SunChoice::Dir(d) => Some(Vec3::new(d[0], d[1], d[2])),
-            SunChoice::Default => Some(Vec3::new(-0.5, -0.5, std::f64::consts::FRAC_1_SQRT_2)),
-        };
-        let sun_lux =
-            toward_sun.map_or(0.0, |s| cadcraft_arch3d::light::sun_illuminance(&scene, point, normal, s, look.sun.intensity, look.sun.shadows));
-
-        // The moon lights only with the sky on and the sun below the horizon (or off).
-        // An absent `sun` is the plain night of phases 10 and 11: no sun direction, no moon.
-        let sun_below = params.get("sun").is_some() && sun_dir.is_some_and(|d| d[2] < 0.0);
-        let moon_lux = match cadcraft_arch3d::sky::moon_dir(&doc.arch, &look.sky.moon) {
-            Some(m) if look.sky.on && sun_below && look.sky.moon.lux.is_finite() && look.sky.moon.lux > 0.0 => {
-                cadcraft_arch3d::light::sun_illuminance(&scene, point, normal, Vec3::new(m[0], m[1], m[2]), look.sky.moon.lux, look.sun.shadows)
-            }
-            _ => 0.0,
-        };
-
+        let (total, sun_lux, moon_lux, contributions, lights) = direct_components(&doc, point, normal, &look, sun, sun_dir, params);
         Ok(json!({
-            "lux": illumination.lux + sun_lux + moon_lux,
+            "lux": total,
             "sun": sun_lux,
             "moon": moon_lux,
-            "lights": scene.lights.len(),
+            "lights": lights,
             "direct": true,
             "contributions": contributions,
         }))
     }
+}
+
+/// The direct light at a point: fixtures with shadows, the sun and the moon. The direct method's whole
+/// answer, and the part `probes` adds to its grid (the grid holds only light that came through an exit
+/// or bounced). Returns `(total, sun, moon, contributions, lights)`.
+fn direct_components(
+    doc: &cadcraft_doc::Drawing,
+    point: Vec3,
+    normal: Vec3,
+    look: &cadcraft_doc::arch::Look,
+    sun: SunChoice,
+    sun_dir: Option<[f64; 3]>,
+    params: &Value,
+) -> (f64, f64, f64, Vec<Value>, usize) {
+    let scene = cadcraft_arch3d::build(&doc.arch);
+    let illumination = cadcraft_arch3d::light::illuminance(&scene, point, normal);
+    let contributions = doc
+        .arch
+        .lights
+        .iter()
+        .map(|light| {
+            let lux = illumination.per_light.iter().find(|(id, _)| *id == light.id).map(|(_, v)| *v).unwrap_or(0.0);
+            json!({
+                "id": light_label(light.id),
+                "lux": lux,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    // The sun's direct light: 0 when it is off or `sun` is absent; a shadow ray when cast shadows are on.
+    let toward_sun = match sun {
+        SunChoice::Off => None,
+        SunChoice::Dir(d) => Some(Vec3::new(d[0], d[1], d[2])),
+        SunChoice::Default => Some(Vec3::new(-0.5, -0.5, std::f64::consts::FRAC_1_SQRT_2)),
+    };
+    let sun_lux = toward_sun.map_or(0.0, |s| cadcraft_arch3d::light::sun_illuminance(&scene, point, normal, s, look.sun.intensity, look.sun.shadows));
+
+    // The moon lights only with the sky on and the sun below the horizon (or off).
+    // An absent `sun` is the plain night of phases 10 and 11: no sun direction, no moon.
+    let sun_below = params.get("sun").is_some() && sun_dir.is_some_and(|d| d[2] < 0.0);
+    let moon_lux = match cadcraft_arch3d::sky::moon_dir(&doc.arch, &look.sky.moon) {
+        Some(m) if look.sky.on && sun_below && look.sky.moon.lux.is_finite() && look.sky.moon.lux > 0.0 => {
+            cadcraft_arch3d::light::sun_illuminance(&scene, point, normal, Vec3::new(m[0], m[1], m[2]), look.sky.moon.lux, look.sun.shadows)
+        }
+        _ => 0.0,
+    };
+
+    (illumination.lux + sun_lux + moon_lux, sun_lux, moon_lux, contributions, scene.lights.len())
 }
 
 /// Command specs for direct illuminance at a point.

@@ -28,7 +28,9 @@ if not (25 <= num(far.get('lux'), 'far path lux') <= 110):
     fail(f"with the opening, path at [7.5, 2, 1] is 51 lux (tried), noisy over seeds: {far}")
 if not (1000 <= num(near.get('lux'), 'near path lux') <= 1450):
     fail(f"with the opening, path at [2.5, 2, 1] is 1207 lux (tried): {near}")
-within(pb_far['lux'], far['lux'], 0.40, "probes at [7.5, 2, 1] with the opening against path")
+# The item's criterion for the far room is within 40 % of the tried 51 lux; the path tracer's own seed
+# noise there (41..123 lux over seeds 0..3, tried) makes one seed a worse yardstick than the tried value.
+within(pb_far['lux'], 51.0, 0.40, "probes at [7.5, 2, 1] with the opening against the tried 51 lux")
 within(pb_near['lux'], near['lux'], 0.25, "probes at [2.5, 2, 1] with the opening against path")
 print(f"ok: no door 0/0; with opening far path {far['lux']:.1f} probes {pb_far['lux']:.1f}, near path {near['lux']:.1f} probes {pb_near['lux']:.1f}")
 print("PASS 05")

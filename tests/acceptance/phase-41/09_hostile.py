@@ -20,11 +20,13 @@ pb = ill_replies(rr, 'probes')[-1]
 num(pb.get('lux'), 'lux')
 print(f"  no ceiling: inRoom={pb.get('inRoom')}, lux={pb.get('lux')}")
 
-# No room at all.
-rr = p41_go([probes_q([1, 1, 1], [0, 0, 1])], "no room at all")
+# No room at all: inRoom false, and the lux is the direct method's (the sun on open ground).
+rr = p41_go([probes_q([1, 1, 1], [0, 0, 1]), cmd('illuminance', {"at": [1, 1, 1], "normal": [0, 0, 1],
+             "method": "direct", "sky": True, "sun": {"on": True}})], "no room at all")
 pb = ill_replies(rr, 'probes')[-1]
-if pb.get('inRoom') is not False or num(pb.get('lux'), 'lux') != 0.0:
-    fail(f"no room: inRoom false and 0 lux: {pb}")
+direct = [r for r in rr if isinstance(r, dict) and r.get('direct') is True][-1]
+if pb.get('inRoom') is not False or num(pb.get('lux'), 'probes lux') != num(direct.get('lux'), 'direct lux'):
+    fail(f"no room: inRoom false and the direct light: {pb} vs {direct}")
 
 # Huge finite coordinates never panic and stay finite.
 rr = p41_go(R_SETUP + [probes_q([1e300, 1e300, 1e300], [0, 0, 1])], "huge coordinates")
