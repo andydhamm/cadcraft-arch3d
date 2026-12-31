@@ -122,7 +122,7 @@ fn row_entry(action: &Action, does: &Does) -> Option<Entry> {
             Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: None })
         }
         Does::Choose { choices, .. } => {
-            let children = choices
+            let children: Vec<Entry> = choices
                 .iter()
                 .enumerate()
                 .map(|(n, (label, _, _))| Entry::Item {
@@ -155,13 +155,13 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
     // The subject is read before the press, so the borrow of `app` ends here.
     let does = {
         let Some(subject) = Subject::of(app) else { return };
-        let Some((_, does)) = edit_actions::actions(&subject).into_iter().find(|(action, _)| action.id == id) else { return };
-        match does {
+        let Some((_, first)) = edit_actions::actions(&subject).into_iter().find(|(action, _)| action.id == id) else { return };
+        match first {
             Does::Choose { choices, .. } => match choice.and_then(|n| choices.get(n)) {
-                Some((_, _, does)) => does.clone(),
+                Some((_, _, choice)) => choice.clone(),
                 None => return,
             },
-            does => does,
+            other => other.clone(),
         }
     };
     edit_actions::press(app, &does);

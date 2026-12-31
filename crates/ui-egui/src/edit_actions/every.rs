@@ -24,7 +24,7 @@ pub(super) const ROWS: &[Action] = &[
         kinds: ALL,
         several: true,
         command: "copy",
-        does: start("copy"),
+        does: start_copy,
     },
     Action {
         id: "all.move",
@@ -34,7 +34,7 @@ pub(super) const ROWS: &[Action] = &[
         kinds: ALL,
         several: true,
         command: "move",
-        does: start("move"),
+        does: start_move,
     },
     Action {
         id: "all.delete",
@@ -74,7 +74,7 @@ pub(super) const ROWS: &[Action] = &[
         kinds: &["furnishing"],
         several: false,
         command: "library.place",
-        does: start("library.place"),
+        does: start_library,
     },
 ];
 
@@ -96,7 +96,17 @@ fn default(subject: &Subject) -> Does {
     edit(subject, "arch.default", json!({}))
 }
 
-/// A row that only starts a tool.
-fn start(command: &'static str) -> fn(&Subject) -> Does {
-    |_| Does::Start(command)
+/// A row that only starts Copy.
+fn start_copy(_: &Subject) -> Does {
+    Does::Start("copy")
+}
+
+/// A row that only starts Move.
+fn start_move(_: &Subject) -> Does {
+    Does::Start("move")
+}
+
+/// A row that only starts Library placement.
+fn start_library(_: &Subject) -> Does {
+    Does::Start("library.place")
 }

@@ -109,6 +109,7 @@ pub(crate) enum Unit {
 }
 
 /// What a press does.
+#[derive(Clone)]
 pub(crate) enum Does {
     /// Greyed, and why (English, a sentence without a full stop).
     No(&'static str),
@@ -279,6 +280,7 @@ pub(crate) fn known(command: &str) -> bool {
 mod tests {
     use super::*;
     use crate::context_menu;
+    use crate::menus;
     use cadcraft_doc::{ArchId, Handle};
 
     fn app_with_cabinet() -> CadApp {
