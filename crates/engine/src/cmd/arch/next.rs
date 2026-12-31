@@ -76,27 +76,40 @@ fn kind(model: &cadcraft_doc::arch::ArchModel, h: Handle) -> &'static str {
 }
 
 fn label(model: &cadcraft_doc::arch::ArchModel, h: Handle) -> String {
-    let id = cadcraft_doc::ArchId(h.0);
-    if model.wall(id).is_some() {
-        return format!("w{}", id.0);
+    for w in &model.walls {
+        if cadcraft_doc::arch::arch_handle(w.id) == h {
+            return format!("w{}", w.id.0);
+        }
     }
-    if model.openings.iter().any(|o| cadcraft_doc::arch::opening_handle(o.id) == h) {
-        return format!("o{}", id.0);
+    for o in &model.openings {
+        if cadcraft_doc::arch::opening_handle(o.id) == h {
+            return format!("o{}", o.id.0);
+        }
     }
-    if model.rooms.iter().any(|r| cadcraft_doc::room_handle(r.id) == h) {
-        return format!("r{}", id.0);
+    for r in &model.rooms {
+        if cadcraft_doc::room_handle(r.id) == h {
+            return format!("r{}", r.id.0);
+        }
     }
-    if model.roofs.iter().any(|r| cadcraft_doc::arch::arch_handle(r.id) == h) {
-        return format!("r{}", id.0);
+    for r in &model.roofs {
+        if cadcraft_doc::arch::arch_handle(r.id) == h {
+            return format!("r{}", r.id.0);
+        }
     }
-    if model.cabinets.iter().any(|c| cadcraft_doc::arch::cabinet_handle(c.id) == h) {
-        return format!("cb{}", id.0);
+    for c in &model.cabinets {
+        if cadcraft_doc::arch::cabinet_handle(c.id) == h {
+            return format!("cb{}", c.id.0);
+        }
     }
-    if model.fixtures.iter().any(|f| cadcraft_doc::arch::fixture_handle(f.id) == h) {
-        return format!("fx{}", id.0);
+    for f in &model.fixtures {
+        if cadcraft_doc::arch::fixture_handle(f.id) == h {
+            return format!("fx{}", f.id.0);
+        }
     }
-    if model.furnishings.iter().any(|f| cadcraft_doc::arch::furnishing_handle(f.id) == h) {
-        return format!("f{}", id.0);
+    for f in &model.furnishings {
+        if cadcraft_doc::arch::furnishing_handle(f.id) == h {
+            return format!("f{}", f.id.0);
+        }
     }
     key(h)
 }

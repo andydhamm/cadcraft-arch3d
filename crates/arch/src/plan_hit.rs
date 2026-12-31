@@ -3,10 +3,7 @@
 //! The UI's plan pick uses only the smallest object. Commands that must offer every object under a
 //! click use [`all_at`]; the smallest-only behaviour stays in [`objects_at`].
 
-use cadcraft_doc::{
-    ArchModel, Handle,
-    arch::{self as ids, ArchId},
-};
+use cadcraft_doc::{ArchModel, Handle, arch as ids};
 use cadcraft_geom::Vec2;
 
 /// Distance from `p` to the closed ring `ring` (zero inside it) and the ring's area.
@@ -145,11 +142,10 @@ pub fn all_at(model: &ArchModel, p: Vec2, aperture: f64) -> Vec<Handle> {
 }
 
 fn ring_distance_for_handle(model: &ArchModel, handle: Handle, p: Vec2) -> Option<(f64, f64)> {
-    let id = ArchId(handle.0);
-    if let Some(w) = model.wall(id)
-        && let Some(ring) = crate::wall::wall_polygon(w)
-    {
-        return ring_distance(&ring, p);
+    for w in &model.walls {
+        if ids::arch_handle(w.id) == handle {
+            return crate::wall::wall_polygon(w).and_then(|ring| ring_distance(&ring, p));
+        }
     }
     for o in &model.openings {
         if ids::opening_handle(o.id) == handle {
@@ -161,10 +157,10 @@ fn ring_distance_for_handle(model: &ArchModel, handle: Handle, p: Vec2) -> Optio
             return ring_distance(&[c - dir * hw - n * ht, c + dir * hw - n * ht, c + dir * hw + n * ht, c - dir * hw + n * ht], p);
         }
     }
-    if ids::room_handle(id) == handle
-        && let Some(room) = model.rooms.iter().find(|r| r.id == id)
-    {
-        return ring_distance(&room.polygon, p);
+    for room in &model.rooms {
+        if cadcraft_doc::room_handle(room.id) == handle {
+            return ring_distance(&room.polygon, p);
+        }
     }
     None
 }
