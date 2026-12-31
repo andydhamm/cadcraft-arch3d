@@ -76,7 +76,6 @@ pub(crate) struct CornerBuild {
     /// The other window's centre on its wall centre plane, and its axes.
     pub other_center: Vec2,
     pub other_dir: Vec2,
-    pub other_normal: Vec2,
     /// +1 when a wall's outside is on the left of its direction, -1 on the right.
     pub outer_sign: f64,
     pub other_outer_sign: f64,
@@ -130,7 +129,6 @@ pub(crate) fn corner_build(model: &ArchModel, o: &Opening, base: f64, top: f64) 
         post: o.corner.as_ref().map_or(0.0, |c| c.post),
         other_center: other_wall.start + other_dir * other.offset,
         other_dir,
-        other_normal: other_dir.perp(),
         outer_sign: sign(wall),
         other_outer_sign: sign(other_wall),
         other_head_off: head_off(other.recess, other.frame_depth, other.frame_width, other_wall.thickness),
@@ -892,15 +890,6 @@ impl OpeningBoxes<'_> {
             Some(WallEnd::End) => (u0, self.corner_u(tau, u1).max(u1)),
             Some(WallEnd::Start) => (self.corner_u(tau, u0).min(u0), u1),
             None => (u0, u1),
-        }
-    }
-
-    /// Whether the span's corner-side end is the window's corner edge.
-    fn corner_side(&self, u0: f64, u1: f64) -> bool {
-        match self.corner.as_ref().map(|cb| cb.geo.end) {
-            Some(WallEnd::End) => u1 >= self.o.width / 2.0 - self.o.frame_width - 1e-9,
-            Some(WallEnd::Start) => u0 <= -self.o.width / 2.0 + self.o.frame_width + 1e-9,
-            None => false,
         }
     }
 
