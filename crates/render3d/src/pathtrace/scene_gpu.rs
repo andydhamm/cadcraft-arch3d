@@ -311,7 +311,13 @@ pub fn material_for(material: &str) -> GpuMaterial {
     let name = material.to_ascii_lowercase();
     // An opening's meshes are `<window|door>-<part>` (arch3d openings.rs): each is its part's
     // material, so window glass lets the sun through.
-    let part = name.strip_prefix("window-").or_else(|| name.strip_prefix("door-")).filter(|p| !p.is_empty()).unwrap_or(&name);
+    // Shutters and window boxes are read by their whole name: their part (`shutter-…`, `box`)
+    // names no opening part, and a shutter would otherwise take the door's brown.
+    let part = if name.contains("-shutter") || name.starts_with("window-box") {
+        &name[..]
+    } else {
+        name.strip_prefix("window-").or_else(|| name.strip_prefix("door-")).filter(|p| !p.is_empty()).unwrap_or(&name)
+    };
     let (mut albedo, metallic, roughness, alpha) = material_pbr(part);
     // The mean of the finish's texture; the kernel puts the texture in its place.
     if let Some(finish) = crate::textures::finish_of(part) {

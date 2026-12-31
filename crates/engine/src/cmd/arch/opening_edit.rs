@@ -4,7 +4,9 @@ use cadcraft_doc::arch::opening_type::{
     DoorOperation, DoorType, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, WindowType, canonical_style, door_mark, parse_mark,
     style_names, type_for_style, window_mark,
 };
-use cadcraft_doc::arch::{DoorFunction, DoorHandle, DoorHardware, Grille, HARDWARE_FINISHES, Opening, OpeningKind, OpeningTop, Swing, opening_label};
+use cadcraft_doc::arch::{
+    DoorFunction, DoorHandle, DoorHardware, Grille, HARDWARE_FINISHES, Opening, OpeningKind, OpeningTop, ShutterKind, Shutters, Swing, opening_label,
+};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
@@ -73,6 +75,138 @@ fn opening_mark(ty: &OpeningType) -> Option<String> {
         OpeningType::Window(w) => Some(window_mark(w)),
         OpeningType::None => None,
     }
+}
+
+/// The `shutters` param: `None` when not given, `Some(None)` for `null` (take the pair away),
+/// `Some(Some(..))` for the object. A wrong kind, a width that is not a number and a hardware
+/// that is not a yes or no are refused here; whether the pair fits is `check`'s.
+fn parse_shutters(p: &Value) -> Result<Option<Option<Shutters>>, EngineError> {
+    const CMD: &str = "opening.edit";
+    let Some(v) = p.get("shutters") else { return Ok(None) };
+    if v.is_null() {
+        return Ok(Some(None));
+    }
+    let Some(obj) = v.as_object() else {
+        return Err(bad(
+            CMD,
+            "`shutters` must be null or an object like {\"kind\":\"louvred\",\"width\":0.6,\"material\":\"oak\",\"hardware\":true}",
+        ));
+    };
+    let kind = match obj.get("kind").filter(|v| !v.is_null()) {
+        None => ShutterKind::Louvred,
+        Some(Value::String(raw)) => {
+            ShutterKind::parse(raw).ok_or_else(|| bad(CMD, format!("`shutters.kind` must be louvred, panelled or boardAndBatten; got `{raw}`")))?
+        }
+        Some(_) => return Err(bad(CMD, "`shutters.kind` must be louvred, panelled or boardAndBatten")),
+    };
+    let width = match obj.get("width").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => {
+            let n = v.as_f64().ok_or_else(|| bad(CMD, "`shutters.width` must be a number"))?;
+            if !n.is_finite() {
+                return Err(bad(CMD, "`shutters.width` must be finite"));
+            }
+            Some(n)
+        }
+    };
+    let material = match obj.get("material").filter(|v| !v.is_null()) {
+        None => None,
+        Some(Value::String(raw)) => {
+            let t = raw.trim();
+            if t.is_empty() {
+                return Err(bad(CMD, "`shutters.material` is empty"));
+            }
+            Some(t.to_string())
+        }
+        Some(_) => return Err(bad(CMD, "`shutters.material` must be a string")),
+    };
+    let hardware = match obj.get("hardware").filter(|v| !v.is_null()) {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return Err(bad(CMD, "`shutters.hardware` must be true or false")),
+    };
+    Ok(Some(Some(Shutters { kind, width, material, hardware })))
+}
+
+/// The `windowBox` param: `None` when not given, `Some(None)` for `null` (take the box away),
+/// `Some(Some((box, symbol)))` for the object, with the plant's symbol read from the library
+/// when plants are given. A size that is not a number and an unknown or non-symbol plant
+/// item are refused here; whether the box fits is `check`'s.
+fn parse_window_box(
+    s: &mut Session,
+    p: &Value,
+) -> Result<Option<Option<(cadcraft_doc::arch::WindowBox, Option<cadcraft_doc::arch::SymbolMesh>)>>, EngineError> {
+    const CMD: &str = "opening.edit";
+    let Some(v) = p.get("windowBox") else { return Ok(None) };
+    if v.is_null() {
+        return Ok(Some(None));
+    }
+    let Some(obj) = v.as_object() else {
+        return Err(bad(
+            CMD,
+            "`windowBox` must be null or an object like {\"width\":1.26,\"depth\":0.2,\"height\":0.2,\"material\":\"oak\",\"plants\":{\"item\":\"plant-small\",\"count\":5}}; other plant models are listed by `library` (Plants)",
+        ));
+    };
+    let size = |key: &str| -> Result<Option<f64>, EngineError> {
+        match obj.get(key).filter(|v| !v.is_null()) {
+            None => Ok(None),
+            Some(v) => {
+                let n = v.as_f64().ok_or_else(|| bad(CMD, format!("`windowBox.{key}` must be a number")))?;
+                if !n.is_finite() {
+                    return Err(bad(CMD, format!("`windowBox.{key}` must be finite")));
+                }
+                Ok(Some(n))
+            }
+        }
+    };
+    let material = match obj.get("material").filter(|v| !v.is_null()) {
+        None => None,
+        Some(Value::String(raw)) => {
+            let t = raw.trim();
+            if t.is_empty() {
+                return Err(bad(CMD, "`windowBox.material` is empty"));
+            }
+            Some(t.to_string())
+        }
+        Some(_) => return Err(bad(CMD, "`windowBox.material` must be a string")),
+    };
+    let mut plants = None;
+    let mut symbol = None;
+    if let Some(pv) = obj.get("plants").filter(|v| !v.is_null()) {
+        let Some(pobj) = pv.as_object() else {
+            return Err(bad(
+                CMD,
+                "`windowBox.plants` must be null or an object like {\"item\":\"plant-small\",\"count\":5}; other plant models are listed by `library` (Plants)",
+            ));
+        };
+        let item = match pobj.get("item").and_then(Value::as_str) {
+            Some(raw) if !raw.trim().is_empty() => raw.trim().to_string(),
+            _ => return Err(bad(CMD, "`windowBox.plants.item` must be a library item id")),
+        };
+        let count = match pobj.get("count").filter(|v| !v.is_null()) {
+            None => 5,
+            Some(v) => {
+                let n = v.as_u64().ok_or_else(|| bad(CMD, "`windowBox.plants.count` must be a whole number"))?;
+                usize::try_from(n).map_err(|_| bad(CMD, "`windowBox.plants.count` is too large"))?
+            }
+        };
+        s.library.sync_io();
+        let rec = crate::library::packs::item_of(s, &item).ok_or_else(|| bad(CMD, crate::library::packs::no_item(s, &item)))?;
+        if rec.kind != cadcraft_arch::library::ItemKind::Symbol {
+            return Err(bad(
+                CMD,
+                format!("`windowBox.plants.item` `{item}` is a {:?}, not a 3D model: a box plant comes from a library model", rec.kind),
+            ));
+        }
+        let mesh = s.library.symbol(&item).map_err(|e| bad(CMD, format!("`windowBox.plants.item` `{item}`: {e}")))?;
+        let key = mesh.key.clone();
+        plants = Some(cadcraft_doc::arch::BoxPlants { item, symbol: key, count });
+        symbol = Some(mesh);
+    }
+    Ok(Some(Some((
+        cadcraft_doc::arch::WindowBox { width: size("width")?, depth: size("depth")?, height: size("height")?, material, plants },
+        symbol,
+    ))))
 }
 
 /// Apply `opening.edit`'s type params to an opening: the style first, then a mark, then the
@@ -284,12 +418,15 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     ]
     .iter()
     .any(|k| p.get(k).is_some_and(|v| !v.is_null()));
-    // `hardware: null` clears the hardware, so its mere presence is a change.
+    // `hardware: null`, `shutters: null` and `windowBox: null` clear their parts,
+    // so their mere presence is a change.
     let hardware = p.get("hardware").map(|v| super::hardware_param::parse_hardware(s, CMD, v)).transpose()?;
-    if !any_change && hardware.is_none() {
+    let shutters = parse_shutters(p)?;
+    let window_box = parse_window_box(s, p)?;
+    if !any_change && hardware.is_none() && shutters.is_none() && window_box.is_none() {
         return Err(bad(
             CMD,
-            "`width`, `height`, `sill`, `swing`, `style`, `hinge`, `topShape`, `recessDepth`, `casingWidth`, `grille`, `hardware`, a side or a type param is required",
+            "`width`, `height`, `sill`, `swing`, `style`, `hinge`, `topShape`, `recessDepth`, `casingWidth`, `grille`, `hardware`, `shutters`, `windowBox`, a side or a type param is required",
         ));
     }
 
@@ -384,6 +521,20 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         if edited.hardware.is_some() {
             cadcraft_arch::door_hardware::fits(&edited).map_err(|e| bad(CMD, format!("`hardware`: {e}")))?;
         }
+        if let Some(given) = shutters {
+            edited.shutters = given;
+        }
+        // A pair that does not fit (wall end, neighbour, inside door, bay) refuses the whole
+        // edit, however the pair got there: set, widened into, or moved by another param.
+        if edited.shutters.is_some() {
+            cadcraft_arch::shutters::check(&d.arch, &edited).map_err(|e| bad(CMD, e))?;
+        }
+        if let Some(given) = &window_box {
+            edited.window_box = given.as_ref().map(|(b, _)| b.clone());
+        }
+        if edited.window_box.is_some() {
+            cadcraft_arch::window_box::check(&d.arch, &edited).map_err(|e| bad(CMD, e))?;
+        }
 
         // A label or a set of hardware is not refused because the roof over the window has gone.
         let head = ["topShape", "topRise", "roofOffset", "width", "height", "sill", "offset"];
@@ -427,6 +578,23 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         "sillSides": edited.sill_sides.name(),
         "casingSides": edited.casing_sides.name(),
         "hardware": edited.hardware.as_ref().map_or(Value::Null, super::hardware_param::hardware_json),
+        "shutters": edited.shutters.as_ref().map_or(Value::Null, |s| json!({
+            "kind": s.kind.key(),
+            "width": s.width,
+            "material": s.material,
+            "hardware": s.hardware,
+        })),
+        "windowBox": edited.window_box.as_ref().map_or(Value::Null, |b| json!({
+            "width": b.width,
+            "depth": b.depth,
+            "height": b.height,
+            "material": b.material,
+            "plants": b.plants.as_ref().map(|p| json!({
+                "item": p.item,
+                "symbol": p.symbol,
+                "count": p.count,
+            })),
+        })),
         "label": edited.label.clone().unwrap_or_default(),
         "mark": opening_mark(&ty).map_or(Value::Null, Value::String),
         "operation": match &ty {
@@ -452,6 +620,10 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     let idx = d.arch.opening_index(id).ok_or_else(|| bad(CMD, format!("unknown opening `{id_value}`")))?;
     if let Some(opening) = d.arch.openings.get_mut(idx) {
         *opening = edited;
+    }
+    // The plant's model is shared through the drawing's symbols, kept once.
+    if let Some(Some((_, Some(mesh)))) = &window_box {
+        d.arch.symbols.insert_new(mesh.key.clone(), mesh.clone());
     }
     d.touch_arch();
 

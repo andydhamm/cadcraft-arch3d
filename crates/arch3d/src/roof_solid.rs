@@ -255,7 +255,14 @@ fn strips<'a>(block: &'a RoofBlock, frame: Option<&Bent>, cuts: &[f64]) -> Vec<P
         if e < hi {
             rings = rings.iter().flat_map(|r| part_where(r, |p| e - frame.from(p))).collect();
         }
-        out.extend(rings.into_iter().map(|ring| Part { of: block, ring, holes: Vec::new(), mid: (s + e) / 2.0 }));
+        // A hole is cut out of each strip it lies in, at the strip's own bounds: the
+        // strip's ring less the hole, in as many pieces as the hole cuts it into.
+        out.extend(rings.into_iter().flat_map(|ring| crate::roof_edge::less(&ring, &block.holes)).map(|ring| Part {
+            of: block,
+            ring,
+            holes: Vec::new(),
+            mid: (s + e) / 2.0,
+        }));
     }
     out
 }
@@ -521,6 +528,23 @@ mod tests {
         for (q, n) in m.positions.iter().zip(&m.normals) {
             assert!((n.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-4, "{q:?} {n:?}");
         }
+    }
+
+    #[test]
+    fn a_profiled_plane_takes_a_hole_across_a_bend() {
+        // Slope 2 for the first metre, then 0.5: the hole at y 0.5..2.0 crosses the bend at y = 1.
+        let p = plane(vec![[0.0, 0.0], [1.0, 2.0], [4.0, 3.5]], false);
+        let under = Height::under(&p, 2.4).unwrap();
+        let top = under.thick(p.thickness);
+        let hole = vec![Vec2::new(3.5, 0.5), Vec2::new(5.5, 0.5), Vec2::new(5.5, 2.0), Vec2::new(3.5, 2.0)];
+        let whole = solid(&[RoofBlock::new(p.ring.clone(), under.clone(), top.clone())], "roof", ArchId(1)).unwrap();
+        let cut = solid(&[RoofBlock { holes: vec![hole.clone()], ..RoofBlock::new(p.ring, under, top) }], "roof", ArchId(1)).unwrap();
+        assert!(cut.is_manifold(), "a profiled plane with a hole is closed");
+        assert!(volume(&cut) < volume(&whole) - 0.1, "the hole takes roof out: {} vs {}", volume(&cut), volume(&whole));
+        assert!(
+            cut.positions.iter().any(|q| (f64::from(q[0]) - 3.5).abs() < 1e-4 && (f64::from(q[1]) - 0.5).abs() < 1e-4),
+            "the hole's corner stands in the mesh"
+        );
     }
 
     #[test]
