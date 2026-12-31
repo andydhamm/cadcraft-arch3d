@@ -195,7 +195,7 @@ impl ArchModel {
     /// readers and never grows the drawing's payload.
     pub const MAX_PINS: usize = 256;
 
-    /// Rename a pin when an item is renamed.
+    /// Rename a pin and the underlying item if it exists.
     pub fn rename_pin(&mut self, kind: ProjectKind, old: &str, new: &str) {
         let from = ProjectRef { kind, key: old.to_string() }.to_string();
         let to = ProjectRef { kind, key: new.to_string() }.to_string();
@@ -204,6 +204,26 @@ impl ArchModel {
                 *pin = to.clone();
             }
         });
+
+        // Also rename the underlying item so the pin remains valid.
+        match kind {
+            ProjectKind::Plan => {
+                if let Some(view) = self.plan_views.iter_mut().find(|v| v.name.eq_ignore_ascii_case(old)) {
+                    view.name = new.to_string();
+                }
+            }
+            ProjectKind::Camera => {
+                if let Some(cam) = self.cameras.iter_mut().find(|c| c.name.eq_ignore_ascii_case(old)) {
+                    cam.name = new.to_string();
+                }
+            }
+            ProjectKind::Sheet => {
+                if let Some(sheet) = self.sheets.iter_mut().find(|s| s.name.eq_ignore_ascii_case(old)) {
+                    sheet.name = new.to_string();
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -682,5 +702,41 @@ mod tests {
         assert_eq!(ProjectKind::from_key("plan"), Some(ProjectKind::Plan));
         assert_eq!(ProjectKind::from_key("PLAN"), None);
         assert_eq!(ProjectKind::from_key("Plan"), None);
+    }
+
+    #[test]
+    fn empty_drawing_has_no_items() {
+        let d = Drawing::new_metric();
+        let items = project_items(&d, &Space::Model);
+        assert!(items.is_empty());
+        assert!(group_of(&d, ProjectGroup::Floors).is_empty());
+    }
+
+    #[test]
+    fn pin_with_empty_key_is_passed_over() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+        d.arch.project_pins = vec!["plan:".into()];
+
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty());
+    }
+
+    #[test]
+    fn rename_pin_renames_underlying_plan_view() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "OldName", false);
+        d.arch.project_pins = vec!["plan:OldName".into()];
+
+        d.arch.rename_pin(ProjectKind::Plan, "OldName", "NewName");
+
+        assert_eq!(d.arch.project_pins, vec!["plan:NewName"]);
+        assert!(d.arch.plan_view("NewName").is_some());
+        assert!(d.arch.plan_view("OldName").is_none());
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["plan:NewName"]);
     }
 }
