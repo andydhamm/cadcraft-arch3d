@@ -448,7 +448,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         &[&[
             must("command", "a command that takes an id", ""),
             must("ids", "[id, ...]", "1 to 10000 labels"),
-            may("params", "json", "the settings the command takes, without its id"),
+            may("params", "object", "the settings the command takes, without its id").free(),
         ]],
         "",
     ),

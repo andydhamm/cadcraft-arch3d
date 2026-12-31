@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::Result;
 use crate::Session;
@@ -102,7 +102,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let out_replies = if replies.len() <= 50 { Value::Array(replies) } else { Value::Null };
+    let out_replies = if ids.len() > 50 { Value::Null } else { Value::Array(replies) };
     Ok(json!({
         "command": cmd,
         "changed": changed,
