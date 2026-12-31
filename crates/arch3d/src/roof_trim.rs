@@ -177,12 +177,12 @@ pub(crate) fn trim_meshes(roof: &Roof, sides: &[Vec<Side>]) -> Vec<Mesh> {
     let (mut tails, mut returns, mut timber, mut gutters) =
         (part("fascia-tails"), part("fascia-returns"), part("fascia-timber"), part("fascia-gutter"));
     let eaves = eaves(roof, sides);
+    if trim.gutters {
+        push_gutters(&mut gutters, &eaves, roof.id);
+    }
     for e in &eaves {
         if trim.tails > 0.0 {
             push_tails(&mut tails, e, trim);
-        }
-        if trim.gutters {
-            push_gutter(&mut gutters, e);
         }
         if trim.returns > 0.0 {
             push_returns(&mut returns, e, trim, roof.fascia);
@@ -232,20 +232,159 @@ fn push_tails(mesh: &mut Mesh, e: &Eave<'_>, trim: &RoofTrim) {
     }
 }
 
-/// An open channel along the eave, against its board and right under the end of the covering.
-fn push_gutter(mesh: &mut Mesh, e: &Eave<'_>) {
+/// The gutter's cross-section of `e`, relative to its inner face and its bottom, and that bottom
+/// (m): seen from the roof's edge outwards, the outer side leans. The same profile on every eave
+/// of one gutter, so a run can turn a corner on the mitre of the next.
+fn gutter_geometry(e: &Eave<'_>) -> Option<(Vec<[f64; 2]>, f64)> {
     let (w, h, t) = GUTTER;
     let slope = eave_slope(e);
     let out = -e.face;
     let thick = (e.plane.thickness - COVER).max(e.plane.thickness / 2.0);
     let under = underside_z_of(e.plane, e.a).unwrap_or(e.plane.eave_z);
     let top = (under + thick * slope.hypot(1.0) - slope.max(0.0) * (out + LIP) - DROP).max(under);
-    // Seen along the eave, from the roof's edge outwards; the outer side leans.
     let ring = [(0.0, top), (0.0, top - h), (w * 0.7, top - h), (w, top), (w - t, top), (w * 0.7 - t, top - h + t), (t, top - h + t), (t, top)];
-    let ring = ring.map(|(x, z)| Vec2::new(x + out, z));
+    let bottom = top - h;
+    Some((ring.iter().map(|&(x, z)| [x, z - bottom]).collect(), bottom))
+}
+
+/// An open channel along one eave, against its board and right under the end of the covering,
+/// with square ends: what a run that meets nothing, and what a chain that will not sweep, gets.
+fn push_gutter(mesh: &mut Mesh, e: &Eave<'_>) {
+    let Some((profile, bottom)) = gutter_geometry(e) else { return };
+    let out = -e.face;
+    let ring: Vec<Vec2> = profile.iter().map(|&[x, z]| Vec2::new(x + out, z + bottom)).collect();
     if let Some(frame) = Frame::new(e.a, -e.up, 0.0) {
         let len = (e.b - e.a).dot(frame.left());
         push_profile(mesh, &ring, len.min(0.0), len.max(0.0), &frame);
+    }
+}
+
+/// The crossing of the line through `p` along `d` and the line through `q` along `e`;
+/// `None` when they run parallel.
+fn intersect(p: Vec2, d: Vec2, q: Vec2, e: Vec2) -> Option<Vec2> {
+    let den = d.cross(e);
+    if !den.is_finite() || den.abs() < 1e-12 {
+        return None;
+    }
+    Some(p + d * ((q - p).cross(e) / den))
+}
+
+/// Whether `e` and `f` meet at a corner their gutters can join on: a shared end of the roof's
+/// edge, and gutters that stand at the same height. Two eaves of different heights, or of
+/// different pitches (their gutters hang at different heights), do not join: both ends stay closed.
+fn joins(e: &Eave<'_>, f: &Eave<'_>) -> bool {
+    let (Some((_, eb)), Some((_, fb))) = (gutter_geometry(e), gutter_geometry(f)) else { return false };
+    (eb - fb).abs() <= 1e-6 && [e.a, e.b].iter().any(|p| [f.a, f.b].iter().any(|q| p.near(*q, 1e-6)))
+}
+
+/// The gutters of all `eaves`, one run per eave that meets nothing, and one mitred sweep for a
+/// chain of eaves that meet at corners. A chain that will not sweep (a turn too sharp for a
+/// mitre) goes back to square ends, run by run.
+fn push_gutters(mesh: &mut Mesh, eaves: &[Eave<'_>], object: cadcraft_doc::ArchId) {
+    let mut used = vec![false; eaves.len()];
+    for start in 0..eaves.len() {
+        if used[start] {
+            continue;
+        }
+        // Grow the chain forward from `start`, then backward from it, over eaves that join the
+        // last one added; each step is (index, direction) with direction +1 for a -> b.
+        let mut chain: Vec<(usize, i32)> = vec![(start, 1)];
+        used[start] = true;
+        let mut closed = false;
+        loop {
+            let Some(&(last, dir)) = chain.last() else { break };
+            let end = if dir > 0 { eaves[last].b } else { eaves[last].a };
+            let Some(next) =
+                (0..eaves.len()).find(|&i| !used[i] && joins(&eaves[last], &eaves[i]) && (eaves[i].a.near(end, 1e-6) || eaves[i].b.near(end, 1e-6)))
+            else {
+                break;
+            };
+            used[next] = true;
+            chain.push((next, if eaves[next].a.near(end, 1e-6) { 1 } else { -1 }));
+        }
+        loop {
+            let (first, dir) = chain[0];
+            let begin = if dir > 0 { eaves[first].a } else { eaves[first].b };
+            let Some(prev) = (0..eaves.len())
+                .find(|&i| !used[i] && joins(&eaves[first], &eaves[i]) && (eaves[i].a.near(begin, 1e-6) || eaves[i].b.near(begin, 1e-6)))
+            else {
+                break;
+            };
+            used[prev] = true;
+            chain.insert(0, (prev, if eaves[prev].a.near(begin, 1e-6) { -1 } else { 1 }));
+        }
+        // A chain whose last end runs back into its first start is a closed loop of eaves.
+        let first_start = if chain[0].1 > 0 { eaves[chain[0].0].a } else { eaves[chain[0].0].b };
+        let last_end = match chain.last() {
+            Some(&(i, dir)) => {
+                if dir > 0 {
+                    eaves[i].b
+                } else {
+                    eaves[i].a
+                }
+            }
+            None => first_start,
+        };
+        closed = chain.len() >= 3 && last_end.near(first_start, 1e-6);
+        if chain.len() == 1 {
+            push_gutter(mesh, &eaves[chain[0].0]);
+            continue;
+        }
+        // The sweep's path follows the gutter's inner face, `face` inside the roof's edge
+        // (the board over the eave), not the edge itself: a vertex between two runs is where
+        // their inner lines cross, so the mitre is cut on the inner lines and the outer corner
+        // lands on the outer lines.
+        let inner = |e: &Eave<'_>, p: Vec2| p + e.up * e.face;
+        let mut path: Vec<Vec2> = Vec::with_capacity(chain.len() + 1);
+        let mut zs: Vec<f64> = Vec::with_capacity(chain.len() + 1);
+        for (k, (i, dir)) in chain.iter().enumerate() {
+            let (from, to) = if *dir > 0 { (eaves[*i].a, eaves[*i].b) } else { (eaves[*i].b, eaves[*i].a) };
+            let bottom = gutter_geometry(&eaves[*i]).map_or(eaves[*i].plane.eave_z, |(_, bottom)| bottom);
+            if k == 0 {
+                path.push(inner(&eaves[*i], from));
+                zs.push(bottom);
+            } else {
+                let (pi, pdir) = chain[k - 1];
+                let prev_to = if pdir > 0 { eaves[pi].b } else { eaves[pi].a };
+                let vertex = intersect(
+                    inner(&eaves[pi], prev_to),
+                    if pdir > 0 { eaves[pi].along } else { -eaves[pi].along },
+                    inner(&eaves[*i], from),
+                    if *dir > 0 { eaves[*i].along } else { -eaves[*i].along },
+                )
+                .unwrap_or_else(|| inner(&eaves[*i], from));
+                path.push(vertex);
+                zs.push(bottom);
+            }
+            if k + 1 == chain.len() {
+                path.push(inner(&eaves[*i], to));
+                zs.push(bottom);
+            }
+        }
+        if closed {
+            path.pop();
+            zs.pop();
+            // The first vertex is where the last run's inner line crosses the first's,
+            // like every other vertex of the loop.
+            if let (Some(&(li, ldir)), Some((&(fi, fdir)))) = (chain.last(), chain.first()) {
+                let lto = if ldir > 0 { eaves[li].b } else { eaves[li].a };
+                let ffrom = if fdir > 0 { eaves[fi].a } else { eaves[fi].b };
+                if let Some(v) = intersect(
+                    inner(&eaves[li], lto),
+                    if ldir > 0 { eaves[li].along } else { -eaves[li].along },
+                    inner(&eaves[fi], ffrom),
+                    if fdir > 0 { eaves[fi].along } else { -eaves[fi].along },
+                ) {
+                    path[0] = v;
+                }
+            }
+        }
+        let profile = gutter_geometry(&eaves[chain[0].0]).map(|(p, _)| p);
+        let swept = profile.and_then(|p| crate::sweep::sweep(&p, &path, &zs, closed, -1.0, "fascia-gutter", object));
+        match swept.filter(|m| !m.indices.is_empty() && m.positions.iter().flatten().all(|v| v.is_finite()) && m.is_manifold()) {
+            Some(swept) => crate::boards::append(mesh, swept),
+            None => chain.iter().for_each(|(i, _)| push_gutter(mesh, &eaves[*i])),
+        }
     }
 }
 
