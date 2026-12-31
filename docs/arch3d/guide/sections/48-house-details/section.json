@@ -1,0 +1,347 @@
+{
+  "title": "House details: shutters, boxes, corner windows, dormers and gutters",
+  "summary": "Dress a small house with louvred shutters and a window box in Properties, join two windows at the corner glass to glass, and put a gable dormer and gutters on its roof.",
+  "reference": "Chief Architect X18 Reference Manual: Doors and Windows; Roofs (docs/arch3d/CHIEF-REFERENCE.md, sections 2 and 3)",
+  "start": "A new home plan with a house of 10 m by 8 m, from [4, 2] to [14, 10], four windows in the south wall and one in the east wall, and a gable roof.",
+  "measurement": "metric",
+  "rules": 29,
+  "steps": [
+    {
+      "run": "home.new",
+      "setup": true
+    },
+    {
+      "key": "Escape",
+      "setup": true
+    },
+    {
+      "key": "Escape",
+      "setup": true
+    },
+    {
+      "run": "wall",
+      "params": {
+        "points": [
+          [
+            4,
+            2
+          ],
+          [
+            14,
+            2
+          ],
+          [
+            14,
+            10
+          ],
+          [
+            4,
+            10
+          ]
+        ],
+        "closed": true,
+        "thickness": 0.2,
+        "height": 2.7
+      },
+      "setup": true
+    },
+    {
+      "run": "roomdetect",
+      "params": {},
+      "setup": true
+    },
+    {
+      "run": "window",
+      "params": {
+        "wall": "w0",
+        "offset": 2,
+        "width": 1.2,
+        "height": 1.2,
+        "sill": 0.9
+      },
+      "setup": true
+    },
+    {
+      "run": "window",
+      "params": {
+        "wall": "w0",
+        "offset": 5,
+        "width": 1.2,
+        "height": 1.2,
+        "sill": 0.9
+      },
+      "setup": true
+    },
+    {
+      "run": "window",
+      "params": {
+        "wall": "w0",
+        "offset": 8.9,
+        "width": 1.2,
+        "height": 1.2,
+        "sill": 0.9
+      },
+      "setup": true
+    },
+    {
+      "run": "window",
+      "params": {
+        "wall": "w1",
+        "offset": 1.2,
+        "width": 1.2,
+        "height": 1.2,
+        "sill": 0.9
+      },
+      "setup": true
+    },
+    {
+      "run": "roofauto",
+      "params": {
+        "style": "gable",
+        "pitch": 6
+      },
+      "setup": true
+    },
+    {
+      "shot": "house",
+      "caption": "The house before its details: four windows in the south wall, one in the east wall, and a gable roof."
+    },
+    {
+      "plan": [
+        6,
+        2
+      ],
+      "say": "Click the first window in the south wall to select it."
+    },
+    {
+      "label": "Properties",
+      "say": "Click the **Properties** tab on the right."
+    },
+    {
+      "label": "none",
+      "in": "Properties",
+      "say": "In Properties, click the **Shutters** list, which shows none before a pair is added.",
+      "index": 0
+    },
+    {
+      "label": "louvred",
+      "say": "Choose **louvred**. A pair of louvred shutters stands beside the frame on the outside face."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "openings": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/openings/0/shutters/kind",
+        "equals": "louvred"
+      }
+    },
+    {
+      "see": "o0",
+      "in": "3d"
+    },
+    {
+      "shot": "shutters",
+      "caption": "The first window wears a pair of louvred shutters on the outside face."
+    },
+    {
+      "plan": [
+        9,
+        6
+      ],
+      "say": "Click empty plan to clear the selection."
+    },
+    {
+      "plan": [
+        9,
+        2
+      ],
+      "double": true,
+      "say": "Double-click the second window in the south wall to select it on its own."
+    },
+    {
+      "label": "none",
+      "in": "Properties",
+      "say": "In Properties, click the **Window box** list, which shows none before a box is added.",
+      "index": 1
+    },
+    {
+      "label": "default",
+      "say": "Choose **default**. A box stands under the sill, on the outside face."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "openings": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/openings/1/windowBox",
+        "exists": true
+      }
+    },
+    {
+      "see": "o1",
+      "in": "3d"
+    },
+    {
+      "shot": "window-box",
+      "caption": "The second window has a box under its sill, with brackets below it."
+    },
+    {
+      "plan": [
+        12.9,
+        2
+      ],
+      "say": "Click the last window in the south wall, the one near the corner at [14, 2]."
+    },
+    {
+      "plan": [
+        9,
+        6
+      ],
+      "say": "Click empty plan to clear the selection."
+    },
+    {
+      "plan": [
+        12.9,
+        2
+      ],
+      "double": true,
+      "say": "Double-click the last window in the south wall to select it on its own."
+    },
+    {
+      "plan": [
+        12.9,
+        2
+      ],
+      "button": "secondary",
+      "say": "Right-click it to open its menu."
+    },
+    {
+      "label": "Join at a Corner",
+      "say": "Choose **Join at a Corner** to join it with the window in the east wall."
+    },
+    {
+      "plan": [
+        12.9,
+        2
+      ],
+      "say": "Click the south window again: it is the first of the pair."
+    },
+    {
+      "plan": [
+        14,
+        3.2
+      ],
+      "say": "Click the window in the east wall: the two meet glass to glass at the corner."
+    },
+    {
+      "key": "Enter"
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "openings": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/openings/2/corner/other",
+        "equals": "o3"
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/openings/3/corner/other",
+        "equals": "o2"
+      }
+    },
+    {
+      "see": "o2",
+      "in": "3d"
+    },
+    {
+      "shot": "corner",
+      "caption": "The two windows reach the corner, glass meeting glass with no wall between them."
+    },
+    {
+      "label": "Dormer",
+      "say": "In the Roof and Ceilings group of the tool set, click **Dormer**."
+    },
+    {
+      "plan": [
+        9,
+        2.8
+      ],
+      "say": "Click on the south slope of the roof, just inside the south wall, to put the dormer there."
+    },
+    {
+      "key": "Enter"
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "dormers": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/dormers",
+        "len": 1
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/dormers/0/kind",
+        "equals": "gable"
+      }
+    },
+    {
+      "see": "dm0"
+    },
+    {
+      "shot": "dormer",
+      "caption": "A gable dormer stands in the south slope of the roof."
+    },
+    {
+      "see": "roof/r0",
+      "click": true,
+      "say": "Click the roof in the 3D view to select it."
+    },
+    {
+      "label": "Properties",
+      "say": "Click the **Properties** tab on the right.",
+      "index": 0
+    },
+    {
+      "label": "No",
+      "in": "Properties",
+      "say": "In Properties, switch the **Gutters** row on. The roof's eaves get gutters that meet at the corners.",
+      "index": 0
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "roofs": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/roofs/0/gutters",
+        "equals": true
+      }
+    },
+    {
+      "see": "r0"
+    },
+    {
+      "shot": "gutters",
+      "caption": "Gutters run along the eaves of the roof, meeting at the outside corners."
+    }
+  ]
+}
