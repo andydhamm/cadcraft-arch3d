@@ -300,9 +300,12 @@ mod tests {
             assert!(p[4] != "$", "every piece names its size: {}", p[4]);
             assert!(p[8] != "$", "every piece has a predefined type: {}", p[8]);
         }
-        // Every tag names the object and the role it belongs to.
+        // Every tag names the object it belongs to and the role it plays in it.
         for (_, p) in &pieces {
-            assert!(p[7].trim_matches('\'').starts_with('w'), "the tag names its wall: {}", p[7]);
+            let tag = p[7].trim_matches('\'');
+            let object = tag.split('/').next().unwrap_or_default();
+            let named = object.starts_with('w') || object.starts_with('r') || object.starts_with("level") || object.starts_with("roof");
+            assert!(named, "the tag names its object: {}", tag);
         }
     }
 
@@ -349,7 +352,8 @@ mod tests {
             let set = refs(&p[6])[0];
             let own = p.join(",");
             assert!(refs(&own).contains(&set), "the set names its quantity");
-            let rel = related(&set).unwrap_or_default();
+            // The relation's PropertyDefinition is the element quantity itself.
+            let rel = related(&n).unwrap_or_default();
             assert!(!rel.is_empty(), "the set {n} is related by a relation");
             let held = refs(&rel);
             assert!(held.len() > 1, "one length holds more than one piece: {held:?}");
