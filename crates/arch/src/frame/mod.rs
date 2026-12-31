@@ -364,10 +364,7 @@ impl HouseFrame {
 
     /// The members under the floor of the room `id`.
     pub fn floor(&self, id: ArchId) -> Option<&Members> {
-        self.edited
-            .get(&(Framed::Floor, id))
-            .map(|o| o.members())
-            .or_else(|| self.floors.values().find_map(|f| f.made.rooms.get(&id)))
+        self.edited.get(&(Framed::Floor, id)).map(|o| o.members()).or_else(|| self.floors.values().find_map(|f| f.made.rooms.get(&id)))
     }
 
     /// What shows in place of the floor of `room` when only some rooms are open: its own members, and those of rooms
@@ -448,10 +445,7 @@ impl HouseFrame {
 
     /// The members over the flat ceiling of the room `id`, one under a roof.
     pub fn ceiling(&self, id: ArchId) -> Option<&Members> {
-        self.edited
-            .get(&(Framed::Ceiling, id))
-            .map(|o| o.members())
-            .or_else(|| self.ceilings.values().find_map(|c| c.made.rooms.get(&id)))
+        self.edited.get(&(Framed::Ceiling, id)).map(|o| o.members()).or_else(|| self.ceilings.values().find_map(|c| c.made.rooms.get(&id)))
     }
 
     /// How the ceiling of the room `id` is framed.
@@ -470,11 +464,7 @@ impl HouseFrame {
         let Some(overlay) = self.edited.get(&(Framed::Roof, id)) else {
             return Some((part.made.members.clone(), part.made.planes.clone()));
         };
-        let planes = overlay
-            .source()
-            .iter()
-            .map(|&source| part.made.planes.get(source).cloned().unwrap_or_default())
-            .collect();
+        let planes = overlay.source().iter().map(|&source| part.made.planes.get(source).cloned().unwrap_or_default()).collect();
         Some((overlay.members().clone(), planes))
     }
 
@@ -538,26 +528,14 @@ impl HouseFrame {
 
     /// Every member: the walls', the floors', the ceilings', then the roofs'.
     pub fn members(&self) -> impl Iterator<Item = &Member> {
-        let walls = self.walls.iter().flat_map(|(id, p)| {
-            self.edited
-                .get(&(Framed::Wall, *id))
-                .map(|o| o.members())
-                .unwrap_or(&p.made.members)
-                .iter()
-        });
-        let floors = self.floors.values().flat_map(|f| {
-            f.made
-                .rooms
-                .iter()
-                .flat_map(move |(id, members)| self.floor(*id).unwrap_or(members).iter())
-                .chain(f.made.loose.iter())
-        });
-        let ceilings = self.ceilings.values().flat_map(|c| {
-            c.made
-                .rooms
-                .iter()
-                .flat_map(move |(id, members)| self.ceiling(*id).unwrap_or(members).iter())
-        });
+        let walls =
+            self.walls.iter().flat_map(|(id, p)| self.edited.get(&(Framed::Wall, *id)).map(|o| o.members()).unwrap_or(&p.made.members).iter());
+        let floors = self
+            .floors
+            .values()
+            .flat_map(|f| f.made.rooms.iter().flat_map(move |(id, members)| self.floor(*id).unwrap_or(members).iter()).chain(f.made.loose.iter()));
+        let ceilings =
+            self.ceilings.values().flat_map(|c| c.made.rooms.iter().flat_map(move |(id, members)| self.ceiling(*id).unwrap_or(members).iter()));
         let roofs = self.roofs.keys().flat_map(move |id| self.roof(*id).into_iter().flat_map(|members| members.iter()));
         walls.chain(floors).chain(ceilings).chain(roofs)
     }
