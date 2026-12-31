@@ -501,8 +501,8 @@ impl HouseFrame {
     /// thin for them, or bent, keeps its finish.
     pub fn planes_shown(&self, model: &ArchModel, roof: &Roof) -> Vec<usize> {
         let Some(f) = settings(model).filter(|f| f.roofs) else { return Vec::new() };
-        let Some((members, planes)) = self.roof_parts(roof.id) else { return Vec::new() };
-        let rafters = members.iter().zip(&planes).filter(|(m, _)| m.key.role == MemberRole::Rafter);
+        let Some(parts) = self.roof_parts(roof.id) else { return Vec::new() };
+        let rafters = parts.members().iter().zip(parts.planes()).filter(|(m, _)| m.key.role == MemberRole::Rafter);
         let framed: BTreeSet<usize> = rafters.flat_map(|(_, on)| on.iter().copied()).collect();
         let shown = |(k, p): &(usize, &cadcraft_doc::arch::RoofPlane)| framed.contains(k) && f.shows(roof.level, crate::poly::centre(&p.ring));
         roof.planes.iter().enumerate().filter(shown).map(|(k, _)| k).collect()
