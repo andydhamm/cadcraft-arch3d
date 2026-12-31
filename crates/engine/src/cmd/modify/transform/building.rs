@@ -165,8 +165,10 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
     }
 }
 
-/// Remove automatic roofs that no longer have all their walls.
+/// Remove automatic roofs that no longer have all their walls, and duplicate automatic roofs at the
+/// same level (after a copy, keep the first one, which covers all the walls at that level).
 fn drop_spare_roofs(model: &mut ArchModel) {
+    let mut seen_level = HashSet::new();
     let to_drop: Vec<ArchId> = model
         .roofs
         .iter()
@@ -175,7 +177,10 @@ fn drop_spare_roofs(model: &mut ArchModel) {
                 return false;
             }
             let outline = under_roof(model, r.level, false);
-            !outline.iter().all(|w| model.wall(*w).is_some())
+            if !outline.iter().all(|w| model.wall(*w).is_some()) {
+                return true;
+            }
+            !seen_level.insert(r.level)
         })
         .map(|r| r.id)
         .collect();
