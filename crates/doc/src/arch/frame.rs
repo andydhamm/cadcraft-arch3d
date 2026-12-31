@@ -446,6 +446,86 @@ impl RoomFraming {
 /// Most slopes of one roof with rafters of their own.
 pub const MAX_FRAMED_PLANES: usize = 256;
 
+/// Whether a roof is framed with rafters or trusses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoofSystem {
+    Rafters,
+    Trusses,
+}
+
+impl RoofSystem {
+    /// Every roof system.
+    pub const ALL: [RoofSystem; 2] = [RoofSystem::Rafters, RoofSystem::Trusses];
+
+    /// The JSON key of the system.
+    pub fn key(self) -> &'static str {
+        match self {
+            RoofSystem::Rafters => "rafters",
+            RoofSystem::Trusses => "trusses",
+        }
+    }
+
+    /// Read a system by its key (ASCII case ignored).
+    pub fn parse(s: &str) -> Option<RoofSystem> {
+        match s.to_ascii_lowercase().as_str() {
+            "rafters" => Some(RoofSystem::Rafters),
+            "trusses" => Some(RoofSystem::Trusses),
+            _ => None,
+        }
+    }
+}
+
+/// The kind of truss a roof uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrussKind {
+    KingPost,
+    Fink,
+    Howe,
+    Scissor,
+    Mono,
+}
+
+impl TrussKind {
+    /// Every truss kind.
+    pub const ALL: [TrussKind; 5] = [TrussKind::KingPost, TrussKind::Fink, TrussKind::Howe, TrussKind::Scissor, TrussKind::Mono];
+
+    /// The JSON key of the kind.
+    pub fn key(self) -> &'static str {
+        match self {
+            TrussKind::KingPost => "kingPost",
+            TrussKind::Fink => "fink",
+            TrussKind::Howe => "howe",
+            TrussKind::Scissor => "scissor",
+            TrussKind::Mono => "mono",
+        }
+    }
+
+    /// The label shown to the user.
+    pub fn label(self) -> &'static str {
+        match self {
+            TrussKind::KingPost => "king post",
+            TrussKind::Fink => "fink",
+            TrussKind::Howe => "howe",
+            TrussKind::Scissor => "scissor",
+            TrussKind::Mono => "mono",
+        }
+    }
+
+    /// Read a kind by its key (ASCII case ignored).
+    pub fn parse(s: &str) -> Option<TrussKind> {
+        match s.to_ascii_lowercase().as_str() {
+            "kingpost" => Some(TrussKind::KingPost),
+            "fink" => Some(TrussKind::Fink),
+            "howe" => Some(TrussKind::Howe),
+            "scissor" => Some(TrussKind::Scissor),
+            "mono" => Some(TrussKind::Mono),
+            _ => None,
+        }
+    }
+}
+
 /// Where the rafters of one slope differ from those of its roof.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -475,6 +555,12 @@ pub struct RoofFraming {
     /// Whether pieces across the house tie the rafters together where its ceiling joists do not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ties: Option<bool>,
+    /// Whether the roof is framed with rafters or trusses; `None` lays out rafters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system: Option<RoofSystem>,
+    /// Which kind of truss to use; `None` is chosen by the span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truss_kind: Option<TrussKind>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub planes: Vec<PlaneFraming>,
     /// What was changed here by hand, laid on last.
@@ -616,6 +702,31 @@ mod tests {
             assert!(l.exterior_stud.depth > l.interior_stud.depth && l.joist.depth > l.rafter.depth, "{s:?}");
             assert!([&l.exterior_stud, &l.interior_stud, &l.joist, &l.rafter].iter().all(|z| z.check("size").is_ok()));
         }
+    }
+
+    #[test]
+    fn a_roof_without_trusses_writes_none_of_the_new_words() {
+        let f = RoofFraming::default();
+        let json = serde_json::to_string(&f).expect("json");
+        assert!(!json.contains("system") && !json.contains("trussKind"));
+    }
+
+    #[test]
+    fn the_choice_of_trusses_reads_back() {
+        let f = RoofFraming { system: Some(RoofSystem::Trusses), truss_kind: Some(TrussKind::Fink), ..Default::default() };
+        let json = serde_json::to_string(&f).expect("json");
+        let back: RoofFraming = serde_json::from_str(&json).expect("loads");
+        assert_eq!(back.system, Some(RoofSystem::Trusses));
+        assert_eq!(back.truss_kind, Some(TrussKind::Fink));
+    }
+
+    #[test]
+    fn a_kind_is_read_by_its_key() {
+        for k in TrussKind::ALL {
+            assert_eq!(TrussKind::parse(k.key()), Some(k));
+            assert_eq!(TrussKind::parse(k.key().to_ascii_uppercase().as_str()), Some(k));
+        }
+        assert_eq!(TrussKind::parse("unknown"), None);
     }
 
     #[test]

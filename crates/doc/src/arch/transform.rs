@@ -76,6 +76,9 @@ impl Placing {
                 std::mem::swap(&mut sides.left, &mut sides.right);
             }
         }
+        if self.mirror {
+            o.joined = None;
+        }
     }
 
     /// The side of a wall along `now` a device on `side` of a wall along `was` comes to.
