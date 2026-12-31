@@ -266,6 +266,28 @@ pub struct Cut {
     pub line: Option<Vec<Vec2>>,
 }
 
+/// The members of one roof, and the planes in step for each of them.
+enum RoofParts<'a> {
+    Made { members: &'a Members, planes: &'a Vec<Vec<usize>> },
+    Edited { members: &'a Members, planes: Vec<Vec<usize>> },
+}
+
+impl<'a> RoofParts<'a> {
+    fn members(&self) -> &'a Members {
+        match self {
+            RoofParts::Made { members, .. } => *members,
+            RoofParts::Edited { members, .. } => *members,
+        }
+    }
+
+    fn planes(&self) -> &[Vec<usize>] {
+        match self {
+            RoofParts::Made { planes, .. } => planes.as_slice(),
+            RoofParts::Edited { planes, .. } => planes.as_slice(),
+        }
+    }
+}
+
 impl HouseFrame {
     /// The frame of `model`, moving over from `prev` every part whose inputs are the same.
     pub fn make(model: &ArchModel, prev: Option<HouseFrame>) -> HouseFrame {
@@ -455,17 +477,19 @@ impl HouseFrame {
 
     /// The members of the roof `id`.
     pub fn roof(&self, id: ArchId) -> Option<&Members> {
-        self.roof_parts(id).map(|(members, _)| &members)
+        self.roof_parts(id).map(|parts| parts.members())
     }
 
     /// The members of the roof `id`, with one row of planes in step for each of them.
-    fn roof_parts(&self, id: ArchId) -> Option<(Members, Vec<Vec<usize>>)> {
+    fn roof_parts(&self, id: ArchId) -> Option<RoofParts<'_>> {
         let part = self.roofs.get(&id)?;
-        let Some(overlay) = self.edited.get(&(Framed::Roof, id)) else {
-            return Some((part.made.members.clone(), part.made.planes.clone()));
-        };
-        let planes = overlay.source().iter().map(|&source| part.made.planes.get(source).cloned().unwrap_or_default()).collect();
-        Some((overlay.members().clone(), planes))
+        match self.edited.get(&(Framed::Roof, id)) {
+            Some(overlay) => {
+                let planes = overlay.source().iter().map(|&source| part.made.planes.get(source).cloned().unwrap_or_default()).collect();
+                Some(RoofParts::Edited { members: overlay.members(), planes })
+            }
+            None => Some(RoofParts::Made { members: &part.made.members, planes: &part.made.planes }),
+        }
     }
 
     /// Changes by hand that found no piece to land on.
@@ -504,8 +528,8 @@ impl HouseFrame {
 
     /// The size of the rafters in the plane `k` of the roof `id`, where it has some.
     pub fn rafter_in(&self, id: ArchId, k: usize) -> Option<&LumberSize> {
-        let (members, planes) = self.roof_parts(id)?;
-        let own = members.iter().zip(&planes).find(|(m, on)| m.key.role == MemberRole::Rafter && on.contains(&k));
+        let parts = self.roof_parts(id)?;
+        let own = parts.members().iter().zip(parts.planes()).find(|(m, on)| m.key.role == MemberRole::Rafter && on.contains(&k));
         own.map(|(m, _)| &m.size)
     }
 
@@ -518,12 +542,12 @@ impl HouseFrame {
 
     /// The members of the roof `id` in or along its `planes`.
     pub fn roof_in(&self, id: ArchId, planes: &[usize]) -> Members {
-        let Some((members, made_planes)) = self.roof_parts(id) else { return Members::default() };
+        let Some(parts) = self.roof_parts(id) else { return Members::default() };
         let within = |on: &Vec<usize>| on.iter().any(|k| planes.contains(k));
-        if made_planes.iter().all(within) {
-            return members;
+        if parts.planes().iter().all(within) {
+            return parts.members().clone();
         }
-        members.iter().zip(&made_planes).filter(|(_, on)| within(on)).map(|(m, _)| m.clone()).collect()
+        parts.members().iter().zip(parts.planes()).filter(|(_, on)| within(on)).map(|(m, _)| m.clone()).collect()
     }
 
     /// Every member: the walls', the floors', the ceilings', then the roofs'.
