@@ -3,7 +3,7 @@
 
 use cadcraft_arch::ceiling::{lowest_underside_over, roof_underside_at};
 use cadcraft_arch::dormer::{Built, build, resolve, standing_in};
-use cadcraft_doc::arch::{Dormer, DormerKind, RoofEdgeKind};
+use cadcraft_doc::arch::{Dormer, DormerKind, RoofEdgeKind, RoofShape, RoofStyle};
 use cadcraft_doc::{ArchModel, Level, Roof, RoofDirective, Wall};
 use cadcraft_geom::Vec2;
 
@@ -139,6 +139,48 @@ fn the_two_roofs_never_overlap_and_leave_no_gap() {
             }
         }
     }
+}
+
+/// A 10 x 8 m house 2.7 high under a roof of `style`, overhang 0.5.
+fn styled(style: RoofStyle, rise: f64) -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels.push(Level { index: 0, ceiling_height: 2.7, ..Default::default() });
+    let c = [v(0.0, 0.0), v(10.0, 0.0), v(10.0, 8.0), v(0.0, 8.0)];
+    for i in 0..4 {
+        m.push_wall(Wall { height: 2.7, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+    }
+    let seed = Roof { pitch_rise: rise, overhang: 0.5, thickness: 0.2, shape: RoofShape { style, ..Default::default() }, ..Roof::default() };
+    m.push_roof(cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap());
+    m
+}
+
+#[test]
+fn a_gable_dormer_bends_with_the_roof() {
+    // Gambrel: underside 3.867 at y = 0.6, 4.978 at the bend y = 1.267, slope 5/3 then 7/12.
+    // The dormer's ridge underside is 5.355, so it meets the upper slope at y = 1.914.
+    let m = styled(RoofStyle::Gambrel, 20.0);
+    let d =
+        Dormer { at: v(5.0, 0.6), width: 2.0, wall_height: 0.6, pitch: 6.0, window_width: 0.9, window_height: 0.48, ..Dormer::of(DormerKind::Gable) };
+    let b = build(&m, &d).unwrap();
+    assert_eq!(b.main.len(), 2, "one piece per stretch of the profile");
+    assert!(near(b.main[0].hi, 1.2666666666666666 - 0.6), "the bend in frame coordinates");
+    assert!(near(b.main_at_local(v(0.0, 0.0)), 3.8666666666666667));
+    assert_eq!(b.facets.len(), 4, "each side of the dormer is cut at the bend");
+    let at_bend: Vec<_> = b.hole.iter().filter(|p| (p.y - 1.2666666666666666).abs() < 1e-6).collect();
+    assert!(at_bend.iter().any(|p| p.x < 5.0) && at_bend.iter().any(|p| p.x > 5.0), "a corner pair at the bend: {at_bend:?}");
+    let back = b.hole.iter().find(|p| (p.x - 5.0).abs() < 1e-6).unwrap();
+    assert!(near(back.y, 1.2666666666666666 + (5.355396792989686 - 4.977777777777778) / (7.0 / 12.0)), "meets at {back:?}");
+    let valleys: Vec<_> = b.lines().into_iter().filter(|e| e.kind == RoofEdgeKind::Valley).collect();
+    assert!(valleys.len() >= 4, "each valley is bent at the bend: {valleys:?}");
+    assert!(valleys.iter().flat_map(|e| [e.a, e.b]).any(|p| p.x < 5.0 && (p.y - 1.2666666666666666).abs() < 1e-6));
+    assert!(valleys.iter().flat_map(|e| [e.a, e.b]).any(|p| p.x > 5.0 && (p.y - 1.2666666666666666).abs() < 1e-6));
+    // Mansard: underside 3.7 at y = 0.3, 4.8 at the bend y = 0.74, slope 2.5 then 0.25.
+    let m = styled(RoofStyle::Mansard, 30.0);
+    let d = Dormer { at: v(5.0, 0.3), ..d };
+    let b = build(&m, &d).unwrap();
+    assert_eq!(b.main.len(), 2);
+    assert!(near(b.main_at_local(v(0.0, 0.0)), 3.7));
+    assert!(b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x < 5.0) && b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x > 5.0));
 }
 
 #[test]

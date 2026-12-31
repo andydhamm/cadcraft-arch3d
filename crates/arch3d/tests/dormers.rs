@@ -259,3 +259,73 @@ fn elevations_draw_the_covering_of_a_dormer_and_a_parapet() {
     flat.walls[0].finish = Some(Finish::Siding);
     assert!(drawn(&flat, ArchKind::Roof) > 2);
 }
+
+/// A 10 x 8 m house 2.7 high under a roof of `style` with one dormer of `kind` at `at`.
+fn bent(style: RoofStyle, rise: f64, kind: DormerKind, at: Vec2, pitch: f64, wall_height: f64, window_width: f64) -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels.push(Level { index: 0, ceiling_height: 2.7, ..Default::default() });
+    let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+    for i in 0..4 {
+        m.push_wall(Wall { height: 2.7, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+    }
+    let seed = Roof { pitch_rise: rise, overhang: 0.5, thickness: 0.2, shape: RoofShape { style, ..Default::default() }, ..Roof::default() };
+    m.push_roof(cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap());
+    let mut d = Dormer { at, width: 2.0, wall_height, pitch, window_width, window_height: 0.48, rise: 0.5, ..Dormer::of(kind) };
+    if kind == DormerKind::Eyebrow {
+        // An eyebrow has no side walls: its wave rises from the main roof, wide.
+        // On a mansard the main roof is lower, so its window is shorter.
+        d.width = 3.6;
+        d.wall_height = 0.0;
+        d.window_width = 0.8;
+        d.window_height = if style == RoofStyle::Mansard { 0.15 } else { 0.3 };
+        d.rise = 0.9;
+    }
+    m.push_dormer(d);
+    assert_eq!(cadcraft_arch::dormer::standing_in(&m).len(), 1, "{style:?} {kind:?}");
+    m
+}
+
+#[test]
+fn no_ray_passes_along_a_valley_of_a_bent_roof() {
+    // A hip's front slope must come back to the main roof before its peak, so on these
+    // steep mains it takes a flatter pitch and stands on the upper slope.
+    for (style, rise, kind, at, pitch, wall_height, window_width) in [
+        (RoofStyle::Gambrel, 20.0, DormerKind::Gable, Vec2::new(5.0, 0.6), 6.0, 0.6, 0.9),
+        (RoofStyle::Gambrel, 20.0, DormerKind::Shed, Vec2::new(5.0, 0.6), 6.0, 0.6, 0.9),
+        (RoofStyle::Gambrel, 20.0, DormerKind::Arched, Vec2::new(5.0, 0.6), 6.0, 0.6, 0.9),
+        (RoofStyle::Gambrel, 20.0, DormerKind::Eyebrow, Vec2::new(5.0, 0.6), 6.0, 0.6, 0.9),
+        (RoofStyle::Gambrel, 20.0, DormerKind::Hip, Vec2::new(5.0, 2.0), 1.5, 0.6, 0.0),
+        (RoofStyle::Mansard, 30.0, DormerKind::Gable, Vec2::new(5.0, 0.3), 6.0, 0.6, 0.9),
+        (RoofStyle::Mansard, 30.0, DormerKind::Shed, Vec2::new(5.0, 0.3), 2.0, 0.6, 0.9),
+        (RoofStyle::Mansard, 30.0, DormerKind::Arched, Vec2::new(5.0, 0.3), 6.0, 0.6, 0.9),
+        (RoofStyle::Mansard, 30.0, DormerKind::Eyebrow, Vec2::new(5.0, 0.3), 6.0, 0.6, 0.9),
+        (RoofStyle::Mansard, 30.0, DormerKind::Hip, Vec2::new(5.0, 1.5), 0.5, 0.24, 0.0),
+    ] {
+        {
+            let m = bent(style, rise, kind, at, pitch, wall_height, window_width);
+            let built = cadcraft_arch::dormer::standing_in(&m).remove(0);
+            let scene = Scene3d::build(&m);
+            let valleys: Vec<_> = built.lines().into_iter().filter(|e| e.kind == cadcraft_doc::arch::RoofEdgeKind::Valley).collect();
+            assert!(!valleys.is_empty(), "{style:?} {kind:?}: no valley lines");
+            for e in &valleys {
+                for k in 0..100 {
+                    let t = 0.05 + 0.9 * (f64::from(k) + 0.5) / 100.0;
+                    // 5 cm perpendicular to the valley, toward the dormer front (the
+                    // lower y), off the valley's and the eave's own edges, still in the
+                    // slab band.
+                    let (dx, dy) = (e.b.x - e.a.x, e.b.y - e.a.y);
+                    let len = dx.hypot(dy);
+                    let (mut nx, mut ny) = (dy / len, -dx / len);
+                    if ny > 0.0 {
+                        (nx, ny) = (-nx, -ny);
+                    }
+                    let p = Vec3::new(e.a.x + dx * t + 0.05 * nx, e.a.y + dy * t + 0.05 * ny, e.za + (e.zb - e.za) * t + 0.1);
+                    assert!(
+                        scene.meshes.iter().any(|mesh| cadcraft_arch3d::probe::probe_mesh(mesh, p)),
+                        "{style:?} {kind:?}: a ray passes at {p:?} along valley {e:?}"
+                    );
+                }
+            }
+        }
+    }
+}
