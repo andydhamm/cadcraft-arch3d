@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 06:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 07:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 3 of 18 segments merged · 1 of 11 acceptance checks**
 
@@ -43,10 +43,10 @@ Updated 2026-12-31 06:45 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 19.9 h so far · expected done Jan 03 06:45–Feb 13 13:58 UTC |
-| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 19.9 h so far · expected done Dec 31 08:12–Feb 06 05:08 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 6.6 h so far · expected done Dec 31 08:29–Feb 09 08:10 UTC |
-| 36 | The project browser and your own toolbars | building | 0 / 11 | 2.6 h so far · expected done Dec 31 08:47–Feb 12 11:12 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 20.1 h so far · expected done Jan 03 07:00–Feb 13 14:13 UTC |
+| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 20.1 h so far · expected done Dec 31 08:27–Feb 06 05:23 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 6.9 h so far · expected done Dec 31 08:44–Feb 09 08:25 UTC |
+| 36 | The project browser and your own toolbars | building | 0 / 11 | 2.8 h so far · expected done Dec 31 09:02–Feb 12 11:27 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | planned | — | — |
@@ -99,9 +99,9 @@ Updated 2026-12-31 06:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2213 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2214 |
 | qwen4-mac2 | qwen4 | idle | 10 |
 | qwen4-ws1 | qwen4 | gate | 679 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | gate | 307 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1817 |
+| qwen4-ws5 | qwen4 | gate | 308 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1818 |
