@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 21:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 21:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 8 of 18 segments merged · 2 of 11 acceptance checks**
 
@@ -43,14 +43,14 @@ Updated 2026-12-31 21:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 2 / 11 | 34.4 h so far · expected done Jan 01 19:04–Jan 06 02:49 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 34.4 h so far · expected done Jan 03 11:39–Feb 11 16:28 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 21.1 h so far · expected done Jan 02 10:35–Jan 09 11:53 UTC |
-| 36 | The project browser and your own toolbars | building | 0 / 11 | 17.1 h so far · expected done Dec 31 23:17–Feb 13 01:42 UTC |
+| 33 | Framing: the count, and changes by hand | building | 2 / 11 | 34.6 h so far · expected done Jan 01 19:19–Jan 06 03:04 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 34.6 h so far · expected done Jan 03 11:54–Feb 11 16:43 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 21.4 h so far · expected done Jan 02 10:50–Jan 09 12:08 UTC |
+| 36 | The project browser and your own toolbars | building | 0 / 11 | 17.3 h so far · expected done Dec 31 23:32–Feb 13 01:57 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
-| 40 | House details | pending | 4 / 4 | — |
+| 40 | House details | done | 7 / 7 | — |
 | 41 | Light that bounces, indoors, in the live 3D view | planned | — | — |
 | 42 | The estate house, furnished and landscaped | planned | — | — |
 | 43 | What the overview videos showed, part 1: seeing and typing | planned | — | — |
@@ -98,7 +98,7 @@ Updated 2026-12-31 21:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2255 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2256 |
 | qwen4-mac2 | qwen4 | idle | 10 |
 | qwen4-ws1 | qwen4 | idle | 736 |
 | qwen4-ws2 | qwen4 | held | 143 |
