@@ -33,7 +33,7 @@ pub struct Space {
 const SLACK: f64 = 0.05;
 /// The slack a ceiling plane carries above the ceiling it stands for (see [`SLACK`]); a grid of a room
 /// takes its height from the ceiling, not from the slack.
-pub(crate) const CEILING_SLACK: f64 = SLACK;
+pub const CEILING_SLACK: f64 = SLACK;
 /// Walls up to this thick are bridged by the rooms on their sides ([`Space`]'s users add a margin).
 const THIN_WALL: f64 = 0.2;
 
