@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use cadcraft_arch::opening::validate_placement;
-use cadcraft_doc::arch::{ArchId, DoorOperation, Hinge, Opening, OpeningKind, OpeningType};
+use cadcraft_doc::arch::{ArchId, DoorOperation, DoorType, Hinge, Opening, OpeningKind, OpeningType};
 
 use crate::Session;
 use crate::cmd::{CommandSpec, bad};
@@ -313,7 +313,7 @@ mod tests {
         s
     }
 
-    fn openings(s: &Session) -> usize {
+    fn openings(s: &mut Session) -> usize {
         s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"].as_array().map_or(0, Vec::len)
     }
 
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(r["opening"], "o0");
         assert!((r["width"].as_f64().unwrap() - 1.8).abs() < 1e-9);
         assert!((r["offset"].as_f64().unwrap() - 2.5).abs() < 1e-9);
-        assert_eq!(openings(&s), 1);
+        assert_eq!(openings(&mut s), 1);
     }
 
     #[test]
@@ -333,7 +333,7 @@ mod tests {
         s.execute("opening.join", &json!({"ids": ["o0", "o1"]})).unwrap();
         let r = s.execute("opening.unjoin", &json!({"id": "o0"})).unwrap();
         assert_eq!(r["openings"].as_array().unwrap().len(), 2);
-        assert_eq!(openings(&s), 2);
+        assert_eq!(openings(&mut s), 2);
         let rows = s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"].as_array().unwrap().clone();
         assert!((rows[0]["width"].as_f64().unwrap() - 0.8).abs() < 1e-9);
         assert!((rows[1]["width"].as_f64().unwrap() - 0.8).abs() < 1e-9);
