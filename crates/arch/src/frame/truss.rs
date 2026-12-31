@@ -429,11 +429,12 @@ impl Shape {
 #[cfg(test)]
 mod tests {
     use super::{Board, Piece, Shape, TrussKind};
-    use cadcraft_doc::arch::LumberSize;
+    use cadcraft_doc::arch::{LumberSize, LumberStandard};
     use cadcraft_geom::Vec2;
 
+    /// The outside stud of the standard's own layout: 2x4, metric 45x95.
     fn size() -> LumberSize {
-        LumberSize { plies: 1, ..LumberSize::named("2x4") }
+        LumberSize { plies: 1, ..LumberStandard::default().layout().exterior_stud }
     }
 
     fn shape(kind: TrussKind, span: f64, foot: f64, pitch: f64) -> Shape {
