@@ -2852,6 +2852,31 @@ mod tests {
         assert!(list.prims.is_empty(), "zero thickness wall should be skipped");
     }
 
+    /// A wall stored carrying an id the counter did not give it is drawn only under the id the
+    /// counter gave: nothing takes the stored id's handle.
+    #[test]
+    fn a_wall_pushed_with_a_foreign_id_draws_under_its_own_handle() {
+        let mut d = Drawing::new_metric();
+        let id = d.arch.push_wall(Wall {
+            id: ArchId(42),
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        assert_eq!(id, ArchId(0), "push_wall gives the wall the counter's id");
+        assert!(d.arch.wall(ArchId(0)).is_some() && !d.arch.wall(ArchId(42)).is_some());
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+
+        let h = arch_handle(ArchId(0));
+        let foreign = arch_handle(ArchId(42));
+        assert!(!list.prims.is_empty(), "the wall drew nothing");
+        assert!(list.prims.iter().any(|p| p.handle == h), "no prim under the wall's own handle");
+        assert!(!list.prims.iter().any(|p| p.handle == foreign), "nothing may be drawn under the stored id");
+    }
+
     #[test]
     fn plan_poché_nan_thickness_is_skipped() {
         let mut d = Drawing::new_metric();
