@@ -8,11 +8,11 @@
 
 use std::collections::BTreeMap;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, EditPlace, EditSide, LumberSize, MemberEdit, PieceRef, Roof};
+use cadcraft_doc::arch::{ArchId, ArchModel, EditPlace, EditSide, LumberSize, MemberEdit, PieceRef};
 use cadcraft_geom::Vec2;
 
-use super::boards::Board;
 use super::member::{Around, Edited, Framed, Host, Member, MemberKey, MemberRole, Members, Place, edit_place, part_of, part_word, place_of};
+use crate::boards::Board;
 
 /// How far an edit may reach from the piece it names when the host has no spacing of its own (m).
 const REACH: f64 = 0.3;
@@ -62,7 +62,7 @@ impl<'a> Rules<'a> {
 
     /// How near a piece must be to take a change: half the spacing between them, and [`REACH`] where there is none.
     fn reach(&self) -> f64 {
-        self.spacing.filter(|s| s.is_finite() && *s > 0.0).map_or(REACH, |s| s / 2.0)
+        if self.spacing.is_finite() && self.spacing > 0.0 { self.spacing / 2.0 } else { REACH }
     }
 
     /// The unit vector along the wall, when it has one.
@@ -82,8 +82,8 @@ pub(super) struct Overlay {
 }
 
 impl Overlay {
-    fn new(base: &Members, edits: &[MemberEdit], rules: &Rules) -> Overlay {
-        let (made, source, sleeping) = apply(base.host_or_default(), base, edits, rules);
+    fn new(host: Host, base: &Members, edits: &[MemberEdit], rules: &Rules) -> Overlay {
+        let (made, source, sleeping) = apply(host, base, edits, rules);
         Overlay { base: base.clone(), edits: edits.to_vec(), made, source, sleeping }
     }
 
@@ -101,16 +101,6 @@ impl Overlay {
 
     fn same(&self, base: &Members, edits: &[MemberEdit]) -> bool {
         self.base == base && self.edits == edits
-    }
-}
-
-trait HostOr {
-    fn host_or_default(&self) -> Host;
-}
-
-impl HostOr for Members {
-    fn host_or_default(&self) -> Host {
-        Host::new(Framed::Wall, ArchId(0))
     }
 }
 
@@ -157,7 +147,11 @@ pub(super) fn overlays(
 
     for (host, (base, edits)) in wanted {
         let rules = rules_for(frame, model, host, &base);
-        let overlay = prev.get(&host).filter(|old| old.same(&base, &edits)).cloned().unwrap_or_else(|| Overlay::new(&base, &edits, &rules));
+        let overlay = prev
+            .get(&host)
+            .filter(|old| old.same(&base, &edits))
+            .cloned()
+            .unwrap_or_else(|| Overlay::new(Host::new(host.0, host.1), &base, &edits, &rules));
         out.insert(host, overlay);
     }
     out
@@ -202,47 +196,52 @@ fn word_of_edit(edit: &MemberEdit) -> &str {
 fn target(members: &Members, rules: &Rules, on: &PieceRef, taken: &[bool], loose: bool) -> Option<usize> {
     let near = rules.reach();
     let same_word = |m: &Member| word_of(m) == on.role.as_str();
-    let within = |by: f64, nth: bool, k: usize, best: Option<(f64, bool, usize)>| -> Option<(f64, bool, usize)> {
-        (!by.is_finite() || by > near).then_some(()).map(|()| (by, nth, k))
+    let mut best: Option<(f64, bool, usize)> = None;
+    // A nearer piece wins; where two lie at the same distance the one `nth` agrees with wins.
+    let offer = |best: &mut Option<(f64, bool, usize)>, by: f64, nth: bool, k: usize| {
+        if !by.is_finite() || by > near {
+            return;
+        }
+        let cand = (by, nth, k);
+        if best.is_none_or(|b| cand < b) {
+            *best = Some(cand);
+        }
     };
     match on.place {
         EditPlace::Along(u) if u.is_finite() => {
-            let mut best: Option<(f64, bool, usize)> = None;
             for (k, m) in members.iter().enumerate() {
                 if (!loose && taken[k]) || !same_word(m) {
                     continue;
                 }
                 let Place::Along(v) = m.key.place else { continue };
-                let score = within((v - u).abs(), m.key.nth != on.nth, k, best)?;
-                best = best.map_or(Some(score), |b| (score < b).then_some(score));
+                offer(&mut best, (v - u).abs(), m.key.nth != on.nth, k);
             }
-            best.map(|(_, _, k)| k)
         }
         EditPlace::At(p) if p.iter().all(|v| v.is_finite()) => {
             let want = Vec2::new(p[0], p[1]);
             if !in_outline(rules, want) {
                 return None;
             }
-            let mut best: Option<(f64, bool, usize)> = None;
             for (k, m) in members.iter().enumerate() {
                 if (!loose && taken[k]) || !same_word(m) {
                     continue;
                 }
                 let Place::At(q) = m.key.place else { continue };
-                let score = within(square_to(m, want - Vec2::new(q.x, q.y)), m.key.nth != on.nth, k, best)?;
-                best = best.map_or(Some(score), |b| (score < b).then_some(score));
+                offer(&mut best, square_to(m, want - Vec2::new(q.x, q.y)), m.key.nth != on.nth, k);
             }
-            best.map(|(_, _, k)| k)
         }
-        EditPlace::Opening { opening, side } => members
-            .iter()
-            .enumerate()
-            .filter(|(k, _)| loose || !taken[*k])
-            .find(|(_, m)| {
-                same_word(m) && matches!(&m.key.place, Place::Opening(id, s) if *id == opening && *s == side_of(side) && m.key.nth == on.nth)
-            })
-            .map(|(k, _)| k),
+        EditPlace::Opening { opening, side } => {
+            return members
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| loose || !taken[*k])
+                .find(|(_, m)| {
+                    same_word(m) && matches!(&m.key.place, Place::Opening(id, s) if *id == opening && *s == side_of(side) && m.key.nth == on.nth)
+                })
+                .map(|(k, _)| k);
+        }
     }
+    best.map(|(_, _, k)| k)
 }
 
 /// The side of an opening `side` is in the frame.
@@ -257,7 +256,7 @@ fn side_of(side: EditSide) -> Around {
 
 /// Whether `p` lies in the outline the pieces lie in.
 fn in_outline(rules: &Rules, p: Vec2) -> bool {
-    rules.outline.is_none_or(|o| o.len() >= MIN_RING && p.is_finite() && cadcraft_geom::point_in_polygon(o, p))
+    rules.outline.is_none_or(|o| o.len() >= MIN_RING && p.x.is_finite() && p.y.is_finite() && cadcraft_geom::point_in_polygon(o, p))
 }
 
 /// How far `delta` lies square to the run of `m`: its whole length when its grain runs no way in plan.
@@ -367,7 +366,7 @@ pub(super) fn apply(host: Host, members: &Members, edits: &[MemberEdit], rules: 
         }
     }
     for (k, i) in copies {
-        if let Some(m) = copy_add(&edits[i], members.get(k), rules) {
+        if let Some(m) = copy_add(&edits[i], members, k, rules) {
             out.push(m);
             source.push(k);
         }
@@ -396,10 +395,10 @@ fn lay(edit: &MemberEdit, m: &Member, members: &Members, rules: &Rules) -> Optio
 }
 
 /// A piece laid by hand is a copy of a laid-out piece, moved where it is asked to be.
-fn copy_add(edit: &MemberEdit, m: Option<&Member>, rules: &Rules) -> Option<Member> {
-    let (MemberEdit::Add { id, at, size, .. }, _) = (edit, ()) else { return None };
-    let m = m?;
-    let mut copy = moved_to(m, *at, &[], rules);
+fn copy_add(edit: &MemberEdit, members: &Members, k: usize, rules: &Rules) -> Option<Member> {
+    let MemberEdit::Add { id, at, size, .. } = edit else { return None };
+    let m = members.get(k)?;
+    let mut copy = moved_to(m, *at, members, rules);
     if let Some(size) = size.as_ref() {
         copy = resized(&copy, size);
     }
@@ -485,7 +484,7 @@ fn along_of(p: &Place) -> Option<f64> {
 
 fn at_of(p: &Place) -> Option<Vec2> {
     match p {
-        Place::At(v) if v.is_finite() => Some(*v),
+        Place::At(v) if v.x.is_finite() && v.y.is_finite() => Some(*v),
         _ => None,
     }
 }
@@ -507,7 +506,7 @@ mod tests {
         m
     }
 
-    fn rules_of(m: &ArchModel, frame: &super::HouseFrame, wall: usize) -> Rules<'static> {
+    fn rules_of(m: &ArchModel, frame: &HouseFrame, wall: usize) -> Rules<'static> {
         let w = &m.walls[wall];
         let d = (w.end - w.start).normalized();
         Rules::along(w.start, w.end, d.perp(), frame.stud_spacing(w.id).unwrap_or(REACH))
@@ -520,7 +519,7 @@ mod tests {
     #[test]
     fn a_moved_stud_stands_where_it_was_put_and_no_other_moves() {
         let mut m = house();
-        let frame = super::HouseFrame::make(&m, None);
+        let frame = HouseFrame::make(&m, None);
         let id = m.walls[0].id;
         let before = frame.wall(id).expect("framed");
         let stud = before.iter().find(|x| x.key.role == MemberRole::Stud).expect("a stud");
@@ -547,7 +546,7 @@ mod tests {
     #[test]
     fn a_change_without_its_piece_sleeps_and_changes_nothing() {
         let m = house();
-        let frame = super::HouseFrame::make(&m, None);
+        let frame = HouseFrame::make(&m, None);
         let id = m.walls[0].id;
         let before = frame.wall(id).expect("framed");
         let rules = rules_of(&m, &frame, 0);
@@ -564,7 +563,7 @@ mod tests {
         let mut m = house();
         let w = m.walls[0].id;
         m.push_opening(Opening { host: w, offset: 2.0, width: 0.9, height: 2.05, ..Default::default() });
-        let frame = super::HouseFrame::make(&m, None);
+        let frame = HouseFrame::make(&m, None);
         let before = frame.wall(w).expect("framed");
         let rules = rules_of(&m, &frame, 0);
         let place = EditPlace::Opening { opening: m.openings[0].id, side: EditSide::Over };
@@ -582,7 +581,7 @@ mod tests {
         m.walls[3].roof_directive = cadcraft_doc::arch::RoofDirective::Gable;
         let roof = crate::roof::build_roof(&m, 0, &Default::default()).expect("a roof");
         m.push_roof(roof);
-        let frame = super::HouseFrame::make(&m, None);
+        let frame = HouseFrame::make(&m, None);
         let id = m.walls[1].id;
         let before = frame.wall(id).expect("framed");
         let stud = before
@@ -607,9 +606,9 @@ mod tests {
         let id = m.walls[0].id;
         m.walls[0].framing =
             Some(cadcraft_doc::arch::WallFraming { edits: vec![change("stud", EditPlace::Along(1.0), EditPlace::Along(1.4))], ..Default::default() });
-        let fresh = super::HouseFrame::make(&m, None);
-        let once = super::HouseFrame::make(&m, Some(fresh.clone()));
-        let twice = super::HouseFrame::make(&m, Some(once));
+        let fresh = HouseFrame::make(&m, None);
+        let once = HouseFrame::make(&m, Some(fresh.clone()));
+        let twice = HouseFrame::make(&m, Some(once));
         assert!(fresh.members().eq(twice.members()));
         assert_eq!(fresh.sleeping().count(), twice.sleeping().count());
     }

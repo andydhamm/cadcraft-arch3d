@@ -530,12 +530,11 @@ impl HouseFrame {
     pub fn members(&self) -> impl Iterator<Item = &Member> {
         let walls =
             self.walls.iter().flat_map(|(id, p)| self.edited.get(&(Framed::Wall, *id)).map(|o| o.members()).unwrap_or(&p.made.members).iter());
-        let floors = self
-            .floors
-            .values()
-            .flat_map(|f| f.made.rooms.iter().flat_map(move |(id, members)| self.floor(*id).unwrap_or(members).iter()).chain(f.made.loose.iter()));
+        let floors = self.floors.values().flat_map(move |f| {
+            f.made.rooms.iter().flat_map(move |(id, members)| self.floor(*id).unwrap_or(members).iter()).chain(f.made.loose.iter())
+        });
         let ceilings =
-            self.ceilings.values().flat_map(|c| c.made.rooms.iter().flat_map(move |(id, members)| self.ceiling(*id).unwrap_or(members).iter()));
+            self.ceilings.values().flat_map(move |c| c.made.rooms.iter().flat_map(move |(id, members)| self.ceiling(*id).unwrap_or(members).iter()));
         let roofs = self.roofs.keys().flat_map(move |id| self.roof(*id).into_iter().flat_map(|members| members.iter()));
         walls.chain(floors).chain(ceilings).chain(roofs)
     }
