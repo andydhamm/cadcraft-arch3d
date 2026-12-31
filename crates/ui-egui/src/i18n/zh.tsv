@@ -266,6 +266,8 @@
 	Exclude from new selection set	从新选择集中排除
 	Explode	分解
 	Export	导出
+	Export IFC	导出 IFC
+	Include demolished objects	包括待拆除对象
 	Export to PDF...	导出为 PDF...
 	Expression	表达式
 	Extend	延伸
@@ -891,6 +893,7 @@
 	Start, End, Direction	起点、端点、方向
 	Start, End, Radius	起点、端点、半径
 	Status	状态
+	No mark	无标记
 	Status Bar	状态栏
 	Stretch	拉伸
 	Style: Standard	样式: Standard
@@ -2250,6 +2253,9 @@ menu	View	视图
 	Office for two	双人办公室
 	Open a sheet with a picture first	请先打开带图片的图纸
 	Object Frames	对象边框
+	Existing	既有
+	To be demolished	待拆除
+	Demolition List	拆除清单
 	Settings	设置
 	Hardware	五金
 	The hardware this door is fitted with	此门安装的五金

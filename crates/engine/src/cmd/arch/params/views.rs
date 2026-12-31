@@ -218,7 +218,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         &[&[
             must(
                 "kind",
-                "door|window|cabinet|room|electrical|fixture|sheet|legend|material",
+                "door|window|cabinet|room|electrical|fixture|sheet|legend|material|demolition",
                 "legend: the symbols a plan view shows; material: swatches of the materials",
             ),
             may("columns", "[word, ...]", ""),
@@ -228,6 +228,11 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("group", "none|type", "rows by type"),
             may("view", "plan view name|all", "legend: whose symbols; default the open plan view"),
             may("room", "\"r0\"|name|all", "material: the room whose materials are listed"),
+            may(
+                "status",
+                "existing|demolish|new|null",
+                "door, window, cabinet or fixture: only objects that read as this status; null for no filter",
+            ),
         ]],
         "",
     ),
@@ -242,6 +247,11 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("group", "none|type", "rows by type"),
             may("view", "plan view name|all", "legend: whose symbols"),
             may("room", "\"r0\"|name|all", "material: whose materials"),
+            may(
+                "status",
+                "existing|demolish|new|null",
+                "door, window, cabinet or fixture: only objects that read as this status; null for no filter",
+            ),
         ]],
         "",
     ),

@@ -138,7 +138,7 @@ mod tests {
     }
 
     fn export(m: &ArchModel) -> String {
-        write_model(m, &Scene3d::build(m), &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() })
+        write_model(m, &Scene3d::build(m), &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() })
     }
 
     /// A parameter list split at its top-level commas (quotes and parentheses respected).
@@ -295,7 +295,7 @@ mod tests {
     fn ifc_furnishing_names_match_glb_nodes() {
         let m = model(&[SOFA, TOILET, FRIDGE, LIGHT]);
         let scene = Scene3d::build(&m);
-        let text = write_model(&m, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into() });
+        let text = write_model(&m, &scene, &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() });
         let inst = instances(&text);
         let glb: BTreeSet<String> = crate::glb::node_names(&scene).into_iter().filter(|n| n.starts_with("furnishing-")).collect();
         let ifc: BTreeSet<String> = elements(&inst).iter().map(|(_, _, p)| p[2].trim_matches('\'').to_string()).collect();

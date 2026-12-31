@@ -272,6 +272,15 @@ pub fn write_framed_noted(d: &Drawing, name: impl AsRef<Path>, window: Option<Bo
     write_framed_noted_with_background(d, name, window, svg::SvgBackground::White)
 }
 
+/// An IFC4 export of `d` as `name`, with `include_demolished` keeping demolished objects in
+/// the file, marked DEMOLISH, instead of exporting the house as it will be.
+pub fn write_ifc_noted(d: &Drawing, name: impl AsRef<Path>, include_demolished: bool) -> Result<(Vec<u8>, Vec<String>)> {
+    let file_name = name.as_ref().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut opts = ifc::IfcOptions::from_env(&file_name);
+    opts.include_demolished = include_demolished;
+    Ok((ifc::write_drawing(d, &opts).into_bytes(), Vec::new()))
+}
+
 /// Like [`write_framed_noted`], with the page background of an SVG output (`white` by default;
 /// `transparent` omits the full-page white rectangle). Other formats ignore it.
 pub fn write_framed_noted_with_background(

@@ -29,7 +29,8 @@ pub enum P {
     Derived,
     /// An aggregate, `(a,b,…)`.
     List(Vec<P>),
-    /// A typed value (a defined type in a SELECT), `IFCLABEL('x')`.
+    /// A typed value (a defined type in a SELECT), `IFCLABEL('x')`; the name is written in capitals.
+    /// Every defined type STEP writes this way is an IFC type, so there is no case-exact form.
     Typed(&'static str, Box<P>),
 }
 

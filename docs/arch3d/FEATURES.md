@@ -203,6 +203,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `planview.edit` | Edit Plan View (Plan Views) |  |
 | `planview.list` | List Plan Views (Plan Views) |  |
 | `planview.open` | Open Plan View (Plan Views) |  |
+| `planview.stages` | Remodel Plan Views (Plan Views) |  |
 | `project.info` | Project Information |  |
 | `section` | Section | `sect` |
 | `sheet` | Sheet |  |
@@ -282,9 +283,11 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 
 | Command | Name | Aliases |
 |---|---|---|
+| `arch.demolition` | Demolition List |  |
 | `arch.inspect` | Arch Inspect |  |
 | `arch.opening.move` | Move Opening |  |
 | `arch.sample` | Arch Sample |  |
+| `arch.status` | Object Status |  |
 | `camera` | Camera |  |
 | `camera.delete` | Delete Camera |  |
 | `camera.edit` | Edit Camera |  |

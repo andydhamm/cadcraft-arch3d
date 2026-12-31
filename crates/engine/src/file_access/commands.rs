@@ -102,6 +102,7 @@ pub const NO_FILES: &[&str] = &[
     "archdetect",
     "arch.inspect",
     "arch.opening.move",
+    "arch.demolition",
     "arch.sample",
     "arch.status",
     "arch.wall.move",
