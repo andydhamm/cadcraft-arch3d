@@ -110,6 +110,21 @@ fn advised(model: &ArchModel, d: &Dormer, p: &Value, why: String) -> String {
         } else {
             upto("wallHeight", first(d.wall_height, 0.0, &|v| (Dormer { wall_height: v, ..d.clone() }, with_param("wallHeight", json!(v)))))
         },
+        if skylight {
+            None
+        } else {
+            upto(
+                "wallHeight",
+                first(d.wall_height, (d.wall_height + 1.5).min(10.0), &|v| {
+                    (Dormer { wall_height: v, ..d.clone() }, with_param("wallHeight", json!(v)))
+                }),
+            )
+        },
+        if skylight {
+            None
+        } else {
+            upto("overhang", first(d.overhang, 0.0, &|v| (Dormer { overhang: v, ..d.clone() }, with_param("overhang", json!(v)))))
+        },
         if skylight || d.kind.is_curved() {
             None
         } else {
@@ -151,6 +166,12 @@ fn advised(model: &ArchModel, d: &Dormer, p: &Value, why: String) -> String {
 
 fn fit(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Dormer, String> {
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
+    // A window left to the kind's own size does not fit a narrower dormer:
+    // a shed's window is sized for its usual width, so fit it to the width
+    // given, as the other kinds' windows already fit theirs.
+    if !given("windowWidth") && d.window_width > 0.0 {
+        d.window_width = d.window_width.min((d.width - 0.2).max(0.0));
+    }
     let host = model.roofs.iter().filter(|r| r.level == d.level).flat_map(|r| &r.planes);
     let deck = host.clone().filter(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at)).any(|q| q.part == cadcraft_doc::arch::PlanePart::Deck);
     let slope = host.filter(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at)).map(|q| q.slope).next();
@@ -180,6 +201,24 @@ fn fit(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Dorme
         let lower = Dormer { wall_height: wall, window_height: if given("windowHeight") { window } else { window.min(wall - 0.12) }, ..d.clone() };
         if stands(model, &lower).is_ok() {
             return Ok(lower);
+        }
+    }
+    // Lower walls do not help everywhere: on a steep roof a dormer whose
+    // eaves cut into the roof in front of it needs higher walls, and a
+    // smaller overhang lifts its front edge clear.
+    let heights = [d.wall_height + 0.3, d.wall_height + 0.6, d.wall_height + 1.0, d.wall_height + 1.5];
+    let overhangs: Vec<f64> = if given("overhang") { vec![d.overhang] } else { [d.overhang, d.overhang * 0.5, 0.0].into_iter().collect() };
+    for wall in heights.into_iter().filter(|w| *w <= 10.0 && *w > d.wall_height) {
+        for overhang in &overhangs {
+            let higher = Dormer {
+                wall_height: wall,
+                overhang: *overhang,
+                window_height: if given("windowHeight") { window } else { window.min(wall - 0.12) },
+                ..d.clone()
+            };
+            if stands(model, &higher).is_ok() {
+                return Ok(higher);
+            }
         }
     }
     Err(first)
@@ -681,6 +720,56 @@ mod tests {
             s.execute("dormer", &p).unwrap_or_else(|e| panic!("{way}: {e}"));
             s.execute("undo", &json!({})).unwrap();
         }
+    }
+
+    /// A shed with only `at`, `kind` and `width` fits itself, as the other
+    /// kinds do: its window is sized for its usual width, and its wall
+    /// height is fitted to the roof under it.
+    #[test]
+    fn a_shed_with_only_at_kind_and_width_builds_on_every_roof() {
+        for (style, pitch, at) in [
+            ("gable", 6, json!([5.0, 0.8])),
+            ("arched", 6, json!([5.0, 0.3])),
+            ("curved", 6, json!([5.0, 1.2])),
+            ("flat", 6, json!([5.0, 2.0])),
+            ("gambrel", 20, json!([5.0, 0.6])),
+            ("mansard", 30, json!([5.0, 0.3])),
+        ] {
+            let mut s = Session::new();
+            s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "height": 2.7 })).unwrap();
+            s.execute("roomdetect", &json!({})).unwrap();
+            s.execute("roofauto", &json!({ "style": style, "pitch": pitch, "overhang": 0.5 })).unwrap();
+            let r = s.execute("dormer", &json!({ "at": at, "kind": "shed", "width": 1.6 })).unwrap_or_else(|e| panic!("{style}: {e}"));
+            assert_eq!(r["built"], json!(true), "{style}: {r}");
+            assert_eq!(built(&s), [true], "{style}");
+        }
+    }
+
+    /// A dormer whose window is too tall for its wall says a higher wall
+    /// would fit, and every change it offers builds as a retry.
+    #[test]
+    fn advice_names_a_higher_wall_height_and_every_way_builds() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "height": 2.7 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("roofauto", &json!({ "style": "gable", "pitch": 12, "overhang": 0.5 })).unwrap();
+        let params = json!({ "at": [5.0, 0.8], "kind": "shed", "width": 1.6, "wallHeight": 0.3, "pitch": 3, "overhang": 0.2, "windowWidth": 0.9, "windowHeight": 0.48 });
+        let bare = arch(&s);
+        let e = s.execute("dormer", &params).unwrap_err().to_string();
+        assert_eq!(arch(&s), bare);
+        assert!(e.contains("it would fit with "), "{e}");
+        let mut higher = false;
+        for way in e.split("it would fit with ").nth(1).unwrap().split(", or ") {
+            let (name, value) = way.split_once("` ").map(|(n, v)| (n.trim_start_matches('`'), v)).unwrap();
+            let mut p = params.clone();
+            p[name] = serde_json::from_str(&value.split(", ").take(if name == "at" { 2 } else { 1 }).collect::<Vec<_>>().join(", ")).unwrap();
+            if name == "wallHeight" && p[name].as_f64().is_some_and(|v| v > 0.3) {
+                higher = true;
+            }
+            s.execute("dormer", &p).unwrap_or_else(|e| panic!("{way}: {e}"));
+            s.execute("undo", &json!({})).unwrap();
+        }
+        assert!(higher, "no higher wall height is named: {e}");
     }
 
     /// The message names the limit that fails, and every change it offers does fit.
