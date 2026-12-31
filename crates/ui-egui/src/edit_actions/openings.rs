@@ -55,11 +55,7 @@ fn hardware(subject: &Subject) -> Does {
                 Some(set) => json!(set.to_string()),
                 None => Value::Null,
             };
-            (
-                (*label).to_string(),
-                None,
-                Does::Run { command: "opening.edit", params: json!({ "id": id, "hardware": value }), checked: None },
-            )
+            ((*label).to_string(), None, Does::Run { command: "opening.edit", params: json!({ "id": id, "hardware": value }), checked: None })
         })
         .collect();
     Does::Choose { command: "opening.edit", choices }

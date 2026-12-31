@@ -26,8 +26,8 @@ use cadcraft_engine::snap::mode;
 use cadcraft_engine::{Input, find_command};
 use serde_json::json;
 
-use crate::edit_actions::{self, Action, Does, Subject};
 use crate::CadApp;
+use crate::edit_actions::{self, Action, Does, Subject};
 use crate::menus::{Entry, activate, entry_ui};
 
 /// Clipboard ▸ (AutoCAD's order).
@@ -115,13 +115,23 @@ fn row_entry(action: &Action, does: &Does) -> Option<Entry> {
     let label = edit_actions::menu_label(action).to_string();
     match does {
         Does::No(_) | Does::Ask { .. } => None,
-        Does::Run { checked, .. } => Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: *checked }),
-        Does::Start(_) | Does::Here { .. } => Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: None }),
+        Does::Run { checked, .. } => {
+            Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: *checked })
+        }
+        Does::Start(_) | Does::Here { .. } => {
+            Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: None })
+        }
         Does::Choose { choices, .. } => {
             let children = choices
                 .iter()
                 .enumerate()
-                .map(|(n, (label, _, _))| Entry::Item { label: label.clone(), id: format!("{ARCH}{}:{n}", action.id), shortcut: None, enabled: true, checked: None })
+                .map(|(n, (label, _, _))| Entry::Item {
+                    label: label.clone(),
+                    id: format!("{ARCH}{}:{n}", action.id),
+                    shortcut: None,
+                    enabled: true,
+                    checked: None,
+                })
                 .collect();
             (!children.is_empty()).then(|| Entry::Sub { label, children })
         }
@@ -764,8 +774,20 @@ mod arch_tests {
         .into_iter()
         .enumerate()
         {
-            let id = find_entry(&[vec![Entry::Sub { label: "Hardware".into(), children }]], ["Passage knob set", "Privacy knob set", "Entry knob set", "Passage lever set", "Privacy lever set", "Entry lever set", "Handleset", "Deadbolt"][n])
-                .expect("the menu names the set");
+            let id = find_entry(
+                &[vec![Entry::Sub { label: "Hardware".into(), children }]],
+                [
+                    "Passage knob set",
+                    "Privacy knob set",
+                    "Entry knob set",
+                    "Passage lever set",
+                    "Privacy lever set",
+                    "Entry lever set",
+                    "Handleset",
+                    "Deadbolt",
+                ][n],
+            )
+            .expect("the menu names the set");
             assert!(id.ends_with(&format!(":{n}")), "the set {set} is choice {n}: {id}");
         }
     }
@@ -934,10 +956,13 @@ mod arch_tests {
             .into_iter()
             .filter_map(|e| match e {
                 Entry::Item { id, .. } => Some(id),
-                Entry::Sub { children, .. } => children.iter().filter_map(|e| match e {
-                    Entry::Item { id, .. } => Some(id.clone()),
-                    _ => None,
-                }).collect(),
+                Entry::Sub { children, .. } => children
+                    .iter()
+                    .filter_map(|e| match e {
+                        Entry::Item { id, .. } => Some(id.clone()),
+                        _ => None,
+                    })
+                    .collect(),
                 _ => None,
             })
             .collect();
@@ -999,7 +1024,6 @@ mod arch_tests {
         assert!(!groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
     }
 
-
     /// Hostile handles: one below the base, one past every kind's offset range, the maximum value
     /// and zero. None of them is an arch object, so none gets an entry.
     #[test]
@@ -1030,8 +1054,14 @@ mod arch_tests {
                 _ => None,
             })
             .collect();
-        // The base handle is wall w0, whose entries are Edit, its Gable End toggle and Delete.
-        let want = ["edit", "gable", "delete"].map(|op| format!("{ARCH}{op}:wall:w0"));
+        // The base handle is wall w0: the rows the table offers for it, in the table's order.
+        let want = [
+            format!("{ARCH}walls.gable"),
+            format!("{ARCH}all.settings"),
+            format!("{ARCH}all.copy"),
+            format!("{ARCH}all.move"),
+            format!("{ARCH}all.delete"),
+        ];
         assert_eq!(ids, want, "the base handle's entries: {ids:?}");
     }
 

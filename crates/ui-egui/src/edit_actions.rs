@@ -14,8 +14,8 @@ use crate::{CadApp, menus::UI_COMMANDS};
 pub(crate) mod every;
 pub(crate) mod frame;
 pub(crate) mod openings;
-pub(crate) mod rooms;
 pub(crate) mod roofs;
+pub(crate) mod rooms;
 pub(crate) mod walls;
 
 /// The kind name of a selection that is not one kind.
@@ -195,11 +195,7 @@ impl Action {
 
 /// The menu label of a row: `all.settings` is the menu's "Edit".
 pub(crate) fn menu_label(action: &Action) -> &'static str {
-    if action.id == "all.settings" {
-        "Edit"
-    } else {
-        action.label
-    }
+    if action.id == "all.settings" { "Edit" } else { action.label }
 }
 
 /// The rows of every file, in order: openings, walls, rooms, roofs, frame, every. Only the rows the
@@ -313,11 +309,28 @@ mod tests {
             assert!(known(action.command), "{}: {} is not a command", action.id, action.command);
             assert!(!action.label.is_empty(), "{} has no label", action.id);
             assert!(!action.tip.is_empty(), "{} has no tip", action.id);
-            assert!(matches!(action.icon, Icon::Properties | Icon::Copy | Icon::Move | Icon::Erase | Icon::MakeCurrent | Icon::Rotate | Icon::Gear | Icon::Import | Icon::ArchRoof), "{}: icon", action.id);
-            app.session.set_selection(action.kinds.iter().filter(|k| **k != ALL[0]).map(|k| match *k {
-                "cabinet" => cabinet_handle(ArchId(0)),
-                _ => wall_handle(ArchId(0)),
-            }).collect());
+            assert!(
+                matches!(
+                    action.icon,
+                    Icon::Properties
+                        | Icon::Copy
+                        | Icon::Move
+                        | Icon::Erase
+                        | Icon::MakeCurrent
+                        | Icon::Rotate
+                        | Icon::Gear
+                        | Icon::Import
+                        | Icon::ArchRoof
+                ),
+                "{}: icon",
+                action.id
+            );
+            // A row for every kind is shown against one object of a kind of its own.
+            let kind = action.kinds.iter().find(|k| **k != ALL[0]).copied();
+            app.session.set_selection(match kind {
+                Some("cabinet") => vec![cabinet_handle(ArchId(0))],
+                _ => vec![wall_handle(ArchId(0))],
+            });
             if let Some(command) = (action.does)(&Subject::of(&app).expect("a subject")).command() {
                 assert_eq!(command, action.command, "{}: the row and its press name different commands", action.id);
             }
