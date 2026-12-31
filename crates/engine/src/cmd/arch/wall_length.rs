@@ -82,7 +82,7 @@ fn wall_label(id: ArchId) -> String {
 }
 
 fn endpoint(label: ArchId) -> String {
-    format!("`{}`", wall_label(label))
+    wall_label(label)
 }
 
 /// The two ends of a straight wall's middle line.
