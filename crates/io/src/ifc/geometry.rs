@@ -236,7 +236,7 @@ pub(crate) fn local(mesh: &Mesh, z0: f64, run: [f64; 3]) -> Option<Local> {
 /// The key that says two pieces hold the same shape: their corners in their own frame, to a tenth of a
 /// millimetre, and their triangles.
 pub(crate) fn shape_key(mesh: &Mesh) -> String {
-    let round = |v: f32| (f64::from(v) * 1e4).round() / 1e4;
+    let round = |v: f64| (v * 1e4).round() / 1e4;
     let mut out = String::new();
     for p in &mesh.positions {
         out.push_str(&format!("{} {} {};", round(f64::from(p[0])), round(f64::from(p[1])), round(f64::from(p[2]))));

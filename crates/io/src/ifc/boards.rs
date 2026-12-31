@@ -72,7 +72,9 @@ fn frame(ctx: &mut Ctx) {
             Framed::Roof => None,
         };
         let Some(members) = members else { continue };
-        piece_members(ctx, kind, framed, id, ctx.storey_for(level), members);
+        let members = members.to_vec();
+        let slot = ctx.storey_for(level);
+        piece_members(ctx, kind, framed, id, slot, &members);
     }
 }
 

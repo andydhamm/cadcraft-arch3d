@@ -327,7 +327,8 @@ impl<'a> Ctx<'a> {
         if let Some(r) = self.shapes.get(&key) {
             return Some(*r);
         }
-        let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&local.mesh), 0.0)?;
+        let mesh = &local.mesh;
+        let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&mesh), 0.0)?;
         self.shapes.insert(key, rep);
         Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[rep])]))
     }
