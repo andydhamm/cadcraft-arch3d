@@ -862,7 +862,6 @@ mod tests {
     #[test]
     fn a_picture_is_what_render_makes() {
         let _g = reset();
-        let _g = reset();
         let mut d = room();
         // The renderer of `render` is shared and knows a scene by this number: one of its own beside the other tests.
         d.arch_revision = 990_001;
