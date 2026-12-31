@@ -14,8 +14,7 @@ use super::{ArchId, ArchModel, RoomType, cabinet_label, fixture_label, opening_l
 use crate::arch::transform::ObjectId;
 
 /// The status of an object in a remodel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectStatus {
     /// It stands already.
     Existing,
@@ -23,16 +22,25 @@ pub enum ObjectStatus {
     Demolish,
     /// It is to be built.
     New,
+    /// A word from a file that this program does not know, kept as written until
+    /// [`ArchModel::repair_statuses`] drops it on load. It reads as no mark.
+    Unknown(String),
 }
 
 impl ObjectStatus {
     /// The word the commands and the inspection spell it with.
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             ObjectStatus::Existing => "existing",
             ObjectStatus::Demolish => "demolish",
             ObjectStatus::New => "new",
+            ObjectStatus::Unknown(_) => "unknown",
         }
+    }
+
+    /// Whether this is one of the three statuses this program knows.
+    pub fn is_known(&self) -> bool {
+        !matches!(self, ObjectStatus::Unknown(_))
     }
 
     /// The status a word names, without case; `None` for any other word.
@@ -43,6 +51,37 @@ impl ObjectStatus {
             "new" => Some(ObjectStatus::New),
             _ => None,
         }
+    }
+}
+
+impl Serialize for ObjectStatus {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            ObjectStatus::Existing => serializer.serialize_str("existing"),
+            ObjectStatus::Demolish => serializer.serialize_str("demolish"),
+            ObjectStatus::New => serializer.serialize_str("new"),
+            // Written back as it came in, until validation drops it.
+            ObjectStatus::Unknown(word) => serializer.serialize_str(word),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ObjectStatus {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Word;
+        impl<'de> serde::de::Visitor<'de> for Word {
+            type Value = ObjectStatus;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a status word: existing, demolish or new")
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<ObjectStatus, E> {
+                Ok(ObjectStatus::parse(value).unwrap_or_else(|| ObjectStatus::Unknown(value.to_string())))
+            }
+            fn visit_string<E: serde::de::Error>(self, value: String) -> Result<ObjectStatus, E> {
+                Ok(ObjectStatus::parse(&value).unwrap_or_else(|| ObjectStatus::Unknown(value)))
+            }
+        }
+        deserializer.deserialize_str(Word)
     }
 }
 
@@ -113,22 +152,22 @@ impl ArchModel {
 
     /// The mark the object `id` of `kind` has of its own, or `None`.
     pub fn status_of(&self, kind: &str, id: ArchId) -> Option<ObjectStatus> {
-        self.statuses.get(&Self::status_key(kind, id)?).copied()
+        self.statuses.get(&Self::status_key(kind, id)?).cloned()
     }
 
     /// The status the object `id` of `kind` reads as in a marked drawing, or `None` when the
     /// drawing has no marks at all. An unmarked object counts as existing; an opening without
-    /// its own mark follows its wall.
+    /// its own mark follows its wall. A word this program does not know reads as no mark.
     pub fn effective_status(&self, kind: &str, id: ArchId) -> Option<ObjectStatus> {
         if self.statuses.is_empty() {
             return None;
         }
-        if let Some(status) = self.status_of(kind, id) {
+        if let Some(status) = self.status_of(kind, id).filter(|status| status.is_known()) {
             return Some(status);
         }
         if kind == "opening"
             && let Some(o) = self.openings.iter().find(|o| o.id == id)
-            && let Some(status) = self.status_of("wall", o.host)
+            && let Some(status) = self.status_of("wall", o.host).filter(|status| status.is_known())
         {
             return Some(status);
         }
@@ -153,17 +192,36 @@ impl ArchModel {
         }
     }
 
-    /// Drop the marks of objects that are no longer there, saying each one.
+    /// Drop the marks that are not a status of an object that is there, saying each one:
+    /// a word this program does not know, a key not spelled as [`status_key`](Self::status_key)
+    /// spells it, and a mark for an object that is gone.
     pub fn repair_statuses(&mut self, messages: &mut Vec<String>) {
-        let gone: Vec<String> = self
+        let gone: Vec<(String, ObjectStatus)> = self
             .statuses
-            .keys()
-            .filter(|key| !Self::status_key_of(key).is_some_and(|(kind, id)| self.has_status_object(kind, id)))
-            .cloned()
+            .iter()
+            .filter(|(key, status)| {
+                if !status.is_known() {
+                    return true;
+                }
+                match Self::status_key_of(key) {
+                    Some((kind, id)) if self.has_status_object(kind, id) => Self::status_key(kind, id).as_deref() != Some(key.as_str()),
+                    _ => true,
+                }
+            })
+            .map(|(key, status)| (key.clone(), status.clone()))
             .collect();
-        for key in gone {
+        for (key, status) in gone {
+            let why = match &status {
+                ObjectStatus::Unknown(word) => format!("unknown status \"{word}\""),
+                _ => match Self::status_key_of(&key) {
+                    Some((kind, id)) if self.has_status_object(kind, id) => {
+                        format!("not spelled as `{}`", Self::status_key(kind, id).unwrap_or_default())
+                    }
+                    _ => "no such object".to_string(),
+                },
+            };
             self.statuses.remove(&key);
-            messages.push(format!("status `{key}` dropped: no such object"));
+            messages.push(format!("status `{key}` dropped: {why}"));
         }
     }
 
@@ -174,7 +232,7 @@ impl ArchModel {
             .filter_map(|(key, status)| {
                 let (kind, id) = Self::status_key_of(key)?;
                 let new = now.get(&(kind, id))?;
-                Self::status_key(kind, *new).map(|key| (key, *status))
+                Self::status_key(kind, *new).map(|key| (key, status.clone()))
             })
             .collect()
     }
@@ -187,8 +245,9 @@ impl ArchModel {
 
     /// After a command: drop marks of objects that are gone, and mark as new what the command
     /// made in a drawing that already had marks. A made object that already has a mark (a copy,
-    /// a split half) keeps it. An opening is never marked new here: without a mark of its own
-    /// it follows its wall. Returns whether anything changed.
+    /// a split half) keeps it. A new opening follows its wall when the wall reads demolish or
+    /// new; into an existing wall it is new itself, and the wall stays existing. Returns
+    /// whether anything changed.
     pub fn settle_statuses(&mut self, was: &ArchModel) -> bool {
         let mut changed = false;
         let had: HashSet<String> = was.status_objects().iter().filter_map(|&(kind, id)| Self::status_key(kind, id)).collect();
@@ -197,13 +256,21 @@ impl ArchModel {
         self.repair_statuses(&mut messages);
         changed |= self.statuses.len() != before_len;
         if !was.statuses.is_empty() {
-            // An opening without a mark follows its wall, so it is never marked new here.
-            for (kind, id) in self.status_objects().into_iter().filter(|(kind, _)| *kind != "opening") {
+            for (kind, id) in self.status_objects() {
                 let Some(key) = Self::status_key(kind, id) else { continue };
-                if !had.contains(&key) && !self.statuses.contains_key(&key) {
-                    self.statuses.insert(key, ObjectStatus::New);
-                    changed = true;
+                if had.contains(&key) || self.statuses.contains_key(&key) {
+                    continue;
                 }
+                if kind == "opening" {
+                    let host = self.openings.iter().find(|o| o.id == id).map(|o| o.host);
+                    if host.is_some_and(|host| self.effective_status("wall", host) == Some(ObjectStatus::Existing)) {
+                        self.statuses.insert(key, ObjectStatus::New);
+                        changed = true;
+                    }
+                    continue;
+                }
+                self.statuses.insert(key, ObjectStatus::New);
+                changed = true;
             }
         }
         changed
@@ -267,6 +334,36 @@ mod tests {
         assert!(now.settle_statuses(&marked));
         assert_eq!(now.status_of("wall", ArchId(2)), Some(ObjectStatus::New));
         assert_eq!(now.status_of("wall", ArchId(0)), None, "an old unmarked wall keeps no entry");
+        assert_eq!(now.effective_status("wall", ArchId(0)), Some(ObjectStatus::Existing));
+    }
+
+    #[test]
+    fn an_unknown_word_and_a_padded_key_are_dropped_on_validate() {
+        let mut m = house();
+        m.set_status("wall", ArchId(1), Some(ObjectStatus::Demolish));
+        m.statuses.insert("wall/w0".into(), ObjectStatus::Unknown("gone".into()));
+        m.statuses.insert("wall/w04".into(), ObjectStatus::New);
+        let messages = m.validate();
+        assert!(messages.iter().any(|t| t.contains("wall/w0") && t.contains("gone")), "{messages:?}");
+        assert!(messages.iter().any(|t| t.contains("wall/w04")), "{messages:?}");
+        assert_eq!(m.statuses.len(), 1, "only the sound mark stays");
+        // An unknown word reads as no mark before validation too.
+        let mut m = house();
+        m.statuses.insert("wall/w0".into(), ObjectStatus::Unknown("gone".into()));
+        assert_eq!(m.effective_status("wall", ArchId(0)), Some(ObjectStatus::Existing));
+    }
+
+    #[test]
+    fn a_new_opening_is_new_in_an_existing_wall_and_follows_a_demolished_one() {
+        let mut marked = house();
+        marked.set_status("wall", ArchId(1), Some(ObjectStatus::Demolish));
+        let mut now = marked.clone();
+        now.push_opening(Opening { host: ArchId(0), ..Opening::default() });
+        now.push_opening(Opening { host: ArchId(1), ..Opening::default() });
+        assert!(now.settle_statuses(&marked));
+        assert_eq!(now.status_of("opening", ArchId(0)), Some(ObjectStatus::New));
+        assert_eq!(now.status_of("opening", ArchId(1)), None, "it follows its demolished wall");
+        assert_eq!(now.effective_status("opening", ArchId(1)), Some(ObjectStatus::Demolish));
         assert_eq!(now.effective_status("wall", ArchId(0)), Some(ObjectStatus::Existing));
     }
 

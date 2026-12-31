@@ -847,6 +847,20 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_status_word_in_a_file_keeps_the_house_and_drops_the_mark() {
+        let mut m = one_wall_model();
+        m.set_status("wall", cadcraft_doc::ArchId(0), Some(cadcraft_doc::arch::ObjectStatus::Demolish));
+        // A word this program does not know, as written in a file.
+        let mut json = serde_json::to_value(&serde_json::json!({ "version": 9, "model": m })).unwrap();
+        json["model"]["statuses"]["wall/w0"] = serde_json::json!("gone");
+        let text = crate::dxf_ext::json_chunks(&json.to_string()).join("");
+        let (parsed, told) = parse_arch_told(&text).expect("an unknown status word must not lose the house");
+        assert_eq!(parsed.walls.len(), 1);
+        assert!(parsed.statuses.is_empty(), "the unknown mark is dropped");
+        assert!(told.iter().any(|note| note.contains("wall/w0") && note.contains("gone")), "{told:?}");
+    }
+
+    #[test]
     fn parse_arch_rejects_unknown_versions() {
         // Versions 1..=8 are understood; 0 and 9+ are unknown.
         assert!(parse_arch(r#"{"version": 10, "model": { "walls": [] }}"#).is_none());

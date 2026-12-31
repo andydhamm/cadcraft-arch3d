@@ -52,6 +52,9 @@ fn resolve(model: &ArchModel, raw: &str) -> Result<(&'static str, ArchId)> {
             return Ok(("room", id));
         }
         if model.room(id).is_some() || qualified {
+            if model.room(id).is_some() && model.roofs.iter().any(|r| r.id == id) {
+                return Err(bad("arch.status", format!("`{raw}` is a room and a roof: write `roof/r{}` for the roof; a room has no status", id.0)));
+            }
             return Err(bad("arch.status", format!("`{raw}` is a room, which has no status")));
         }
         if model.roofs.iter().any(|r| r.id == id) {
@@ -149,7 +152,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let d = s.doc_mut()?;
     for (kind, id) in &resolved {
-        d.arch.set_status(kind, *id, status);
+        d.arch.set_status(kind, *id, status.clone());
     }
     d.touch_arch();
     let labels: Vec<String> = resolved.iter().filter_map(|&(kind, id)| ArchModel::status_key(kind, id)).collect();

@@ -45,7 +45,8 @@ if got.get('w5') != 'new' or got.get('w0') != 'existing' or got.get('w4') != 'de
     fail(f"the new wall is new, the old unmarked ones existing: {got}")
 print("ok: drawn afterwards is new, unmarked before is existing")
 
-# 5. Openings follow their wall without a mark of their own; a new window in an existing wall is new.
+# 5. Openings follow their wall without a mark of their own; a window drawn after the marks
+#    into an existing wall is new without being marked by hand.
 rr = st_go(ST_HOUSE + [MARK, NEW_WALL,
                        cmd('window', {"wall": "w4", "offset": 2.0, "width": 1.0, "height": 1.2}),  # o0 in demolished
                        cmd('window', {"wall": "w0", "offset": 2.0, "width": 1.0, "height": 1.2}),  # o1 in existing
@@ -53,7 +54,7 @@ rr = st_go(ST_HOUSE + [MARK, NEW_WALL,
                        ST_INSPECT,
                        cmd('arch.status', {"ids": ["o1"], "status": "new"}), ST_INSPECT], "openings follow their wall")
 openings = {row['id']: row for row in objects_named(inspected(rr, 0), 'openings', 'openings')}
-if openings['o0'].get('status') != 'demolish' or openings['o1'].get('status') != 'existing' or openings['o2'].get('status') != 'new':
+if openings['o0'].get('status') != 'demolish' or openings['o1'].get('status') != 'new' or openings['o2'].get('status') != 'new':
     fail(f"openings follow their wall: {[(o['id'], o.get('status')) for o in openings.values()]}")
 if st_wall_status(rr, 1).get('w0') != 'existing' or {row['id']: row.get('status') for row in objects_named(inspected(rr, 1), 'openings', 'openings')}['o1'] != 'new':
     fail("a new window in an existing wall: the window is new, the wall stays existing")
@@ -161,7 +162,7 @@ print("ok: hostile calls are refused whole")
 
 # 12. A file with a mark for an object that is not there opens, loses that mark.
 #     Plant "wall/w99" in the arch record of an otherwise unmarked house and reopen it.
-def plant_ghost(path, out):
+def plant_statuses(path, out, statuses):
     text = open(path, 'rb').read().decode('utf-8')
     lines = text.split('\r\n')
     pairs = [[lines[i], lines[i + 1]] for i in range(0, len(lines) - 1, 2)]
@@ -170,12 +171,19 @@ def plant_ghost(path, out):
     while end + 1 < len(pairs) and pairs[end + 1][0].strip() in ('1', '3'):
         end += 1
     payload = json.loads(''.join(v for _, v in pairs[start:end + 1]))
-    payload['model']['statuses'] = {"wall/w99": "demolish"}
-    chunks = [json.dumps(payload, separators=(',', ':'))[i:i + 250] for i in range(0, len(json.dumps(payload, separators=(',', ':'))), 250)]
+    if statuses is None:
+        payload['model'].pop('statuses', None)
+    else:
+        payload['model']['statuses'] = statuses
+    blob = json.dumps(payload, separators=(',', ':'))
+    chunks = [blob[i:i + 250] for i in range(0, len(blob), 250)]
     pairs[start:end + 1] = [[('1' if i == 0 else '3'), chunk] for i, chunk in enumerate(chunks)]
     flat = [part for pair in pairs for part in pair]
     open(out, 'w', newline='').write('\r\n'.join(flat) + '\r\n')
 
+
+def plant_ghost(path, out):
+    plant_statuses(path, out, {"wall/w99": "demolish"})
 ghost = os.path.join(TMP, 'ghost.dxf')
 plant_ghost(plain, ghost)
 rc, rr, so, se = run([ST_INSPECT], file=ghost, expect_ok=False)
@@ -184,4 +192,60 @@ if rc != 0 or errors(se):
 if st_has_status(rr):
     fail("the mark for a gone object is dropped on open")
 print("ok: a mark for an object that is not there is dropped on open")
+
+# 13. Splitting an existing wall in a marked drawing: both halves read existing, not new.
+#     Splitting in an unmarked drawing stays unmarked.
+rr = st_go(ST_HOUSE + [MARK, cmd('wall.split', {"id": "w0", "at": [3, 0]}), ST_INSPECT], "split an existing wall")
+got = st_wall_status(rr)
+if got.get('w0') != 'existing' or got.get('w5') != 'existing' or got.get('w4') != 'demolish':
+    fail(f"both halves of an existing wall read existing: {got}")
+rr = st_go(ST_HOUSE + [cmd('wall.split', {"id": "w0", "at": [3, 0]}), ST_INSPECT], "split in an unmarked drawing")
+if st_has_status(rr):
+    fail("a split in an unmarked drawing stays unmarked")
+print("ok: split keeps the status the wall reads as")
+
+# 14. A window drawn after the marks into an existing wall is new, without being marked by
+#     hand; into a demolished or a new wall it follows the wall. A window that was there
+#     before the marks stays as it was, also when its wall is split.
+WIN = lambda wall: cmd('window', {"wall": wall, "offset": 2.0, "width": 1.0, "height": 1.2})
+rr = st_go(ST_HOUSE + [MARK, WIN('w0'), WIN('w4'), NEW_WALL, WIN('w5'), ST_INSPECT], "windows drawn after the marks")
+openings = {row['id']: row.get('status') for row in objects_named(inspected(rr), 'openings', 'openings')}
+if openings != {'o0': 'new', 'o1': 'demolish', 'o2': 'new'} or st_wall_status(rr).get('w0') != 'existing':
+    fail(f"windows after the marks: {openings}, walls: {st_wall_status(rr)}")
+rr = st_go(ST_HOUSE + [WIN('w0'), MARK, cmd('wall.split', {"id": "w0", "at": [3, 0]}), ST_INSPECT],
+           "a window from before the marks, its wall split")
+openings = {row['id']: row.get('status') for row in objects_named(inspected(rr), 'openings', 'openings')}
+if openings != {'o0': 'existing'} or st_wall_status(rr).get('w5') != 'existing':
+    fail(f"an old window stays as it was: {openings}, walls: {st_wall_status(rr)}")
+print("ok: a window drawn after the marks into an existing wall is new")
+
+# 15. A file whose statuses hold a word this program does not know opens with its house, and
+#     drops that one mark.
+weird = os.path.join(TMP, 'weird-status.dxf')
+plant_statuses(plain, weird, {"wall/w0": "gone", "wall/w4": "demolish"})
+rc, rr, so, se = run([ST_INSPECT], file=weird, expect_ok=False)
+if rc != 0 or errors(se):
+    fail(f"a file with an unknown status word opens: {' | '.join(errors(se)) or se[-400:]}")
+if len(st_wall_status(rr)) != 5 or st_wall_status(rr).get('w4') != 'demolish' or st_wall_status(rr).get('w0') != 'existing':
+    fail(f"the unknown mark is dropped, the house and its other marks stay: {st_wall_status(rr)}")
+print("ok: an unknown status word in a file drops that one mark")
+
+# 16. A key not spelled as status_key spells it ("wall/w04") is dropped on open, not kept for
+#     ever making the drawing count as marked.
+padded = os.path.join(TMP, 'padded-key.dxf')
+plant_statuses(plain, padded, {"wall/w04": "demolish"})
+rc, rr, so, se = run([ST_INSPECT], file=padded, expect_ok=False)
+if rc != 0 or errors(se):
+    fail(f"a file with a padded status key opens: {' | '.join(errors(se)) or se[-400:]}")
+if st_has_status(rr):
+    fail("a status key not spelled as status_key spells it is dropped on open")
+print("ok: a non-canonical status key is dropped on open")
+
+# 17. A roof and a room both r0: ids ["r0"] is refused, and the message says the roof is
+#     written roof/r0.
+OUTER = [cmd('wall', {"points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": True, "thickness": 0.2}),
+         cmd('roomdetect', {}), cmd('roofauto', {"pitch": 6})]
+st_refused(OUTER, cmd('arch.status', {"ids": ["r0"], "status": "new"}),
+           ['r0', 'roof/r0'], "a room and a roof both r0")
+print("ok: r0 shared by a room and a roof says roof/r0")
 print("PASS 01")
