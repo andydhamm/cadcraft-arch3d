@@ -237,6 +237,85 @@ fn elevations_and_sections_show_a_dormer() {
     assert!(main < before - 0.3, "the main roof is open under it: {main} of {before}");
 }
 
+/// A dormer on a flat deck: its walls are one closed shell round the dormer.
+/// No two triangles lie in one plane facing each other (the cheek's face
+/// inside the end wall is left out), and every edge is shared by two triangles.
+#[test]
+fn a_flat_dormer_wall_is_one_closed_shell() {
+    let mut m = ArchModel::default();
+    m.levels.push(Level { index: 0, ceiling_height: 2.7, ..Default::default() });
+    let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+    for i in 0..4 {
+        m.push_wall(Wall { height: 2.7, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+    }
+    let seed = Roof {
+        pitch_rise: 6.0,
+        pitch_run: 12.0,
+        overhang: 0.5,
+        thickness: 0.2,
+        shape: RoofShape { style: RoofStyle::Flat, ..Default::default() },
+        ..Default::default()
+    };
+    m.push_roof(cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap());
+    for kind in [DormerKind::Gable, DormerKind::Hip, DormerKind::Shed] {
+        let mut m = m.clone();
+        m.push_dormer(Dormer {
+            at: Vec2::new(5.0, 2.0),
+            width: 1.6,
+            wall_height: 1.2,
+            pitch: if kind == DormerKind::Shed { 2.0 } else { 6.0 },
+            window_width: 0.9,
+            window_height: 0.48,
+            ..Dormer::of(kind)
+        });
+        assert_eq!(cadcraft_arch::dormer::standing_in(&m).len(), 1, "{kind:?}");
+        let scene = Scene3d::build(&m);
+        let wall: Vec<&Mesh> = scene.meshes.iter().filter(|x| x.material.starts_with("wall-dormer")).collect();
+        assert_eq!(wall.len(), 1, "{kind:?}: the walls are one mesh: {:?}", wall.iter().map(|x| x.material.clone()).collect::<Vec<_>>());
+        let mesh = wall[0];
+        assert!(mesh.is_manifold(), "{kind:?}: the wall shell is not closed");
+        let vol: f64 = {
+            let o = mesh.positions[0].map(f64::from);
+            let p = |i: u32| {
+                let q = mesh.positions[i as usize].map(f64::from);
+                [q[0] - o[0], q[1] - o[1], q[2] - o[2]]
+            };
+            mesh.indices
+                .chunks(3)
+                .map(|t| {
+                    let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                    a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+                })
+                .sum::<f64>()
+                / 6.0
+        };
+        assert!(vol > 0.0, "{kind:?}: the shell is inside out");
+        // No two triangles in one plane, facing each other.
+        let tris: Vec<([f64; 3], [f64; 3])> = mesh
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let p = |i: u32| mesh.positions[i as usize].map(f64::from);
+                let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+                let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+                let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+                let len = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+                (if len > 0.0 { n.map(|x| x / len) } else { [0.0, 0.0, 0.0] }, a)
+            })
+            .collect();
+        for i in 0..tris.len() {
+            for (j, (n, a)) in tris.iter().enumerate().skip(i + 1) {
+                let (ni, ai) = tris[i];
+                if ni.iter().zip(n).map(|(x, y)| x * y).sum::<f64>() < -0.999
+                    && (ni[0] * ai[0] + ni[1] * ai[1] + ni[2] * ai[2] - (ni[0] * a[0] + ni[1] * a[1] + ni[2] * a[2])).abs() < 1e-4
+                {
+                    panic!("{kind:?}: two faces in one plane facing each other, triangles {i} and {j}");
+                }
+            }
+        }
+    }
+}
+
 /// Siding on the wall below and shingles on the main roof are drawn on the dormer and on a parapet too.
 #[test]
 fn elevations_draw_the_covering_of_a_dormer_and_a_parapet() {

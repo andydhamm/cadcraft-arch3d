@@ -82,16 +82,32 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
         // end wall their faces lie in one plane, and as one mesh the joint
         // is smooth and draws no line down the cheek.
         let mut walls: Vec<Mesh> = Vec::new();
-        for left in [true, false] {
-            let side: Vec<Piece> = b.cheeks.iter().filter(|c| c.ring.iter().any(|p| (p.x < 0.0) == left && p.x != 0.0)).cloned().collect();
-            walls.extend(merged(&over_plan(&b.frame, &side), DORMER_WALL, b.id));
-        }
-        if let Some(f) = &b.front {
-            walls.extend(front_wall(b, f));
-            out.extend(f.window.iter().flat_map(|w| window(b, *w)));
-        }
-        if let Some(f) = &b.back {
-            walls.extend(front_wall(b, f));
+        if b.back.is_some() {
+            // On a flat deck the cheek butts against the end wall's inner face:
+            // the cheek's own front and back faces would stand inside the wall,
+            // back to back with it. The cheek keeps only its outer and inner
+            // faces, and the end wall's inner face is split where they meet,
+            // so the walls are one closed shell.
+            walls.extend(b.cheeks.iter().filter_map(|c| cheek_solid(b, c)));
+            if let Some(f) = &b.front {
+                walls.extend(flat_end_wall(b, f));
+                out.extend(f.window.iter().flat_map(|w| window(b, *w)));
+            }
+            if let Some(f) = &b.back {
+                walls.extend(flat_end_wall(b, f));
+            }
+        } else {
+            for left in [true, false] {
+                let side: Vec<Piece> = b.cheeks.iter().filter(|c| c.ring.iter().any(|p| (p.x < 0.0) == left && p.x != 0.0)).cloned().collect();
+                walls.extend(merged(&over_plan(&b.frame, &side), DORMER_WALL, b.id));
+            }
+            if let Some(f) = &b.front {
+                walls.extend(front_wall(b, f));
+                out.extend(f.window.iter().flat_map(|w| window(b, *w)));
+            }
+            if let Some(f) = &b.back {
+                walls.extend(front_wall(b, f));
+            }
         }
         let mut walls = std::mem::take(&mut walls).into_iter();
         if let Some(mut all) = walls.next() {
@@ -322,6 +338,21 @@ fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
     Some(sides.collect())
 }
 
+/// `ring` cut to where `side` is on or above zero, by Sutherland–Hodgman.
+fn clip_ring(ring: &[Vec2], side: impl Fn(Vec2) -> f64) -> Vec<Vec2> {
+    let mut out: Vec<Vec2> = Vec::new();
+    for (a, b) in ring.iter().copied().zip(ring.iter().copied().cycle().skip(1)) {
+        let (da, db) = (side(a), side(b));
+        if da >= 0.0 {
+            out.push(a);
+        }
+        if (da < 0.0) != (db < 0.0) {
+            out.push(a.lerp(b, da / (da - db)));
+        }
+    }
+    out
+}
+
 /// An end wall: its outline at the outer and at the inner face, joined point to point, with the
 /// window's opening through both.
 fn front_wall(b: &Built, f: &Front) -> Option<Mesh> {
@@ -363,6 +394,179 @@ fn front_wall(b: &Built, f: &Front) -> Option<Mesh> {
         }
     }
     Some(mesh)
+}
+
+/// The height of an end wall's outline at its base.
+fn base_of(outline: &[Vec2]) -> f64 {
+    outline.first().map_or(0.0, |p| p.y)
+}
+
+/// The top of an end wall's outline as a polyline in `u`, from the least to the greatest `u`.
+fn top_polyline(outline: &[Vec2]) -> Vec<Vec2> {
+    let mut top: Vec<Vec2> = outline.get(2..).unwrap_or(&[]).to_vec();
+    top.sort_by(|a, b| a.x.total_cmp(&b.x));
+    top
+}
+
+/// The height of `polyline` at `u`, interpolated along it.
+fn at_u(polyline: &[Vec2], u: f64) -> f64 {
+    let Some(first) = polyline.first() else { return 0.0 };
+    if u <= first.x {
+        return first.y;
+    }
+    for w in polyline.windows(2) {
+        if u <= w[1].x + 1e-12 {
+            if (w[1].x - w[0].x).abs() < 1e-12 {
+                return w[1].y;
+            }
+            return w[0].y + (w[1].y - w[0].y) * (u - w[0].x) / (w[1].x - w[0].x);
+        }
+    }
+    polyline.last().map_or(first.y, |p| p.y)
+}
+
+/// An end wall of a flat dormer, as part of the one shell round it: the outer face,
+/// the inner face between the cheeks only, and the faces between them split at the
+/// cheeks' inner faces, so that every face meets a cheek edge to edge. The parts
+/// of the inner face behind the cheeks are left out: they stand inside the wall.
+fn flat_end_wall(b: &Built, f: &Front) -> Option<Mesh> {
+    let half = f.outer.iter().map(|p| p.x.abs()).fold(0.0, f64::max);
+    let s = half - b.wall_thickness;
+    let hole: Vec<Vec<Vec2>> =
+        f.window.iter().map(|[l, s, r, h]| vec![Vec2::new(*l, *s), Vec2::new(*l, *h), Vec2::new(*r, *h), Vec2::new(*r, *s)]).collect();
+    let mut mesh = Mesh::new(DORMER_WALL, b.id);
+    let up = [b.frame.up.x as f32, b.frame.up.y as f32, 0.0];
+    let at = |u: f64, z: f64, v: f64| {
+        let q = b.frame.world(Vec2::new(u, v));
+        [q.x as f32, q.y as f32, z as f32]
+    };
+    let mut face = |mesh: &mut Mesh, ring: &[Vec2], v: f64, sign: f32| {
+        let ring = cadcraft_arch::roof_shape::clean(ring.to_vec());
+        let cut = if hole.is_empty() { None } else { triangulate_with_holes(&ring, &hole) };
+        let (ring, tris) = cut.unwrap_or_else(|| (ring.clone(), triangulate_simple(&ring)));
+        let first = mesh.positions.len() as u32;
+        for p in &ring {
+            mesh.positions.push(at(p.x, p.y, v));
+            mesh.normals.push(up.map(|c| c * sign));
+            mesh.uvs.push([p.x as f32, p.y as f32]);
+        }
+        for [i, j, k] in tris {
+            let t = if sign < 0.0 { [i, j, k] } else { [i, k, j] };
+            mesh.indices.extend(t.map(|n| first + n));
+        }
+    };
+    // The outer face with vertices at the cheeks' lines, so its bottom and top
+    // edges pair with the quads between the faces.
+    let mut outer_refined: Vec<Vec2> = vec![f.outer[0], Vec2::new(-s, base_of(&f.outer)), Vec2::new(s, base_of(&f.outer)), f.outer[1]];
+    let mut top_desc: Vec<Vec2> = top_polyline(&f.outer);
+    top_desc.reverse();
+    for u in [s, -s] {
+        if !top_desc.iter().any(|p| (p.x - u).abs() < 1e-9) {
+            let z = at_u(&top_polyline(&f.outer), u);
+            let pos = top_desc.iter().position(|p| p.x < u).unwrap_or(top_desc.len());
+            top_desc.insert(pos, Vec2::new(u, z));
+        }
+    }
+    outer_refined.extend(top_desc);
+    // On the back wall the inner face stands before the outer one, so every
+    // winding between them runs the other way round.
+    let back = f.inner_v < f.outer_v;
+    face(&mut mesh, &outer_refined, f.outer_v, if back { 1.0 } else { -1.0 });
+    let middle = clip_ring(&clip_ring(&f.inner, |p| p.x + s), |p| s - p.x);
+    face(&mut mesh, &middle, f.inner_v, if back { -1.0 } else { 1.0 });
+    // Bottom and top faces between the two faces, in bands split at the cheeks.
+    let (base_o, base_i) = (f.outer.first()?.y, f.inner.first()?.y);
+    for (a, c) in [(-half, -s), (-s, s), (s, half)] {
+        if back {
+            push_quad(&mut mesh, [at(c, base_o, f.outer_v), at(c, base_i, f.inner_v), at(a, base_i, f.inner_v), at(a, base_o, f.outer_v)]);
+        } else {
+            push_quad(&mut mesh, [at(a, base_o, f.outer_v), at(a, base_i, f.inner_v), at(c, base_i, f.inner_v), at(c, base_o, f.outer_v)]);
+        }
+    }
+    let (outer_top, inner_top) = (top_polyline(&f.outer), top_polyline(&f.inner));
+    let mut us: Vec<f64> = outer_top.iter().chain(&inner_top).map(|p| p.x).chain([-s, s]).collect();
+    us.sort_by(f64::total_cmp);
+    us.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    for w in if back { us.windows(2).collect::<Vec<_>>() } else { us.windows(2).rev().collect::<Vec<_>>() } {
+        let (a, c) = if back { (w[0], w[1]) } else { (w[1], w[0]) };
+        push_quad(
+            &mut mesh,
+            [
+                at(a, at_u(&outer_top, a), f.outer_v),
+                at(a, at_u(&inner_top, a), f.inner_v),
+                at(c, at_u(&inner_top, c), f.inner_v),
+                at(c, at_u(&outer_top, c), f.outer_v),
+            ],
+        );
+    }
+    // The sides at the wall's ends, between the faces, along the outline's ends.
+    for u in [-half, half] {
+        let pts = if (u < 0.0) != back {
+            [at(u, at_u(&outer_top, u), f.outer_v), at(u, at_u(&inner_top, u), f.inner_v), at(u, base_i, f.inner_v), at(u, base_o, f.outer_v)]
+        } else {
+            [at(u, base_o, f.outer_v), at(u, base_i, f.inner_v), at(u, at_u(&inner_top, u), f.inner_v), at(u, at_u(&outer_top, u), f.outer_v)]
+        };
+        push_quad(&mut mesh, pts);
+    }
+    for ring in &hole {
+        for (a, c) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            push_quad(&mut mesh, [at(a.x, a.y, f.outer_v), at(a.x, a.y, f.inner_v), at(c.x, c.y, f.inner_v), at(c.x, c.y, f.outer_v)]);
+        }
+    }
+    Some(mesh)
+}
+
+/// A cheek of a flat dormer: its top and underside and its outer and inner faces.
+/// Its front and back faces are left out: they would stand inside the end walls,
+/// back to back with their inner faces, and the end walls' inner faces are split
+/// where the cheek's inner face meets them instead.
+fn cheek_solid(b: &Built, c: &Piece) -> Option<Mesh> {
+    let mut ring: Vec<Vec2> = c.ring.iter().map(|p| b.frame.world(*p)).collect();
+    let area: f64 = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| a.x * b.y - b.x * a.y).sum();
+    if area < 0.0 {
+        ring.reverse();
+    }
+    let under = plane_of(&b.frame, &c.under);
+    let top = plane_of(&b.frame, &c.top);
+    let mut mesh = Mesh::new(DORMER_WALL, b.id);
+    let at = |p: Vec2, plane: &PlaneZ| [p.x as f32, p.y as f32, plane.z_at(p) as f32];
+    let face = |mesh: &mut Mesh, plane: &PlaneZ, up: bool| {
+        let normal = [-(plane.a as f32), -(plane.b as f32), 1.0];
+        let len = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let normal = normal.map(|v| if up { v / len } else { -v / len });
+        for t in triangulate_simple(&ring) {
+            let first = mesh.positions.len() as u32;
+            for k in t {
+                push_vertex(mesh, at(ring[k as usize], plane), normal);
+            }
+            if up {
+                mesh.indices.extend([first, first + 1, first + 2]);
+            } else {
+                mesh.indices.extend([first, first + 2, first + 1]);
+            }
+        }
+    };
+    face(&mut mesh, &top, true);
+    face(&mut mesh, &under, false);
+    // The even edges of the ring are the outer and the inner faces; the odd ones
+    // run into the end walls.
+    for i in (0..ring.len()).step_by(2) {
+        let j = (i + 1) % ring.len();
+        let (a, bb, d, e) = (at(ring[i], &under), at(ring[j], &under), at(ring[j], &top), at(ring[i], &top));
+        let (u, v) = ([bb[0] - a[0], bb[1] - a[1], bb[2] - a[2]], [d[0] - a[0], d[1] - a[1], d[2] - a[2]]);
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let len = n.iter().map(|x| x * x).sum::<f32>().sqrt();
+        if !(len > 0.0) {
+            continue;
+        }
+        let normal = n.map(|x| x / len);
+        let first = mesh.positions.len() as u32;
+        for p in [a, bb, d, e] {
+            push_vertex(&mut mesh, p, normal);
+        }
+        mesh.indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    (!mesh.indices.is_empty()).then_some(mesh)
 }
 
 /// The flat face through `q`, without the corners that are one.
