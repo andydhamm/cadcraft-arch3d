@@ -3,6 +3,7 @@
 //! Pure data only: names and references for the browser, commands and the old places that list
 //! levels, plan tabs, layout tabs, cameras, schedules and saved views.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use super::{ArchId, ArchModel, Level, PlanKind, PlanView, Schedule, Sheet, SheetSet, schedule_label, view_label};
@@ -325,8 +326,7 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
         });
     }
 
-    apply_pins(d, &mut items);
-    items
+    apply_pins(d, items)
 }
 
 fn pinned_refs(d: &Drawing) -> Vec<ProjectRef> {
@@ -386,31 +386,30 @@ fn saved_refs(d: &Drawing) -> Vec<ProjectRef> {
     d.views.iter().map(|v| ProjectRef { kind: ProjectKind::Saved, key: v.name.clone() }).collect()
 }
 
-fn apply_pins(d: &Drawing, items: &mut Vec<ProjectItem>) {
+/// Take the pinned items out of `items`, in the order of the pins, into the Pinned group; every
+/// other item keeps its place after them.
+fn apply_pins(d: &Drawing, items: Vec<ProjectItem>) -> Vec<ProjectItem> {
     let pins = pinned_refs(d);
     let mut by_item: HashMap<ProjectRef, ProjectItem> = HashMap::new();
-    let mut pinned: HashSet<ProjectRef> = HashSet::new();
+    let mut free: Vec<ProjectItem> = Vec::with_capacity(items.len());
 
-    for item in items.drain(..) {
-        if pins.contains(&item.item) {
-            pinned.insert(item.item.clone());
-            by_item.insert(item.item.clone(), item);
-        } else {
-            items.push(item);
+    for item in items {
+        match by_item.entry(item.item.clone()) {
+            Entry::Occupied(mut occupied) => occupied.get_mut().pinned = true,
+            Entry::Vacant(slot) => {
+                if pins.contains(slot.key()) {
+                    slot.insert(item);
+                } else {
+                    free.push(item);
+                }
+            }
         }
     }
 
-    let mut out = Vec::with_capacity(pins.len() + items.len());
-    for item in pins.into_iter().filter_map(|item| by_item.remove(&item)) {
-        let mut item = item;
-        item.group = ProjectGroup::Pinned;
-        item.pinned = true;
-        out.push(item);
-    }
-    for item in std::mem::take(items).into_iter().filter(|item| !pinned.contains(&item.item)) {
-        out.push(item);
-    }
-    *items = out;
+    let mut out = Vec::with_capacity(pins.len() + free.len());
+    out.extend(pins.into_iter().filter_map(|item| by_item.remove(&item)));
+    out.extend(free);
+    out
 }
 
 fn floors(d: &Drawing) -> Vec<&Level> {
