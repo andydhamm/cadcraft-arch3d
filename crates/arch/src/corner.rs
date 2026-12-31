@@ -222,7 +222,7 @@ pub fn is_plain_window(o: &Opening) -> bool {
 /// the outer faces meet on the far side of the corner from that wedge, so the mitre points away
 /// from it. The footprint is not asked: it is itself a thickness larger than the walls, and a
 /// probe a thickness out from the corner falls in it at an outside corner too.
-fn is_inside_corner(model: &ArchModel, wall_a: &Wall, end_a: WallEnd, wall_b: &Wall, end_b: WallEnd, corner_pt: Vec2, r1: Vec2, r2: Vec2) -> bool {
+fn is_inside_corner(model: &ArchModel, wall_a: &Wall, wall_b: &Wall, corner_pt: Vec2, r1: Vec2, r2: Vec2) -> bool {
     let dir_a = (wall_a.end - wall_a.start).normalized();
     let dir_b = (wall_b.end - wall_b.start).normalized();
     let sign = |wall: &Wall| match outer_side(model, wall) {
@@ -314,7 +314,7 @@ pub fn validate_corner(model: &ArchModel, a: &Opening, b: &Opening, post: f64) -
     if !(CORNER_MIN_ANGLE..=CORNER_MAX_ANGLE).contains(&angle) {
         return Err(bad(format!("the corner is {angle:.0} degrees: corner windows need {CORNER_MIN_ANGLE:.0} to {CORNER_MAX_ANGLE:.0} degrees")));
     }
-    if is_inside_corner(model, wall_a, end_a, wall_b, end_b, corner_pt, r1, r2) {
+    if is_inside_corner(model, wall_a, wall_b, corner_pt, r1, r2) {
         return Err(bad("windows are joined at outside corners".into()));
     }
     for (o, wall, end) in [(a, wall_a, end_a), (b, wall_b, end_b)] {

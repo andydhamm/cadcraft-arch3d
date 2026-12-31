@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::{ArchId, ArchModel, CornerWindow, CounterRef, ElectricalDevice, FurnishingHost, Hinge, Opening, RailingHost, RoomType, Surface, Swing, WallEnd};
+use super::{
+    ArchId, ArchModel, CornerWindow, CounterRef, ElectricalDevice, FurnishingHost, Hinge, Opening, RailingHost, RoomType, Surface, Swing, WallEnd,
+};
 use super::{electrical::WallSide, paint::Side};
 use cadcraft_geom::{Mat3, Vec2};
 

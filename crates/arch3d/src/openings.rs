@@ -118,11 +118,8 @@ pub(crate) fn corner_build(model: &ArchModel, o: &Opening, base: f64, top: f64) 
             band_offset(other.recess - other_wall.thickness / 2.0 + depth / 2.0, depth, other_wall.thickness)
         }
     };
-    let other_header_depth = if other_wall.thickness > 4.0 * HEADER_INSET {
-        other_wall.thickness - 2.0 * HEADER_INSET
-    } else {
-        other_wall.thickness / 2.0
-    };
+    let other_header_depth =
+        if other_wall.thickness > 4.0 * HEADER_INSET { other_wall.thickness - 2.0 * HEADER_INSET } else { other_wall.thickness / 2.0 };
     Some(CornerBuild {
         geo,
         off,
@@ -161,23 +158,29 @@ fn track_step(o: &Opening) -> f64 {
 
 /// The point where the line `a_center + a_dir * u + a_normal * a_tau` meets the line
 /// `b_center + b_dir * v + b_normal * b_tau`, and the `u` of that point on the first line.
-fn face_meeting(
-    a_center: Vec2,
-    a_dir: Vec2,
-    a_normal: Vec2,
-    a_tau: f64,
-    b_center: Vec2,
-    b_dir: Vec2,
-    b_normal: Vec2,
-    b_tau: f64,
-) -> Option<(Vec2, f64)> {
-    let rhs = (b_center - a_center) + b_normal * b_tau - a_normal * a_tau;
-    let det = -a_dir.x * b_dir.y + a_dir.y * b_dir.x;
-    if det.abs() < 1e-12 {
-        return None;
+/// A line in plan: `center + dir * u + normal * tau`.
+#[derive(Clone, Copy)]
+struct FaceLine {
+    center: Vec2,
+    dir: Vec2,
+    normal: Vec2,
+    tau: f64,
+}
+
+impl FaceLine {
+    fn new(center: Vec2, dir: Vec2, tau: f64) -> Self {
+        Self { center, dir, normal: dir.perp(), tau }
     }
-    let u = (rhs.x * -b_dir.y - rhs.y * -b_dir.x) / det;
-    Some((a_center + a_dir * u + a_normal * a_tau, u))
+    /// Where this line meets `other`, and the `u` of that point on this line.
+    fn meeting(self, other: Self) -> Option<(Vec2, f64)> {
+        let rhs = (other.center - self.center) + other.normal * other.tau - self.normal * self.tau;
+        let det = -self.dir.x * other.dir.y + self.dir.y * other.dir.x;
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let u = (rhs.x * -other.dir.y - rhs.y * -other.dir.x) / det;
+        Some((self.center + self.dir * u + self.normal * self.tau, u))
+    }
 }
 
 /// The wall `u` at which the line at distance `tau` from the centre line ends at the
@@ -910,8 +913,8 @@ impl OpeningBoxes<'_> {
         let cb = self.corner.as_ref()?;
         let (outer_tau, inner_tau) = (tau + cb.outer_sign * half, tau - cb.outer_sign * half);
         let (o_outer, o_inner) = (other_tau + cb.other_outer_sign * other_half, other_tau - cb.other_outer_sign * other_half);
-        let (oo, u_oo) = face_meeting(self.center, self.dir, self.normal, outer_tau, cb.other_center, cb.other_dir, cb.other_normal, o_outer)?;
-        let (ii, u_ii) = face_meeting(self.center, self.dir, self.normal, inner_tau, cb.other_center, cb.other_dir, cb.other_normal, o_inner)?;
+        let (oo, u_oo) = FaceLine::new(self.center, self.dir, outer_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, o_outer))?;
+        let (ii, u_ii) = FaceLine::new(self.center, self.dir, inner_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, o_inner))?;
         let cornerward = |u: f64| match cb.geo.end {
             WallEnd::End => u > u_far + 1e-9,
             WallEnd::Start => u < u_far - 1e-9,
@@ -934,7 +937,7 @@ impl OpeningBoxes<'_> {
         // nearer its own body: the meeting `u` that is less cornerward.
         let mut cut = None;
         for cand in [other_off - post / 2.0, other_off + post / 2.0] {
-            let Some((_, u)) = face_meeting(self.center, self.dir, self.normal, tau, cb.other_center, cb.other_dir, cb.other_normal, cand) else {
+            let Some((_, u)) = FaceLine::new(self.center, self.dir, tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cand)) else {
                 return None;
             };
             let less_cornerward = match (cut, cb.geo.end) {
@@ -947,8 +950,8 @@ impl OpeningBoxes<'_> {
             }
         }
         let (cand, _) = cut?;
-        let (oo, u_oo) = face_meeting(self.center, self.dir, self.normal, outer_tau, cb.other_center, cb.other_dir, cb.other_normal, cand)?;
-        let (ii, u_ii) = face_meeting(self.center, self.dir, self.normal, inner_tau, cb.other_center, cb.other_dir, cb.other_normal, cand)?;
+        let (oo, u_oo) = FaceLine::new(self.center, self.dir, outer_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cand))?;
+        let (ii, u_ii) = FaceLine::new(self.center, self.dir, inner_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cand))?;
         let cornerward = |u: f64| match cb.geo.end {
             WallEnd::End => u > u_far + 1e-9,
             WallEnd::Start => u < u_far - 1e-9,
@@ -1170,12 +1173,7 @@ impl OpeningBoxes<'_> {
     /// in a slider: `sash::build` puts the sash nearer the wall's start on the base track and
     /// the next on the inner track, so a corner at the end would leave its pane a track off
     /// the other window's. Hung windows keep both halves on their own tracks.
-    fn corner_sash_boxes(
-        &self,
-        mut boxes: Vec<crate::sash::SashBox>,
-        panes: &[crate::sash::SashPane],
-        glass_off: f64,
-    ) -> Vec<crate::sash::SashBox> {
+    fn corner_sash_boxes(&self, mut boxes: Vec<crate::sash::SashBox>, panes: &[crate::sash::SashPane], glass_off: f64) -> Vec<crate::sash::SashBox> {
         let Some(cb) = self.corner else { return boxes };
         if cb.track <= 0.0 {
             return boxes;
@@ -1271,11 +1269,13 @@ impl OpeningBoxes<'_> {
         if z1 <= z0 + 1e-9 {
             return;
         }
+        let line = |tau: f64| FaceLine::new(self.center, self.dir, tau);
+        let other = |tau: f64| FaceLine::new(cb.other_center, cb.other_dir, tau);
         let ring = [
-            face_meeting(self.center, self.dir, self.normal, cb.off - cb.post / 2.0, cb.other_center, cb.other_dir, cb.other_normal, cb.other_off - cb.post / 2.0),
-            face_meeting(self.center, self.dir, self.normal, cb.off + cb.post / 2.0, cb.other_center, cb.other_dir, cb.other_normal, cb.other_off - cb.post / 2.0),
-            face_meeting(self.center, self.dir, self.normal, cb.off + cb.post / 2.0, cb.other_center, cb.other_dir, cb.other_normal, cb.other_off + cb.post / 2.0),
-            face_meeting(self.center, self.dir, self.normal, cb.off - cb.post / 2.0, cb.other_center, cb.other_dir, cb.other_normal, cb.other_off + cb.post / 2.0),
+            line(cb.off - cb.post / 2.0).meeting(other(cb.other_off - cb.post / 2.0)),
+            line(cb.off + cb.post / 2.0).meeting(other(cb.other_off - cb.post / 2.0)),
+            line(cb.off + cb.post / 2.0).meeting(other(cb.other_off + cb.post / 2.0)),
+            line(cb.off - cb.post / 2.0).meeting(other(cb.other_off + cb.post / 2.0)),
         ];
         let Some(ring) = ring.into_iter().collect::<Option<Vec<(Vec2, f64)>>>().map(|pts| pts.into_iter().map(|(p, _)| p).collect::<Vec<_>>()) else {
             return;
@@ -1418,10 +1418,8 @@ impl OpeningBoxes<'_> {
     fn header_polygon(&self, w: f64, header_off: f64, header_half: f64, cb: CornerBuild) -> Option<[Vec2; 4]> {
         let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 - self.o.frame_width } else { w / 2.0 + self.o.frame_width };
         let (outer_tau, inner_tau) = (header_off + cb.outer_sign * header_half, header_off - cb.outer_sign * header_half);
-        let (o_outer, o_inner) = (
-            cb.other_header_off + cb.other_outer_sign * cb.other_header_half,
-            cb.other_header_off - cb.other_outer_sign * cb.other_header_half,
-        );
+        let (o_outer, o_inner) =
+            (cb.other_header_off + cb.other_outer_sign * cb.other_header_half, cb.other_header_off - cb.other_outer_sign * cb.other_header_half);
         // The first header goes over to the other header's outer face. The other header
         // ends against the first header's face it approaches from: its inner face.
         let cut = if cb.first { o_outer } else { o_inner };
@@ -1429,8 +1427,8 @@ impl OpeningBoxes<'_> {
             WallEnd::End => u > u_far + 1e-9,
             WallEnd::Start => u < u_far - 1e-9,
         };
-        let (p1, u1) = face_meeting(self.center, self.dir, self.normal, outer_tau, cb.other_center, cb.other_dir, cb.other_normal, cut)?;
-        let (p2, u2) = face_meeting(self.center, self.dir, self.normal, inner_tau, cb.other_center, cb.other_dir, cb.other_normal, cut)?;
+        let (p1, u1) = FaceLine::new(self.center, self.dir, outer_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cut))?;
+        let (p2, u2) = FaceLine::new(self.center, self.dir, inner_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cut))?;
         if !cornerward(u1) || !cornerward(u2) || p1.dist(p2) < 1e-9 {
             return None;
         }
@@ -3513,7 +3511,7 @@ mod tests {
         let (_, off_b) = flat_glass(&b, wb.thickness, 0.0, wb.height);
         let da = (wa.end - wa.start).normalized();
         let db = (wb.end - wb.start).normalized();
-        let (p, _) = face_meeting(wa.start + da * a.offset, da, da.perp(), off_a, wb.start + db * b.offset, db, db.perp(), off_b).unwrap();
+        let (p, _) = FaceLine::new(wa.start + da * a.offset, da, off_a).meeting(FaceLine::new(wb.start + db * b.offset, db, off_b)).unwrap();
         p
     }
 
@@ -3521,7 +3519,8 @@ mod tests {
     /// per quad prism, the first four the ring at `z0`.
     fn prism_rings(mesh: &Mesh) -> Vec<([Vec2; 4], f64, f64)> {
         assert_eq!(mesh.positions.len() % 24, 0, "{} does not parse as quad prisms: {}", mesh.material, mesh.positions.len());
-        mesh.positions.chunks_exact(24)
+        mesh.positions
+            .chunks_exact(24)
             .map(|c| {
                 let ring = [c[0], c[1], c[2], c[3]].map(|p| Vec2::new(p[0] as f64, p[1] as f64));
                 (ring, c[0][2] as f64, c[4][2] as f64)
@@ -3551,7 +3550,9 @@ mod tests {
     fn area_of_clip(subject: &[Vec2], clip: &[Vec2]) -> f64 {
         // Clip a convex quad by the half-planes of another convex quad (winding taken
         // from the clip ring's signed area), then shoelace the result.
-        let area = |ring: &[Vec2]| ring.iter().enumerate().fold(0.0, |s, (i, p)| s + p.x * ring[(i + 1) % ring.len()].y - ring[(i + 1) % ring.len()].x * p.y) / 2.0;
+        let area = |ring: &[Vec2]| {
+            ring.iter().enumerate().fold(0.0, |s, (i, p)| s + p.x * ring[(i + 1) % ring.len()].y - ring[(i + 1) % ring.len()].x * p.y) / 2.0
+        };
         let sign = if area(clip) >= 0.0 { 1.0 } else { -1.0 };
         let mut out: Vec<Vec2> = subject.to_vec();
         for i in 0..clip.len() {
@@ -3603,11 +3604,16 @@ mod tests {
                     assert_eq!(edges.len(), want, "{angle} deg {t0}/{t1} {style}: corner panes {edges:?}");
                     for (i, e) in edges.iter().enumerate() {
                         for f in &edges[i + 1..] {
-                            if e.0 != f.0 && ((e.2 - f.2).abs() < 1e-6 || (e.2 - f.3).abs() < 1e-6 || (e.3 - f.2).abs() < 1e-6 || (e.3 - f.3).abs() < 1e-6) {
+                            if e.0 != f.0
+                                && ((e.2 - f.2).abs() < 1e-6 || (e.2 - f.3).abs() < 1e-6 || (e.3 - f.2).abs() < 1e-6 || (e.3 - f.3).abs() < 1e-6)
+                            {
                                 let (a1, a2) = mitre_edge(e.1, x);
                                 let (b1, b2) = mitre_edge(f.1, x);
                                 let match_pt = |p: Vec2| (p.dist(b1) < 1e-4 || p.dist(b2) < 1e-4).then_some(());
-                                assert!(match_pt(a1).is_some() && match_pt(a2).is_some(), "{angle} deg {t0}/{t1} {style}: panes end on different edges: ({a1:?}, {a2:?}) vs ({b1:?}, {b2:?})");
+                                assert!(
+                                    match_pt(a1).is_some() && match_pt(a2).is_some(),
+                                    "{angle} deg {t0}/{t1} {style}: panes end on different edges: ({a1:?}, {a2:?}) vs ({b1:?}, {b2:?})"
+                                );
                             }
                         }
                     }
@@ -3673,7 +3679,14 @@ mod tests {
                                 continue;
                             }
                             let vol = area_of_clip(&ra[..], &rb[..]) * dz;
-                            assert!(vol <= 1e-8, "{angle} deg {t0}/{t1} {style}: o{} {} {ra:?} z{az0}..{az1} and o{} {} {rb:?} z{bz0}..{bz1} overlap by {vol} m3", a.object.0, a.material, b.object.0, b.material);
+                            assert!(
+                                vol <= 1e-8,
+                                "{angle} deg {t0}/{t1} {style}: o{} {} {ra:?} z{az0}..{az1} and o{} {} {rb:?} z{bz0}..{bz1} overlap by {vol} m3",
+                                a.object.0,
+                                a.material,
+                                b.object.0,
+                                b.material
+                            );
                         }
                     }
                 }
@@ -3695,7 +3708,15 @@ mod tests {
             for dir in [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)] {
                 let n = dir.perp();
                 let vals: Vec<f64> = ring.iter().map(|p| (*p - x).dot(n)).collect();
-                assert!((vals.iter().copied().max_by(|a, b| a.total_cmp(b)).unwrap() - vals.iter().copied().min_by(|a, b| a.total_cmp(b)).unwrap() - post).abs() < 1e-4, "post of {post} is {} wide across a glass plane", vals.iter().copied().max_by(|a, b| a.total_cmp(b)).unwrap() - vals.iter().copied().min_by(|a, b| a.total_cmp(b)).unwrap());
+                assert!(
+                    (vals.iter().copied().max_by(|a, b| a.total_cmp(b)).unwrap()
+                        - vals.iter().copied().min_by(|a, b| a.total_cmp(b)).unwrap()
+                        - post)
+                        .abs()
+                        < 1e-4,
+                    "post of {post} is {} wide across a glass plane",
+                    vals.iter().copied().max_by(|a, b| a.total_cmp(b)).unwrap() - vals.iter().copied().min_by(|a, b| a.total_cmp(b)).unwrap()
+                );
             }
             assert!((z0 - 0.95).abs() < 1e-5 && (z1 - 2.05).abs() < 1e-5, "the post stands between the rails: {z0}..{z1}");
             assert!(crate::probe::probe_mesh(posts[0], cadcraft_geom::Vec3::new(x.x, x.y, 1.5)), "the post holds the glass crossing");

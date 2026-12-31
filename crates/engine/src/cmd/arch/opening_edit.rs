@@ -2414,7 +2414,8 @@ mod tests {
     fn a_corner_window_cannot_become_a_bay_or_take_shutters_or_a_window_box() {
         let mut s = corner_house();
         assert!(s.execute("opening.edit", &json!({"id": "o0", "projection": "bay"})).unwrap_err().to_string().contains("bay"));
-        let e = s.execute("opening.edit", &json!({"id": "o0", "shutters": {"kind": "louvred"}})).unwrap_err(); assert!(e.to_string().contains("shutters"), "shutters error: {e}");
+        let e = s.execute("opening.edit", &json!({"id": "o0", "shutters": {"kind": "louvred"}})).unwrap_err();
+        assert!(e.to_string().contains("shutters"), "shutters error: {e}");
         assert!(s.execute("opening.edit", &json!({"id": "o0", "windowBox": {"width": 1.0}})).unwrap_err().to_string().contains("window box"));
         let arch = &s.doc().unwrap().arch;
         assert!(arch.opening(ArchId(0)).unwrap().corner.is_some());

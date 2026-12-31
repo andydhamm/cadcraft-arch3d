@@ -1130,7 +1130,10 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     };
     let host = clone.host;
     if clone.corner.is_some() {
-        return Err(crate::cmd::bad(cmd, format!("`id`: {} is joined at a corner: it stays at the corner (take it apart with opening.uncorner first)", opening_label(id))));
+        return Err(crate::cmd::bad(
+            cmd,
+            format!("`id`: {} is joined at a corner: it stays at the corner (take it apart with opening.uncorner first)", opening_label(id)),
+        ));
     }
 
     // 3. New offset: explicit number, or a point projected onto the host wall.

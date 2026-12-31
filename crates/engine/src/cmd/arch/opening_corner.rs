@@ -412,9 +412,11 @@ mod tests {
     #[test]
     fn rotating_both_walls_and_windows_keeps_the_corner() {
         let mut s = joined_house();
-        let handles: Vec<String> = ["wall", "wall", "opening", "opening"].iter().zip([0u32, 1, 0, 1]).map(|(k, id)| {
-            cadcraft_doc::arch::object_handle(k, ArchId(id)).unwrap().hex()
-        }).collect();
+        let handles: Vec<String> = ["wall", "wall", "opening", "opening"]
+            .iter()
+            .zip([0u32, 1, 0, 1])
+            .map(|(k, id)| cadcraft_doc::arch::object_handle(k, ArchId(id)).unwrap().hex())
+            .collect();
         s.execute("rotate", &json!({"handles": handles, "base": [0.0, 0.0], "angle": 90.0})).unwrap();
         let arch = corner_arch(&mut s);
         let a = arch.opening(ArchId(0)).unwrap();
@@ -425,9 +427,11 @@ mod tests {
     #[test]
     fn mirroring_both_walls_and_windows_keeps_the_corner() {
         let mut s = joined_house();
-        let handles: Vec<String> = ["wall", "wall", "opening", "opening"].iter().zip([0u32, 1, 0, 1]).map(|(k, id)| {
-            cadcraft_doc::arch::object_handle(k, ArchId(id)).unwrap().hex()
-        }).collect();
+        let handles: Vec<String> = ["wall", "wall", "opening", "opening"]
+            .iter()
+            .zip([0u32, 1, 0, 1])
+            .map(|(k, id)| cadcraft_doc::arch::object_handle(k, ArchId(id)).unwrap().hex())
+            .collect();
         s.execute("mirror", &json!({"handles": handles, "p1": [0.0, 0.0], "p2": [0.0, 8.0]})).unwrap();
         let arch = corner_arch(&mut s);
         let (a, b) = (arch.opening(ArchId(0)).unwrap(), arch.opening(ArchId(1)).unwrap());
