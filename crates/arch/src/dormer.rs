@@ -400,6 +400,7 @@ fn cut_back(ring: &[Vec2], back: impl Fn(f64) -> f64, kinks: &[f64]) -> Option<V
     // Start at the vertex most inside the join, so the kept edges run one way round the ring.
     let d = |p: Vec2| p.y - back(p.x);
     let start = ring.iter().enumerate().min_by(|(_, a), (_, b)| d(**a).total_cmp(&d(**b))).map_or(0, |(i, _)| i);
+    let given = ring;
     let ring: Vec<Vec2> = ring.iter().copied().cycle().skip(start).take(ring.len()).collect();
     // Split every edge at the kinks it crosses, so the join is straight in `u` on each piece.
     let mut pieces: Vec<Option<(Vec2, Vec2)>> = Vec::new();
@@ -424,7 +425,8 @@ fn cut_back(ring: &[Vec2], back: impl Fn(f64) -> f64, kinks: &[f64]) -> Option<V
         cuts.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
         let mut from = a;
         for t in cuts.into_iter().chain([1.0]) {
-            let to = a.lerp(b, t);
+            // The corner itself: from a point as far off as `FAR` the way to it loses digits.
+            let to = if t < 1.0 { a.lerp(b, t) } else { b };
             let (da, db) = (d(from), d(to));
             pieces.push(if da <= 1e-9 && db <= 1e-9 {
                 Some((from, to))
@@ -476,6 +478,9 @@ fn cut_back(ring: &[Vec2], back: impl Fn(f64) -> f64, kinks: &[f64]) -> Option<V
         line.reverse();
     }
     chain.extend(line);
+    // It begins where the given ring does.
+    let first = given.iter().find_map(|g| chain.iter().position(|p| p.dist(*g) < 1e-9)).unwrap_or(0);
+    chain.rotate_left(first);
     Some(chain)
 }
 
@@ -721,7 +726,12 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
             bent = with_ends(&bent, &crossed);
         }
         let first = |u: f64| first_of(back(0, u), back(1, u));
-        let ring = if lines[0].3 && lines[1].3 { ring.clone() } else { cut_back(ring, first, &bent).ok_or_else(far)? };
+        let ring = match &pieces[..] {
+            _ if lines[0].3 && lines[1].3 => ring.clone(),
+            // Over one straight slope the two lines are one.
+            [one] => Some(clip(ring, |p| z.at(p) - one.under.at(p))).filter(|r| !r.is_empty()).ok_or_else(far)?,
+            _ => cut_back(ring, first, &bent).ok_or_else(far)?,
+        };
         if ring.iter().any(|p| p.y > FAR / 2.0) {
             return Err(far());
         }

@@ -78,44 +78,24 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
         } else {
             out.extend(crate::boards::frame_meshes(b.id, i.level, &i.frame));
         }
-        // The cheeks and the end walls as one mesh: where a cheek meets an
-        // end wall their faces lie in one plane, and as one mesh the joint
-        // is smooth and draws no line down the cheek.
-        let mut walls: Vec<Mesh> = Vec::new();
+        let wall = |m: Mesh| i.wall.dress(m, DORMER_WALL);
         if b.back.is_some() {
-            // On a flat deck the cheek butts against the end wall's inner face:
-            // the cheek's own front and back faces would stand inside the wall,
-            // back to back with it. The cheek keeps only its outer and inner
-            // faces, and the end wall's inner face is split where they meet,
-            // so the walls are one closed shell.
-            walls.extend(b.cheeks.iter().filter_map(|c| cheek_solid(b, c)));
-            if let Some(f) = &b.front {
-                walls.extend(flat_end_wall(b, f));
-                out.extend(f.window.iter().flat_map(|w| window(b, *w)));
-            }
-            if let Some(f) = &b.back {
-                walls.extend(flat_end_wall(b, f));
+            // A small house of its own: its four walls as one closed shell. The side walls butt against the inner faces of
+            // the end walls; no face is left inside, where it would show along the joint.
+            let ends = b.front.iter().chain(&b.back).filter_map(|f| flat_end_wall(b, f));
+            let mut walls = b.cheeks.iter().filter_map(|c| cheek_solid(b, c)).chain(ends);
+            if let Some(mut all) = walls.next() {
+                walls.for_each(|m| crate::boards::append(&mut all, m));
+                out.push(wall(all));
             }
         } else {
             for left in [true, false] {
                 let side: Vec<Piece> = b.cheeks.iter().filter(|c| c.ring.iter().any(|p| (p.x < 0.0) == left && p.x != 0.0)).cloned().collect();
-                walls.extend(merged(&over_plan(&b.frame, &side), DORMER_WALL, b.id));
+                out.extend(merged(&over_plan(&b.frame, &side), DORMER_WALL, b.id).map(wall));
             }
-            if let Some(f) = &b.front {
-                walls.extend(front_wall(b, f));
-                out.extend(f.window.iter().flat_map(|w| window(b, *w)));
-            }
-            if let Some(f) = &b.back {
-                walls.extend(front_wall(b, f));
-            }
+            out.extend(b.front.iter().filter_map(|f| front_wall(b, f)).map(wall));
         }
-        let mut walls = std::mem::take(&mut walls).into_iter();
-        if let Some(mut all) = walls.next() {
-            for m in walls {
-                crate::boards::append(&mut all, m);
-            }
-            out.push(i.wall.dress(all, DORMER_WALL));
-        }
+        out.extend(b.front.iter().filter_map(|f| f.window).flat_map(|w| window(b, w)));
     }
     out.retain(|m| !m.indices.is_empty());
     for m in &mut out {
