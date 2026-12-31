@@ -59,7 +59,7 @@ mod tests {
         m.set_status("post", cadcraft_doc::arch::ArchId(0), Some(ObjectStatus::New));
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
         assert!(text.contains("'Pset_ColumnCommon'"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
         assert!(!text.contains("'Pset_BeamCommon'"), "beams carry no status");
     }
 

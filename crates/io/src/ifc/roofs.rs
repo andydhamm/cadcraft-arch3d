@@ -32,9 +32,9 @@ pub(super) fn emit(ctx: &mut Ctx) {
         };
         let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
         let roof = ctx.element("IfcRoof", &format!("roof/{n}"), &format!("roof-r{n}"), slot, &[], vec![P::Null, P::Enum("NOTDEFINED")]);
-        // IFC4 has no Common property set for a roof; the status goes in our own set.
+        // Pset_RoofCommon carries Status for an IfcRoof.
         if ctx.model.roof(id).is_some() {
-            ctx.status_pset("CADCraft_Status", "roof", id, &format!("roof/{n}"), &[roof]);
+            ctx.status_pset("Pset_RoofCommon", "roof", id, &format!("roof/{n}"), &[roof]);
         }
         let mut parts: Vec<Ref> = Vec::new();
         let planes = ctx.pieces.get("roof", id).to_vec();
@@ -186,8 +186,9 @@ mod tests {
         m.push_roof(roof);
         m.set_status("roof", cadcraft_doc::arch::ArchId(0), Some(ObjectStatus::New));
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
-        assert!(text.contains("'CADCraft_Status'"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("'Pset_RoofCommon'"), "{text}");
+        assert!(!text.contains("'CADCraft_Status'"), "a roof uses the standard set: {text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
     }
 
     #[test]

@@ -80,7 +80,7 @@ pub(crate) fn emit(ctx: &mut Ctx<'_>) {
         let r = ctx.w.add("IfcFurniture", params);
         ctx.contain(slot, r);
         if cabinet.is_some() {
-            ctx.status_pset("CADCraft_Status", "cabinet", cadcraft_doc::arch::ArchId(id), &key, &[r]);
+            ctx.status_pset("Pset_FurnitureTypeCommon", "cabinet", cadcraft_doc::arch::ArchId(id), &key, &[r]);
         }
     }
 
@@ -144,15 +144,16 @@ pub(crate) fn emit(ctx: &mut Ctx<'_>) {
         }
 
         let material = meshes.first().map(|m| m.material.as_str()).unwrap_or("");
-        let (entity, predef_type, _obj_type) = match material {
-            "fixture-sink" => ("IfcSanitaryTerminal", "SINK", ""),
-            "fixture-lavatory" => ("IfcSanitaryTerminal", "WASHHANDBASIN", ""),
-            "fixture-toilet" => ("IfcSanitaryTerminal", "TOILETPAN", ""),
-            "fixture-bathtub" => ("IfcSanitaryTerminal", "BATH", ""),
-            "fixture-shower" => ("IfcSanitaryTerminal", "SHOWER", ""),
-            "fixture-range" => ("IfcElectricAppliance", "ELECTRICCOOKER", ""),
-            "fixture-refrigerator" => ("IfcElectricAppliance", "REFRIGERATOR", ""),
-            "fixture-dishwasher" => ("IfcElectricAppliance", "DISHWASHER", ""),
+        // The Common set follows the entity the fixture is written as.
+        let (entity, predef_type, _obj_type, pset) = match material {
+            "fixture-sink" => ("IfcSanitaryTerminal", "SINK", "", "Pset_SanitaryTerminalTypeCommon"),
+            "fixture-lavatory" => ("IfcSanitaryTerminal", "WASHHANDBASIN", "", "Pset_SanitaryTerminalTypeCommon"),
+            "fixture-toilet" => ("IfcSanitaryTerminal", "TOILETPAN", "", "Pset_SanitaryTerminalTypeCommon"),
+            "fixture-bathtub" => ("IfcSanitaryTerminal", "BATH", "", "Pset_SanitaryTerminalTypeCommon"),
+            "fixture-shower" => ("IfcSanitaryTerminal", "SHOWER", "", "Pset_SanitaryTerminalTypeCommon"),
+            "fixture-range" => ("IfcElectricAppliance", "ELECTRICCOOKER", "", "Pset_ElectricApplianceTypeCommon"),
+            "fixture-refrigerator" => ("IfcElectricAppliance", "REFRIGERATOR", "", "Pset_ElectricApplianceTypeCommon"),
+            "fixture-dishwasher" => ("IfcElectricAppliance", "DISHWASHER", "", "Pset_ElectricApplianceTypeCommon"),
             _ => continue,
         };
 
@@ -163,7 +164,7 @@ pub(crate) fn emit(ctx: &mut Ctx<'_>) {
         let tail = vec![P::Null, P::Enum(predef_type)];
         let r = ctx.element(entity, &key, &name, slot, &meshes, tail);
         if ctx.model.fixtures.iter().any(|f| f.id == id) {
-            ctx.status_pset("CADCraft_Status", "fixture", id, &key, &[r]);
+            ctx.status_pset(pset, "fixture", id, &key, &[r]);
         }
     }
 }
@@ -228,16 +229,29 @@ mod tests {
             height: 0.8,
             ..Fixture::default()
         });
+        model.fixtures.push(Fixture {
+            id: ArchId(1),
+            kind: FixtureKind::Range,
+            position: cadcraft_geom::Vec2::new(4.0, 2.0),
+            width: 0.6,
+            depth: 0.6,
+            height: 0.9,
+            ..Fixture::default()
+        });
         model.set_status("cabinet", ArchId(0), Some(ObjectStatus::New));
         model.set_status("fixture", ArchId(0), Some(ObjectStatus::Demolish));
+        model.set_status("fixture", ArchId(1), Some(ObjectStatus::New));
         // The default (After) export drops the demolished fixture; with it, both are there.
         let mut opts = IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() };
         opts.include_demolished = true;
         let scene = Scene3d::build(&model);
         let text = crate::ifc::write_model(&model, &scene, &opts);
-        assert_eq!(text.matches("'CADCraft_Status'").count(), 2, "cabinet and fixture: {text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.DEMOLISH.)),$)"), "{text}");
+        assert_eq!(text.matches("'Pset_FurnitureTypeCommon'").count(), 1, "the cabinet: {text}");
+        assert_eq!(text.matches("'Pset_SanitaryTerminalTypeCommon'").count(), 1, "the toilet fixture: {text}");
+        assert_eq!(text.matches("'Pset_ElectricApplianceTypeCommon'").count(), 1, "the range fixture: {text}");
+        assert!(!text.contains("'CADCraft_Status'"), "cabinets and fixtures use the standard sets: {text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('DEMOLISH')),#"), "{text}");
     }
 
     #[test]

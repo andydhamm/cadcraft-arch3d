@@ -52,9 +52,13 @@ mod tests {
         let mut m = model();
         m.set_status("wall", cadcraft_doc::arch::ArchId(1), Some(ObjectStatus::New));
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.EXISTING.)),$)"), "the unmarked wall reads existing");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#"), "the unmarked wall reads existing");
         assert_eq!(text.matches("=IFCPROPERTYENUMERATEDVALUE(").count(), 2, "one Status per wall");
+        // The enumeration is written once, whatever the number of Status values, in the
+        // standard's template: every value an IfcLabel, in the template's order.
+        assert_eq!(text.matches("=IFCPROPERTYENUMERATION(").count(), 1, "{text}");
+        assert!(text.contains("=IFCPROPERTYENUMERATION('PEnum_ElementStatus',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'),IFCLABEL('TEMPORARY'),IFCLABEL('OTHER'),IFCLABEL('NOTKNOWN'),IFCLABEL('UNSET')),$);"), "{text}");
     }
 
     #[test]
@@ -62,6 +66,7 @@ mod tests {
         let text = write_model(&model(), &Scene3d::build(&model()), &IfcOptions::default());
         assert!(!text.contains("Status"), "no marks, no Status property: {text}");
         assert!(!text.contains("IFCPROPERTYENUMERATEDVALUE"), "{text}");
+        assert!(!text.contains("IFCPROPERTYENUMERATION"), "no enumeration either: {text}");
     }
 
     #[test]

@@ -211,13 +211,13 @@ mod tests {
         opts.include_demolished = true;
         let text = write_model(&m, &Scene3d::build(&m), &opts);
         assert!(text.contains("'Pset_DoorCommon'") && text.contains("'Pset_WindowCommon'"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.DEMOLISH.)),$)"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('DEMOLISH')),#"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
         // An unmarked window in a new wall reads NEW, without a mark of its own.
         let mut m = model(&[OpeningKind::Window]);
         m.set_status("wall", ArchId(0), Some(ObjectStatus::New));
         let text = export(&m);
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "the window follows its wall: {text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "the window follows its wall: {text}");
     }
 
     #[test]

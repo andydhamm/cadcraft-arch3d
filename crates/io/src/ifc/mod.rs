@@ -135,9 +135,25 @@ pub(crate) struct Ctx<'a> {
     pub(crate) storeys: Vec<Storey>,
     /// Each wall's `IfcWall`, by `ArchId` number: written by `walls`, read by `openings`.
     pub(crate) walls: BTreeMap<u32, Ref>,
+    /// The one `IfcPropertyEnumeration` named `PEnum_ElementStatus`, written at the first
+    /// `Status` and reused by every one after it; `None` until a marked drawing asks for it.
+    status_enumeration: Option<Ref>,
+    /// Property sets collected during the emit, flushed once at the end so two writes of one
+    /// set name for one object merge into one `IfcPropertySet`, never two.
+    pending_psets: Vec<PendingPset>,
     contained: BTreeMap<usize, Vec<Ref>>,
     site_contained: Vec<Ref>,
     spaces: BTreeMap<usize, Vec<Ref>>,
+}
+
+/// One property set's properties as an element module asked for them, before the flush
+/// merges writes of one set name for one object into a single `IfcPropertySet`.
+struct PendingPset {
+    name: String,
+    owner: String,
+    singles: Vec<(String, P)>,
+    enums: Vec<(String, String)>,
+    related: Vec<Ref>,
 }
 
 // The element modules (filled by the phase-12 segments) call every helper here.
@@ -267,6 +283,8 @@ impl<'a> Ctx<'a> {
             building,
             storeys,
             walls: BTreeMap::new(),
+            status_enumeration: None,
+            pending_psets: Vec::new(),
             contained: BTreeMap::new(),
             site_contained: Vec::new(),
             spaces: BTreeMap::new(),
@@ -349,30 +367,69 @@ impl<'a> Ctx<'a> {
         self.w.add(entity, params)
     }
 
-    /// A property set `name` of single values on `related`: `IfcPropertySingleValue`s, the
-    /// `IfcPropertySet` (id `pset/<name>/<owner>`) and its `IfcRelDefinesByProperties`
-    /// (`rel/props/<name>/<owner>`). `owner` names the object, e.g. `wall/3`.
-    pub(crate) fn pset(&mut self, name: &str, owner: &str, props: Vec<(&str, P)>, related: &[Ref]) -> Ref {
-        let values: Vec<Ref> = props.into_iter().map(|(n, v)| self.w.add("IfcPropertySingleValue", vec![P::str(n), P::Null, v, P::Null])).collect();
-        let set =
-            self.w.add("IfcPropertySet", vec![P::str(global_id(&format!("pset/{name}/{owner}"))), P::Null, P::str(name), P::Null, P::refs(&values)]);
-        self.rel("IfcRelDefinesByProperties", &format!("rel/props/{name}/{owner}"), vec![P::refs(related), P::Ref(set)]);
-        set
+    /// A property set `name` of single values on `related`, collected for the flush at the
+    /// end (id `pset/<name>/<owner>`, `IfcRelDefinesByProperties` `rel/props/<name>/<owner>`).
+    /// `owner` names the object, e.g. `wall/3`.
+    pub(crate) fn pset(&mut self, name: &str, owner: &str, props: Vec<(&str, P)>, related: &[Ref]) {
+        self.pending_psets.push(PendingPset {
+            name: name.into(),
+            owner: owner.into(),
+            singles: props.into_iter().map(|(n, v)| (n.to_string(), v)).collect(),
+            enums: Vec::new(),
+            related: related.to_vec(),
+        });
     }
 
-    /// A property set `name` with single values and enumerated values (`enums` are the
-    /// `PEnum_*` words, e.g. `("Status", "EXISTING")`), in one `IfcPropertySet`.
-    pub(crate) fn pset_mixed(&mut self, name: &str, owner: &str, singles: Vec<(&str, P)>, enums: Vec<(&str, &'static str)>, related: &[Ref]) -> Ref {
-        let mut values: Vec<Ref> =
-            singles.into_iter().map(|(n, v)| self.w.add("IfcPropertySingleValue", vec![P::str(n), P::Null, v, P::Null])).collect();
-        values.extend(enums.into_iter().map(|(n, word)| {
-            let value = P::List(vec![P::TypedExact("PEnum_ElementStatus", Box::new(P::Enum(word)))]);
-            self.w.add("IfcPropertyEnumeratedValue", vec![P::str(n), P::Null, value, P::Null])
-        }));
-        let set =
-            self.w.add("IfcPropertySet", vec![P::str(global_id(&format!("pset/{name}/{owner}"))), P::Null, P::str(name), P::Null, P::refs(&values)]);
-        self.rel("IfcRelDefinesByProperties", &format!("rel/props/{name}/{owner}"), vec![P::refs(related), P::Ref(set)]);
-        set
+    /// A property set `name` with single values and enumerated values (`enums` are
+    /// `(property, IfcLabel)` pairs, e.g. `("Status", "EXISTING")`), collected for the flush.
+    pub(crate) fn pset_mixed(&mut self, name: &str, owner: &str, singles: Vec<(&str, P)>, enums: Vec<(&str, &'static str)>, related: &[Ref]) {
+        self.pending_psets.push(PendingPset {
+            name: name.into(),
+            owner: owner.into(),
+            singles: singles.into_iter().map(|(n, v)| (n.to_string(), v)).collect(),
+            enums: enums.into_iter().map(|(n, w)| (n.to_string(), w.to_string())).collect(),
+            related: related.to_vec(),
+        });
+    }
+
+    /// Write the collected property sets, merging writes of one set name for one object
+    /// into one `IfcPropertySet`. `PEnum_ElementStatus` is the enumeration's *name*, not
+    /// a type: its values are `IfcLabel`s, written once, and an `IfcPropertyEnumeratedValue`'s
+    /// fourth parameter refers to it.
+    fn flush_psets(&mut self) {
+        let pending = std::mem::take(&mut self.pending_psets);
+        let mut groups: Vec<PendingPset> = Vec::new();
+        for p in pending {
+            match groups.iter_mut().find(|g| g.name == p.name && g.owner == p.owner) {
+                Some(g) => {
+                    g.singles.extend(p.singles);
+                    g.enums.extend(p.enums);
+                }
+                None => groups.push(p),
+            }
+        }
+        let enumeration = groups.iter().any(|g| !g.enums.is_empty()).then(|| {
+            let values: Vec<P> = ["NEW", "EXISTING", "DEMOLISH", "TEMPORARY", "OTHER", "NOTKNOWN", "UNSET"]
+                .iter()
+                .map(|word| P::typed("IFCLABEL", P::str(*word)))
+                .collect();
+            let r = self.w.add("IfcPropertyEnumeration", vec![P::str("PEnum_ElementStatus"), P::List(values), P::Null]);
+            self.status_enumeration = Some(r);
+            r
+        });
+        for g in groups {
+            let mut values: Vec<Ref> =
+                g.singles.into_iter().map(|(n, v)| self.w.add("IfcPropertySingleValue", vec![P::str(n), P::Null, v, P::Null])).collect();
+            values.extend(g.enums.into_iter().map(|(n, word)| {
+                let value = P::List(vec![P::typed("IFCLABEL", P::str(word))]);
+                self.w.add("IfcPropertyEnumeratedValue", vec![P::str(n), P::Null, value, enumeration.map_or(P::Null, P::Ref)])
+            }));
+            let set = self.w.add(
+                "IfcPropertySet",
+                vec![P::str(global_id(&format!("pset/{}/{}", g.name, g.owner))), P::Null, P::str(g.name.clone()), P::Null, P::refs(&values)],
+            );
+            self.rel("IfcRelDefinesByProperties", &format!("rel/props/{}/{}", g.name, g.owner), vec![P::refs(&g.related), P::Ref(set)]);
+        }
     }
 
     /// The `PEnum_ElementStatus` word the object `id` of `kind` reads as in the export model,
@@ -396,6 +453,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn finish(mut self, opts: &IfcOptions) -> String {
+        self.flush_psets();
         for (slot, spaces) in std::mem::take(&mut self.spaces) {
             if let Some(s) = self.storeys.get(slot) {
                 let (level, storey) = (s.level, s.entity);
@@ -500,8 +558,8 @@ mod tests {
         opts.include_demolished = true;
         let all = write_model(&model, &scene, &opts);
         assert_eq!(all.matches("=IFCWALL(").count(), 2, "both walls with the choice");
-        assert!(all.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.DEMOLISH.)),$)"), "{all}");
-        assert!(all.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.EXISTING.)),$)"), "{all}");
+        assert!(all.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('DEMOLISH')),#"), "{all}");
+        assert!(all.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#"), "{all}");
         // Every reference is defined, with and without the choice.
         for (name, text) in [("default", &plain), ("with demolished", &all)] {
             let inst = instances(text);
@@ -512,6 +570,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn two_writes_of_one_set_for_one_object_merge_into_one() {
+        let model = ArchModel::default();
+        let scene = Scene3d::default();
+        let mut ctx = Ctx::new(&model, &scene);
+        let r = ctx.w.add("IfcWall", vec![]);
+        ctx.pset("Pset_Test", "x/0", vec![("A", P::Int(1))], &[r]);
+        ctx.pset("Pset_Test", "x/0", vec![("B", P::Int(2))], &[r]);
+        let text = ctx.finish(&IfcOptions::default());
+        assert_eq!(text.matches("=IFCPROPERTYSET(").count(), 1, "one set, not two: {text}");
+        assert!(text.contains("IFCPROPERTYSINGLEVALUE('A',$,1,$)") && text.contains("IFCPROPERTYSINGLEVALUE('B',$,2,$)"), "{text}");
+        assert_eq!(text.matches("IFCRELDEFINESBYPROPERTIES").count(), 1, "one relation: {text}");
     }
 
     #[test]

@@ -121,7 +121,7 @@ mod tests {
         m.set_status("room", ArchId(0), Some(ObjectStatus::New));
         let text = export(&m);
         assert!(text.contains("'Pset_MemberCommon'") && text.contains("'Pset_ColumnCommon'"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
         assert!(!export(&deck_model()).contains("'Status'"), "an unmarked deck carries no Status");
     }
 

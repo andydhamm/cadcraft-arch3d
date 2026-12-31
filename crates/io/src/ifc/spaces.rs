@@ -188,7 +188,7 @@ mod tests {
         m.set_status("room", cadcraft_doc::arch::ArchId(m.rooms[0].id.0), Some(ObjectStatus::New));
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
         assert!(text.contains("'CADCraft_Status'"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
         // A living room has no status, marked or not.
         let mut plain = room_model();
         plain.set_status("room", cadcraft_doc::arch::ArchId(plain.rooms[0].id.0), Some(ObjectStatus::New));

@@ -156,8 +156,8 @@ mod tests {
         m.set_status("stair", cadcraft_doc::arch::ArchId(1), Some(ObjectStatus::New));
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
         assert!(text.contains("'Pset_StairCommon'"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.NEW.)),$)"), "{text}");
-        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.EXISTING.)),$)"), "the unmarked stairs read existing");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#"), "the unmarked stairs read existing");
     }
 
     #[test]
