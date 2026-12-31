@@ -318,13 +318,11 @@ fn format_length(model: &ArchModel, meters: f64) -> String {
 }
 
 /// Format the stock/board column.
-fn format_stock(model: &ArchModel, longest: f64, stock: f64) -> String {
-    if longest > stock {
-        // "over 20 ft" / "over 6 m"
-        // Assuming metric for now.
-        format!("over {}", format_length(model, stock))
-    } else {
-        format_length(model, stock)
+fn format_stock(model: &ArchModel, longest: f64, stock: Option<f64>) -> String {
+    match stock {
+        Some(s) if longest > s => format!("over {}", format_length(model, s)),
+        Some(s) => format_length(model, s),
+        None => String::new(),
     }
 }
 
