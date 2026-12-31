@@ -243,7 +243,16 @@ pub fn validate_corner(model: &ArchModel, a: &Opening, b: &Opening, post: f64) -
             return Err(bad(format!("opening {} is a {:?}: only windows are joined at a corner", opening_label(o.id), o.kind)));
         }
         if !is_plain_window(o) {
-            return Err(bad(format!("opening {} is not a plain window: only flat windows are joined at a corner", opening_label(o.id))));
+            let kind = match o.opening_type() {
+                cadcraft_doc::arch::OpeningType::Window(w) => match w.projection {
+                    Projection::Bay => "bay",
+                    Projection::Box => "box bay",
+                    Projection::Bow => "bow",
+                    Projection::Flat => "window",
+                },
+                _ => "window",
+            };
+            return Err(bad(format!("opening {} is a {} window: only flat windows are joined at a corner", opening_label(o.id), kind)));
         }
         if o.shutters.is_some() {
             return Err(bad(format!("opening {} has shutters: take them off before joining at a corner", opening_label(o.id))));

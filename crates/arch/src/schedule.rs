@@ -110,7 +110,13 @@ fn opening_identity(model: &ArchModel, item: &Opening) -> Option<String> {
             let w = mm(item.width)?;
             let h = mm(item.height)?;
             let s = mm(item.sill)?;
-            Some(format!("{}|{}|{}|{}", item.style.trim().to_ascii_lowercase(), w, h, s))
+            let mut key = format!("{}|{}|{}|{}", item.style.trim().to_ascii_lowercase(), w, h, s);
+            // A corner window is its own row: the corner column names its partner, which
+            // differs from window to window.
+            if let Some(corner) = &item.corner {
+                key.push_str(&format!("|corner:o{}", corner.other.0));
+            }
+            Some(key)
         }
         _ => None,
     }
