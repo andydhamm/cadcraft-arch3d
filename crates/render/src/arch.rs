@@ -112,6 +112,28 @@ pub fn build_arch(d: &Drawing, opts: &Options, plotting: bool) -> DisplayList {
 /// [`build_arch`] with the plan annotation given (the active view's, made at `plan_level`) and the scale it is drawn
 /// at.
 pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::plan::PlanAnnotation, scale: Scale) -> DisplayList {
+    // The plan is of the house as it will be: existing and new objects only. Take the copy
+    // once here and draw the staged drawing throughout, so the walls join without the
+    // demolished ones and their openings go with them.
+    let mut owned: Option<Drawing> = None;
+    let mut owned_ann: Option<cadcraft_arch::plan::PlanAnnotation> = None;
+    let staged = cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After);
+    let d = match &staged {
+        Some(arch) => {
+            let mut staged_drawing = d.clone();
+            staged_drawing.arch = arch.clone();
+            owned = Some(staged_drawing);
+            owned.as_ref().map_or(d, |drawing| drawing)
+        }
+        None => d,
+    };
+    let ann = match &staged {
+        Some(_) => {
+            owned_ann = Some(crate::arch_plan::plan_annotation(d));
+            owned_ann.as_ref().map_or(ann, |annotation| annotation)
+        }
+        None => ann,
+    };
     let mut list = DisplayList::default();
     // Reference lines sit beneath the wall poché.
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, true);

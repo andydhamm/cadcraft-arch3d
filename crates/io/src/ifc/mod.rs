@@ -69,6 +69,9 @@ pub fn write_drawing(d: &Drawing, opts: &IfcOptions) -> String {
 
 /// `model` (with `scene`, its 3D build) as an IFC4 file.
 pub fn write_model(model: &ArchModel, scene: &Scene3d, opts: &IfcOptions) -> String {
+    // Until the exports item, the export holds the house as it will be: existing and new only.
+    let staged = cadcraft_arch::stage::at_stage(model, cadcraft_arch::stage::Stage::After);
+    let model = staged.as_ref().unwrap_or(model);
     let mut ctx = Ctx::new(model, scene);
     walls::emit(&mut ctx);
     materials::emit(&mut ctx);
