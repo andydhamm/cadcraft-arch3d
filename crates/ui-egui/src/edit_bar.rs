@@ -570,9 +570,10 @@ fn submit_ask(app: &mut CadApp, pane: &str) {
             if let Some(map) = params.as_object_mut() {
                 map.insert(key.to_string(), answer);
             }
+            let shown = format!("{command} {params}");
             let _ = app.run(command, params);
             if app.session.summary()["running"].is_null() {
-                app.session.echo(format!("{command} {params}"));
+                app.session.echo(shown);
                 app.start(command);
             }
         }
