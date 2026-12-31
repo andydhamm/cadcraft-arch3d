@@ -370,7 +370,7 @@ const FIT_BOTH: &str = "`fit` works out the risers: leave `risers` out";
 /// takes. Refused when the stair leads to no other floor.
 fn fit_rise(cmd: &str, s: &Session, st: &Stair) -> Result<f64> {
     let elevation = |i: u32| s.doc().ok().and_then(|d| d.arch.levels.get(i as usize)).map(|l| l.elevation);
-    let no_floor = || bad(cmd, format!("`fit`: s{} leads to no other floor", st.id.0));
+    let no_floor = || -> Result<f64> { Err(bad(cmd, format!("`fit`: s{} leads to no other floor", st.id.0))) };
     let (Some(lower), Some(upper)) = (elevation(st.from_level), elevation(st.to_level)) else {
         return no_floor();
     };
