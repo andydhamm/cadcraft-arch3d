@@ -114,11 +114,11 @@ fn run_join(s: &mut Session, v: &Value) -> crate::Result<Value> {
             out.ok_or_else(|| bad(JOIN, format!("`ids`: unknown opening `{}`", ids[0])))
         }
         Some(Err(e)) => {
-            restore_join(model, keep.as_ref(), Some(&other));
+            restore_join(model, Some(&keep), Some(&other));
             Err(bad(JOIN, format!("`ids`: {}", e)))
         }
         None => {
-            restore_join(model, keep.as_ref(), Some(&other));
+            restore_join(model, Some(&keep), Some(&other));
             Err(bad(JOIN, format!("`ids`: unknown opening `{}`", ids[0])))
         }
     }
@@ -131,7 +131,7 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
     let d = model.openings.iter().find(|o| o.id == id).ok_or_else(|| bad(UNJOIN, format!("`id`: unknown opening `{id}`")))?;
 
     if d.kind == OpeningKind::Door {
-        if let Some(saved) = d.joined.as_ref().map(joined_doors).filter(|s| s.len() == 2) {
+        if let Some(saved) = d.joined.as_deref().map(joined_doors).filter(|s| s.len() == 2) {
             let width = joined_width(&saved);
             if (d.width - width).abs() <= SAME_SIZE_EPS
                 && (d.height - saved[0].height).abs() <= SAME_SIZE_EPS
@@ -162,8 +162,8 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
     let each = (d.width - SPLIT_GAP) / 2.0;
     let left_offset = d.offset - d.width / 2.0 + each / 2.0;
     let right_offset = d.offset + d.width / 2.0 - each / 2.0;
-    let left_ty = OpeningType::Door(single_ty(&ty, Hinge::Left));
-    let right_ty = OpeningType::Door(single_ty(&ty, Hinge::Right));
+    let left_ty = OpeningType::Door(single_ty(&ty));
+    let right_ty = OpeningType::Door(single_ty(&ty));
 
     model.remove_opening(d.id);
     if validate_placement(model, host, left_offset, each, sill, height, OpeningKind::Door, &left_ty, None).is_err()
@@ -173,8 +173,8 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
         return Err(bad(UNJOIN, format!("`id`: {} does not fit as two doors", id)));
     }
 
-    let left = single_opening(&before, host, left_offset, each, sill, height, left_ty);
-    let right = single_opening(&before, host, right_offset, each, sill, height, right_ty);
+    let left = single_opening(&before, host, left_offset, each, sill, height, left_ty, Hinge::Left);
+    let right = single_opening(&before, host, right_offset, each, sill, height, right_ty, Hinge::Right);
     let a = model.push_opening(left);
     let b = model.push_opening(right);
     doc.touch_arch();
@@ -314,16 +314,16 @@ fn restore_from_joined(model: &mut cadcraft_doc::arch::ArchModel, d: &Opening, j
     out
 }
 
-/// One single door of a double one: the double door's own type with one leaf and this side's hinge.
-fn single_ty(ty: &DoorType, hinge: Hinge) -> DoorType {
+/// One single door of a double one: the double door's own type with one leaf.
+fn single_ty(ty: &DoorType) -> DoorType {
     let mut single = ty.clone();
     single.leaves = 1;
     single.leaves_set = true;
-    single.hinge = hinge;
     single
 }
 
-fn single_opening(base: &Opening, host: ArchId, offset: f64, width: f64, sill: f64, height: f64, ty: OpeningType) -> Opening {
+/// The `hinge` of one of the two doors, on its outer side.
+fn single_opening(base: &Opening, host: ArchId, offset: f64, width: f64, sill: f64, height: f64, ty: OpeningType, hinge: Hinge) -> Opening {
     let allowance = base.rough_width - base.width;
     let mut o = base.clone();
     o.host = host;
@@ -334,6 +334,7 @@ fn single_opening(base: &Opening, host: ArchId, offset: f64, width: f64, sill: f
     o.height = height;
     o.rough_height = height + allowance;
     o.joined = None;
+    o.hinge = hinge;
     o.set_type(ty);
     o
 }
