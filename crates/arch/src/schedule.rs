@@ -337,7 +337,7 @@ fn framing_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
 /// One cell of a framing row, for the column `column`; empty for a column framing does not have.
 fn framing_cell(model: &ArchModel, row: &CountRow, column: &str) -> String {
     match column {
-        "role" => role_words(&row.role).to_string(),
+        "role" => role_words(&row.role),
         "size" => row.size.clone(),
         "count" => row.count.to_string(),
         "length" => format!("{:.3}", row.cut_length),
@@ -370,8 +370,9 @@ fn board_label(model: &ArchModel, row: &CountRow) -> String {
     }
 }
 
-/// The role of a count row in plain words, as the `role` column reads it.
-fn role_words(role: &str) -> &'static str {
+/// The role of a count row in plain words, as the `role` column reads it. A role this program does
+/// not know reads as it is written.
+fn role_words(role: &str) -> String {
     match role {
         "corner" => "corner stud",
         "king" => "king stud",
@@ -383,7 +384,7 @@ fn role_words(role: &str) -> &'static str {
         "deckRim" => "deck rim",
         "deckBeam" => "deck beam",
         "deckPost" => "deck post",
-        other => other,
+        other => other.to_string(),
     }
 }
 
