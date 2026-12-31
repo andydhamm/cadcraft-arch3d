@@ -700,10 +700,9 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
         let under = cut_meet(ring, *z, &unders, &kinks_for(*z, &pieces, false, u_lo, u_hi), -d.overhang);
         let top_plane = z.raised(lift);
         let top = cut_meet(ring, top_plane, &tops, &kinks_for(top_plane, &pieces, true, u_lo, u_hi), -d.overhang);
-        if under.is_none() || top.is_none() {
+        let (Some(under_ring), Some(top_ring)) = (under, top) else {
             return Err("the dormer's roof does not come back to the main roof: make it narrower, lower or flatter".to_string());
-        }
-        let (under_ring, top_ring) = (under.unwrap(), top.unwrap());
+        };
         if under_ring.iter().chain(&top_ring).any(|p| p.y > FAR / 2.0) {
             return Err("the dormer's roof does not come back to the main roof: make it narrower, lower or flatter".to_string());
         }

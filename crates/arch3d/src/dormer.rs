@@ -270,7 +270,9 @@ fn facet_solid(b: &Built, f: &cadcraft_arch::dormer::Facet) -> Option<Mesh> {
                 out.push(a.lerp(*b, (u - a.x) / (b.x - a.x)));
             }
         }
-        out.push(*meet.last().unwrap());
+        if let Some(last) = meet.last() {
+            out.push(*last);
+        }
         out
     };
     let us: Vec<f64> = u_meet
