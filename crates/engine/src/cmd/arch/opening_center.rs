@@ -181,7 +181,10 @@ fn centre(model: &ArchModel, o: &Opening, on: On, want: Option<ArchId>) -> Resul
                     _ => best,
                 }),
             };
-            chosen.map_or_else(|| Err(bad(CMD, format!("`on`: no room lies beside {} at {}", wall_label(o.host), opening_label(o.id)))), Ok)
+            chosen.map_or_else(
+                || Err(bad(CMD, format!("`on`: no room lies beside {} at {}", wall_label(o.host), opening_label(o.id)))),
+                |(_, middle)| Ok(middle),
+            )
         }
     }
 }
