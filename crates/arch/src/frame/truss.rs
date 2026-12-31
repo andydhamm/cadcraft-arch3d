@@ -410,8 +410,9 @@ mod tests {
     use cadcraft_geom::Vec2;
 
     /// A real 2x4, so every fixture has a board that can stand.
+    /// A real 2x4 (38 × 89 mm), used when the standard's name is not found.
     fn size() -> LumberSize {
-        LumberSize::named("2x4")
+        LumberSize::named("2x4").unwrap_or(LumberSize { plies: 1, width: 0.038, depth: 0.089, ..LumberSize::default() })
     }
 
     fn shape(kind: TrussKind, span: f64, foot: f64, pitch: f64) -> Shape {
