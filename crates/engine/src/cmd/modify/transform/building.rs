@@ -88,21 +88,21 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
     let has = |kind: &'static str, id: ArchId| objs.contains(&(kind, id));
     let label = |kind: &str, id: ArchId| {
         let prefix = match kind {
-            "stair" => 's',
-            "room" => 'r',
-            "wall" => 'w',
-            "opening" => 'o',
-            "roof" => 'rf',
-            "cabinet" => 'cb',
-            "fixture" => 'fx',
-            "tray" => 'tr',
-            "soffit" => 'sf',
-            "railing" => 'rl',
-            "plant" => 'pl',
-            "lightfixture" => 'lf',
-            "moldingline" => 'ml',
-            "electrical" => 'el',
-            _ => '?',
+            "stair" => "s",
+            "room" => "r",
+            "wall" => "w",
+            "opening" => "o",
+            "roof" => "rf",
+            "cabinet" => "cb",
+            "fixture" => "fx",
+            "tray" => "tr",
+            "soffit" => "sf",
+            "railing" => "rl",
+            "plant" => "pl",
+            "lightfixture" => "lf",
+            "moldingline" => "ml",
+            "electrical" => "el",
+            _ => "?",
         };
         format!("{prefix}{}", id.0)
     };
@@ -130,11 +130,7 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
             let going = outline.iter().filter(|w| has("wall", **w)).count();
             if roof.manual || roof.hand_edited {
                 // A manual or hand-edited roof is copied when it or all its walls are selected.
-                if going == 0 || (copy && going == outline.len()) {
-                    Go::Whole
-                } else {
-                    Go::Along
-                }
+                if going == 0 || (copy && going == outline.len()) { Go::Whole } else { Go::Along }
             } else if copy {
                 // An automatic roof is never copied: it will automatically cover the new house.
                 Go::Stay("it follows the walls under it: copy them with it".into())
