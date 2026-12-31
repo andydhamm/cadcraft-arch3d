@@ -92,11 +92,12 @@ fn edge_stretch(unit: Vec2, wall: &Wall, a: Vec2, b: Vec2) -> Option<(f64, f64)>
         return None;
     }
     let along = dir * (1.0 / len);
-    // Parallel to the wall, and within half the wall plus the margin of its middle line.
+    // Parallel to the wall, and within the wall plus the margin of its middle line. A room polygon can
+    // lie a full thickness away when the wall was drawn from its outer face.
     let across_wall = unit.x * along.y - unit.y * along.x;
     let perp = Vec2::new(-unit.y, unit.x);
     let near = from.dot(perp).abs();
-    if !near.is_finite() || across_wall.abs() > PARALLEL || near > wall.thickness / 2.0 + FACE_MARGIN {
+    if !near.is_finite() || across_wall.abs() > PARALLEL || near > wall.thickness + FACE_MARGIN {
         return None;
     }
     let mut s0 = from.dot(unit);
@@ -176,10 +177,17 @@ fn centre(model: &ArchModel, o: &Opening, on: On, want: Option<ArchId>) -> Resul
                 // The room named, whichever side of the wall it lies on.
                 Some(_) => found.into_iter().next(),
                 // Without `room`, the room on the wall's left; one on the right only when there is none.
-                None => found.iter().fold(None, |best, now| match best {
-                    Some((was_left, _)) if was_left || !now.0 => Some(*now),
-                    _ => best,
-                }),
+                None => {
+                    let mut chosen: Option<(bool, f64)> = None;
+                    for now in &found {
+                        match chosen {
+                            None => chosen = Some(*now),
+                            Some((was_left, _)) if !was_left && now.0 => chosen = Some(*now),
+                            Some(_) => {}
+                        }
+                    }
+                    chosen
+                }
             };
             chosen.map_or_else(
                 || Err(bad(CMD, format!("`on`: no room lies beside {} at {}", wall_label(o.host), opening_label(o.id)))),
