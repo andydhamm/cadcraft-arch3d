@@ -1,6 +1,7 @@
 //! `arch.next` — the next object under a plan point.
 
 use cadcraft_doc::Handle;
+use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad};
@@ -8,14 +9,13 @@ use crate::{Result, Session};
 
 const CMD: &str = "arch.next";
 
-fn point(v: &Value) -> Option<(f64, f64)> {
+fn point(v: &Value) -> Option<Vec2> {
     let a = v.as_array()?;
     if a.len() < 2 {
         return None;
     }
-    let x = a[0].as_f64()?;
-    let y = a[1].as_f64()?;
-    (x.is_finite() && y.is_finite()).then_some((x, y))
+    let (x, y) = (a[0].as_f64()?, a[1].as_f64()?);
+    (x.is_finite() && y.is_finite()).then_some(Vec2::new(x, y))
 }
 
 fn reach_param(v: Option<&Value>) -> Result<Option<f64>> {
@@ -29,7 +29,7 @@ fn reach_param(v: Option<&Value>) -> Result<Option<f64>> {
 }
 
 fn default_reach(s: &Session) -> f64 {
-    (s.pixel_size() * s.pickbox as f64 * 1.5).min(10.0)
+    (s.pixel_size() * s.settings.pickbox as f64 * 1.5).min(10.0)
 }
 
 fn key(h: Handle) -> String {
