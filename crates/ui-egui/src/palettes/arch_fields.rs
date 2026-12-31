@@ -193,22 +193,6 @@ fn fixture_kinds() -> Vec<String> {
     FixtureKind::ALL.iter().map(|k| k.key().to_string()).collect()
 }
 
-fn door_set_choices() -> Vec<String> {
-    [
-        "hardware:door-passage-knob",
-        "hardware:door-privacy-knob",
-        "hardware:door-entry-knob",
-        "hardware:door-passage-lever",
-        "hardware:door-privacy-lever",
-        "hardware:door-entry-lever",
-        "hardware:door-entry-handleset",
-        "hardware:door-deadbolt",
-    ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
-}
-
 fn default_hardware_from(o: &cadcraft_doc::arch::Opening) -> cadcraft_doc::arch::DoorHardware {
     o.hardware.clone().unwrap_or_default()
 }
