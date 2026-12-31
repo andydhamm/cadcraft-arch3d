@@ -548,6 +548,43 @@ mod tests {
     }
 
     #[test]
+    fn a_hole_across_both_bends_leaves_no_long_sliver() {
+        // Slope 2 then 0.5: the underside bends at y = 1 and the top at y = 0.88, so
+        // the strip between them is narrow. A dormer's hole crosses both bends.
+        let p = plane(vec![[0.0, 0.0], [1.0, 2.0], [4.0, 3.5]], false);
+        let under = Height::under(&p, 2.4).unwrap();
+        let top = under.thick(p.thickness);
+        let hole = vec![
+            Vec2::new(3.8, 0.9),
+            Vec2::new(4.0, 0.96),
+            Vec2::new(4.0, 0.6),
+            Vec2::new(6.0, 0.6),
+            Vec2::new(6.0, 0.96),
+            Vec2::new(6.2, 0.9),
+            Vec2::new(6.2, 1.133),
+            Vec2::new(6.0, 1.193),
+            Vec2::new(5.755, 1.267),
+            Vec2::new(5.0, 1.914),
+            Vec2::new(4.245, 1.267),
+            Vec2::new(4.0, 1.193),
+            Vec2::new(3.8, 1.133),
+        ];
+        let cut = solid(&[RoofBlock { holes: vec![hole], ..RoofBlock::new(p.ring, under, top) }], "roof", ArchId(1)).unwrap();
+        assert!(cut.is_manifold());
+        let p = |i: u32| cut.positions[i as usize].map(f64::from);
+        for t in cut.indices.chunks(3) {
+            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+            let (ab, ac) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+            let area = 0.5
+                * ((ab[1] * ac[2] - ab[2] * ac[1]).powi(2) + (ab[2] * ac[0] - ab[0] * ac[2]).powi(2) + (ab[0] * ac[1] - ab[1] * ac[0]).powi(2))
+                    .sqrt();
+            let longest =
+                [ab, ac, [c[0] - b[0], c[1] - b[1], c[2] - b[2]]].iter().map(|v| v.iter().map(|x| x * x).sum::<f64>().sqrt()).fold(0.0, f64::max);
+            assert!(!(longest > 1.0 && area < 0.01), "a long thin triangle {a:?} {b:?} {c:?} (area {area})");
+        }
+    }
+
+    #[test]
     fn an_unusable_plane_has_no_solid() {
         let good = plane(vec![[0.0, 0.0], [4.0, 2.0]], false);
         assert!(profiled(&good, 2.4, "roof", ArchId(1)).is_some());

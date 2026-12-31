@@ -294,4 +294,49 @@ for what, extra in [
     if not errors(se):
         fail(f'a dormer {what} is refused')
 print('ok: hostile dormers are refused')
+
+# 8. Advice that would fit: every value a refusal names is taken as a retry of
+#    the same command and stands. On a bent roof the pitch is fitted to the
+#    steep lower slope, so advice worked out on the raw dormer used to name a
+#    wall height the fitted pitch then refused (mansard, at [5, 0.3], gable:
+#    `wallHeight` 0.62, refused again with 1.65 m past the top).
+def try_advice(style, pitch, params, what):
+    rc, rr, so, se = run(BOX + [cmd('roomdetect', {}), roof(style, pitch), cmd('dormer', params)], expect_ok=False)
+    errs = errors(se)
+    if rc == 0 or not errs:
+        return 0
+    if 'it would fit with ' not in errs[0]:
+        return 0
+    tried = 0
+    for way in errs[0].split('it would fit with ', 1)[1].split(', or '):
+        name = way.split('`')[1]
+        rest = way.split('`', 2)[2].strip()
+        if name == 'at':
+            value = [float(v) for v in rest[1:rest.index(']')].split(',')]
+        else:
+            value = float(rest.split()[0])
+        retry = dict(params); retry[name] = value
+        rc, rr, so, se = run(BOX + [cmd('roomdetect', {}), roof(style, pitch), cmd('dormer', retry)], expect_ok=False)
+        if rc != 0 or errors(se):
+            fail(f'{what}: the advice `{name}` {value} does not build: {errors(se)[:1]} (from {errs[0]})')
+        tried += 1
+    return tried
+
+total = 0
+for style, pitch, ats in [('gambrel', 20, [[5, 0.6], [5, 1.5], [5, 2.0]]),
+                          ('mansard', 30, [[5, 0.3], [5, 1.0], [5, 1.5]])]:
+    for kind in ['gable', 'hip', 'shed', 'arched', 'eyebrow']:
+        for at in ats:
+            params = {"at": at, "kind": kind, "width": 3.4, "wallHeight": 1.4, "pitch": 12,
+                      "windowWidth": 1.4, "windowHeight": 0.9}
+            if kind == 'arched':
+                params.update({"rise": 1.2, "overhang": 0.05})
+            if kind == 'eyebrow':
+                params.update({"rise": 1.4, "overhang": 0.15, "wallHeight": 0.0, "windowHeight": 0.3})
+            if kind == 'shed':
+                params.update({"pitch": 4})
+            total += try_advice(style, pitch, params, f'{kind} on {style} at {at}')
+if total < 10:
+    fail(f'the advice sweep named only {total} values to try')
+print(f'ok: {total} advised values across all kinds on both bent roofs each build as a retry')
 print('PASS 04')
