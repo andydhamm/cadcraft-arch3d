@@ -285,6 +285,12 @@ mod tests {
         s.doc().expect("doc").arch.opening(id).expect("opening").offset
     }
 
+    /// A middle worked out from corners is a sum of products, so its last digits may differ.
+    fn assert_near(v: &Value, want: f64, what: &str) {
+        let got = v.as_f64().expect("a number");
+        assert!((got - want).abs() < 1e-9, "{what}: {got} against {want}");
+    }
+
     /// `on: "wall"` is half the wall's own length, measured from its start.
     #[test]
     fn a_door_in_a_wall_four_metres_long_stands_at_two() {
@@ -305,11 +311,11 @@ mod tests {
         s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1})).expect("the west door");
         s.execute("door", &json!({"wall": "w0", "offset": 5.0, "width": 0.9, "height": 2.1})).expect("the east door");
         let west = s.execute("opening.center", &json!({"id": "o0", "on": "room"})).expect("the west room");
-        assert_eq!(west["openings"][0]["offset"], json!(2.025));
+        assert_near(&west["openings"][0]["offset"], 2.025, "the west door");
         assert!((offset_of(&s, ArchId(0)) - 2.025).abs() < 1e-6, "offset {}", offset_of(&s, ArchId(0)));
         let east = s.execute("opening.center", &json!({"ids": ["o1"], "on": "room"})).expect("the east room");
         assert_eq!(east["on"], json!("room"));
-        assert_eq!(east["openings"][0]["offset"], json!(4.975));
+        assert_near(&east["openings"][0]["offset"], 4.975, "the east door");
         assert!((offset_of(&s, ArchId(1)) - 4.975).abs() < 1e-6, "offset {}", offset_of(&s, ArchId(1)));
     }
 
