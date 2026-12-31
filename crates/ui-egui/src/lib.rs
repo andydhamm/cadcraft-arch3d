@@ -41,6 +41,8 @@ pub mod credits;
 pub mod dialogs;
 pub mod docking;
 mod drawing_fonts;
+/// The one table of what can be done with what is selected (phase 35).
+pub(crate) mod edit_actions;
 pub mod fault;
 pub mod floor_control;
 pub mod framework;
