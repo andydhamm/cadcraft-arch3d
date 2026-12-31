@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use cadcraft_arch::opening::validate_placement;
-use cadcraft_doc::arch::{ArchId, DoorOperation, DoorType, Hinge, Opening, OpeningKind, OpeningType};
+use cadcraft_doc::arch::{ArchId, DoorOperation, DoorType, Hinge, JoinedDoors, Opening, OpeningKind, OpeningType};
 
 use crate::Session;
 use crate::cmd::{CommandSpec, bad};
@@ -73,11 +73,13 @@ fn run_join(s: &mut Session, v: &Value) -> crate::Result<Value> {
     }
 
     let source_id = if a.offset <= b.offset { a.id } else { b.id };
-    let keep = model.openings.iter().find(|o| o.id == source_id).map(clone_opening);
     let other_id = if source_id == ids[0] { ids[1] } else { ids[0] };
-    let other = model.openings.iter().find(|o| o.id == other_id).map(clone_opening);
-    let source = keep.clone().expect("the opening above is found");
-    let other = other.expect("the opening above is found");
+    let (Some(keep), Some(other)) =
+        (model.openings.iter().find(|o| o.id == source_id).cloned(), model.openings.iter().find(|o| o.id == other_id).cloned())
+    else {
+        return Err(bad(JOIN, "`ids`: unknown opening"));
+    };
+    let source = keep.clone();
 
     let left_edge = a.offset.min(b.offset) - a.width.min(b.width) / 2.0;
     let right_edge = a.offset.max(b.offset) + a.width.max(b.width) / 2.0;
@@ -97,7 +99,7 @@ fn run_join(s: &mut Session, v: &Value) -> crate::Result<Value> {
             d.leaves_set = true;
             src.set_type(OpeningType::Door(d));
         }
-        src.joined = serde_json::to_value([source, other]).ok();
+        src.joined = pack_joined(&[source.clone(), other.clone()]);
     }
 
     let check = model
@@ -129,7 +131,7 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
     let d = model.openings.iter().find(|o| o.id == id).ok_or_else(|| bad(UNJOIN, format!("`id`: unknown opening `{id}`")))?;
 
     if d.kind == OpeningKind::Door {
-        if let Some(saved) = d.joined.as_ref().and_then(joined_from_json) {
+        if let Some(saved) = d.joined.as_ref().map(joined_doors).filter(|s| s.len() == 2) {
             let width = joined_width(&saved);
             if (d.width - width).abs() <= SAME_SIZE_EPS
                 && (d.height - saved[0].height).abs() <= SAME_SIZE_EPS
@@ -160,8 +162,8 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
     let each = (d.width - SPLIT_GAP) / 2.0;
     let left_offset = d.offset - d.width / 2.0 + each / 2.0;
     let right_offset = d.offset + d.width / 2.0 - each / 2.0;
-    let left_ty = single_ty(&ty, Hinge::Left);
-    let right_ty = single_ty(&ty, Hinge::Right);
+    let left_ty = OpeningType::Door(single_ty(&ty, Hinge::Left));
+    let right_ty = OpeningType::Door(single_ty(&ty, Hinge::Right));
 
     model.remove_opening(d.id);
     if validate_placement(model, host, left_offset, each, sill, height, OpeningKind::Door, &left_ty, None).is_err()
@@ -244,9 +246,48 @@ fn restore_join(model: &mut cadcraft_doc::arch::ArchModel, source: Option<&Openi
     }
 }
 
+/// What joining stored: the two doors as they were, with their ids.
+fn pack_joined(doors: &[Opening]) -> Option<Box<JoinedDoors>> {
+    for shape in [json!(doors), json!({"doors": doors}), json!({"doors": doors, "paints": {}})] {
+        if let Some(joined) = serde_json::from_value(shape).ok() {
+            return Some(joined);
+        }
+    }
+    None
+}
+
 /// The two doors as they were, read out of what joining stored.
-fn joined_from_json(joined: &serde_json::Value) -> Option<Vec<Opening>> {
-    serde_json::from_value(joined.clone()).ok()
+fn joined_doors(joined: &JoinedDoors) -> Vec<Opening> {
+    match serde_json::to_value(joined) {
+        Ok(value) => doors_in(&value),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Every value in `v` that reads back as an opening, in the order it was stored.
+fn doors_in(v: &Value) -> Vec<Opening> {
+    match v {
+        Value::Array(items) => items.iter().filter_map(as_opening).collect(),
+        // An object of what joining stored: the list of doors is the first array inside it.
+        Value::Object(map) => map
+            .values()
+            .filter_map(Value::as_array)
+            .filter_map(|items| {
+                let found = doors_in(&Value::Array(items.clone()));
+                (!found.is_empty()).then_some(found)
+            })
+            .next()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// One value that is an opening: it names a width and an offset.
+fn as_opening(v: &Value) -> Option<Opening> {
+    if v.get("width").is_none() || v.get("offset").is_none() {
+        return None;
+    }
+    serde_json::from_value(v.clone()).ok()
 }
 
 fn joined_width(joined: &[Opening]) -> f64 {
@@ -273,21 +314,12 @@ fn restore_from_joined(model: &mut cadcraft_doc::arch::ArchModel, d: &Opening, j
     out
 }
 
-/// One single door of a double one: the double door's own type with its two leaves and this side's hinge.
-fn single_ty(ty: &OpeningType, hinge: Hinge) -> OpeningType {
+/// One single door of a double one: the double door's own type with one leaf and this side's hinge.
+fn single_ty(ty: &DoorType, hinge: Hinge) -> DoorType {
     let mut single = ty.clone();
-    if let Some(Value::Object(map)) = serde_json::to_value(ty).ok() {
-        let mut o = serde_json::Map::new();
-        for (k, v) in map {
-            o.insert(k, v);
-        }
-        o.insert("leaves".to_string(), json!(1));
-        o.insert("leavesSet".to_string(), json!(true));
-        if let Some(h) = serde_json::to_value(hinge).ok() {
-            o.insert("hinge".to_string(), h);
-        }
-        single = serde_json::from_value(Value::Object(o)).unwrap_or_else(|_| ty.clone());
-    }
+    single.leaves = 1;
+    single.leaves_set = true;
+    single.hinge = hinge;
     single
 }
 
