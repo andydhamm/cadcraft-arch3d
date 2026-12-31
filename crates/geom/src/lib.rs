@@ -21,6 +21,8 @@ pub mod skeleton;
 mod spline;
 mod spline_fit;
 mod spline_geom;
+pub mod tin;
+pub mod tin_ops;
 mod vec;
 
 pub use bounds::Bounds2;
