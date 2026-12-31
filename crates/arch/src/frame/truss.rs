@@ -85,8 +85,12 @@ fn z_on(plane: &[f64; 3], p: Vec2) -> f64 {
     plane[0] * p.x + plane[1] * p.y + plane[2]
 }
 
-fn plane_along_u(plane: &[f64; 3], d: Vec2) -> (f64, f64) {
-    (plane[0] * d.x + plane[1] * d.y, plane[2])
+fn plane_from_u(slope: f64, d: Vec2, u: f64, z: f64) -> [f64; 3] {
+    [slope * d.x, slope * d.y, z - slope * u]
+}
+
+fn under_plane(a: f64, b: f64, d: Vec2) -> [f64; 3] {
+    [b * d.x, b * d.y, a]
 }
 
 fn slope_depth(depth: f64, slope: f64) -> f64 {
@@ -96,7 +100,7 @@ fn slope_depth(depth: f64, slope: f64) -> f64 {
 fn clip(a: f64, b: f64, lo: f64, hi: f64) -> Option<(f64, f64)> {
     let from = a.max(lo);
     let to = b.min(hi);
-    (to - from > MIN_BAR).then_some((from, to))
+    (finite(from) && finite(to) && to - from > MIN_BAR).then_some((from, to))
 }
 
 fn below_span(slope: f64, z0: f64, level: f64, lo: f64, hi: f64) -> Option<(f64, f64)> {
@@ -111,18 +115,13 @@ fn below_span(slope: f64, z0: f64, level: f64, lo: f64, hi: f64) -> Option<(f64,
     }
 }
 
-fn diff_along_u(other: (f64, f64), me: (f64, f64)) -> Option<(f64, f64)> {
-    let slope = other.0 - me.0;
-    let at = other.1 - me.1;
-    if slope > EPS {
-        Some((-EPS, -at / slope))
-    } else if slope < -EPS {
-        Some((-at / slope, EPS))
-    } else if at < 0.0 {
-        Some((-f64::MAX, f64::MAX))
-    } else {
-        None
-    }
+fn make_board(part: &'static str, ring: Vec<Vec2>, z: (f64, f64), along: Vec2, seats: Vec<Seat>, trims: Vec<Trim>) -> Board {
+    let mut board = Board { part, ring, z, along, ..Board::default() };
+    board.bevel = 0.0;
+    board.seats = seats;
+    board.trims = trims;
+    board.material = None;
+    board
 }
 
 impl Shape {
@@ -199,64 +198,63 @@ impl Shape {
         }
     }
 
-    fn trims_for(&self, d: Vec2, u0: f64, u1: f64, top: [f64; 3]) -> Vec<Trim> {
-        let me = plane_along_u(&top, d);
+    fn trim_intervals(&self, d: Vec2, slope: f64, z0: f64, u0: f64, u1: f64) -> Vec<Trim> {
+        let c = z0 - slope * u0;
         let mut out = Vec::new();
         for k in 0..self.under.len() {
             let (lo, hi) = self.under_range(k);
-            let Some((lo, hi)) = clip(lo, hi, u0, u1) else { continue };
-            let under = plane(self.under[k].1, d, self.under[k].0, self.under[k].0 + self.under[k].1 * self.under[k].0);
-            let Some((a, b)) = diff_along_u(plane_along_u(&under, d), me) else { continue };
-            if let Some((from, to)) = clip(a, b, lo, hi) {
-                out.push(Trim::new((from, to), under));
+            let (a, b) = self.under[k];
+            let ds = slope - b;
+            let dc = a - c;
+            let (from, to) = if ds > EPS {
+                (dc / ds, f64::MAX)
+            } else if ds < -EPS {
+                (f64::MIN, dc / ds)
+            } else if c > a {
+                (f64::MIN, f64::MAX)
+            } else {
+                continue;
+            };
+            if let Some((from, to)) = clip(from, to, lo.max(u0), hi.min(u1)) {
+                out.push(Trim::new((from, to), under_plane(a, b, d)));
             }
         }
         out
     }
 
-    fn bottom_bar(&self, d: Vec2, p: Vec2, n: f64, u0: f64, u1: f64, slope: f64, z0: f64) -> Option<Bar> {
-        let depth = f64::from(self.size.depth);
-        let upright = slope_depth(depth, slope);
+    fn bottom_bar(&self, d: Vec2, n: f64, u0: f64, u1: f64, slope: f64, z0: f64) -> Option<Bar> {
+        let p = perp(d);
+        let upright = slope_depth(f64::from(self.size.depth), slope);
         let foot = plane(slope, d, u0, z0);
         let top = plane(slope, d, u0, z0 + upright);
-        let trims = self.trims_for(d, u0, u1, top);
+        let trims = self.trim_intervals(d, slope, z0 + upright, u0, u1);
         Some(Bar {
             piece: Piece::BottomChord,
-            board: Board {
-                part: "truss-bottom-chord",
-                ring: ring(d, p, n, u0, u1, f64::from(self.size.width)),
-                z: (z_on(&foot, point(d, p, n, u0, 0.0)), z_on(&top, point(d, p, n, u0, 0.0))),
-                along: d,
-                bevel: 0.0,
-                tilt: Some([foot, top]),
-                seats: Vec::new(),
+            board: make_board(
+                "truss-bottom-chord",
+                ring(d, p, n, u0, u1, f64::from(self.size.width)),
+                (z_on(&foot, point(d, p, n, u0, 0.0)), z_on(&top, point(d, p, n, u0, 0.0))),
+                d,
+                Vec::new(),
                 trims,
-                material: None,
-            },
+            ),
         })
     }
 
-    fn heel(&self, d: Vec2, p: Vec2, n: f64, outer: f64, inner: f64, always: bool) -> Option<Bar> {
-        let depth = f64::from(self.size.depth);
+    fn heel(&self, d: Vec2, n: f64, outer: f64, inner: f64, always: bool) -> Option<Bar> {
+        let p = perp(d);
         let bottom = self.bottom_top(inner);
         let top = self.under_at(inner);
         if !(always || top - bottom >= MIN_HEEL) || top <= bottom + MIN_BAR {
             return None;
         }
         let (u0, u1) = if outer <= inner { (outer, inner) } else { (inner, outer) };
+        let foot = plane(0.0, d, u0, bottom);
+        let top_plane = plane(0.0, d, u0, top);
+        let trims = self.trim_intervals(d, 0.0, top, u0, u1);
         Some(Bar {
             piece: Piece::Heel,
-            board: Board {
-                part: "truss-heel",
-                ring: ring(d, p, n, u0, u1, f64::from(self.size.width)),
-                z: (bottom, top),
-                along: d,
-                bevel: 0.0,
-                tilt: None,
-                seats: Vec::new(),
-                trims: Vec::new(),
-                material: None,
-            },
+            board: make_board("truss-heel", ring(d, p, n, u0, u1, f64::from(self.size.width)), (bottom, top), d, Vec::new(), trims),
         })
     }
 
@@ -269,7 +267,8 @@ impl Shape {
         lo + t.clamp(0.0, 1.0) * (hi - lo)
     }
 
-    fn web(&self, d: Vec2, p: Vec2, n: f64, bt: f64, tt: f64) -> Option<Bar> {
+    fn web(&self, d: Vec2, n: f64, bt: f64, tt: f64) -> Option<Bar> {
+        let p = perp(d);
         let bu = self.panel(bt);
         let tu = if tt.is_nan() { self.mono_top_panel() } else { self.panel(tt) };
         let bottom = self.bottom_top(bu);
@@ -278,36 +277,14 @@ impl Shape {
             return None;
         }
         let (u0, u1) = if bu <= tu { (bu, tu) } else { (tu, bu) };
-        let depth = f64::from(self.size.depth);
-        let axis = if (tu - bu).abs() > 1e-6 { (top - bottom) / (tu - bu) } else { 0.0 };
-        let upright = slope_depth(depth, axis);
-        // A scissor's bottom chord slopes with the roof, so a web over it cannot sit on a level seat: it starts where
-        // its foot plane lies on the chord.
-        let (bottom_plane, top_plane, seats) = if self.kind == TrussKind::Scissor {
-            let slope = self.chord_slope(bu);
-            let z0 = self.chord_foot(bu) + upright;
-            let foot = plane(slope, d, bu, z0);
-            let top = plane(slope, d, bu, z0 + upright);
-            (foot, top, Vec::new())
-        } else {
-            let foot = plane(axis, d, bu, bottom - upright);
-            let top = plane(axis, d, bu, bottom + upright);
-            let seats = vec![Seat::new((u0, u1), bottom)];
-            (foot, top, seats)
-        };
-        let trims = self.trims_for(d, u0, u1, top_plane);
-        let board = Board {
-            part: "truss-web",
-            ring: ring(d, p, n, u0, u1, f64::from(self.size.width)),
-            z: (z_on(&bottom_plane, point(d, p, n, u0, 0.0)), z_on(&top_plane, point(d, p, n, u0, 0.0))),
-            along: d,
-            bevel: 0.0,
-            tilt: Some([bottom_plane, top_plane]),
-            seats,
-            trims,
-            material: None,
-        };
-        Some(Bar { piece: Piece::Web, board })
+        let foot = plane(0.0, d, u0, bottom);
+        let top_plane = plane(0.0, d, u0, top);
+        let trims = self.trim_intervals(d, 0.0, top, u0, u1);
+        let seats = if self.kind == TrussKind::Scissor { Vec::new() } else { vec![Seat::new((u0, u1), bottom)] };
+        Some(Bar {
+            piece: Piece::Web,
+            board: make_board("truss-web", ring(d, p, n, u0, u1, f64::from(self.size.width)), (bottom, top), d, seats, trims),
+        })
     }
 
     fn mono_top_panel(&self) -> f64 {
@@ -347,23 +324,23 @@ impl Shape {
                 } else {
                     continue;
                 };
-                let end = if side == 0 { mid } else { mid };
-                if (start - end).abs() <= MIN_BAR || (start - end) * dir < MIN_BAR {
+                let end = mid;
+                if (end - start).abs() <= MIN_BAR || (end - start) * dir < MIN_BAR {
                     continue;
                 }
                 let slope = 0.5 * b;
                 let z0 = self.foot + slope * (start - bearing);
-                if let Some(bar) = self.bottom_bar(d, p, n, start, end, slope, z0) {
+                if let Some(bar) = self.bottom_bar(d, n, start, end, slope, z0) {
                     out.push(bar);
                 }
             }
-        } else if let Some(bar) = self.bottom_bar(d, p, n, lo, hi, 0.0, self.foot) {
+        } else if let Some(bar) = self.bottom_bar(d, n, lo, hi, 0.0, self.foot) {
             out.push(bar);
         }
 
         // A web that cannot stand (nothing between the two chords) is left out.
         let mut web = |bt: f64, tt: f64| {
-            if let Some(bar) = self.web(d, p, n, bt, tt) {
+            if let Some(bar) = self.web(d, n, bt, tt) {
                 out.push(bar);
             }
         };
@@ -396,16 +373,16 @@ impl Shape {
 
         let depth = f64::from(self.size.depth);
         if depth < (hi - lo) / 2.0 {
-            if let Some(bar) = self.heel(d, p, n, lo, lo + depth, false) {
+            if let Some(bar) = self.heel(d, n, lo, lo + depth, false) {
                 out.push(bar);
             }
             if self.kind == TrussKind::Mono {
                 let high = self.high_end();
                 let inner = if high == hi { hi - depth } else { lo + depth };
-                if let Some(bar) = self.heel(d, p, n, high, inner, true) {
+                if let Some(bar) = self.heel(d, n, high, inner, true) {
                     out.push(bar);
                 }
-            } else if let Some(bar) = self.heel(d, p, n, hi, hi - depth, false) {
+            } else if let Some(bar) = self.heel(d, n, hi, hi - depth, false) {
                 out.push(bar);
             }
         }
@@ -432,20 +409,20 @@ mod tests {
     use cadcraft_doc::arch::{LumberSize, LumberStandard};
     use cadcraft_geom::Vec2;
 
-    /// The outside stud of the standard's own layout: 2x4, metric 45x95.
+    /// A real 2x4, so every fixture has a board that can stand.
     fn size() -> LumberSize {
-        LumberSize { plies: 1, ..LumberStandard::default().layout().exterior_stud }
+        LumberSize::named("2x4")
     }
 
     fn shape(kind: TrussKind, span: f64, foot: f64, pitch: f64) -> Shape {
-        let length = 7.106f64.min(span.max(3.0));
-        let _ = length;
         let hi = span;
-        let rise = pitch * (hi / 2.0);
+        let mid = hi / 2.0;
+        let rise = pitch * mid;
+        let slope = if hi > 0.0 { rise / mid } else { 0.0 };
         let under = if kind == TrussKind::Mono {
-            vec![(foot, (hi > 0.0).then_some(rise).unwrap_or(0.0) / hi)]
+            vec![(foot, if hi > 0.0 { rise / hi } else { 0.0 })]
         } else {
-            vec![(foot, (hi > 0.0).then_some(rise).unwrap_or(0.0) / (hi / 2.0)), (foot + rise, -(rise / (hi / 2.0)))]
+            vec![(foot, slope), (foot + 2.0 * rise, -slope)]
         };
         Shape { kind, span: (0.0, hi), foot, under, size: size() }
     }
