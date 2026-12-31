@@ -43,6 +43,7 @@ const SETTINGS: &[Param] = &[
         may("color", "#rrggbb", ""),
         may("transparency", "0..90", ""),
     ]]),
+    may("stage", "\"asBuilt\"|\"demolition\"|\"new\"|null", "remodel stage, floor plans only"),
     may("zoom", "\"current\"|null", "part shown").of(&[&[
         must("center", "[x,y]", ""),
         must("width", "m", "width shown"),
@@ -172,6 +173,7 @@ pub(super) const TABLES: &[ParamTable] = &[
     table("planview.open", &[&[must("name", "text", "")]], ""),
     table("planview.close", &[&[may("name", "text", "default: the active view")]], ""),
     table("planview.list", &[], ""),
+    table("planview.stages", &[], "makes As Built, Demolition and New Work plan views"),
     table(
         "viewsheet",
         &[&[may("name", "text", ""), must("views", "[name|label, ...]", ""), may("paper", "paper name", ""), may("landscape", "bool", "")]],
@@ -317,6 +319,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("dimensions", "bool", ""),
             may("poche", "bool", "the fills between wall faces"),
             may("plan", "true|view name", "what the plan shows"),
+            may("stage", "\"asBuilt\"|\"after\"", "rooms and roofs as built, or as they will be"),
         ]],
         "",
     ),

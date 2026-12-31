@@ -8,6 +8,7 @@ use crate::Handle;
 use cadcraft_geom::{Bounds2, Vec2};
 use serde::{Deserialize, Serialize};
 
+pub mod as_built;
 pub mod autodim;
 pub mod backdrop;
 pub mod casework;
@@ -49,6 +50,7 @@ pub mod transform;
 pub mod trim;
 mod validate;
 pub mod wall_type;
+pub use as_built::*;
 pub use autodim::*;
 pub use backdrop::*;
 pub use casework::*;
@@ -2477,6 +2479,10 @@ pub struct ArchModel {
     /// drawing without marks writes the same payload it did before statuses existed.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub statuses: std::collections::BTreeMap<String, ObjectStatus>,
+    /// The rooms and roofs as built, kept from before the first remodel mark; absent when the
+    /// drawing has no marks, so an unmarked drawing writes the same payload as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_built: Option<AsBuilt>,
     /// Material specs by name (phase 30), skipped when empty so older drawings stay byte-identical.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub materials: std::collections::BTreeMap<String, MaterialSpec>,
@@ -2606,6 +2612,7 @@ impl Default for ArchModel {
             sheet_images: Default::default(),
             paints: Default::default(),
             statuses: Default::default(),
+            as_built: None,
             materials: Default::default(),
             backdrop: None,
             look: Look::default(),

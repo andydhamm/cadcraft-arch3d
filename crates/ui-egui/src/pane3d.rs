@@ -477,6 +477,14 @@ pub struct Pane3d {
     drop: Option<egui::Pos2>,
     /// `view3d.blank`: draw the frame without the scene's meshes. Not saved; off at start.
     pub blank: bool,
+    /// Show the house as built (phase 39) instead of as it will be. A view switch only: it
+    /// changes no command, no undo step and no export.
+    pub as_built: bool,
+    /// The scene cache of the house as built, kept apart from `cache` so the two states
+    /// never reuse each other's parts.
+    as_built_cache: Option<cadcraft_arch3d::SceneCache>,
+    /// The As Built switch was flipped since the last rebuild.
+    stage_dirty: bool,
     /// The scene with its meshes left out, for the blank frame, and the scene it was made from
     /// (held weakly: a later scene may take the address of one that is gone).
     blank_scene: Option<(std::sync::Weak<cadcraft_render3d::Scene3d>, Arc<cadcraft_render3d::Scene3d>)>,
@@ -724,6 +732,9 @@ impl Pane3d {
             ppp: 1.0,
             drop: None,
             blank: false,
+            as_built: false,
+            as_built_cache: None,
+            stage_dirty: false,
             blank_scene: None,
         }
     }
@@ -1385,6 +1396,18 @@ impl Pane3d {
     fn bring_up_to(&mut self, m: &cadcraft_doc::ArchModel) -> cadcraft_arch3d::RebuildStats {
         let model = Arc::new(m.clone());
         self.built_from = Some(model.clone());
+        if self.as_built {
+            // The house as built builds whole on its own cache, so its parts never mix with
+            // the after scene's beside-the-window work.
+            return match self.as_built_cache.as_mut() {
+                Some(cache) => cache.update_in_steps_at(model, cadcraft_arch::stage::Stage::AsBuilt, usize::MAX),
+                None => {
+                    let (cache, stats) = cadcraft_arch3d::SceneCache::new_in_steps_at(model, cadcraft_arch::stage::Stage::AsBuilt, usize::MAX);
+                    self.as_built_cache = Some(cache);
+                    stats
+                }
+            };
+        }
         // Models that are ready count for the scene there is.
         self.take_in_models();
         let at_once = self.loader.as_ref().map_or(usize::MAX, |l| l.beside.at_once);
@@ -1406,6 +1429,15 @@ impl Pane3d {
         stats
     }
 
+    /// Flip the As Built switch: the next sync rebuilds from the kept rooms and roofs.
+    /// View state only — no command runs, nothing is undoable.
+    pub fn set_as_built(&mut self, on: bool) {
+        if self.as_built != on {
+            self.as_built = on;
+            self.stage_dirty = true;
+        }
+    }
+
     /// Put the models that are ready into the scene; whether there were any.
     fn take_in_models(&mut self) -> bool {
         let Some((loader, cache)) = self.loader.as_mut().zip(self.cache.as_mut()) else { return false };
@@ -1416,7 +1448,7 @@ impl Pane3d {
 
     /// Make the scene the builder has the one to draw, with the lights and the backdrop of the view.
     fn show(&mut self, m: &cadcraft_doc::ArchModel, base_state: (Option<String>, Option<cadcraft_doc::arch::Backdrop>)) {
-        let Some(cache) = self.cache.as_ref() else { return };
+        let Some(cache) = (if self.as_built { self.as_built_cache.as_ref() } else { self.cache.as_ref() }) else { return };
         let mut scene = cache.scene().clone();
         cadcraft_arch3d::set_backdrop(m, &mut scene, self.view.look.backdrop.as_ref());
         let light_set_name = self.view.look.light_set.clone().unwrap_or_default();
@@ -1602,9 +1634,10 @@ impl Pane3d {
                 }
                 self.load_active_camera(m);
                 let base_state = (self.view.look.light_set.clone(), self.view.look.backdrop.clone());
-                if self.last_revision != revision || self.other_house || self.base_state.as_ref() != Some(&base_state) {
+                if self.last_revision != revision || self.other_house || self.stage_dirty || self.base_state.as_ref() != Some(&base_state) {
                     rebuilt = true;
                     self.other_house = false;
+                    self.stage_dirty = false;
                     self.last_rebuild = Some(self.bring_up_to(m));
                     if !look_changed || self.scene_revision == 0 {
                         self.scene_revision = revision;
@@ -1713,6 +1746,8 @@ impl Pane3d {
 
     /// Give up the scene, and the models that are being made for it.
     fn forget_models(&mut self) {
+        self.as_built_cache = None;
+        self.stage_dirty = false;
         if self.cache.take().is_none() {
             return;
         }
@@ -1808,6 +1843,9 @@ impl Pane3d {
         let mut lighting_hash = 0u64;
         if self.night {
             lighting_hash ^= 0x1234_5678_9ABC_DEF0;
+        }
+        if self.as_built {
+            lighting_hash ^= 0x5A17_B311_D0E5_39F2;
         }
         if self.lighting.sun.is_some() {
             lighting_hash ^= 0x0FED_CBA9_8765_4321;
@@ -2336,6 +2374,12 @@ fn menu_heading(ui: &mut egui::Ui, text: &str) {
 /// The More menu: every control that is not on the two rows, grouped under sub-headings.
 fn more_menu(ui: &mut egui::Ui, pane: &mut Pane3d, finalize: &Arc<std::sync::Mutex<FinalUi>>, extra: &mut dyn FnMut(&mut egui::Ui)) {
     egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.7).show(ui, |ui| {
+        menu_heading(ui, "Stage");
+        let response = ui.checkbox(&mut pane.as_built, crate::i18n::t("As Built"));
+        pane.note_control(crate::i18n::t("As Built"), &response);
+        if response.changed() {
+            pane.stage_dirty = true;
+        }
         menu_heading(ui, "Materials");
         tool_row(ui, pane);
         menu_heading(ui, "Look");
@@ -4252,6 +4296,29 @@ pub(crate) mod tests {
             });
         }
         arch
+    }
+
+    #[test]
+    fn as_built_switch_rebuilds_to_the_kept_house_and_back() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut arch = house();
+        arch.push_wall(cadcraft_doc::Wall::new(cadcraft_geom::Vec2::new(6.0, 0.0), cadcraft_geom::Vec2::new(6.0, 8.0), 0.2));
+        let before = arch.clone();
+        arch.set_status("wall", cadcraft_doc::ArchId(4), Some(ObjectStatus::Demolish));
+        arch.snapshot_as_built();
+        arch.push_wall(cadcraft_doc::Wall::new(cadcraft_geom::Vec2::new(3.0, 0.0), cadcraft_geom::Vec2::new(3.0, 8.0), 0.2));
+        arch.set_status("wall", cadcraft_doc::ArchId(5), Some(ObjectStatus::New));
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        let after_digest = pane.scene.as_ref().unwrap().digest();
+        assert_eq!(after_digest, cadcraft_arch3d::Scene3d::build(&arch).digest());
+        pane.set_as_built(true);
+        assert!(pane.sync(1, Some(&arch)), "the switch rebuilds at the same revision");
+        assert_eq!(pane.scene.as_ref().unwrap().digest(), cadcraft_arch3d::Scene3d::build_at(&arch, cadcraft_arch::stage::Stage::AsBuilt).digest());
+        assert_eq!(pane.scene.as_ref().unwrap().digest(), cadcraft_arch3d::Scene3d::build(&before).digest());
+        pane.set_as_built(false);
+        assert!(pane.sync(1, Some(&arch)));
+        assert_eq!(pane.scene.as_ref().unwrap().digest(), after_digest);
     }
 
     #[test]

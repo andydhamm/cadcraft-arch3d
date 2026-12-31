@@ -85,6 +85,8 @@ pub struct RenderRequest<'a> {
     pub linear: Option<(PathBuf, LinearStageParam)>,
     /// A calibration scene that replaces the drawing's.
     pub calibrate: Option<cadcraft_arch3d::calibrate::Calibration>,
+    /// Which remodel stage to draw: the house as built, or as it will be (the default).
+    pub stage: cadcraft_arch::stage::Stage,
 }
 
 /// Which stage of the pipeline a `pfm` file holds.
@@ -217,7 +219,14 @@ impl<'a> RenderRequest<'a> {
             photo: cadcraft_doc::arch::photo::PhotoSettings::default(),
             linear: None,
             calibrate: None,
+            stage: cadcraft_arch::stage::Stage::After,
         }
+    }
+
+    /// The same request drawing `stage` of a remodel.
+    pub fn with_stage(mut self, stage: cadcraft_arch::stage::Stage) -> Self {
+        self.stage = stage;
+        self
     }
 
     /// The same request as a floor overview of `level` (with the levels below when
@@ -775,7 +784,8 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
     let mut request = RenderRequest::new(doc, camera, size, out, final_render, sun, style, ground, budget, samples)
         .with_light_set(light_set)
         .with_final(final_mode, path)
-        .with_look(look, sun_dir);
+        .with_look(look, sun_dir)
+        .with_stage(super::stage_param::parse_stage("render", params)?);
     request.inks = inks;
     request.legacy_night = legacy_night;
     request.albedo = parse_albedo(params.get("albedo"))?;
