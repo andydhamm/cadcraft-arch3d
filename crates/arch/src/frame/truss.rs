@@ -1,0 +1,529 @@
+//! The pieces of one truss in its own upright plane.
+//!
+//! This module knows nothing about a model: a [`Shape`] says where the truss stands and what it fills, and
+//! [`Shape::bars`] gives the bottom chords, webs and heels of the truss. The top chords are the roof's rafters and are
+//! laid out by [`super::roof`], not here.
+
+use cadcraft_doc::arch::LumberSize;
+use cadcraft_geom::Vec2;
+
+use crate::boards::{Board, Seat, Trim};
+
+/// The kind of truss, which says which webs fill it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum TrussKind {
+    KingPost,
+    Fink,
+    Howe,
+    Scissor,
+    Mono,
+}
+
+/// What a truss piece is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Piece {
+    BottomChord,
+    Web,
+    Heel,
+}
+
+/// One bar of a truss.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Bar {
+    pub piece: Piece,
+    pub board: Board,
+}
+
+/// Where a truss stands and what it fills.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Shape {
+    pub kind: TrussKind,
+    /// From the outer face of the plate at one bearing to that at the other.
+    pub span: (f64, f64),
+    /// The tops of the plates: the underside of a level bottom chord. For a scissor truss the plates under its rafters.
+    pub foot: f64,
+    /// The UNDERSIDE of the top chord over each half, z = a + b * u: up from the low bearing, and down to the other. A
+    /// mono truss has one.
+    pub under: Vec<(f64, f64)>,
+    /// Bottom chords and webs are this (2x4, metric 45x95).
+    pub size: LumberSize,
+}
+
+const EPS: f64 = 1e-9;
+const MIN_BAR: f64 = 1e-6;
+const MIN_HEEL: f64 = 0.04;
+const MIN_THICK: f64 = 0.005;
+const MONO_TOP_INSET: f64 = 0.045;
+
+fn finite(v: f64) -> bool {
+    v.is_finite()
+}
+
+fn unit(d: Vec2) -> Option<Vec2> {
+    let len = (d.x * d.x + d.y * d.y).sqrt();
+    finite(d.x) && finite(d.y) && finite(len) && len > EPS
+}
+
+fn perp(d: Vec2) -> Vec2 {
+    Vec2::new(-d.y, d.x)
+}
+
+fn point(d: Vec2, p: Vec2, n: f64, u: f64, across: f64) -> Vec2 {
+    Vec2::new(d.x * u + p.x * n + p.x * across, d.y * u + p.y * n + p.y * across)
+}
+
+fn ring(d: Vec2, p: Vec2, n: f64, u0: f64, u1: f64, width: f64) -> Vec<Vec2> {
+    let half = width / 2.0;
+    vec![point(d, p, n, u0, -half), point(d, p, n, u1, -half), point(d, p, n, u1, half), point(d, p, n, u0, half)]
+}
+
+fn plane(slope: f64, d: Vec2, u0: f64, z0: f64) -> [f64; 3] {
+    [slope * d.x, slope * d.y, z0 - slope * u0]
+}
+
+fn z_on(plane: &[f64; 3], p: Vec2) -> f64 {
+    plane[0] * p.x + plane[1] * p.y + plane[2]
+}
+
+fn plane_along_u(plane: &[f64; 3], d: Vec2) -> (f64, f64) {
+    (plane[0] * d.x + plane[1] * d.y, plane[2])
+}
+
+fn slope_depth(depth: f64, slope: f64) -> f64 {
+    depth * (1.0 + slope * slope).sqrt()
+}
+
+fn clip(a: f64, b: f64, lo: f64, hi: f64) -> Option<(f64, f64)> {
+    let from = a.max(lo);
+    let to = b.min(hi);
+    (to - from > MIN_BAR).then_some((from, to))
+}
+
+fn below_span(slope: f64, z0: f64, level: f64, lo: f64, hi: f64) -> Option<(f64, f64)> {
+    if slope > EPS {
+        clip(lo, (level - z0) / slope, lo, hi)
+    } else if slope < -EPS {
+        clip((level - z0) / slope, hi, lo, hi)
+    } else if z0 < level {
+        Some((lo, hi))
+    } else {
+        None
+    }
+}
+
+fn diff_along_u(other: (f64, f64), me: (f64, f64)) -> Option<(f64, f64)> {
+    let slope = other.0 - me.0;
+    let at = other.1 - me.1;
+    if slope > EPS {
+        Some((-EPS, -at / slope))
+    } else if slope < -EPS {
+        Some((-at / slope, EPS))
+    } else if at < 0.0 {
+        Some((-f64::MAX, f64::MAX))
+    } else {
+        None
+    }
+}
+
+impl Shape {
+    fn usable(&self) -> bool {
+        let width = f64::from(self.size.width);
+        let depth = f64::from(self.size.depth);
+        let (lo, hi) = (self.span.0, self.span.1);
+        finite(lo)
+            && finite(hi)
+            && finite(self.foot)
+            && finite(width)
+            && finite(depth)
+            && width > EPS
+            && depth > EPS
+            && hi - lo > 1e-4
+            && !self.under.is_empty()
+            && self.under.len() <= 2
+            && self.under.iter().all(|(a, b)| finite(*a) && finite(*b))
+    }
+
+    fn under_line(&self, u: f64) -> Option<(f64, f64)> {
+        if self.under.len() == 1 || u <= (self.span.0 + self.span.1) / 2.0 { self.under.first().copied() } else { self.under.get(1).copied() }
+    }
+
+    fn under_at(&self, u: f64) -> f64 {
+        self.under_line(u).map_or(self.foot, |(a, b)| a + b * u)
+    }
+
+    fn under_range(&self, k: usize) -> (f64, f64) {
+        if self.under.len() == 1 {
+            (self.span.0, self.span.1)
+        } else if k == 0 {
+            (self.span.0, (self.span.0 + self.span.1) / 2.0)
+        } else {
+            ((self.span.0 + self.span.1) / 2.0, self.span.1)
+        }
+    }
+
+    fn chord_slope(&self, u: f64) -> f64 {
+        if self.kind == TrussKind::Scissor {
+            self.under_line(u).map_or(0.0, |(a, b)| if u <= (self.span.0 + self.span.1) / 2.0 { 0.5 * b } else { 0.5 * b })
+        } else {
+            let _ = a_placeholder(&self.under_line(u));
+            0.0
+        }
+    }
+
+    fn chord_foot(&self, u: f64) -> f64 {
+        if self.kind != TrussKind::Scissor {
+            return self.foot;
+        }
+        let mid = (self.span.0 + self.span.1) / 2.0;
+        let bearing = if u <= mid { self.span.0 } else { self.span.1 };
+        let slope = self.under_line(u).map_or(0.0, |(a, b)| 0.5 * b);
+        self.foot + slope * (u - bearing)
+    }
+
+    fn chord_top(&self, u: f64) -> f64 {
+        if self.kind != TrussKind::Scissor {
+            return self.foot + f64::from(self.size.depth);
+        }
+        let slope = self.under_line(u).map_or(0.0, |(a, b)| 0.5 * b);
+        let depth = slope_depth(f64::from(self.size.depth), 0.5 * slope);
+        self.chord_foot(u) + depth
+    }
+
+    fn bottom_top(&self, u: f64) -> f64 {
+        self.chord_top(u).min(self.under_at(u)).max(self.foot)
+    }
+
+    fn trims_for(&self, d: Vec2, u0: f64, u1: f64, top: [f64; 3]) -> Vec<Trim> {
+        let me = plane_along_u(&top, d);
+        let mut out = Vec::new();
+        for k in 0..self.under.len() {
+            let (lo, hi) = self.under_range(k);
+            let Some((lo, hi)) = clip(lo, hi, u0, u1) else { continue };
+            let under = plane(self.under[k].1, d, self.under[k].0, self.under[k].0 + self.under[k].1 * self.under[k].0);
+            let Some((a, b)) = diff_along_u(plane_along_u(&under, d), me) else { continue };
+            if let Some((from, to)) = clip(a, b, lo, hi) {
+                out.push(Trim::new((from, to), under));
+            }
+        }
+        out
+    }
+
+    fn bottom_bar(&self, d: Vec2, p: Vec2, n: f64, u0: f64, u1: f64, slope: f64, z0: f64) -> Option<Bar> {
+        let depth = f64::from(self.size.depth);
+        let upright = slope_depth(depth, slope);
+        let foot = plane(slope, d, u0, z0);
+        let top = plane(slope, d, u0, z0 + upright);
+        let trims = self.trims_for(d, u0, u1, top);
+        Some(Bar {
+            piece: Piece::BottomChord,
+            board: Board {
+                part: "truss-bottom-chord",
+                ring: ring(d, p, n, u0, u1, f64::from(self.size.width)),
+                z: (z_on(&foot, point(d, p, n, u0, 0.0)), z_on(&top, point(d, p, n, u0, 0.0))),
+                along: d,
+                bevel: 0.0,
+                tilt: Some([foot, top]),
+                seats: Vec::new(),
+                trims,
+                material: None,
+            },
+        })
+    }
+
+    fn heel(&self, d: Vec2, p: Vec2, n: f64, outer: f64, inner: f64, always: bool) -> Option<Bar> {
+        let depth = f64::from(self.size.depth);
+        let bottom = self.bottom_top(inner);
+        let top = self.under_at(inner);
+        if !(always || top - bottom >= MIN_HEEL) || top <= bottom + MIN_BAR {
+            return None;
+        }
+        let (u0, u1) = if outer <= inner { (outer, inner) } else { (inner, outer) };
+        Some(Bar {
+            piece: Piece::Heel,
+            board: Board {
+                part: "truss-heel",
+                ring: ring(d, p, n, u0, u1, f64::from(self.size.width)),
+                z: (bottom, top),
+                along: d,
+                bevel: 0.0,
+                tilt: None,
+                seats: Vec::new(),
+                trims: Vec::new(),
+                material: None,
+            },
+        })
+    }
+
+    fn high_end(&self) -> f64 {
+        if self.under_at(self.span.1) >= self.under_at(self.span.0) { self.span.1 } else { self.span.0 }
+    }
+
+    fn panel(&self, t: f64) -> f64 {
+        let (lo, hi) = (self.span.0, self.span.1);
+        lo + t.clamp(0.0, 1.0) * (hi - lo)
+    }
+
+    fn web(&self, d: Vec2, p: Vec2, n: f64, bt: f64, tt: f64) -> Option<Bar> {
+        let bu = self.panel(bt);
+        let tu = if self.kind == TrussKind::Mono && ((bt == 0.5 && tt == f64::NAN) || false) { self.high_end() } else { self.panel(tt) };
+        let bottom = self.bottom_top(bu);
+        let top = self.under_at(tu);
+        if top <= bottom + 1e-3 {
+            return None;
+        }
+        let (u0, u1) = if bu <= tu { (bu, tu) } else { (tu, bu) };
+        let depth = f64::from(self.size.depth);
+        let axis = if (tu - bu).abs() > 1e-6 { (top - bottom) / (tu - bu) } else { 0.0 };
+        let upright = slope_depth(depth, axis);
+        let (bottom_plane, top_plane, seats) = if self.kind == TrussKind::Scissor {
+            let slope = self.chord_slope(bu);
+            let z0 = self.chord_foot(bu);
+            let bottom = plane(slope, d, bu, z0);
+            let top = plane(slope, d, bu, z0 + upright);
+            (bottom, top, Vec::new())
+        } else {
+            let bottom = plane(axis, d, bu, bottom - upright);
+            let top = plane(axis, d, bu, bottom + upright);
+            let seats = vec![Seat::new((u0, u1), bottom)];
+            (bottom, top, seats)
+        };
+        let trims = self.trims_for(d, u0, u1, top_plane);
+        let board = Board {
+            part: "truss-web",
+            ring: ring(d, p, n, u0, u1, f64::from(self.size.width)),
+            z: (z_on(&bottom_plane, point(d, p, n, u0, 0.0)), z_on(&top_plane, point(d, p, n, u0, 0.0))),
+            along: d,
+            bevel: 0.0,
+            tilt: Some([bottom_plane, top_plane]),
+            seats,
+            trims,
+            material: None,
+        };
+        Some(Bar { piece: Piece::Web, board })
+    }
+
+    fn mono_top_panel(&self) -> f64 {
+        let high = self.high_end();
+        if high == self.span.1 { self.span.1 - MONO_TOP_INSET } else { self.span.0 + MONO_TOP_INSET }
+    }
+
+    /// The bottom chords, webs and heels of the truss; the top chords are the roof's rafters.
+    pub(super) fn bars(&self, d: Vec2, n: f64) -> Vec<Bar> {
+        if !self.usable() || !finite(n) {
+            return Vec::new();
+        }
+        let Some(d) = unit(d) else { return Vec::new() };
+        let p = perp(d);
+        let (lo, hi) = (self.span.0, self.span.1);
+        let mid = (lo + hi) / 2.0;
+        if self.under_at(lo) < self.foot - EPS || self.under_at(hi) < self.foot - EPS {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if self.kind == TrussKind::Scissor {
+            for side in [0usize, 1] {
+                let Some((a, b)) = self.under.get(side).copied() else { continue };
+                let bearing = if side == 0 { lo } else { hi };
+                let dir = if side == 0 { 1.0 } else { -1.0 };
+                let diff0 = a - self.foot;
+                let rate = 0.5 * b * dir;
+                let start = if diff0 >= MIN_THICK {
+                    bearing
+                } else if rate > EPS {
+                    let v = (MIN_THICK - diff0) / rate;
+                    if v <= hi - lo || !finite(v) {
+                        bearing + dir * v
+                    } else {
+                        continue;
+                    }
+                } else {
+                    continue;
+                };
+                let end = if side == 0 { mid } else { mid };
+                if (start - end).abs() <= MIN_BAR || (start - end) * dir < MIN_BAR {
+                    continue;
+                }
+                let slope = 0.5 * b;
+                let z0 = self.foot + slope * (start - bearing);
+                if let Some(bar) = self.bottom_bar(d, p, n, start, end, slope, z0) {
+                    out.push(bar);
+                }
+            }
+        } else if let Some(bar) = self.bottom_bar(d, p, n, lo, hi, 0.0, self.foot) {
+            out.push(bar);
+        }
+
+        match self.kind {
+            TrussKind::KingPost => out.push(self.web(d, p, n, 0.5, 0.5)),
+            TrussKind::Fink => {
+                out.push(self.web(d, p, n, 1.0 / 3.0, 1.0 / 4.0));
+                out.push(self.web(d, p, n, 1.0 / 3.0, 0.5));
+                out.push(self.web(d, p, n, 2.0 / 3.0, 3.0 / 4.0));
+                out.push(self.web(d, p, n, 2.0 / 3.0, 0.5));
+            }
+            TrussKind::Howe => {
+                out.push(self.web(d, p, n, 0.25, 0.25));
+                out.push(self.web(d, p, n, 0.5, 0.5));
+                out.push(self.web(d, p, n, 0.75, 0.75));
+                out.push(self.web(d, p, n, 0.5, 0.25));
+                out.push(self.web(d, p, n, 0.5, 0.75));
+            }
+            TrussKind::Scissor => {
+                out.push(self.web(d, p, n, 0.5, 0.5));
+                out.push(self.web(d, p, n, 0.5, 0.25));
+                out.push(self.web(d, p, n, 0.5, 0.75));
+            }
+            TrussKind::Mono => {
+                out.push(self.web(d, p, n, 0.5, 0.5));
+                out.push(self.web(d, p, n, 0.5, 0.5));
+            }
+        }
+
+        let depth = f64::from(self.size.depth);
+        if depth < (hi - lo) / 2.0 {
+            if let Some(bar) = self.heel(d, p, n, lo, lo + depth, false) {
+                out.push(bar);
+            }
+            if self.kind == TrussKind::Mono {
+                let high = self.high_end();
+                let inner = if high == hi { hi - depth } else { lo + depth };
+                if let Some(bar) = self.heel(d, p, n, high, inner, true) {
+                    out.push(bar);
+                }
+            } else if let Some(bar) = self.heel(d, p, n, hi, hi - depth, false) {
+                out.push(bar);
+            }
+        }
+        out.into_iter().flatten().collect()
+    }
+
+    /// The peak of the top chord underside.
+    pub(super) fn peak(&self) -> f64 {
+        if !self.usable() {
+            return 0.0;
+        }
+        let mid = (self.span.0 + self.span.1) / 2.0;
+        if self.under.len() == 1 {
+            self.under_at(self.high_end())
+        } else {
+            self.under_at(mid).max(self.under_at(self.span.0)).max(self.under_at(self.span.1))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Board, Piece, Shape, TrussKind};
+    use cadcraft_doc::arch::LumberSize;
+    use cadcraft_geom::Vec2;
+
+    fn size() -> LumberSize {
+        LumberSize { plies: 1, ..LumberSize::named("2x4") }
+    }
+
+    fn shape(kind: TrussKind, span: f64, foot: f64, pitch: f64) -> Shape {
+        let length = 7.106f64.min(span.max(3.0));
+        let _ = length;
+        let hi = span;
+        let rise = pitch * (hi / 2.0);
+        let under = if kind == TrussKind::Mono {
+            vec![(foot, (hi > 0.0).then_some(rise).unwrap_or(0.0) / hi)]
+        } else {
+            vec![(foot, (hi > 0.0).then_some(rise).unwrap_or(0.0) / (hi / 2.0)), (foot + rise, -(rise / (hi / 2.0)))]
+        };
+        Shape { kind, span: (0.0, hi), foot, under, size: size() }
+    }
+
+    fn bars(kind: TrussKind, span: f64, foot: f64, pitch: f64) -> Vec<super::Bar> {
+        shape(kind, span, foot, pitch).bars(Vec2::X, 0.0)
+    }
+
+    fn count(bars: &[super::Bar], piece: Piece) -> usize {
+        bars.iter().filter(|b| b.piece == piece).count()
+    }
+
+    fn u(b: &Board) -> f64 {
+        b.ring.iter().map(|p| p.x).sum::<f64>() / b.ring.len() as f64
+    }
+
+    fn foot_z(b: &Board, p: Vec2) -> f64 {
+        let plain = b.tilt.map_or(b.z.0, |t| t[0][0] * p.x + t[0][1] * p.y + t[0][2]);
+        b.seats.iter().filter(|s| p.x >= s.from && p.x <= s.to).map(|s| plain.max(s.z)).fold(plain, f64::max)
+    }
+
+    fn top_z(b: &Board, p: Vec2) -> f64 {
+        let plain = b.tilt.map_or(b.z.1, |t| t[1][0] * p.x + t[1][1] * p.y + t[1][2]);
+        b.trims
+            .iter()
+            .filter(|t| p.x >= t.from && p.x <= t.to)
+            .map(|t| plain.min(t.plane[0] * p.x + t.plane[1] * p.y + t.plane[2]))
+            .fold(plain, f64::min)
+    }
+
+    #[test]
+    fn the_five_kinds_have_the_webs_their_names_say() {
+        for (kind, webs) in [(TrussKind::KingPost, 1usize), (TrussKind::Fink, 4), (TrussKind::Howe, 5), (TrussKind::Scissor, 3), (TrussKind::Mono, 2)]
+        {
+            let bars = bars(kind, 7.106, 0.3, 6.0 / 12.0);
+            assert_eq!(count(&bars, Piece::Web), webs, "{kind:?}");
+            assert!(count(&bars, Piece::BottomChord) >= 1, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn every_bar_lies_between_the_chords() {
+        let d = Vec2::new(0.6, 0.8);
+        for kind in [TrussKind::KingPost, TrussKind::Fink, TrussKind::Howe, TrussKind::Scissor, TrussKind::Mono] {
+            for span in [3.0, 7.106, 12.0] {
+                for pitch in [3.0 / 12.0, 6.0 / 12.0, 12.0 / 12.0] {
+                    for foot in [0.0, 0.3] {
+                        let s = shape(kind, span, foot, pitch);
+                        let bars = s.bars(d, 0.25);
+                        assert!(!bars.is_empty(), "{kind:?} {span} {pitch} {foot}");
+                        for bar in &bars {
+                            assert_eq!(bar.board.ring.len(), 4);
+                            for p in &bar.board.ring {
+                                assert!(p.x.is_finite() && p.y.is_finite(), "{p:?}");
+                                let at = p.x * d.x + p.y * d.y;
+                                let under = s.under_at(at);
+                                let bottom = match bar.piece {
+                                    Piece::BottomChord => s.foot,
+                                    _ => s.bottom_top(at),
+                                };
+                                assert!(foot_z(&bar.board, *p) >= bottom - 1e-3, "{kind:?} {bar:?}");
+                                assert!(top_z(&bar.board, *p) <= under + 1e-3, "{kind:?} {bar:?} {under}");
+                                assert!(foot_z(&bar.board, *p) <= top_z(&bar.board, *p) + 1e-3, "{kind:?} {bar:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_bottom_chord_is_cut_to_a_low_heel() {
+        let bars = bars(TrussKind::KingPost, 7.0, 0.0, 3.0 / 12.0);
+        let chord = bars.iter().find(|b| b.piece == Piece::BottomChord).map(|b| &b.board);
+        let Some(chord) = chord else {
+            assert!(false, "no bottom chord");
+            return;
+        };
+        assert!(!chord.trims.is_empty());
+        assert!(chord.trims.iter().any(|t| t.from <= 1e-6));
+    }
+
+    #[test]
+    fn hostile_shapes_give_nothing() {
+        let d = Vec2::X;
+        let mut s = shape(TrussKind::Howe, 7.0, 0.0, 6.0 / 12.0);
+        assert!(s.bars(d, 0.0).is_empty() == false);
+        s.span = (0.0, 0.0);
+        assert!(s.bars(d, 0.0).is_empty());
+        s = shape(TrussKind::Howe, 7.0, 0.0, 6.0 / 12.0);
+        s.foot = s.under[0].0 + 1.0;
+        assert!(s.bars(d, 0.0).is_empty());
+        s = shape(TrussKind::Howe, f64::NAN, 0.0, 6.0 / 12.0);
+        assert!(s.bars(d, 0.0).is_empty());
+    }
+}
