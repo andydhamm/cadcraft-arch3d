@@ -227,6 +227,10 @@ mod tests {
             }
             cur.push(c);
         }
+        // The last parameter is not followed by a comma.
+        if !cur.trim().is_empty() {
+            out.push(cur);
+        }
         out
     }
 
