@@ -513,6 +513,170 @@ mod tests {
         assert_eq!(roof_material(Some("  Shake  ")), "window-roof-Shake");
     }
 
+    /// The projection's roof really is over its panels: every glass panel stands inside the roof
+    /// plate's own plan outline, for a bay, a box and a bow alike, so the lean-to covers the whole
+    /// unit and not a part of it.
+    #[test]
+    fn the_projection_roof_covers_the_plan_area_of_its_panels() {
+        let cases = [
+            ("bay", spec()),
+            ("box", ProjectionSpec { depth: 0.5, side_angle: 90.0, ..spec() }),
+            ("bow", ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 4 }),
+        ];
+        for (name, s) in cases {
+            let meshes = projecting_meshes(&bay_window(), Some(&wall()), &s, 0.0, None);
+            let roof = meshes.iter().find(|m| m.material == "window-roof").unwrap_or_else(|| panic!("the {name} has no roof"));
+            let b = roof.bounds();
+            let glass = meshes.iter().find(|m| m.material == "window-glass").expect("the panels carry their glass");
+            // A glass band stands `PANEL_GLASS / 2` either side of its own plan line, so a millimetre
+            // of slack is allowed round the roof's own outline.
+            let eps = 0.02;
+            for p in glass.positions.iter() {
+                assert!(
+                    (p[0] as f64) >= b.min[0] as f64 - eps && (p[0] as f64) <= b.max[0] as f64 + eps,
+                    "{name}: a panel lies beside the roof in x: {p:?}"
+                );
+                assert!(
+                    (p[1] as f64) >= b.min[1] as f64 - eps && (p[1] as f64) <= b.max[1] as f64 + eps,
+                    "{name}: a panel lies beside the roof in y: {p:?}"
+                );
+            }
+        }
+    }
+
+    /// A unit enormously wide still builds: the side panels' run along the wall is bounded by the
+    /// unit's own half-width, every solid stays finite and closed, and the panels keep their glass.
+    #[test]
+    fn an_enormously_wide_projection_stays_finite_and_closed() {
+        let o = Opening { width: 1.0e7, ..bay_window() };
+        let meshes = projecting_meshes(&o, Some(&wall()), &spec(), 0.0, None);
+        assert!(!meshes.is_empty(), "an enormously wide bay still builds");
+        assert!(meshes.iter().any(|m| m.material == "window-glass"), "the panels carry their glass");
+        for m in &meshes {
+            assert!(!m.positions.is_empty(), "{} is empty", m.material);
+            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
+            assert!(m.is_manifold(), "{} is not a closed solid", m.material);
+        }
+    }
+
+    /// The projection stands out of a wall that runs along -y too: the exterior face is the right
+    /// side of start → end, which here is -x, so no panel, frame or sill band of the unit reaches
+    /// past the wall's centre plane into the room.
+    #[test]
+    fn the_projection_stands_out_of_a_wall_that_runs_along_negative_y() {
+        let w = Wall { id: ArchId(1), start: Vec2::new(0.0, 10.0), end: Vec2::ZERO, thickness: 0.3, height: 2.5, ..Default::default() };
+        let o = Opening {
+            id: ArchId(10),
+            host: ArchId(1),
+            offset: 5.0,
+            width: 1.2,
+            height: 1.5,
+            sill: 0.9,
+            style: "bay".into(),
+            kind: OpeningKind::Window,
+            ..Default::default()
+        };
+        let meshes = projecting_meshes(&o, Some(&w), &spec(), 0.0, None);
+        assert!(!meshes.is_empty(), "the bay builds on a wall running -y");
+        for m in meshes.iter().filter(|m| m.material == "window-frame" || m.material == "window-glass" || m.material == "window-sill") {
+            for p in m.positions.iter() {
+                assert!((p[0] as f64) < 0.0, "{} stands inside the wall at {:?}", m.material, p);
+            }
+        }
+    }
+
+    /// An opening of a negative width has no span to project: its ends coincide, the plan chain is
+    /// nothing, and the builder answers no meshes rather than a ring of one point.
+    #[test]
+    fn a_negative_width_projects_nothing() {
+        for width in [-0.5f64, -1.0e-9] {
+            let o = Opening { width, ..bay_window() };
+            assert!(projecting_meshes(&o, Some(&wall()), &spec(), 0.0, None).is_empty(), "the width {width} projects nothing");
+        }
+    }
+
+    /// The projection's roof really is over its panels: every glass panel stands inside the roof
+    /// plate's own plan outline, for a bay, a box and a bow alike, so the lean-to covers the whole
+    /// unit and not a part of it.
+    #[test]
+    fn the_projection_roof_covers_the_plan_area_of_its_panels() {
+        let cases = [
+            ("bay", spec()),
+            ("box", ProjectionSpec { depth: 0.5, side_angle: 90.0, ..spec() }),
+            ("bow", ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 4 }),
+        ];
+        for (name, s) in cases {
+            let meshes = projecting_meshes(&bay_window(), Some(&wall()), &s, 0.0, None);
+            let roof = meshes.iter().find(|m| m.material == "window-roof").unwrap_or_else(|| panic!("the {name} has no roof"));
+            let b = roof.bounds();
+            let glass = meshes.iter().find(|m| m.material == "window-glass").expect("the panels carry their glass");
+            // A glass band stands `PANEL_GLASS / 2` either side of its own plan line, so a millimetre
+            // of slack is allowed round the roof's own outline.
+            let eps = 0.02;
+            for p in glass.positions.iter() {
+                assert!(
+                    (p[0] as f64) >= b.min[0] as f64 - eps && (p[0] as f64) <= b.max[0] as f64 + eps,
+                    "{name}: a panel lies beside the roof in x: {p:?}"
+                );
+                assert!(
+                    (p[1] as f64) >= b.min[1] as f64 - eps && (p[1] as f64) <= b.max[1] as f64 + eps,
+                    "{name}: a panel lies beside the roof in y: {p:?}"
+                );
+            }
+        }
+    }
+
+    /// A unit enormously wide still builds: the side panels' run along the wall is bounded by the
+    /// unit's own half-width, every solid stays finite and closed, and the panels keep their glass.
+    #[test]
+    fn an_enormously_wide_projection_stays_finite_and_closed() {
+        let o = Opening { width: 1.0e7, ..bay_window() };
+        let meshes = projecting_meshes(&o, Some(&wall()), &spec(), 0.0, None);
+        assert!(!meshes.is_empty(), "an enormously wide bay still builds");
+        assert!(meshes.iter().any(|m| m.material == "window-glass"), "the panels carry their glass");
+        for m in &meshes {
+            assert!(!m.positions.is_empty(), "{} is empty", m.material);
+            assert!(crate::mesh_is_finite(m), "{} has a non-finite vertex", m.material);
+            assert!(m.is_manifold(), "{} is not a closed solid", m.material);
+        }
+    }
+
+    /// The projection stands out of a wall that runs along -y too: the exterior face is the right
+    /// side of start → end, which here is -x, so no panel, frame or sill band of the unit reaches
+    /// past the wall's centre plane into the room.
+    #[test]
+    fn the_projection_stands_out_of_a_wall_that_runs_along_negative_y() {
+        let w = Wall { id: ArchId(1), start: Vec2::new(0.0, 10.0), end: Vec2::ZERO, thickness: 0.3, height: 2.5, ..Default::default() };
+        let o = Opening {
+            id: ArchId(10),
+            host: ArchId(1),
+            offset: 5.0,
+            width: 1.2,
+            height: 1.5,
+            sill: 0.9,
+            style: "bay".into(),
+            kind: OpeningKind::Window,
+            ..Default::default()
+        };
+        let meshes = projecting_meshes(&o, Some(&w), &spec(), 0.0, None);
+        assert!(!meshes.is_empty(), "the bay builds on a wall running -y");
+        for m in meshes.iter().filter(|m| m.material == "window-frame" || m.material == "window-glass" || m.material == "window-sill") {
+            for p in m.positions.iter() {
+                assert!((p[0] as f64) < 0.0, "{} stands inside the wall at {:?}", m.material, p);
+            }
+        }
+    }
+
+    /// An opening of a negative width has no span to project: its ends coincide, the plan chain is
+    /// nothing, and the builder answers no meshes rather than a ring of one point.
+    #[test]
+    fn a_negative_width_projects_nothing() {
+        for width in [-0.5f64, -1.0e-9] {
+            let o = Opening { width, ..bay_window() };
+            assert!(projecting_meshes(&o, Some(&wall()), &spec(), 0.0, None).is_empty(), "the width {width} projects nothing");
+        }
+    }
+
     /// The projection follows the base of the span it is built in: every solid stands `base` higher,
     /// the seat board's top is the sill above it and the head board's top the head, so a window on a
     /// sunken floor keeps its boards under it. A head at or below the sill leaves nothing to build.
