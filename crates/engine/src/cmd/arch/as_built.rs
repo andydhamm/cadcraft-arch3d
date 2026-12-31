@@ -26,16 +26,18 @@ pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>) {
     }
     // Snapshot from the drawing as it now stands when marks appeared without a kept part;
     // a second mark never resets it, and a drawing that has lost its last mark loses it.
-    let changed = {
+    // Ask first, from the shared borrow: in an unmarked drawing, or one already holding
+    // its kept part, there is nothing to take or throw away, and no `make_mut` is owed.
+    let needs_snapshot = !st.doc.arch.statuses.is_empty() && st.doc.arch.as_built.is_none();
+    let needs_drop = st.doc.arch.statuses.is_empty() && st.doc.arch.as_built.is_some();
+    if needs_snapshot || needs_drop {
         let d = std::sync::Arc::make_mut(&mut st.doc);
-        d.arch.snapshot_as_built() || d.arch.drop_as_built_if_unmarked()
-    };
-    if changed {
-        // A snapshot or a drop is the whole story for this command: nothing about the walls
-        // changed in the mark itself, and a later command follows them if they move.
-        let d = std::sync::Arc::make_mut(&mut st.doc);
-        d.touch_arch();
-        return;
+        if d.arch.snapshot_as_built() || d.arch.drop_as_built_if_unmarked() {
+            // A snapshot or a drop is the whole story for this command: nothing about the
+            // walls changed in the mark itself, and a later command follows them if they move.
+            d.touch_arch();
+            return;
+        }
     }
     let Some(kept) = st.doc.arch.as_built.clone() else { return };
     if kept.rooms.is_empty() && kept.roofs.is_empty() && kept.covered_roofs.is_empty() {
