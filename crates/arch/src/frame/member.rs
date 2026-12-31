@@ -607,6 +607,15 @@ mod tests {
         if let Ok(roof) = crate::roof::build_roof(&m, 1, &Roof::default()) {
             m.push_roof(roof);
         }
+        m.push_dormer(cadcraft_doc::arch::Dormer {
+            level: 1,
+            at: Vec2::new(4.0, 0.5),
+            width: 1.6,
+            wall_height: 0.6,
+            pitch: 4.0,
+            window_height: 0.48,
+            ..cadcraft_doc::arch::Dormer::of(cadcraft_doc::arch::DormerKind::Gable)
+        });
         m.frame = Some(FrameSettings { enabled: true, whole: true, ..FrameSettings::default() });
         m
     }
@@ -632,9 +641,10 @@ mod tests {
         let keys: Vec<MemberKey> = frame.members().map(|x| x.key).collect();
         assert!(keys.len() > 10, "the house framed too little: {}", keys.len());
         let kinds: std::collections::BTreeSet<Framed> = keys.iter().map(|k| k.host.framed).collect();
-        for want in [Framed::Wall, Framed::Floor, Framed::Roof] {
+        for want in [Framed::Wall, Framed::Floor, Framed::Roof, Framed::Dormer] {
             assert!(kinds.contains(&want), "{want:?} framed nothing");
         }
+        assert!(keys.iter().any(|k| k.host.framed == Framed::Dormer && k.role == MemberRole::Rafter), "no dormer rafter named");
         assert!(keys.iter().any(|k| matches!(k.place, Place::Opening(..))), "no piece named by an opening");
         for key in &keys {
             let text = key.to_string();
