@@ -324,6 +324,12 @@ mod tests {
                         | Icon::Import
                         | Icon::ArchWindow
                         | Icon::ArchRoof
+                        | Icon::ArchShutter
+                        | Icon::ArchWindowBox
+                        | Icon::ArchCorner
+                        | Icon::ArchGutter
+                        | Icon::ArchDormer
+                        | Icon::ArchSkylight
                 ),
                 "{}: icon",
                 action.id

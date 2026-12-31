@@ -61,7 +61,7 @@ pub(super) struct ArchObject {
 }
 
 /// A row definition: the parameter, its label, the key in the stored object, how it is entered.
-type Spec = (&'static str, &'static str, &'static str, Input);
+pub(super) type Spec = (&'static str, &'static str, &'static str, Input);
 
 use Input::{Bool, Choice, Length, Number, Text};
 
@@ -143,11 +143,6 @@ const TRAY: &[Spec] = &[("inset", "Inset", "inset", Length), ("depth", "Depth", 
 const SOFFIT: &[Spec] = &[("bottom", "Bottom", "bottom", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
 const POST: &[Spec] = &[("size", "Size", "size", Length), ("height", "Height", "height", Length), ("material", "Material", "material", Text)];
 const BEAM: &[Spec] = &[("width", "Width", "width", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
-const DORMER: &[Spec] = &[
-    ("overhang", "Overhang", "overhang", Length),
-    ("windowWidth", "Window width", "window_width", Length),
-    ("windowHeight", "Window height", "window_height", Length),
-];
 const MOLDING: &[Spec] =
     &[("elevation", "Elevation", "elevation", Length), ("inset", "Inset", "inset", Length), ("closed", "Closed", "closed", Bool)];
 const FURNISHING: &[Spec] = &[("elevation", "Elevation", "elevation", Length), ("onTerrain", "On the terrain", "onTerrain", Bool)];
@@ -155,7 +150,7 @@ const FURNISHING_FACTS: &[Spec] = &[("name", "Name", "name", Text), ("category",
 const PLANT: &[Spec] = &[("species", "Species", "species", Text), ("age", "Age", "age", Number), ("name", "Name", "name", Text)];
 
 /// The fields of stored object `obj` the specs name, set by `command` (`None`: read-only).
-fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) -> Vec<ArchField> {
+pub(super) fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) -> Vec<ArchField> {
     let stored = serde_json::to_value(obj).unwrap_or(Value::Null);
     specs
         .iter()
@@ -230,137 +225,6 @@ fn door_hardware_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
     ]
 }
 
-/// The shutter rows of a window or an outside door: always the row that adds or takes the pair
-/// away, and its sizes only while it has one.
-fn shutter_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
-    let mut rows = vec![ArchField {
-        key: "shutters",
-        label: "Shutters",
-        value: json!(o.shutters.as_ref().map_or("none", |s| s.kind.key())),
-        input: Choice(&["none", "louvred", "panelled", "boardAndBatten"]),
-        command: Some("opening.edit"),
-    }];
-    if let Some(s) = &o.shutters {
-        rows.push(ArchField { key: "shutterWidth", label: "Shutter width", value: json!(s.width), input: Length, command: Some("opening.edit") });
-        rows.push(ArchField {
-            key: "shutterMaterial",
-            label: "Shutter material",
-            value: json!(s.material),
-            input: Text,
-            command: Some("opening.edit"),
-        });
-        rows.push(ArchField {
-            key: "shutterHardware",
-            label: "Shutter hardware",
-            value: json!(s.hardware),
-            input: Bool,
-            command: Some("opening.edit"),
-        });
-    }
-    rows
-}
-
-/// The window box rows of a window: always the row that adds or takes the box
-/// away, and its sizes only while it has one.
-fn window_box_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
-    let mut rows = vec![ArchField {
-        key: "windowBox",
-        label: "Window box",
-        value: json!(o.window_box.as_ref().map_or("none", |_| "default")),
-        input: Choice(&["none", "default"]),
-        command: Some("opening.edit"),
-    }];
-    if let Some(b) = &o.window_box {
-        rows.push(ArchField {
-            key: "windowBoxWidth",
-            label: "Window box width",
-            value: json!(b.width),
-            input: Length,
-            command: Some("opening.edit"),
-        });
-        rows.push(ArchField {
-            key: "windowBoxDepth",
-            label: "Window box depth",
-            value: json!(b.depth),
-            input: Length,
-            command: Some("opening.edit"),
-        });
-        rows.push(ArchField {
-            key: "windowBoxHeight",
-            label: "Window box height",
-            value: json!(b.height),
-            input: Length,
-            command: Some("opening.edit"),
-        });
-        rows.push(ArchField {
-            key: "windowBoxMaterial",
-            label: "Window box material",
-            value: json!(b.material),
-            input: Text,
-            command: Some("opening.edit"),
-        });
-        rows.push(ArchField {
-            key: "windowBoxPlants",
-            label: "Window box plants",
-            value: json!(b.plants.as_ref().map(|p| p.item.clone())),
-            input: Text,
-            command: Some("opening.edit"),
-        });
-    }
-    rows
-}
-
-fn window_box_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
-    let mut out = serde_json::Map::new();
-    for field in &obj.fields {
-        match field.key {
-            "windowBoxWidth" => {
-                out.insert("width".into(), whole_number(field.value.clone()));
-            }
-            "windowBoxDepth" => {
-                out.insert("depth".into(), whole_number(field.value.clone()));
-            }
-            "windowBoxHeight" => {
-                out.insert("height".into(), whole_number(field.value.clone()));
-            }
-            "windowBoxMaterial" => {
-                out.insert("material".into(), field.value.clone());
-            }
-            "windowBoxPlants" => {
-                if let Some(item) = field.value.as_str() {
-                    out.insert("plants".into(), json!({ "item": item }));
-                }
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-fn shutter_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
-    let mut out = serde_json::Map::new();
-    for field in &obj.fields {
-        match field.key {
-            "shutters" => {
-                if let Some(s) = field.value.as_str() {
-                    out.insert("kind".into(), Value::String(s.to_string()));
-                }
-            }
-            "shutterWidth" => {
-                out.insert("width".into(), whole_number(field.value.clone()));
-            }
-            "shutterMaterial" => {
-                out.insert("material".into(), field.value.clone());
-            }
-            "shutterHardware" => {
-                out.insert("hardware".into(), Value::Bool(field.value.as_bool().unwrap_or(false)));
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
 fn hardware_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let mut handle = DoorHandle::default();
@@ -406,7 +270,7 @@ fn hardware_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Val
 
 /// A whole number typed into a row arrives as a float (`4.0`); the command's integer fields read
 /// `4`. Any other value is passed through untouched.
-fn whole_number(v: Value) -> Value {
+pub(super) fn whole_number(v: Value) -> Value {
     let Value::Number(n) = &v else { return v };
     let Some(f) = n.as_f64() else { return v };
     if !f.is_finite() || f.fract() != 0.0 {
@@ -480,22 +344,6 @@ fn edge_rows(r: &cadcraft_doc::arch::Roof) -> [ArchField; 4] {
 }
 
 /// A dormer's kind and the sizes that kind has; a skylight's width and length.
-fn dormer_rows(d: &Dormer) -> Vec<ArchField> {
-    let command = Some("dormer.edit");
-    if d.kind == DormerKind::Skylight {
-        return fields(d, &[("width", "Width", "width", Length), ("length", "Length", "window_height", Length)], command);
-    }
-    let mut rows = fields(d, &[("kind", "Kind", "kind", Choice(&["gable", "hip", "shed", "arched", "eyebrow"]))], command);
-    rows.extend(fields(d, &[("width", "Width", "width", Length)], command));
-    if d.kind != DormerKind::Eyebrow {
-        rows.extend(fields(d, &[("wallHeight", "Wall height", "wall_height", Length)], command));
-    }
-    let slope = if d.kind.is_curved() { ("rise", "Rise", "rise", Length) } else { ("pitch", "Pitch rise", "pitch", Number) };
-    rows.extend(fields(d, &[slope], command));
-    rows.extend(fields(d, DORMER, command));
-    rows
-}
-
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
 /// (or one the Properties palette has no rows for). Objects that carry a remodel status get
 /// the Status row last, in [`super::status_fields`].
@@ -556,10 +404,11 @@ fn describe_inner(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             f.extend(door_hardware_rows(o));
         }
         if matches!(o.kind, OpeningKind::Window | OpeningKind::Door) {
-            f.extend(shutter_rows(o));
+            f.extend(super::detail_fields::shutter_rows(o));
         }
         if o.kind == OpeningKind::Window {
-            f.extend(window_box_rows(o));
+            f.extend(super::detail_fields::window_box_rows(o));
+            f.extend(super::detail_fields::corner_rows(o));
         }
         f.extend(super::timber_fields::opening_rows(o));
         f.extend(super::framing_fields::opening_rows(model, o));
@@ -696,7 +545,7 @@ fn describe_inner(model: &ArchModel, h: Handle) -> Option<ArchObject> {
     }
     if let Some(d) = model.dormers.iter().find(|d| dormer_handle(d.id) == h) {
         let title = if d.kind == DormerKind::Skylight { "Skylight" } else { "Dormer" };
-        return make(title, dormer_label(d.id), dormer_rows(d));
+        return make(title, dormer_label(d.id), super::detail_fields::dormer_rows(d));
     }
     if let Some(m) = model.molding_lines.iter().find(|m| molding_line_handle(m.id) == h) {
         return make("Molding Line", molding_line_label(m.id), fields(m, MOLDING, Some("moldingline.edit")));
@@ -755,7 +604,7 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
         if key == "shutters" && value == Value::String("none".to_string()) {
             return Some((cmd, json!({ "id": obj.id, "shutters": Value::Null })));
         }
-        let mut payload = shutter_payload_from_fields(obj);
+        let mut payload = super::detail_fields::shutter_payload_from_fields(obj);
         match key {
             "shutters" => {
                 payload.insert("kind".to_string(), value);
@@ -779,7 +628,7 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
         if key == "windowBox" && value == Value::String("none".to_string()) {
             return Some((cmd, json!({ "id": obj.id, "windowBox": Value::Null })));
         }
-        let mut payload = window_box_payload_from_fields(obj);
+        let mut payload = super::detail_fields::window_box_payload_from_fields(obj);
         match key {
             "windowBoxWidth" => {
                 payload.insert("width".to_string(), whole_number(value));
@@ -813,6 +662,18 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
         let mut payload = hardware_payload_from_fields(obj);
         payload.insert(key.to_string(), whole_number(value.clone()));
         return Some((cmd, json!({ "id": obj.id, "hardware": Value::Object(payload) })));
+    }
+    if cmd == "opening.corner" && key == "cornerPost" {
+        // The partner's label stands in the read-only `cornerPartner` row of this object.
+        let other = obj.fields.iter().find(|f| f.key == "cornerPartner").and_then(|f| f.value.as_str())?;
+        return Some((cmd, json!({ "ids": [obj.id, other], "post": value })));
+    }
+    if cmd == "opening.uncorner" && key == "corner" {
+        // Choosing "joined" again queues nothing; only "apart" takes the join away.
+        return match value.as_str() {
+            Some("apart") => Some((cmd, json!({ "id": obj.id }))),
+            _ => None,
+        };
     }
     // A key may name its part before a colon.
     let param = key.rsplit(':').next().unwrap_or(key);

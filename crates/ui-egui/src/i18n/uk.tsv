@@ -2678,3 +2678,25 @@
 	Join Windows at a Corner	Об’єднати вікна в куті
 	Take Corner Windows Apart	Роз’єднати кутові вікна
 	Take Double Door Apart	Розділити подвійні двері
+	Join at a Corner	Об’єднати в куті
+	Take Apart at a Corner	Роз’єднати в куті
+	Joined with	Об’єднано з
+	Corner	Кут
+	Corner post	Кутова стійка
+	Gutters along the roof's eaves, meeting on the mitre at outside corners	Ринви вздовж карнизів даху, що сходяться на усіченому куті в зовнішніх кутах
+	Join two windows at an outside corner, glass to glass or with a thin post	Об’єднати два вікна в зовнішньому куті, скло до скла або з тонкою стійкою
+	Take a corner window apart into two ordinary windows	Роз’єднати кутове вікно на два звичайні вікна
+	Put a dormer in the roof's slope	Помістити мансардне вікно на схилі даху
+	Put a skylight in the roof's slope	Помістити люк на схилі даху
+	Change the dormer's kind and sizes	Змінити тип і розміри мансардного вікна
+	Take the dormer out of the roof	Вилучити мансардне вікно з даху
+	Turn this roof's gutters on or off	Увімкнути або вимкнути ринви цього даху
+	Gutters work on one roof at a time	Ринви працюють з одним дахом за раз
+	Start the dormer tool; it asks where in the slope	Запустити інструмент мансардного вікна; він запитає, де на схилі
+	Start the skylight tool; it asks where in the slope	Запустити інструмент люка; він запитає, де на схилі
+	Edit the selected dormer; `dormer.edit` acts on the selection	Редагувати вибране мансардне вікно; `dormer.edit` діє на вибране
+	Delete the selected dormer	Видалити вибране мансардне вікно
+	Select one dormer	Виберіть одне мансардне вікно
+	This window is not joined at a corner	Це вікно не об’єднане в куті
+	A pair of shutters beside the frame, on the outside face	Пара штор біля рами, на зовнішній стороні
+	A box under the sill, on the outside face	Ящик під підвіконням, на зовнішній стороні

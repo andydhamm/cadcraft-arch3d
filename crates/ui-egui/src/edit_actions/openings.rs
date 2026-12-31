@@ -21,7 +21,7 @@ pub(super) const ROWS: &[Action] = &[
         id: "openings.shutters",
         label: "Shutters",
         tip: "A pair of shutters beside the frame, on the outside face",
-        icon: Icon::ArchWindow,
+        icon: Icon::ArchShutter,
         kinds: &["window", "door"],
         several: false,
         command: "opening.edit",
@@ -31,11 +31,31 @@ pub(super) const ROWS: &[Action] = &[
         id: "openings.windowBox",
         label: "Window box",
         tip: "A box under the sill, on the outside face",
-        icon: Icon::ArchWindow,
+        icon: Icon::ArchWindowBox,
         kinds: &["window"],
         several: false,
         command: "opening.edit",
         does: window_box,
+    },
+    Action {
+        id: "openings.corner",
+        label: "Join at a Corner",
+        tip: "Join two windows at an outside corner, glass to glass or with a thin post",
+        icon: Icon::ArchCorner,
+        kinds: &["window"],
+        several: false,
+        command: "opening.corner",
+        does: corner,
+    },
+    Action {
+        id: "openings.uncorner",
+        label: "Take Apart at a Corner",
+        tip: "Take a corner window apart into two ordinary windows",
+        icon: Icon::ArchCorner,
+        kinds: &["window"],
+        several: false,
+        command: "opening.uncorner",
+        does: uncorner,
     },
 ];
 
@@ -99,6 +119,23 @@ fn window_box(subject: &Subject) -> Does {
         })
         .collect();
     Does::Choose { command: "opening.edit", choices }
+}
+
+/// Start the corner tool: it picks the two windows, then a post width.
+fn corner(_subject: &Subject) -> Does {
+    Does::Start("opening.corner")
+}
+
+/// Take a corner window apart; greyed, with the reason, when it is not joined.
+fn uncorner(subject: &Subject) -> Does {
+    let Some(id) = subject.one() else { return Does::No("Select one object") };
+    let joined = subject.model().is_some_and(|model| {
+        model.openings.iter().any(|o| cadcraft_doc::arch::opening_label(o.id) == id && o.corner.is_some())
+    });
+    if !joined {
+        return Does::No("This window is not joined at a corner");
+    }
+    Does::Run { command: "opening.uncorner", params: json!({ "id": id }), checked: None }
 }
 
 /// The hardware this door is fitted with, as a submenu of `opening.edit`.
