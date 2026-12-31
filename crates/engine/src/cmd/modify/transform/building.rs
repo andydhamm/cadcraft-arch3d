@@ -86,26 +86,7 @@ enum Go {
 
 fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) -> Go {
     let has = |kind: &'static str, id: ArchId| objs.contains(&(kind, id));
-    let label = |kind: &str, id: ArchId| {
-        let prefix = match kind {
-            "stair" => "s",
-            "room" => "r",
-            "wall" => "w",
-            "opening" => "o",
-            "roof" => "rf",
-            "cabinet" => "cb",
-            "fixture" => "fx",
-            "tray" => "tr",
-            "soffit" => "sf",
-            "railing" => "rl",
-            "plant" => "pl",
-            "lightfixture" => "lf",
-            "moldingline" => "ml",
-            "electrical" => "el",
-            _ => "?",
-        };
-        format!("{prefix}{}", id.0)
-    };
+    let label = |kind: &'static str, id: ArchId| object_handle(kind, id).and_then(arch_object).map_or_else(|| format!("{kind} {id}"), |o| o.label);
     let with = |kind, id| if has(kind, id) { Go::Along } else { Go::Stay(format!("it belongs to {}", label(kind, id))) };
     match kind {
         "opening" | "electrical" => {
@@ -165,28 +146,6 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
     }
 }
 
-/// Remove automatic roofs that no longer have all their walls, and duplicate automatic roofs at the
-/// same level (after a copy, keep the first one, which covers all the walls at that level).
-fn drop_spare_roofs(model: &mut ArchModel) {
-    let mut seen_level = HashSet::new();
-    let to_drop: Vec<ArchId> = model
-        .roofs
-        .iter()
-        .filter(|r| {
-            if r.manual || r.hand_edited {
-                return false;
-            }
-            let outline = under_roof(model, r.level, false);
-            if !outline.iter().all(|w| model.wall(*w).is_some()) {
-                return true;
-            }
-            !seen_level.insert(r.level)
-        })
-        .map(|r| r.id)
-        .collect();
-    model.roofs.retain(|r| !to_drop.contains(&r.id));
-}
-
 /// Transform (or copy) the objects of `plan` by `m`, as one change of the model; what each became.
 pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Result<Placed> {
     let by = Placing::new(m).ok_or_else(|| bad("move", "building parts keep their size: change it with the part's own edit command"))?;
@@ -216,7 +175,6 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         let beamed: Vec<ArchId> =
             if copy { Vec::new() } else { model.rooms.iter().filter(|r| fills_a_face(model, r) && whole(r)).map(|r| r.id).collect() };
         let mut done = model.transform_objects(&objs, &by, copy);
-        drop_spare_roofs(model);
         let turned = |d: f64| m.apply_vec(Vec2::from_angle(d.to_radians())).angle().to_degrees().rem_euclid(180.0);
         for r in model.rooms.iter_mut().filter(|r| beamed.contains(&r.id)) {
             if let Some(c) = r.ceiling_beams.as_mut() {
@@ -230,6 +188,9 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         }
         // Moved with all its walls, an automatic roof is still the automatic one.
         model.roofs.iter_mut().filter(|r| roofs.contains(&r.id)).for_each(|r| r.hand_edited = false);
+        if copy {
+            drop_spare_roofs(model, &mut done);
+        }
         let slid = plan.sliding.iter().map(|o| Ok((*o, slide(model, *o, m, &by, copy)?))).collect::<Result<Vec<_>>>()?;
         for (_, (kind, id)) in &slid {
             if *kind == "opening" {
@@ -293,6 +254,28 @@ fn goes_with_walls(m: &ArchModel, walls: &[ArchId]) -> (Vec<ObjectId>, Vec<ArchI
     };
     let roofs: Vec<ArchId> = auto.filter(stands).map(|r| r.id).collect();
     (trays.chain(roofs.iter().map(|id| ("roof", *id))).collect(), roofs)
+}
+
+/// Take out the copies of automatic roofs on levels whose roof is remade over every outline, copied walls too. With other
+/// outside walls on the level the copy stays over its house until a change of the walls makes one roof of both.
+fn drop_spare_roofs(m: &mut ArchModel, done: &mut Placed) {
+    let enclosed = |level: u32| {
+        let (standing, outline) = outside_walls(m, level);
+        standing.is_subset(&outline)
+    };
+    let remade = |m: &ArchModel, id: ArchId| m.roofs.iter().find(|r| r.id == id && !r.manual && !r.hand_edited).is_some_and(|r| enclosed(r.level));
+    let pairs = done.made.iter().filter(|((kind, was), _)| *kind == "roof" && remade(m, *was));
+    let pairs: Vec<(ArchId, ArchId)> = pairs.map(|((_, was), (_, now))| (*was, *now)).collect();
+    // What is set for single slopes of the copy goes on in the one roof over both.
+    for (was, now) in &pairs {
+        let own = m.roofs.iter().find(|r| r.id == *now).and_then(|r| r.framing.as_ref()).map_or_else(Vec::new, |f| f.planes.clone());
+        if let Some(f) = m.roofs.iter_mut().find(|r| r.id == *was).and_then(|r| r.framing.as_mut()) {
+            f.planes.extend(own);
+        }
+    }
+    let spare: Vec<ArchId> = pairs.into_iter().map(|p| p.1).collect();
+    m.roofs.retain(|r| !spare.contains(&r.id));
+    done.made.retain(|(_, (kind, now))| *kind != "roof" || !spare.contains(now));
 }
 
 /// The wall on the level of `host` a point goes on, how far along it, and which way the wall runs
@@ -869,7 +852,7 @@ mod tests {
         let r = run(&mut s, "copy", json!({ "handles": [handle("roof", 0)], "delta": [20, 0] }));
         assert_eq!(r["handles"].as_array().unwrap().len(), 0);
         assert_eq!(r["leftOut"].as_array().unwrap().len(), 1);
-        assert_eq!(r["leftOut"][0]["id"], handle("roof", 0));
+        assert_eq!(r["leftOut"][0]["id"], arch_object(cadcraft_doc::arch::object_handle("roof", ArchId(0)).unwrap()).unwrap().label);
         assert!(r["leftOut"][0]["why"].as_str().unwrap().contains("follows the walls"));
         assert_eq!(arch(&s), was);
     }
@@ -886,7 +869,7 @@ mod tests {
         let r = run(&mut s, "copy", json!({ "handles": [handle("railing", 0)], "delta": [20, 0] }));
         assert_eq!(r["handles"].as_array().unwrap().len(), 0);
         assert_eq!(r["leftOut"].as_array().unwrap().len(), 1);
-        assert_eq!(r["leftOut"][0]["id"], handle("railing", 0));
+        assert_eq!(r["leftOut"][0]["id"], arch_object(cadcraft_doc::arch::object_handle("railing", ArchId(0)).unwrap()).unwrap().label);
         assert!(r["leftOut"][0]["why"].as_str().unwrap().contains("belongs to s0"));
         assert_eq!(arch(&s), was);
     }

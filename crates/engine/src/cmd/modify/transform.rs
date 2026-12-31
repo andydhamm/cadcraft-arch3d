@@ -492,7 +492,8 @@ pub(crate) fn skipped_json(s: &Session, hs: &[Handle], copy: bool) -> Value {
 /// The `leftOut` answer of a transform command: the arch objects left out with their reasons.
 pub(crate) fn left_out_json(s: &Session, hs: &[Handle], copy: bool) -> Value {
     let Ok(plan) = building::Plan::of(s, hs, copy) else { return Value::Null };
-    let items: Vec<Value> = plan.left_out().map(|(h, why)| json!({ "id": h.hex(), "why": why })).collect();
+    let items: Vec<Value> =
+        plan.left_out().map(|(h, why)| json!({ "id": arch_object(h).map_or_else(|| h.hex(), |o| o.label), "why": why })).collect();
     if items.is_empty() { Value::Null } else { json!(items) }
 }
 
