@@ -99,7 +99,8 @@ if any('gutter' in str(nd.get('name')) for nd in j.get('nodes', [])):
     fail("a roof without gutters exports no gutter")
 print("ok: no gutters, no gutter node, same digest")
 
-# 6. Turned 30 degrees and mirrored: the corners follow the roof's edge.
+# 6. Turned 30 degrees: the corners follow the roof's edge. Mirrored with the mirror
+#    command on the walls and the roof: both houses are measured, before and after.
 def rotated(pts, deg):
     a = math.radians(deg)
     return [[round(x * math.cos(a) - y * math.sin(a), 6), round(x * math.sin(a) + y * math.cos(a), 6)] for x, y in pts]
@@ -120,13 +121,26 @@ def outer_corners(pts):
         out.append((p[0] + 0.708 * (n1[0] + n2[0]), p[1] + 0.708 * (n1[1] + n2[1])))
     return out
 
-for what, pts in [("turned 30 degrees", rotated([[0, 0], [10, 0], [10, 8], [0, 8]], 30)),
-                  ("mirrored", [[0, 0], [0, 8], [10, 8], [10, 0]])]:
+def check_corners(pts, what):
     got = gutter_positions(house(pts) + [cmd('roofauto', HIP)], what)
     for corner in outer_corners(pts):
         if not has_vertex(got, *corner, tol=0.02):
             fail(f"{what}: the gutter reaches the outside corner {corner}")
     print(f"ok: gutters meet at the corners, {what}")
+
+check_corners(rotated([[0, 0], [10, 0], [10, 8], [0, 8]], 30), "turned 30 degrees")
+# The house as drawn, then the same house mirrored over x = 0 with the mirror command
+# taking the walls and the roof together; the mirrored house stands at x -10..0.
+BASE = SH_BOX + [cmd('roomdetect', {}), cmd('roofauto', HIP)]
+rr = sh_go(BASE + [cmd('arch.inspect', {"walls": True, "roofs": True})], "handles before the mirror")
+handles = [row['handle'] for row in objects_named(inspected(rr), 'walls', 'walls')]
+handles += [row['handle'] for row in objects_named(inspected(rr), 'roofs', 'roofs')]
+check_corners([[0, 0], [10, 0], [10, 8], [0, 8]], "as drawn")
+got = gutter_positions(BASE + [cmd('mirror', {"handles": handles, "p1": [0, 0], "p2": [0, 1], "erase": True})], "mirrored")
+for corner in outer_corners([[0, 0], [0, 8], [-10, 8], [-10, 0]]):
+    if not has_vertex(got, *corner, tol=0.02):
+        fail(f"mirrored: the gutter reaches the outside corner {corner}")
+print("ok: gutters meet at the corners, mirrored with the mirror command on walls and roof")
 
 # 7. A copy that joins two houses under one roof: copy the house beside itself, take
 #    away the two walls that touch, and one hip roof covers the joined outline.
@@ -145,12 +159,19 @@ for corner in [(-0.708, -0.708), (10.708, -0.708), (10.708, 4.708), (-0.708, 4.7
         fail(f"the joined roof's gutter reaches {corner}")
 print("ok: a copy joins two houses under one roof, gutters meet")
 
-# 8. Hostile: a 20 degree corner, a 5 cm eave between two corners, a roof of planes by hand.
-for what, pts in [("20 degree corner", [[0, 0], [10, 0], [10, 8], [0, 8], [-1, 7.63]]),
-                  ("5 cm eave", [[0, 0], [10, 0], [10, 8], [5.05, 8], [5, 8], [0, 8]])]:
+# 8. Hostile: a corner whose inside angle is 20 degrees (the vertex at [14, 0]), a 5 cm
+#    eave at the end of a slot, and a 5 cm jog in an eave. The slot's four outside
+#    corners still meet: only the corner that cannot be mitred is broken.
+for what, pts in [("20 degree corner", [[0, 0], [14, 0], [0, 5.1]]),
+                  ("5 cm eave in the slot", [[0, 0], [4, 0], [4, 3], [5.25, 3], [5.25, 0], [10, 0], [10, 8], [0, 8]]),
+                  ("5 cm jog", [[0, 0], [5, 0], [5, -0.05], [10, -0.05], [10, 8], [0, 8]])]:
     got = gutter_positions(house(pts) + [cmd('roofauto', HIP)], what)
     if not got or not all_finite(got):
         fail(f"{what}: finite gutter positions")
+    if what == "5 cm eave in the slot":
+        for corner in [(10.708, -0.708), (10.708, 8.708), (-0.708, 8.708), (-0.708, -0.708)]:
+            if not has_vertex(got, *corner):
+                fail(f"the slot: the gutter reaches the outside corner {corner}")
     print(f"ok: hostile {what} builds finite gutters")
 HAND = [cmd('roofplane', {"polygon": [[0, 0], [10, 0], [5, 4]], "baseEdge": [0, 0, 10, 0], "pitch": 6, "thickness": 0.2, "gutters": True}),
         cmd('roofplane', {"polygon": [[10, 0], [10, 8], [5, 4]], "baseEdge": [10, 0, 10, 8], "pitch": 6, "thickness": 0.2, "gutters": True}),

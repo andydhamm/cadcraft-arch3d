@@ -738,10 +738,12 @@ fn eaves_of_different_pitches_keep_closed_ends_at_their_corners() {
 
 #[test]
 fn hostile_corners_do_not_panic_and_stay_finite() {
-    // A 20 degree corner and a 5 cm eave between two corners.
+    // A corner whose inside angle is 20 degrees (the vertex at (14, 0)), a 5 cm eave at
+    // the end of a slot, and a 5 cm jog in an eave.
     for plan in [
-        vec![(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0), (-1.0, 7.63)],
-        vec![(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (5.05, 8.0), (5.0, 8.0), (0.0, 8.0)],
+        vec![(0.0, 0.0), (14.0, 0.0), (0.0, 5.1)],
+        vec![(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (5.25, 3.0), (5.25, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)],
+        vec![(0.0, 0.0), (5.0, 0.0), (5.0, -0.05), (10.0, -0.05), (10.0, 8.0), (0.0, 8.0)],
     ] {
         let s = Scene3d::build(&hip_over(&plan));
         let g = named(&s, "fascia-gutter");
@@ -768,5 +770,36 @@ fn hostile_corners_do_not_panic_and_stay_finite() {
     assert_eq!(g.len(), 4, "one gutter mesh per hand-drawn roof");
     for mesh in &g {
         assert!(mesh.positions.iter().flatten().all(|v| v.is_finite()));
+    }
+}
+
+/// Signed volume by the divergence theorem (positive when the winding is outward).
+fn volume(m: &Mesh) -> f64 {
+    let at = |i: u32| m.positions.get(i as usize).map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]).unwrap_or([0.0; 3]);
+    let mut vol = 0.0;
+    for t in m.indices.chunks(3) {
+        if let [i, j, k] = t {
+            let (a, b, c) = (at(*i), at(*j), at(*k));
+            let cr = [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]];
+            vol += (a[0] * cr[0] + a[1] * cr[1] + a[2] * cr[2]) / 6.0;
+        }
+    }
+    vol
+}
+
+#[test]
+fn a_short_eave_in_the_slot_does_not_cost_the_other_corners_their_mitre() {
+    // The roof edge at the end of the slot is 5 cm long and its inner line runs backwards,
+    // so that corner cannot be mitred; the four outside corners still meet.
+    let s = Scene3d::build(&hip_over(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (5.25, 3.0), (5.25, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]));
+    sound(&s);
+    let gutters = named(&s, "fascia-gutter");
+    assert!(!gutters.is_empty(), "gutters are built over the slot");
+    for g in &gutters {
+        assert!(g.is_manifold(), "the gutter is closed");
+        assert!(volume(g) > 0.0, "the gutter volume is positive: {}", volume(g));
+    }
+    for (x, y) in [(10.708, -0.708), (10.708, 8.708), (-0.708, 8.708), (-0.708, -0.708)] {
+        assert!(gutters.iter().any(|g| vertex_at(g, x, y)), "the gutter reaches the outside corner {x}, {y}");
     }
 }
