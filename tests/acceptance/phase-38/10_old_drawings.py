@@ -82,6 +82,14 @@ def digest(path):
     return hashlib.sha256(data).hexdigest()
 
 
+def strokes(path):
+    """A plan as its strokes: what each is, its look and its number of points, not where it stands. Phase 33 moves room labels that
+    lay on each other, and a label is strokes like all else. Where walls and openings stand is held by the drawing, the model and the IFC file."""
+    text = open(path, encoding='utf-8').read()
+    found = re.findall(r'<(\w+)([^>]*?)(?: points="([^"]*)"| d="([^"]*)")[^>]*>', text)
+    return hashlib.sha256('\n'.join(sorted(f"{tag}{look} {len((a or b).split())}" for tag, look, a, b in found)).encode()).hexdigest()
+
+
 def one(name):
     out = {k: os.path.join(TMP, f'{name}.{k}') for k in ('glb', 'ifc', 'svg', 'dxf')}
     steps = [a for f in FILES.get(name, []) for a in ('--cmd-file', f)] + [a for c in (EVERY if name == 'every-wall' else []) for a in ('--cmd', c)]
@@ -95,7 +103,7 @@ def one(name):
         fail(f"{name}: {odd[:4] or p.stderr[-500:]}")
     again = os.path.join(TMP, f'{name}-again.dxf')
     run([cmd('arch.inspect', {"walls": True})], file=out['dxf'], save=again)
-    return name, {**{k: digest(v) for k, v in out.items()}, 'again': digest(again)}
+    return name, {**{k: digest(v) for k, v in out.items()}, 'again': digest(again), **({'svg': strokes(out['svg'])} if name == 'showcase' else {})}
 
 
 with ThreadPoolExecutor(3) as pool:
