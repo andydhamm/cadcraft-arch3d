@@ -333,7 +333,7 @@ impl ArchModel {
     /// checks as the live list, with duplicates counted inside the list only, so a kept room may
     /// share an id with a live room.
     fn check_room_list(&self, rooms: &[super::Room], prefix: &str, messages: &mut Vec<String>) {
-        let said = |id: u32, what: String| {
+        let said = |id: super::ArchId, what: String| {
             if prefix.is_empty() { format!("{id}: {what}") } else { format!("{prefix} room {id}: {what}") }
         };
         if rooms.len() > MAX_ROOMS {
@@ -341,7 +341,7 @@ impl ArchModel {
         }
 
         for r in rooms {
-            let id = r.id.0;
+            let id = r.id;
             if r.polygon.len() < 3 {
                 messages.push(said(id, format!("outer polygon has {} vertices (<3)", r.polygon.len())));
             }
@@ -385,7 +385,7 @@ impl ArchModel {
 
     /// The roofs of one pair of lists, as [`check_room_list`](Self::check_room_list) does for rooms.
     fn check_roof_list(&self, roofs: &[super::Roof], covered: &[super::Roof], prefix: &str, messages: &mut Vec<String>) {
-        let said = |id: u32, what: String| {
+        let said = |id: super::ArchId, what: String| {
             if prefix.is_empty() { format!("{id}: {what}") } else { format!("{prefix} roof {id}: {what}") }
         };
         if roofs.len().max(covered.len()) > MAX_ROOFS {
@@ -394,35 +394,35 @@ impl ArchModel {
 
         for r in roofs {
             if !r.pitch_rise.is_finite() || !r.pitch_run.is_finite() || !r.overhang.is_finite() || !r.thickness.is_finite() {
-                messages.push(said(r.id.0, "non-finite numeric value".into()));
+                messages.push(said(r.id, "non-finite numeric value".into()));
                 continue;
             }
 
             if r.pitch_run <= 0.0 {
-                messages.push(said(r.id.0, format!("pitch run {} must be positive", r.pitch_run)));
+                messages.push(said(r.id, format!("pitch run {} must be positive", r.pitch_run)));
             }
 
             if let Err(e) = r.shape.check().and_then(|()| r.trim.check()) {
-                messages.push(said(r.id.0, e.to_string()));
+                messages.push(said(r.id, e.to_string()));
             }
 
             if r.planes.len() > MAX_ROOF_PLANES {
-                messages.push(said(r.id.0, format!("{} planes, max {MAX_ROOF_PLANES}", r.planes.len())));
+                messages.push(said(r.id, format!("{} planes, max {MAX_ROOF_PLANES}", r.planes.len())));
             }
 
             if r.edges.len() > MAX_ROOF_EDGES {
-                messages.push(said(r.id.0, format!("{} edges, max {MAX_ROOF_EDGES}", r.edges.len())));
+                messages.push(said(r.id, format!("{} edges, max {MAX_ROOF_EDGES}", r.edges.len())));
             }
 
             for (i, p) in r.planes.iter().enumerate() {
                 if !p.slope.is_finite() || !p.projected_area.is_finite() || !p.thickness.is_finite() || !p.overhang.is_finite() {
-                    messages.push(said(r.id.0, format!("plane {i} has non-finite value")));
+                    messages.push(said(r.id, format!("plane {i} has non-finite value")));
                 }
             }
 
             for (i, e) in r.edges.iter().enumerate() {
                 if !e.a.is_finite() || !e.b.is_finite() || !e.za.is_finite() || !e.zb.is_finite() {
-                    messages.push(said(r.id.0, format!("edge {i} has non-finite value")));
+                    messages.push(said(r.id, format!("edge {i} has non-finite value")));
                 }
             }
         }

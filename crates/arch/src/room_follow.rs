@@ -88,11 +88,6 @@ fn overlap(pts: &[Vec2], was: f64, now: &Room) -> f64 {
     if shared > 0.0 && all > 0.0 { shared / all } else { 0.0 }
 }
 
-/// Fit the rooms of `model` to its walls, which were those of `before`. `moved` tells the walls that
-/// went as one piece by a transform, so a room inside them is looked for where they took it.
-///
-/// A room drawn free of the walls, an Open Below room, and a room whose face is gone stay as they are.
-/// The rooms' areas are worked out again. Returns the rooms whose outline changed.
 /// One picture of the walls: the drawing as it stands, or the `After` copy of it.
 struct Picture<'a> {
     before: &'a ArchModel,
@@ -100,6 +95,11 @@ struct Picture<'a> {
     now_faces: Vec<Room>,
 }
 
+/// Fit the rooms of `model` to its walls, which were those of `before`. `moved` tells the walls that
+/// went as one piece by a transform, so a room inside them is looked for where they took it.
+///
+/// A room drawn free of the walls, an Open Below room, and a room whose face is gone stay as they are.
+/// The rooms' areas are worked out again. Returns the rooms whose outline changed.
 pub fn rooms_follow(model: &mut ArchModel, before: &ArchModel, moved: Option<(&[ArchId], &Mat3)>) -> Vec<ArchId> {
     // A stored room fills a face in either picture of `before`: the walls as drawn (a room
     // detected before the mark, divided by a demolished wall) or the After copy (a room
