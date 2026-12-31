@@ -287,7 +287,7 @@ fn framing_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
 
     let mut rows = Vec::new();
     for c in counts {
-        if s.level.is_some_and(|l| c.level != l) {
+        if s.level.is_some() && c.level != s.level {
             continue;
         }
 
@@ -297,16 +297,16 @@ fn framing_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
                 "role" => c.role.clone(),
                 "size" => c.size.clone(),
                 "count" => c.count.to_string(),
-                "length" => format_length(model, c.longest),
-                "total" => format_length(model, c.total),
-                "stock" => format_stock(model, c.longest, c.stock),
-                "level" => level_name(model, c.level),
+                "length" => format_length(model, c.cut_length),
+                "total" => format_length(model, c.total_length),
+                "stock" => format_stock(model, c.cut_length, c.stock_length),
+                "level" => c.level.map_or_else(String::new, |l| level_name(model, l)),
                 _ => String::new(),
             };
             cells.push(cell);
         }
 
-        rows.push(ScheduleRow { number: c.key.clone(), count: c.count, members: c.ids.clone(), cells });
+        rows.push(ScheduleRow { number: c.key.clone(), count: c.count as usize, members: c.ids.clone(), cells });
     }
     rows
 }
@@ -711,6 +711,8 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
         | ScheduleKind::Sheet
         | ScheduleKind::Legend
         | ScheduleKind::Material => return Vec::new(),
+        // Framing rows are already grouped by their key; "type" grouping gives the same rows.
+        ScheduleKind::Framing => return framing_rows(model, s),
     };
     rows_from_items(items, &s.columns)
 }
