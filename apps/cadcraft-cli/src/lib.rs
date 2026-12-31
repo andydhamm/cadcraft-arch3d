@@ -52,6 +52,9 @@ fn install_io() {
     // dash limit), so EXPORT, SAVEAS and PLOT can say so.
     cadcraft_engine::cmd::file::set_noted_io(cadcraft_engine::cmd::file::NotedIo {
         write: |d, name, options| {
+            if std::path::Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc")) {
+                return cadcraft_io::write_ifc_noted(d, name, options.include_demolished).map_err(|e| e.to_string());
+            }
             let background = match options.background {
                 cadcraft_engine::cmd::file::ImageBackground::Transparent => cadcraft_io::svg::SvgBackground::Transparent,
                 cadcraft_engine::cmd::file::ImageBackground::White => cadcraft_io::svg::SvgBackground::White,

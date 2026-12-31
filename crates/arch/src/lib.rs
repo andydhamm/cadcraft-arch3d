@@ -107,6 +107,7 @@ pub mod stair_geom;
 pub mod stair_layout;
 pub mod stair_symbol;
 pub mod stair_well;
+pub mod status_list;
 pub mod sun;
 pub mod symbol;
 pub mod terrain;

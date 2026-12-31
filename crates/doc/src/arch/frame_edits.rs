@@ -220,10 +220,11 @@ pub fn split(edits: Vec<MemberEdit>, at: f64) -> (Vec<MemberEdit>, Vec<MemberEdi
             MemberEdit::Remove { on } => on.place,
             MemberEdit::Add { at, .. } => *at,
         };
-        // Who the piece IS, not where it stands now: one of an opening keeps its opening when it is moved.
+        // Who the piece IS, not where it stands now: one of an opening keeps its opening when it is moved,
+        // whether it names the opening in `on` or in `at`.
         let on_opening = match &edit {
             MemberEdit::Change { on, .. } | MemberEdit::Remove { on } => matches!(on.place, EditPlace::Opening { .. }),
-            MemberEdit::Add { .. } => false,
+            MemberEdit::Add { at, .. } => matches!(at, EditPlace::Opening { .. }),
         };
         let past = now.along().is_some_and(|u| u >= at);
         if !past || on_opening {
@@ -390,6 +391,19 @@ mod tests {
         assert_eq!(after[1].to(), Some(EditPlace::Along(-6.5)));
         assert_eq!(before[1].opening(), Some((ArchId(2), EditSide::Right)));
         assert_eq!(before[1].opening(), after[1].opening());
+    }
+
+    /// An add that stands on an opening goes into both halves of a split: which wall hosts the opening
+    /// decides that afterwards, not where the piece lies.
+    #[test]
+    fn an_add_on_an_opening_goes_into_both_halves() {
+        let edits =
+            vec![MemberEdit::Add { id: 1, role: "stud".into(), at: EditPlace::Opening { opening: ArchId(2), side: EditSide::Left }, size: None }];
+        let (before, after) = split(edits, 5.0);
+        assert_eq!(before.len(), 1, "the first half keeps it: {before:?}");
+        assert_eq!(after.len(), 1, "the second half keeps it: {after:?}");
+        // It is unchanged: an opening place carries no distance along a wall to shift.
+        assert_eq!(before[0], after[0]);
     }
 
     #[test]

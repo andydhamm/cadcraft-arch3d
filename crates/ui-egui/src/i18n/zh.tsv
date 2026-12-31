@@ -2244,3 +2244,31 @@ menu	View	视图
 	Open a sheet with a picture first	请先打开带图片的图纸
 	Object Frames	对象边框
 	Object Status	对象状态
+	Export IFC	导出 IFC
+	Include demolished objects	包括待拆除对象
+	No mark	无标记
+	As Built	竣工状态
+	Demolition	拆除
+	New Work	新作
+	Remodel Plan Views	翻新平面图
+	Stage	阶段
+	3D Stage	3D 阶段
+	After	之后
+	Existing	既有
+	To be demolished	待拆除
+	Demolition List	拆除清单
+	Settings	设置
+	Hardware	五金
+	The hardware this door is fitted with	此门安装的五金
+	This door has no hardware	此门没有五金
+	Whether this wall ends in a gable	此墙是否以山墙结尾
+	Gable End works on one wall at a time	山墙一次只作用于一面墙
+	Select one object	选择一个对象
+	Open the Properties of the selection	打开所选内容的特性
+	Copy the selected objects	复制所选对象
+	Move the selected objects	移动所选对象
+	Delete the selected objects	删除所选对象
+	Save what is selected as the drawing's default of its kind	将所选内容存为该类型图形的默认值
+	Turn the furnishing	旋转家具
+	Replace from Library	从库中替换
+	Replace the furnishing with another item from the library	用库中的其他项目替换家具

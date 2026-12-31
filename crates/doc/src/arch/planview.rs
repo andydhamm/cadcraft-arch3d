@@ -36,6 +36,40 @@ pub fn is_frame_layer(layer: &str) -> bool {
     FRAME_LAYERS.iter().any(|l| l.eq_ignore_ascii_case(layer))
 }
 
+/// Which stage of a remodel a plan view shows: the house as built, the work to be demolished,
+/// or the new work. A view without one draws as it always has: the After house when the drawing
+/// has marks, the drawing as it stands when it has none. Only floor plans carry a stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlanViewStage {
+    /// Existing and demolished objects, with the rooms and roofs kept from before the first mark.
+    #[default]
+    AsBuilt,
+    /// Existing and demolished objects, the demolished ones drawn dashed: what is to come out.
+    Demolition,
+    /// Existing and new objects, the demolished ones gone: what is to be built.
+    NewWork,
+}
+
+impl PlanViewStage {
+    pub fn key(self) -> &'static str {
+        match self {
+            PlanViewStage::AsBuilt => "asBuilt",
+            PlanViewStage::Demolition => "demolition",
+            PlanViewStage::NewWork => "new",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s {
+            "asBuilt" => Some(Self::AsBuilt),
+            "demolition" => Some(Self::Demolition),
+            "new" => Some(Self::NewWork),
+            _ => None,
+        }
+    }
+}
+
 impl PlanKind {
     pub fn key(self) -> &'static str {
         match self {
@@ -154,6 +188,9 @@ pub struct PlanView {
     pub reference: Option<ReferenceDisplay>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zoom: Option<ViewZoom>,
+    /// The remodel stage this view shows; left out when not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<PlanViewStage>,
 }
 
 impl Default for PlanView {
@@ -167,6 +204,7 @@ impl Default for PlanView {
             labels: RoomLabelShow::default(),
             reference: None,
             zoom: None,
+            stage: None,
         }
     }
 }
@@ -548,6 +586,9 @@ pub fn validate_plan_view(v: &PlanView, level_count: usize) -> Result<(), String
     if v.layers.layers.len() > 4096 {
         return Err(format!("plan view `{trimmed}` has more than 4096 saved layers"));
     }
+    if v.stage.is_some() && v.kind != PlanKind::Floor {
+        return Err(format!("plan view `{trimmed}` stage is only for floor plans, not {}", v.kind.key()));
+    }
     Ok(())
 }
 
@@ -566,6 +607,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             labels: RoomLabelShow { name: true, area: true, dimensions: false, ceiling: false, numbers: true, marks: false },
             reference: None,
             zoom: None,
+            stage: None,
         },
         PlanView {
             name: "Floor Plan".into(),
@@ -587,6 +629,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             labels: RoomLabelShow { name: true, area: true, dimensions: true, ceiling: false, numbers: true, marks: false },
             reference: None,
             zoom: None,
+            stage: None,
         },
         PlanView {
             name: "Electrical".into(),
@@ -602,6 +645,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             labels: RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, numbers: false, marks: false },
             reference: None,
             zoom: None,
+            stage: None,
         },
         PlanView {
             name: "Reflected Ceiling".into(),
@@ -628,6 +672,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             labels: RoomLabelShow { name: true, area: false, dimensions: false, ceiling: true, numbers: false, marks: false },
             reference: None,
             zoom: None,
+            stage: None,
         },
         PlanView {
             name: "Roof Plan".into(),
@@ -650,6 +695,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             labels: RoomLabelShow { name: false, area: false, dimensions: false, ceiling: false, numbers: false, marks: false },
             reference: None,
             zoom: None,
+            stage: None,
         },
         PlanView {
             name: "Kitchen & Bath".into(),
@@ -672,6 +718,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             labels: RoomLabelShow { name: true, area: false, dimensions: true, ceiling: false, numbers: true, marks: false },
             reference: None,
             zoom: None,
+            stage: None,
         },
         PlanView {
             name: "Site".into(),
@@ -697,6 +744,7 @@ pub fn template_plan_views() -> Vec<PlanView> {
             labels: RoomLabelShow { name: false, area: false, dimensions: false, ceiling: false, numbers: false, marks: false },
             reference: None,
             zoom: None,
+            stage: None,
         },
         framing_template(FRAMING_PLAN, &[LAYER_FRAME_WALL, LAYER_FRAME_FLOOR, "S-COLS", "S-BEAM", "A-STAIR"]),
         framing_template(ROOF_FRAMING_PLAN, &[LAYER_FRAME_ROOF]),
@@ -948,6 +996,25 @@ mod tests {
         let mut own = d.layers.to_vec();
         own.iter_mut().filter(|l| ["NOTES", "A-FURN"].contains(&l.name.as_str())).for_each(|l| l.on = false);
         assert!(names(&d, &own).is_empty());
+    }
+
+    #[test]
+    fn a_stage_is_left_out_unset_and_refused_off_floor_plans() {
+        let plain = PlanView { name: "Plain".into(), ..Default::default() };
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("stage"), "an unset stage writes no field: {text}");
+        let mut staged = plain.clone();
+        staged.stage = Some(PlanViewStage::Demolition);
+        assert_eq!(serde_json::to_value(&staged).unwrap()["stage"], "demolition");
+        assert_eq!(serde_json::from_value::<PlanView>(serde_json::to_value(&staged).unwrap()).unwrap().stage, Some(PlanViewStage::Demolition));
+        assert!(validate_plan_view(&staged, 1).is_ok());
+        staged.kind = PlanKind::Roof;
+        assert!(validate_plan_view(&staged, 1).is_err(), "a stage on a roof plan is refused");
+        staged.kind = PlanKind::Framing;
+        assert!(validate_plan_view(&staged, 1).is_err(), "a stage on a framing plan is refused");
+        assert_eq!(PlanViewStage::from_key("asBuilt"), Some(PlanViewStage::AsBuilt));
+        assert_eq!(PlanViewStage::from_key("new"), Some(PlanViewStage::NewWork));
+        assert_eq!(PlanViewStage::from_key("after"), None);
     }
 
     #[test]

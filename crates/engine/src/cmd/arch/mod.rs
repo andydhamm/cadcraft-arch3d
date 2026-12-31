@@ -16,6 +16,7 @@ pub const DEFAULT_INT_THICKNESS: f64 = 0.1;
 pub const DEFAULT_WALL_HEIGHT: f64 = 2.7;
 
 pub mod archdetect;
+pub mod as_built;
 pub mod autodim;
 pub mod backdrop;
 pub mod backsplash;
@@ -105,6 +106,7 @@ pub mod sheets;
 pub mod site;
 pub(crate) mod site_inspect;
 pub mod soffit;
+pub mod stage_param;
 pub mod stair;
 pub mod status;
 pub mod stretch;

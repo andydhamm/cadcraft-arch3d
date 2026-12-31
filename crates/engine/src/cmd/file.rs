@@ -89,12 +89,14 @@ impl ImageBackground {
     }
 }
 
-/// How an SVG export is written (`EXPORT`'s `background` and `trueSize` options).
+/// How an export is written (`EXPORT`'s `background`, `trueSize` and `includeDemolished` options).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ImageOptions {
     pub background: ImageBackground,
     /// Millimetres per drawing unit for a picture at its true size; `None` for one to look at.
     pub true_size: Option<f64>,
+    /// Keep demolished objects in an IFC export, marked DEMOLISH (IFC only).
+    pub include_demolished: bool,
 }
 
 /// [`IoHooks::write`] and [`IoHooks::plot`] that also return what an image (PNG, SVG, PDF) draws
@@ -137,7 +139,11 @@ fn drawing_support_note(d: &Drawing, name: &str) -> Option<String> {
 pub(crate) fn write_noted(hooks: &IoHooks, d: &Drawing, name: &str, options: ImageOptions) -> std::result::Result<(Vec<u8>, Vec<String>), String> {
     let (bytes, mut notes) = match NOTED_IO.get() {
         Some(n) => (n.write)(d, name, options),
-        None if options == ImageOptions::default() => (hooks.write)(d, name).map(|bytes| (bytes, Vec::new())),
+        // `include_demolished` only changes an IFC write, which the plain hook does as before;
+        // the image options are the ones a hook-less build cannot honour.
+        None if options.background == ImageBackground::White && options.true_size.is_none() => {
+            (hooks.write)(d, name).map(|bytes| (bytes, Vec::new()))
+        }
         None => Err("the SVG options are not available in this build".into()),
     }?;
     notes.extend(drawing_support_note(d, name));
