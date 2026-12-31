@@ -500,7 +500,7 @@ pub(crate) fn left_out_json(s: &Session, hs: &[Handle], copy: bool) -> Value {
 pub(crate) fn say_skipped(s: &mut Session, hs: &[Handle], copy: bool) {
     let Ok(plan) = building::Plan::of(s, hs, copy) else { return };
     let left: Vec<(Handle, String)> = plan.left_out().collect();
-    let entity_skipped = hs.iter().filter(|h| s.doc().ok().and_then(|d| d.entity(*h)).is_some_and(|e| !e.kind.transforms())).count();
+    let entity_skipped = hs.iter().filter(|h| s.doc().ok().and_then(|d| d.entity(**h)).is_some_and(|e| !e.kind.transforms())).count();
     let total = entity_skipped + left.len();
     if total == 0 {
         return;
