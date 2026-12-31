@@ -138,6 +138,7 @@ pub(super) fn member_type(material: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::super::{IfcOptions, write_model};
+    use cadcraft_arch::plan::framing::NOTICE;
     use cadcraft_arch3d::Scene3d;
     use cadcraft_doc::arch::{ArchModel, CeilingBeams, Opening, OpeningTrim, Room, RoomType, Wainscot, Wall, WallTrim};
     use cadcraft_geom::Vec2;
@@ -333,7 +334,7 @@ mod tests {
         }
         // Every set is related to the pieces that are as long, and one length holds more than one piece.
         let rels: Vec<&Vec<String>> = inst.values().filter(|(e, _)| e == "IFCRELDEFINESBYPROPERTIES").map(|(_, p)| p).collect();
-        let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map(|p| p.clone());
+        let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map(|p| p.to_vec());
         for (n, p) in &quantities {
             let set = refs(&p[6])[0];
             let rel = related(&set).unwrap_or_default();
