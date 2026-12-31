@@ -756,7 +756,7 @@ mod tests {
         let first = block.at(Vec2::new(0.0, 0.4));
         let last = block.at(Vec2::new(0.0, 0.6));
         assert!(first.overlaps(&block) && last.overlaps(&block));
-        let moved = block.at(under_last(&block, &[first, last]));
+        let moved = block.at(under_last(&block, &[first.clone(), last.clone()]));
         // Under the last one it lies over (0.6 + 0.5 + 0.5 + 0.01 below), not under the first.
         assert!((moved.anchor.y + 1.61).abs() < 1e-12, "{:?}", moved.anchor);
         assert!(!moved.overlaps(&first) && !moved.overlaps(&last));
