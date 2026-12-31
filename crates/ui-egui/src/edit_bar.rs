@@ -133,7 +133,7 @@ impl EditBar {
         self.panes
             .iter()
             .map(|(name, pane)| {
-                let ask = self.ask.as_ref().filter(|ask| ask.pane == name).map(|ask| json!({ "button": ask.button, "text": ask.text }));
+                let ask = self.ask.as_ref().filter(|ask| ask.pane == name.as_str()).map(|ask| json!({ "button": ask.button, "text": ask.text }));
                 json!({
                     "pane": name,
                     "kind": pane.kind,
@@ -234,7 +234,7 @@ fn rows_for(app: &CadApp) -> Vec<Row> {
 
 impl Row {
     fn fixed(id: &'static str, command: &'static str, tip: &'static str, does: Does) -> Self {
-        Self { id: id.to_string(), command: command.to_string(), tip, does }
+        Self { id: id.to_string(), command: command.to_string(), tip: tip.to_string(), does }
     }
 }
 
@@ -270,7 +270,7 @@ pub(crate) fn show(app: &mut CadApp, ui: &mut egui::Ui, pane: &'static str, over
     let pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary).then(|| i.pointer.latest_pos()).flatten());
     if let Some(pos) = pressed.filter(|pos| area.contains(*pos)) {
         let at = if let Some(xf) = app.canvas.xf.as_ref() {
-            let world = xf.to_world(*pos);
+            let world = xf.to_world(pos);
             [world.x as f64, world.y as f64]
         } else {
             [pos.x as f64, pos.y as f64]
@@ -576,11 +576,12 @@ fn submit_ask(app: &mut CadApp, pane: &str) {
     }
 }
 
-/// An answer back as the text the field shows.
+/// An answer back as the text the field shows: each number as it is written, without a trailing
+/// zero (`Display` on an `f64` leaves it out).
 fn answer_text(answer: &Value) -> String {
     match answer {
-        Value::Array(values) => values.iter().filter_map(Value::as_f64).map(|value| format!("{value:g}")).collect::<Vec<_>>().join(", "),
-        other => other.as_f64().map_or_else(|| other.to_string(), |value| format!("{value:g}")),
+        Value::Array(values) => values.iter().filter_map(Value::as_f64).map(|value| format!("{value}")).collect::<Vec<_>>().join(", "),
+        other => other.as_f64().map_or_else(|| other.to_string(), |value| format!("{value}")),
     }
 }
 
@@ -681,11 +682,12 @@ pub(crate) fn submit(_rows: &[Row], app: &mut CadApp, pane: &str) {
 pub(crate) fn focus_app(app: &mut CadApp) {
     let panes = ["canvas", "view3d"];
     let drawn = |pane: &str| app.edit_bar.pane(pane).is_some_and(|pane| !pane.buttons.is_empty());
-    let pane = match app.edit_bar.focus().map(|(pane, _)| pane.to_string()) {
-        Some(current) => panes.iter().skip_while(|name| **name != current.as_str()).nth(1).copied(),
+    let current = app.edit_bar.focus().map(|(pane, _)| pane.to_string());
+    let next = match current.as_deref() {
+        Some(here) => panes.iter().skip_while(|name| **name != here).nth(1).copied(),
         None => panes.iter().copied().find(|name| drawn(name)),
     };
-    let Some(pane) = pane.filter(|_| drawn(pane)).or_else(|| panes.iter().copied().find(|name| drawn(name))) else {
+    let Some(pane) = next.filter(|name| drawn(name)).or_else(|| panes.iter().copied().find(|name| drawn(name))) else {
         app.edit_bar.release();
         return;
     };
