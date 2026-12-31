@@ -774,6 +774,8 @@ mod arch_tests {
         .into_iter()
         .enumerate()
         {
+            // "No Hardware" is choice 0, so the named sets start at 1.
+            let choice = n + 1;
             let id = find_entry(
                 &[vec![Entry::Sub { label: "Hardware".into(), children: children.clone() }]],
                 [
@@ -788,7 +790,7 @@ mod arch_tests {
                 ][n],
             )
             .expect("the menu names the set");
-            assert!(id.ends_with(&format!(":{n}")), "the set {set} is choice {n}: {id}");
+            assert!(id.ends_with(&format!(":{choice}")), "the set {set} is choice {choice}: {id}");
         }
     }
 

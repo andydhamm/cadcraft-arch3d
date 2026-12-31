@@ -287,6 +287,7 @@ mod tests {
         let mut s = cadcraft_engine::Session::new();
         s.execute("cabinet", &json!({"kind": "base", "at": [1.0, 1.0], "width": 0.6})).expect("a cabinet");
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("a wall");
+        s.execute("line", &json!({"points": [[0.0, 0.0], [5.0, 5.0]]})).expect("a line");
         CadApp::new(s, crate::Services::default())
     }
 
