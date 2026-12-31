@@ -230,7 +230,12 @@ pub(crate) fn local(mesh: &Mesh, z0: f64, run: [f64; 3]) -> Option<Local> {
     if !low.iter().all(|v| v.is_finite()) {
         return None;
     }
-    Some(Local { mesh, origin: [dot(low, a1), dot(low, a2), dot(low, a3)], axes: [a1, a2] })
+    let origin = [
+        low[0] * a1[0] + low[1] * a2[0] + low[2] * a3[0],
+        low[0] * a1[1] + low[1] * a2[1] + low[2] * a3[1],
+        low[0] * a1[2] + low[1] * a2[2] + low[2] * a3[2],
+    ];
+    Some(Local { mesh, origin, axes: [a1, a2] })
 }
 
 /// The key that says two pieces hold the same shape: their corners in their own frame, to a tenth of a

@@ -301,8 +301,8 @@ mod tests {
             assert_eq!(inst[&mapped].0, "IFCMAPPEDITEM");
             let map = refs(&inst[&mapped].1[0]).first().copied().expect("a mapped item has a representation map");
             assert_eq!(inst[&map].0, "IFCREPRESENTATIONMAP");
-            assert!(refs(&inst[&mapped].1[1]).contains(&map), "the mapped item places the map");
-            refs(&inst[&map].1[1]).first().copied().expect("a representation map has a representation")
+            assert!(refs(&inst[&mapped].1[0]).contains(&map), "the mapped item places the map");
+            refs(&inst[&map].1[2]).first().copied().expect("a representation map has a representation")
         };
         let studs: Vec<&Vec<String>> = members(&inst).into_iter().filter(|(_, p)| p[2] == "'wall-w0-frame-stud'").map(|(_, p)| p).collect();
         assert!(studs.len() > 1, "a wall has more than one stud: {studs:?}");

@@ -140,6 +140,9 @@ pub(crate) struct Ctx<'a> {
     /// The shape representation of every different piece geometry, by [`geometry::shape_key`]: equal pieces hold
     /// one shape between them.
     pub(crate) shapes: BTreeMap<String, Ref>,
+    /// The representation map of every different piece geometry, by [`geometry::shape_key`]: equal framing pieces
+    /// share one map and place it through `IfcMappedItem`.
+    pub(crate) piece_maps: BTreeMap<String, Ref>,
     /// Framing-member products by their written length, for one quantity set per distinct length.
     pub(crate) member_lengths: BTreeMap<String, Vec<Ref>>,
     /// The one `IfcPropertyEnumeration` named `PEnum_ElementStatus`, written at the first
@@ -279,6 +282,7 @@ impl<'a> Ctx<'a> {
             walls: BTreeMap::new(),
             frame: cadcraft_arch::frame::HouseFrame::make(model, None),
             shapes: BTreeMap::new(),
+            piece_maps: BTreeMap::new(),
             member_lengths: BTreeMap::new(),
             status_enumeration: None,
             contained: BTreeMap::new(),
@@ -324,7 +328,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// The transformation that places a piece's locally laid-out geometry back in its storey's coordinates.
-    fn piece_transform(&mut self, local: &geometry::Local) -> Ref {
+    pub(crate) fn piece_transform(&mut self, local: &geometry::Local) -> Ref {
         let [a1, a2] = local.axes;
         let origin = self.w.add("IfcCartesianPoint", vec![P::reals(&local.origin)]);
         let first = self.w.add("IfcDirection", vec![P::reals(&a1)]);
@@ -344,6 +348,25 @@ impl<'a> Ctx<'a> {
         let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&mesh), 0.0)?;
         self.shapes.insert(key, rep);
         Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[rep])]))
+    }
+
+    /// The body of a piece of geometry in its own frame. Equal geometry shares one representation map map; each piece
+    /// refers to that map through an `IfcMappedItem` and places it with its own transformation.
+    /// `None` where the mesh holds no triangle.
+    pub(crate) fn mapped_piece_body(&mut self, local: &geometry::Local) -> Option<Ref> {
+        let key = geometry::shape_key(&local.mesh);
+        if let Some(&map) = self.piece_maps.get(&key) {
+            let transform = self.piece_transform(&local);
+            let mapped = self.w.add("IfcMappedItem", vec![P::Ref(map), P::Ref(transform)]);
+            return Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[mapped])]));
+        }
+        let mesh = &local.mesh;
+        let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&mesh), 0.0)?;
+        let map = self.w.add("IfcRepresentationMap", vec![P::Null, P::Null, P::Ref(rep)]);
+        self.piece_maps.insert(key, map);
+        let transform = self.piece_transform(&local);
+        let mapped = self.w.add("IfcMappedItem", vec![P::Ref(map), P::Ref(transform)]);
+        Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[mapped])]))
     }
 
     fn world_axes(&mut self) -> Ref {
