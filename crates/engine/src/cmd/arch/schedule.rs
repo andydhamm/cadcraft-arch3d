@@ -448,7 +448,7 @@ fn build_table(arch: &ArchModel, rasters: &mut Rasters, schedule: &Schedule, row
     let tall = pictures.map(|_| 2.0 * (style.text_height * 5.0 / 3.0 + 2.0 * style.margin));
     let mut title_text = schedule.name.clone();
     if schedule.kind == ScheduleKind::Framing {
-        title_text.push_str("\n");
+        title_text.push('\n');
         title_text.push_str(cadcraft_arch::plan::framing::NOTICE);
     }
     let mut table = make_table(&style, at, rows.len(), cols, None, None, Some(&title_text), Some(cells[0].clone()), &cells[1..]);
@@ -585,7 +585,7 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
 }
 
 /// The kind keywords of the interactive `schedule` prompt.
-const KINDS: [(&str, ScheduleKind); 9] = [
+const KINDS: [(&str, ScheduleKind); 10] = [
     ("Door", ScheduleKind::Door),
     ("Window", ScheduleKind::Window),
     ("Cabinet", ScheduleKind::Cabinet),

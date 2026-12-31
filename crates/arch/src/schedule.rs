@@ -2532,7 +2532,7 @@ mod tests {
 
     #[test]
     fn it_follows_the_frame_and_says_nothing_is_calculated() {
-        assert!(!cadcraft_arch::plan::framing::NOTICE.is_empty());
+        assert!(!crate::plan::framing::NOTICE.is_empty());
     }
 
     #[test]
