@@ -359,7 +359,11 @@ mod tests {
     #[test]
     fn the_phase_40_details_have_rows_for_their_selection() {
         let mut s = cadcraft_engine::Session::new();
-        s.execute("wall", &json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true })).expect("a wall");
+        s.execute(
+            "wall",
+            &json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true }),
+        )
+        .expect("a wall");
         s.execute("roofauto", &json!({ "style": "gable", "pitch": 6 })).expect("a roof");
         s.execute("window", &json!({ "wall": "w0", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 0.9 })).expect("a window");
         s.execute("dormer", &json!({ "at": [5.0, 0.8] })).expect("a dormer");

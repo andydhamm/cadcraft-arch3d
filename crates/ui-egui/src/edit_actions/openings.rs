@@ -129,9 +129,8 @@ fn corner(_subject: &Subject) -> Does {
 /// Take a corner window apart; greyed, with the reason, when it is not joined.
 fn uncorner(subject: &Subject) -> Does {
     let Some(id) = subject.one() else { return Does::No("Select one object") };
-    let joined = subject.model().is_some_and(|model| {
-        model.openings.iter().any(|o| cadcraft_doc::arch::opening_label(o.id) == id && o.corner.is_some())
-    });
+    let joined =
+        subject.model().is_some_and(|model| model.openings.iter().any(|o| cadcraft_doc::arch::opening_label(o.id) == id && o.corner.is_some()));
     if !joined {
         return Does::No("This window is not joined at a corner");
     }

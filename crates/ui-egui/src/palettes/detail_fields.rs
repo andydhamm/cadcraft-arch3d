@@ -8,8 +8,8 @@
 use cadcraft_doc::arch::{Dormer, DormerKind, Opening, opening_label};
 use serde_json::{Value, json};
 
-use super::arch_fields::{ArchField, Input, fields};
 use super::arch_fields::whole_number;
+use super::arch_fields::{ArchField, Input, fields};
 
 const DORMER: &[super::arch_fields::Spec] = &[
     ("overhang", "Overhang", "overhang", Input::Length),
@@ -28,7 +28,13 @@ pub(super) fn shutter_rows(o: &Opening) -> Vec<ArchField> {
         command: Some("opening.edit"),
     }];
     if let Some(s) = &o.shutters {
-        rows.push(ArchField { key: "shutterWidth", label: "Shutter width", value: json!(s.width), input: Input::Length, command: Some("opening.edit") });
+        rows.push(ArchField {
+            key: "shutterWidth",
+            label: "Shutter width",
+            value: json!(s.width),
+            input: Input::Length,
+            command: Some("opening.edit"),
+        });
         rows.push(ArchField {
             key: "shutterMaterial",
             label: "Shutter material",
@@ -103,13 +109,7 @@ pub(super) fn window_box_rows(o: &Opening) -> Vec<ArchField> {
 pub(super) fn corner_rows(o: &Opening) -> Vec<ArchField> {
     let Some(corner) = &o.corner else { return Vec::new() };
     vec![
-        ArchField {
-            key: "cornerPartner",
-            label: "Joined with",
-            value: json!(opening_label(corner.other)),
-            input: Input::Text,
-            command: None,
-        },
+        ArchField { key: "cornerPartner", label: "Joined with", value: json!(opening_label(corner.other)), input: Input::Text, command: None },
         ArchField {
             key: "corner",
             label: "Corner",
@@ -117,13 +117,7 @@ pub(super) fn corner_rows(o: &Opening) -> Vec<ArchField> {
             input: Input::Choice(&["joined", "apart"]),
             command: Some("opening.uncorner"),
         },
-        ArchField {
-            key: "cornerPost",
-            label: "Corner post",
-            value: json!(corner.post),
-            input: Input::Length,
-            command: Some("opening.corner"),
-        },
+        ArchField { key: "cornerPost", label: "Corner post", value: json!(corner.post), input: Input::Length, command: Some("opening.corner") },
     ]
 }
 
@@ -204,7 +198,8 @@ mod tests {
 
     fn app() -> CadApp {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
-        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true })).expect("a wall");
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true }))
+            .expect("a wall");
         app.run("window", json!({ "wall": "w0", "offset": 8.0, "width": 1.2, "height": 1.2, "sill": 0.9 })).expect("window o0");
         app.run("window", json!({ "wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9 })).expect("window o1");
         app

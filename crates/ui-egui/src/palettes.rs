@@ -15,11 +15,11 @@ mod arch_fields;
 mod arch_fields_tests;
 /// Rows for schedules and plan views in the Properties palette.
 mod arch_views;
-/// Rows of the phase-40 details: shutters, window boxes, dormers and corner windows.
-mod detail_fields;
 /// The Architecture tab.
 pub mod architecture;
 mod described;
+/// Rows of the phase-40 details: shutters, window boxes, dormers and corner windows.
+mod detail_fields;
 pub(crate) mod framing_fields;
 #[cfg(test)]
 mod layer_menu_tests;
