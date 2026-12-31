@@ -5,7 +5,7 @@
 
 use cadcraft_doc::{
     ArchModel, Handle,
-    arch::{self as ids, ArchId, Room},
+    arch::{self as ids, ArchId},
 };
 use cadcraft_geom::Vec2;
 
@@ -66,16 +66,16 @@ fn sorted(out: &mut Vec<Offered>) {
 /// ordered by handle so a click is deterministic, and each handle is offered once.
 pub fn objects_at(model: &ArchModel, p: Vec2, aperture: f64) -> Vec<Handle> {
     let mut out = Vec::new();
-    let on_level = |w: &cadcraft_doc::Wall| model.plan_level.is_none_or(|l| cadcraft_doc::arch::room::wall_on_level(model, w, l));
+    let on_level = |w: &cadcraft_doc::Wall| model.plan_level.is_none_or(|l| crate::room::wall_on_level(model, w, l));
 
     for w in model.walls.iter().filter(|w| on_level(w)) {
-        if let Some(ring) = cadcraft_doc::arch::wall::wall_polygon(w) {
+        if let Some(ring) = crate::wall::wall_polygon(w) {
             offer(&mut out, &ring, p, aperture, ids::arch_handle(w.id));
         }
     }
     for o in &model.openings {
         let Some(w) = model.wall(o.host).filter(|w| on_level(w)) else { continue };
-        let Some(dir) = cadcraft_doc::arch::wall::wall_dir(w) else { continue };
+        let Some(dir) = crate::wall::wall_dir(w) else { continue };
         let (hw, ht) = (o.width.max(o.rough_width) / 2.0, w.thickness / 2.0);
         let c = w.start + dir * o.offset;
         let n = dir.perp();
@@ -96,22 +96,22 @@ pub fn objects_at(model: &ArchModel, p: Vec2, aperture: f64) -> Vec<Handle> {
         .chain(model.fixtures.iter().filter(|f| shown(model, f.level)).map(|f| ids::fixture_handle(f.id)))
         .chain(model.furnishings.iter().filter(|f| shown(model, f.level)).map(|f| ids::furnishing_handle(f.id)));
     for h in items {
-        if let Some(ring) = cadcraft_doc::arch::dimension::object_outline(model, h) {
+        if let Some(ring) = crate::dimension::object_outline(model, h) {
             offer(&mut out, &ring, p, aperture, h);
         }
     }
     for bs in model.backsplashes.iter().filter(|b| shown(model, b.level)) {
-        for band in cadcraft_doc::arch::backsplash::plan_bands(model, bs) {
+        for band in crate::backsplash::plan_bands(model, bs) {
             offer(&mut out, &band, p, aperture, ids::backsplash_handle(bs.id));
         }
     }
     for s in model.stairs.iter().filter(|s| shown(model, s.from_level) || shown(model, s.to_level)) {
-        if let Some(parts) = cadcraft_doc::arch::stair_layout::stair_parts(model, s) {
+        if let Some(parts) = crate::stair_layout::stair_parts(model, s) {
             offer(&mut out, &parts.outline(), p, aperture, ids::stair_handle(s.id));
         }
     }
     for l in model.lights.iter().filter(|l| shown(model, l.level)) {
-        let pts: Vec<Vec2> = cadcraft_doc::arch::light_symbol::plan_symbol(l).into_iter().flatten().collect();
+        let pts: Vec<Vec2> = crate::light_symbol::plan_symbol(l).into_iter().flatten().collect();
         let Some(first) = pts.first().copied() else { continue };
         let lo = pts.iter().fold(first, |a, v| Vec2::new(a.x.min(v.x), a.y.min(v.y)));
         let hi = pts.iter().fold(first, |a, v| Vec2::new(a.x.max(v.x), a.y.max(v.y)));
@@ -147,14 +147,14 @@ pub fn all_at(model: &ArchModel, p: Vec2, aperture: f64) -> Vec<Handle> {
 fn ring_distance_for_handle(model: &ArchModel, handle: Handle, p: Vec2) -> Option<(f64, f64)> {
     let id = ArchId(handle.0);
     if let Some(w) = model.wall(id)
-        && let Some(ring) = cadcraft_doc::arch::wall::wall_polygon(w)
+        && let Some(ring) = crate::wall::wall_polygon(w)
     {
         return ring_distance(&ring, p);
     }
     for o in &model.openings {
         if ids::opening_handle(o.id) == handle {
             let w = model.wall(o.host)?;
-            let dir = cadcraft_doc::arch::wall::wall_dir(w)?;
+            let dir = crate::wall::wall_dir(w)?;
             let (hw, ht) = (o.width.max(o.rough_width) / 2.0, w.thickness / 2.0);
             let c = w.start + dir * o.offset;
             let n = dir.perp();
