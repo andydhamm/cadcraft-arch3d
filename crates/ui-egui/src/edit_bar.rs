@@ -269,15 +269,18 @@ mod tests {
 
     use super::*;
 
-    const WINDOW: Rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0));
+    /// The window the tests draw in: 1600 × 900 points.
+    fn window() -> Rect {
+        Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))
+    }
 
     /// An app with one selected line, so the bar has something to show for.
     fn selected_app() -> CadApp {
-        let mut app = CadApp::new(Session::new(), Services::default());
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.session.new_drawing(false);
         let reply = app.session.execute("line", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).unwrap();
         let handles: Vec<Handle> =
-            reply["handles"].as_array().unwrap().iter().filter_map(|h| h.as_str()).filter_map(|h| Handle::parse_hex(h).ok()).collect();
+            reply["handles"].as_array().unwrap().iter().filter_map(|h| h.as_str()).filter_map(|h| Handle::parse_hex(h)).collect();
         app.session.set_selection(handles);
         app
     }
@@ -286,7 +289,7 @@ mod tests {
     fn draw(app: &mut CadApp, pane: &'static str, over: Rect, events: Vec<egui::Event>) {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
-        let raw = egui::RawInput { screen_rect: Some(WINDOW), events, ..Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(window()), events, ..Default::default() };
         ctx.run_ui(raw, |ui| super::show(app, ui, pane, over));
     }
 
