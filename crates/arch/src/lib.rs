@@ -100,6 +100,7 @@ pub mod room_finish;
 pub mod room_follow;
 pub mod room_sets;
 pub mod schedule;
+pub mod shutters;
 pub mod site;
 pub mod stage;
 pub mod stair;

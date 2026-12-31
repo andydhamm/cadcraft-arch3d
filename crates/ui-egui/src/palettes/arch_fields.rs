@@ -230,6 +230,60 @@ fn door_hardware_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
     ]
 }
 
+/// The shutter rows of a window or an outside door: always the row that adds or takes the pair
+/// away, and its sizes only while it has one.
+fn shutter_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
+    let mut rows = vec![ArchField {
+        key: "shutters",
+        label: "Shutters",
+        value: json!(o.shutters.as_ref().map_or("none", |s| s.kind.key())),
+        input: Choice(&["none", "louvred", "panelled", "boardAndBatten"]),
+        command: Some("opening.edit"),
+    }];
+    if let Some(s) = &o.shutters {
+        rows.push(ArchField { key: "shutterWidth", label: "Shutter width", value: json!(s.width), input: Length, command: Some("opening.edit") });
+        rows.push(ArchField {
+            key: "shutterMaterial",
+            label: "Shutter material",
+            value: json!(s.material),
+            input: Text,
+            command: Some("opening.edit"),
+        });
+        rows.push(ArchField {
+            key: "shutterHardware",
+            label: "Shutter hardware",
+            value: json!(s.hardware),
+            input: Bool,
+            command: Some("opening.edit"),
+        });
+    }
+    rows
+}
+
+fn shutter_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    for field in &obj.fields {
+        match field.key {
+            "shutters" => {
+                if let Some(s) = field.value.as_str() {
+                    out.insert("kind".into(), Value::String(s.to_string()));
+                }
+            }
+            "shutterWidth" => {
+                out.insert("width".into(), whole_number(field.value.clone()));
+            }
+            "shutterMaterial" => {
+                out.insert("material".into(), field.value.clone());
+            }
+            "shutterHardware" => {
+                out.insert("hardware".into(), Value::Bool(field.value.as_bool().unwrap_or(false)));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn hardware_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let mut handle = DoorHandle::default();
@@ -424,6 +478,9 @@ fn describe_inner(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         if o.kind == OpeningKind::Door && o.door_type().is_some_and(|d| d.operation == DoorOperation::Swing) {
             f.extend(door_hardware_rows(o));
         }
+        if matches!(o.kind, OpeningKind::Window | OpeningKind::Door) {
+            f.extend(shutter_rows(o));
+        }
         f.extend(super::timber_fields::opening_rows(o));
         f.extend(super::framing_fields::opening_rows(model, o));
         return make(title, opening_label(o.id), f);
@@ -613,6 +670,28 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     if cmd == "material" && key == "floorFinish" {
         // `material` takes the target as its key (`rooms`: the ids) and the finish name.
         return Some((cmd, json!({ "rooms": [obj.id], "finish": value })));
+    }
+    if cmd == "opening.edit" && matches!(key, "shutters" | "shutterWidth" | "shutterMaterial" | "shutterHardware") {
+        if key == "shutters" && value == Value::String("none".to_string()) {
+            return Some((cmd, json!({ "id": obj.id, "shutters": Value::Null })));
+        }
+        let mut payload = shutter_payload_from_fields(obj);
+        match key {
+            "shutters" => {
+                payload.insert("kind".to_string(), value);
+            }
+            "shutterWidth" => {
+                payload.insert("width".to_string(), whole_number(value));
+            }
+            "shutterMaterial" => {
+                payload.insert("material".to_string(), value);
+            }
+            "shutterHardware" => {
+                payload.insert("hardware".to_string(), value);
+            }
+            _ => {}
+        }
+        return Some((cmd, json!({ "id": obj.id, "shutters": Value::Object(payload) })));
     }
     if cmd == "opening.edit" && matches!(key, "handle" | "function" | "deadbolt" | "hinges" | "finish") {
         let clear = key == "handle" && value == Value::String("none".to_string());
@@ -1033,6 +1112,29 @@ mod tests {
         let function = after.fields.iter().find(|f| f.key == "function").expect("a Function row");
         assert_eq!(function.value, json!("privacy"));
         assert_eq!(display(&function, 2, 3), "privacy", "the row shows the new value");
+    }
+
+    /// A window's Shutters row adds a pair of louvred shutters, and its size row edits the pair
+    /// with one `opening.edit` carrying the whole set; `none` takes the pair away.
+    #[test]
+    fn window_shutters_rows_add_and_edit_a_pair() {
+        let mut app = house();
+        let handle = cadcraft_doc::arch::opening_handle(ArchId(1));
+        let obj = object(&app, handle);
+        let row = obj.fields.iter().find(|f| f.key == "shutters").expect("a Shutters row");
+        assert_eq!(row.value, json!("none"));
+        let (cmd, params) = edit_call(&obj, "shutters", json!("panelled")).expect("an edit");
+        assert_eq!(cmd, "opening.edit");
+        assert_eq!(params, json!({ "id": obj.id, "shutters": { "kind": "panelled" } }));
+        app.run(cmd, params).expect("opening.edit");
+        let after = object(&app, handle);
+        assert_eq!(after.fields.iter().find(|f| f.key == "shutters").unwrap().value, json!("panelled"));
+        assert!(after.fields.iter().any(|f| f.key == "shutterWidth"));
+        let (cmd, params) = edit_call(&after, "shutterWidth", json!(0.4)).expect("an edit");
+        assert_eq!(params, json!({ "id": after.id, "shutters": { "kind": "panelled", "width": 0.4, "material": Value::Null, "hardware": false } }));
+        app.run(cmd, params).expect("opening.edit");
+        let (cmd, params) = edit_call(&object(&app, handle), "shutters", json!("none")).expect("an edit");
+        assert_eq!(params, json!({ "id": obj.id, "shutters": Value::Null }));
     }
 
     /// Decision 50: hardware is asked for, never invented. Choosing a hardware row on a door that

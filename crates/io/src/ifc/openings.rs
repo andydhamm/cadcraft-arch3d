@@ -155,6 +155,42 @@ pub(super) fn emit(ctx: &mut Ctx) {
         // reads NEW here, as it does in the drawing.
         let pset = if o.kind == OpeningKind::Window { "Pset_WindowCommon" } else { "Pset_DoorCommon" };
         ctx.status_pset(pset, "opening", o.id, &key, &[filling]);
+        // One element per shutter leaf (IFC4 has no shutter class; a proxy carries it), with
+        // its kind and material. A shutter without a material of its own is wood.
+        if let Some(s) = &o.shutters {
+            let prefix = if o.kind == OpeningKind::Window { "window" } else { "door" };
+            for side in ["left", "right"] {
+                let leaf: Vec<&Mesh> = ctx
+                    .pieces
+                    .get("opening", o.id)
+                    .iter()
+                    .copied()
+                    .filter(|m| {
+                        let part = m.material.split(':').next().unwrap_or("");
+                        part.starts_with(&format!("{prefix}-shutter-"))
+                            && part.ends_with(&format!("-{side}"))
+                            && !part.contains("-hinge-")
+                            && !part.contains("-holdback-")
+                    })
+                    .collect();
+                if leaf.is_empty() {
+                    continue;
+                }
+                let name = format!("{prefix}-shutter-{}-{side}-o{n}", s.kind.key());
+                let element = ctx.element("IfcBuildingElementProxy", &format!("shutter/{n}/{side}"), &name, slot, &leaf, vec![P::Null]);
+                ctx.pset(
+                    "CADCraft_Shutter",
+                    &format!("shutter/{n}/{side}"),
+                    vec![
+                        ("Kind", P::typed("IFCLABEL", P::str(s.kind.key()))),
+                        ("Material", P::typed("IFCLABEL", P::str(s.material.as_deref().unwrap_or("wood")))),
+                        ("Opening", P::typed("IFCIDENTIFIER", P::str(format!("o{n}")))),
+                        ("Width", P::typed("IFCLENGTHMEASURE", P::Real(s.effective_width(o.width)))),
+                    ],
+                    &[element],
+                );
+            }
+        }
     }
 }
 
@@ -549,6 +585,24 @@ mod tests {
     }
 
     /// A window with no sashes has no partitioning to report, which IFC4 spells `NOTDEFINED`.
+    #[test]
+    fn shutters_write_one_element_each_with_their_material() {
+        let mut m = model(&[OpeningKind::Window]);
+        m.openings[0].shutters = Some(cadcraft_doc::arch::Shutters {
+            kind: cadcraft_doc::arch::ShutterKind::Panelled,
+            material: Some("oak".into()),
+            ..Default::default()
+        });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCBUILDINGELEMENTPROXY(").count(), 2, "{text}");
+        assert!(text.contains("'window-shutter-panelled-left-o0'") && text.contains("'window-shutter-panelled-right-o0'"), "{text}");
+        assert!(text.contains("'CADCraft_Shutter'") && text.contains("IFCLABEL('oak')"), "{text}");
+        assert!(text.contains("IFCLABEL('panelled')"), "{text}");
+        // Without shutters the export has no proxies at all.
+        let plain = export(&model(&[OpeningKind::Window]));
+        assert!(!plain.contains("IFCBUILDINGELEMENTPROXY("));
+    }
+
     #[test]
     fn a_window_with_no_sashes_is_not_defined() {
         let mut m = ArchModel::default();

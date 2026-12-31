@@ -228,6 +228,8 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
     } else if m == "window-roof" || m.starts_with("window-roof-") {
         // A bay window's roof carries the part `roof` but its opening's id.
         ObjectKind::Opening
+    } else if m.starts_with("window-shutter-") || m.starts_with("door-shutter-") {
+        ObjectKind::Opening
     } else {
         ObjectKind::from_part(part_of(mesh))
     }
@@ -702,6 +704,8 @@ struct OpeningIn {
     paints: Vec<(String, Paint)>,
     /// Whether its wall shows its framing, with a header of its own over the opening.
     framed: bool,
+    /// Where its shutters stand, when it has them: the wall's outside side and its outer surface.
+    place: Option<crate::shutters::Place>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1133,14 +1137,20 @@ impl Sections {
                 let span = host.and_then(|w| opening_span(model, w, o));
                 let paints = paints_under(model, &Surface::Casing(o.id).object_key());
                 let framed = host.is_some_and(|w| house.shows(model, w));
-                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed };
+                let place = host.and_then(|w| {
+                    o.shutters.as_ref().map(|_| crate::shutters::Place {
+                        outer: cadcraft_arch::outer_side::outer_side(model, w),
+                        face: cadcraft_arch::shutters::outer_face(model, w, o),
+                    })
+                });
+                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed, place };
                 (o.id, input)
             })
             .collect();
         let openings = parts(po, opening_items, |i| {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
-            let mut made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
+            let mut made = openings::opening_meshes_with_place(&map, &i.opening, i.span, i.roof_top.as_deref(), i.place.as_ref());
             if i.framed {
                 made.retain(|m| !m.material.ends_with("-header"));
             }

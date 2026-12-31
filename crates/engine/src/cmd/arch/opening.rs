@@ -1007,6 +1007,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         (placed.rough_width, placed.rough_height) = (placed.width, placed.height);
     }
     super::room::guard_door(&d.arch, &placed, cmd)?;
+    cadcraft_arch::shutters::check_frame_room(&d.arch, &placed, None).map_err(|e| crate::cmd::bad(cmd, e))?;
     let placed_width = placed.width;
     let resized = (placed_width - requested_width).abs() > 1e-9;
 
@@ -1159,6 +1160,11 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
 
     clone.offset = new_offset;
     super::room::guard_door(&d.arch, &clone, cmd)?;
+    if clone.shutters.is_some() {
+        cadcraft_arch::shutters::check(&d.arch, &clone).map_err(|e| crate::cmd::bad(cmd, e))?;
+    } else {
+        cadcraft_arch::shutters::check_frame_room(&d.arch, &clone, Some(id)).map_err(|e| crate::cmd::bad(cmd, e))?;
+    }
 
     // 5. Write the new offset back through the index (there is no setter).
     if let Some(i) = d.arch.opening_index(id) {

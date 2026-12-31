@@ -52,6 +52,11 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `opening.delete` | Delete Opening |  |
 | `window` | Window | `wn` |
 
+`opening.edit` also takes `shutters`: a pair beside the frame, on the wall's outside face
+(louvred, panelled or board and batten, half the opening's width or a size of its own, a
+material, and hinges with a holdback). A pair that would overlap a neighbour, run past the
+wall's end, or stand on an inside door, a garage door or a bay window is refused.
+
 ## Architecture › Rooms and Levels
 
 | Command | Name | Aliases |

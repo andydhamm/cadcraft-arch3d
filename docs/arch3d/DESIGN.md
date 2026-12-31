@@ -1574,3 +1574,23 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   (`*VARIES*` when they do not read alike), and the edit table's Status submenu runs the same
   one `arch.status` call. The row shows what the object reads as, so an opening follows its
   wall until No mark takes its own mark away again.
+
+## Phase 40: house details (B1: shutters)
+
+- **One optional part of an opening** (`Opening::shutters`, `crates/doc/src/arch/shutters.rs`):
+  kind (louvred, panelled, board and batten), width (`None` is half the opening's width), material
+  and hardware, left out of the file when not set, so a house without shutters saves the same bytes.
+  `validate` drops an unusable pair on load with a message, and drops one on a kind that is not a
+  window or a door.
+- **Where they stand** (`crates/arch/src/shutters.rs`): beside the frame's outer edge (or the
+  casing's, or the dressed boards' on the outside face), 5 mm off the outer surface of the covering
+  — the wall type's outer face for the part covering the sill, plus any wall trim — and 0.04 m deep.
+  Which side is outside comes from the building (`outer_side`), never from the wall's direction.
+  `opening.edit` refuses a pair that runs into a neighbour's frame or shutters (naming the neighbour
+  and the missing metres), past the wall's end, or on an inside door, a garage door, a projecting
+  or shaped-top window, or a curved wall; a new frame beside shutters is refused the same way.
+- **Built once, seen everywhere**: `crates/arch3d/src/shutters.rs` makes the leaves (slats, recessed
+  panels, boards with battens, hinges and a holdback), the plan symbol draws their footprints, the
+  elevation draws them from the 3D, the window schedule has a `shutters` column, and IFC writes one
+  `IfcBuildingElementProxy` per leaf with a `CADCraft_Shutter` set (kind, material, width). The
+  status of phase 39 follows the opening, so shutters on a demolished wall leave with it.

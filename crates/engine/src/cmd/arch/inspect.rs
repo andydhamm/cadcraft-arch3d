@@ -478,6 +478,17 @@ fn opening_row(
     obj.insert("swing".to_string(), json!(o.swing));
     obj.insert("layer".to_string(), json!(o.layer));
     obj.insert("hardware".to_string(), door_hardware_json(arch, o));
+    obj.insert(
+        "shutters".to_string(),
+        o.shutters.as_ref().map_or(Value::Null, |s| {
+            json!({
+                "kind": s.kind.key(),
+                "width": s.width,
+                "material": s.material,
+                "hardware": s.hardware,
+            })
+        }),
+    );
     if let Some(status) = arch.effective_status("opening", o.id) {
         obj.insert("status".to_string(), json!(status.name()));
     }

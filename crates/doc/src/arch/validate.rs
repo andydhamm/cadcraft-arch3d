@@ -98,6 +98,14 @@ impl ArchModel {
                 o.trim = None;
                 drop(super::opening_label(o.id), "trim", e);
             }
+            // Shutters only belong on a window or a door; an unusable pair goes with a message.
+            if let Some(Err(e)) = o.shutters.as_ref().map(super::Shutters::check) {
+                o.shutters = None;
+                drop(super::opening_label(o.id), "shutters", e);
+            } else if o.shutters.is_some() && !matches!(o.kind, super::OpeningKind::Window | super::OpeningKind::Door) {
+                o.shutters = None;
+                drop(super::opening_label(o.id), "shutters", "shutters belong to a window or an outside door".to_string());
+            }
             if let Some(Err(e)) = o.framing.as_ref().map(|f| f.check()) {
                 o.framing = None;
                 drop(super::opening_label(o.id), "framing", e);

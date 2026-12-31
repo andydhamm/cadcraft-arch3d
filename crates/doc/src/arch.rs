@@ -43,6 +43,7 @@ pub mod roof_shape;
 pub mod roof_trim;
 pub mod shared_map;
 pub mod sheet;
+pub mod shutters;
 pub mod site;
 pub mod status;
 pub mod timber;
@@ -85,6 +86,7 @@ pub use roof_shape::*;
 pub use roof_trim::*;
 pub use shared_map::SharedMap;
 pub use sheet::*;
+pub use shutters::*;
 pub use site::*;
 pub use status::*;
 pub use timber::*;
@@ -1018,6 +1020,9 @@ pub struct Opening {
     /// The two doors this double door was joined from; `None` for a single door.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<Box<JoinedDoors>>,
+    /// A pair of shutters beside the frame, on the wall's outside face; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutters: Option<Shutters>,
 }
 
 impl Default for Opening {
@@ -1063,6 +1068,7 @@ impl Default for Opening {
             frame_material: None,
             framing: None,
             joined: None,
+            shutters: None,
         }
     }
 }
@@ -1125,6 +1131,7 @@ impl Opening {
             frame_material: None,
             framing: None,
             joined: None,
+            shutters: None,
         }
     }
 }

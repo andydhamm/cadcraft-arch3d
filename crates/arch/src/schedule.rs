@@ -604,6 +604,11 @@ fn opening_rows(model: &ArchModel, s: &Schedule, kinds: &[OpeningKind], cell: fn
     rows
 }
 
+/// The shutters column: the kind and the effective width, e.g. `louvred 0.600`; empty without shutters.
+fn shutters_cell(o: &Opening) -> String {
+    o.shutters.as_ref().map_or_else(String::new, |s| format!("{} {:.3}", s.kind.key(), s.effective_width(o.width)))
+}
+
 /// The text of a door schedule's column `key` for one opening, empty for a column doors do not have.
 fn door_cell(model: &ArchModel, o: &Opening, key: &str) -> String {
     match key {
@@ -613,6 +618,7 @@ fn door_cell(model: &ArchModel, o: &Opening, key: &str) -> String {
         "kind" => door_kind_name(o.kind).to_string(),
         "swing" => swing_name(o.swing).to_string(),
         "hardware" => hardware_text(o.hardware.as_ref()),
+        "shutters" => shutters_cell(o),
         "type" => door_mark(model, o),
         "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
         "status" => read_status(model, "opening", o.id).display().to_string(),
@@ -629,6 +635,7 @@ fn window_cell(model: &ArchModel, o: &Opening, key: &str) -> String {
         "type" => window_mark(model, o),
         "style" => o.style.clone(),
         "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
+        "shutters" => shutters_cell(o),
         "status" => read_status(model, "opening", o.id).display().to_string(),
         _ => String::new(),
     }
@@ -814,6 +821,7 @@ fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(Str
                 "kind" => door_kind_name(o.kind).to_string(),
                 "swing" => swing_name(o.swing).to_string(),
                 "hardware" => hardware_text(o.hardware.as_ref()),
+                "shutters" => shutters_cell(o),
                 "type" => {
                     if o.kind == OpeningKind::Window {
                         window_mark(model, o)
@@ -968,8 +976,8 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
 /// The full column list for a schedule kind.
 pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
     match kind {
-        ScheduleKind::Door => &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware", "type", "status"],
-        ScheduleKind::Window => &["number", "count", "width", "height", "sill", "style", "level", "type", "status"],
+        ScheduleKind::Door => &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware", "shutters", "type", "status"],
+        ScheduleKind::Window => &["number", "count", "width", "height", "sill", "style", "level", "shutters", "type", "status"],
         ScheduleKind::Cabinet => &["number", "count", "kind", "width", "depth", "height", "fronts", "doors", "drawers", "level", "type", "status"],
         ScheduleKind::Room => &["name", "number", "level", "floor", "walls", "ceiling", "area", "ceilingHeight"],
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "ports", "height", "level"],
@@ -1035,6 +1043,7 @@ pub fn column_title(key: &str) -> &'static str {
         "netArea" => "Net Area",
         "ceilingHeight" => "Ceiling Height",
         "hardware" => "Hardware",
+        "shutters" => "Shutters",
         "type" => "Type",
         "gangs" => "Gangs",
         "ports" => "Ports",
@@ -1595,10 +1604,10 @@ mod tests {
     fn every_schedule_kind_has_its_columns_and_defaults() {
         assert_eq!(
             columns(ScheduleKind::Door),
-            &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware", "type", "status"]
+            &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware", "shutters", "type", "status"]
         );
         assert_eq!(default_columns(ScheduleKind::Door), &["number", "count", "width", "height", "style"]);
-        assert_eq!(columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style", "level", "type", "status"]);
+        assert_eq!(columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style", "level", "shutters", "type", "status"]);
         assert_eq!(default_columns(ScheduleKind::Window), &["number", "count", "width", "height", "sill", "style"]);
         assert_eq!(
             columns(ScheduleKind::Cabinet),
@@ -2040,6 +2049,22 @@ mod tests {
         let rows = rows(&model, &schedule);
         assert_eq!(rows[0].cells, vec!["D01".to_string(), "2".to_string(), "0.900".to_string(), "2.100".to_string()]);
         assert_eq!(rows[0].members, vec![format!("o{}", o0.0), format!("o{}", o1.0)]);
+    }
+
+    #[test]
+    fn a_shutters_column_reads_the_kind_and_the_effective_width() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        let o0 = opening_with_id(&mut model, 0, 1, 1.2, 1.2, 0.9, OpeningKind::Window, "slider");
+        opening_with_id(&mut model, 1, 1, 1.0, 1.2, 0.9, OpeningKind::Window, "slider");
+        model.openings[0].shutters = Some(cadcraft_doc::arch::Shutters { kind: cadcraft_doc::arch::ShutterKind::Panelled, ..Default::default() });
+        let schedule = Schedule { kind: ScheduleKind::Window, columns: vec!["number".into(), "shutters".into()], ..Schedule::default() };
+        let rows = rows(&model, &schedule);
+        assert_eq!(rows.len(), 2, "one row per window number: {rows:?}");
+        let by_member = |id: ArchId| rows.iter().find(|r| r.members.iter().any(|m| m == &format!("o{}", id.0))).expect("row");
+        assert_eq!(by_member(o0).cells[1], "panelled 0.600");
+        assert_eq!(by_member(ArchId(1)).cells[1], "");
     }
 
     #[test]

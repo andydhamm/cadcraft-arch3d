@@ -31,6 +31,8 @@ fn opening_extra_part(m: &str) -> Option<&'static str> {
         Some("mullion")
     } else if word("trim") {
         Some("casing")
+    } else if word("shutter") {
+        Some("shutter")
     } else if window && word("seat") {
         Some("seat")
     } else if window && word("headboard") {

@@ -72,6 +72,7 @@ mod roof_trim;
 pub mod sash;
 pub mod section;
 mod shared_pictures;
+pub(crate) mod shutters;
 pub mod site;
 pub mod sky;
 pub(crate) mod soffit;
@@ -742,8 +743,16 @@ impl DirtyParts<'_> {
         for opening in &self.model.openings {
             let span = wall_map.get(&opening.host).and_then(|w| opening_span(self.model, w, opening));
             if self.dirty.contains(&opening.id) {
-                let o_meshes: Vec<Mesh> =
-                    openings::opening_meshes(&wall_map, opening, span).into_iter().filter(|m| !m.positions.is_empty()).collect();
+                let place = wall_map.get(&opening.host).and_then(|w| {
+                    opening.shutters.as_ref().map(|_| crate::shutters::Place {
+                        outer: cadcraft_arch::outer_side::outer_side(self.model, w),
+                        face: cadcraft_arch::shutters::outer_face(self.model, w, opening),
+                    })
+                });
+                let o_meshes: Vec<Mesh> = openings::opening_meshes_with_place(&wall_map, opening, span, None, place.as_ref())
+                    .into_iter()
+                    .filter(|m| !m.positions.is_empty())
+                    .collect();
                 if !o_meshes.is_empty() {
                     built += 1;
                     meshes.extend(o_meshes);

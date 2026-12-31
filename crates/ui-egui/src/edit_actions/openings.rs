@@ -6,16 +6,28 @@ use serde_json::{Value, json};
 use super::{Action, Does, Subject};
 use crate::icons::Icon;
 
-pub(super) const ROWS: &[Action] = &[Action {
-    id: "openings.hardware",
-    label: "Hardware",
-    tip: "The hardware this door is fitted with",
-    icon: Icon::Gear,
-    kinds: &["door"],
-    several: false,
-    command: "opening.edit",
-    does: hardware,
-}];
+pub(super) const ROWS: &[Action] = &[
+    Action {
+        id: "openings.hardware",
+        label: "Hardware",
+        tip: "The hardware this door is fitted with",
+        icon: Icon::Gear,
+        kinds: &["door"],
+        several: false,
+        command: "opening.edit",
+        does: hardware,
+    },
+    Action {
+        id: "openings.shutters",
+        label: "Shutters",
+        tip: "A pair of shutters beside the frame, on the outside face",
+        icon: Icon::ArchWindow,
+        kinds: &["window", "door"],
+        several: false,
+        command: "opening.edit",
+        does: shutters,
+    },
+];
 
 /// The sets a door can be fitted with: (label, the `hardware` value that fits it).
 const SETS: &[(&str, Option<&str>)] = &[
@@ -40,6 +52,27 @@ fn swings(subject: &Subject) -> bool {
                 && o.door_type().is_some_and(|d| d.operation == DoorOperation::Swing)
         })
     })
+}
+
+/// The shutters of a window or an outside door, as a submenu of `opening.edit`: a kind, or none.
+fn shutters(subject: &Subject) -> Does {
+    let Some(id) = subject.one() else { return Does::No("Select one object") };
+    let choices = [
+        ("No shutters", None),
+        ("Louvred shutters", Some("louvred")),
+        ("Panelled shutters", Some("panelled")),
+        ("Board and batten shutters", Some("boardAndBatten")),
+    ]
+    .into_iter()
+    .map(|(label, kind)| {
+        let value: Value = match kind {
+            Some(kind) => json!({ "kind": kind }),
+            None => Value::Null,
+        };
+        (label.to_string(), None, Does::Run { command: "opening.edit", params: json!({ "id": id, "shutters": value }), checked: None })
+    })
+    .collect();
+    Does::Choose { command: "opening.edit", choices }
 }
 
 /// The hardware this door is fitted with, as a submenu of `opening.edit`.
