@@ -2946,17 +2946,17 @@ impl ArchModel {
     /// Insert an opening with its id before the first opening with a higher id, raising
     /// `next_opening_id` above it. Returns `false` (and changes nothing) when the id is taken.
     pub fn put_opening(&mut self, mut o: Opening) -> bool {
-        if self.openings.iter().any(|x| x.id == o.id) {
+        let id = o.id;
+        if self.openings.iter().any(|x| x.id == id) {
             return false;
         }
-        o.id = o.id;
-        let pos = self.openings.iter().position(|x| x.id > o.id);
+        let pos = self.openings.iter().position(|x| x.id > id);
         let slot = match pos {
             Some(p) => p,
             None => self.openings.len(),
         };
         self.openings.insert(slot, o);
-        self.next_opening_id = self.next_opening_id.max(o.id.0.saturating_add(1));
+        self.next_opening_id = self.next_opening_id.max(id.0.saturating_add(1));
         true
     }
 

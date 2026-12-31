@@ -3,7 +3,7 @@
 use super::{
     ArchModel, CeilingBeams, Look, MAX_CABINETS, MAX_CAMERAS, MAX_FIXTURES, MAX_OPENINGS, MAX_RAILINGS, MAX_ROOF_EDGES, MAX_ROOF_PLANES, MAX_ROOFS,
     MAX_ROOMS, MAX_SCHEDULES, MAX_SHEETS, MAX_STAIRS, MAX_SUN_ANGLES, MAX_VIEW_NOTES, MAX_VIEWS, MAX_WALLS, MIN_OPENING_WIDTH, MIN_WALL_LENGTH,
-    MIN_WALL_THICKNESS, OpeningTrim, RailingHost, RoomType, Wainscot, WallTrim, is_builtin_wall_type, repair_plan_views, validate_note,
+    MIN_WALL_THICKNESS, Opening, OpeningTrim, RailingHost, RoomType, Wainscot, WallTrim, is_builtin_wall_type, repair_plan_views, validate_note,
     validate_schedule, validate_sheet,
 };
 
