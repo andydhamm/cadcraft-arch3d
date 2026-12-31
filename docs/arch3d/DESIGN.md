@@ -1418,3 +1418,114 @@ in a test, a render, an export and Render This Picture build and draw the comple
 - **Room labels** are placed in the order of the rooms; one that would lie over another moves as little as it can, one alone stays where it was.
 - Drawing aid: nothing is calculated, and the table, the plans and the exports say so.
 
+## Phase 34 plan
+
+## Phase 34: trusses for gable and shed roofs (planned by the operator, 12-30)
+
+- **Each pair of rafters becomes the top chords of a truss.** The rafters are laid out as before, so a truss stands where they stood and the drawn roof cannot move. What carries the roof past the gables, the fascia and the gable walls stay.
+- **Heights rule 27, tried on sections worked out by hand** (wall 0.2 thick, rafters 2x8): the plates and the underside of the bottom chord lie at the ceiling; the heel is the underside of the roof over the outer face of the studs, plus the rafter's upright depth, less the ceiling.
+
+  | Section | Span | Heel | Upright at the bearing | Chord's end |
+  |---|---:|---:|---:|---:|
+  | 7 m, 6/12, walls 2.7, ceiling 2.4 | 7.106 | 0.529 | 0.235 | whole |
+  | 7 m, 6/12, walls 2.4 | 7.106 | 0.229 | none | cut to 23.5 mm |
+  | 7 m, 3/12, walls 2.4 | 7.106 | 0.201 | none | cut to 11.8 mm |
+  | 4.4 m, 8/12, walls 2.7 | 4.506 | 0.553 | 0.242 | whole |
+  | 12 m, 4/12, walls 2.7 and 0.25 thick | 12.056 | 0.526 | 0.243 | whole |
+
+  The rule holds where the ceiling is no higher than the roof's underside at the studs. A ceiling over the eave (a storey and a half) keeps its rafters.
+- **All or nothing for one roof.** A roof with a hip, a valley, a dormer, another roof in its way, ceilings at different heights or a skylight wider than the distance between trusses keeps its rafters, and the note says why. Mixing both in one roof would need plates at two heights in one wall.
+- **A scissor truss stands on the plates the rafters had**, its bottom chord at half the slope. The drawn vault follows the roof, so the bottom chord hangs under it: the frame shows the truss, the finished room stays as drawn.
+- **A truss is one piece**: `Member.truss` names the whole; count, table, IFC and changes by hand go by it. Its webs have ids and cannot be changed alone.
+- Kinds by span: king post to 5 m, fink to 10 m, howe to 18 m. Layout rules, not a calculation; every drawing, table and export says so.
+
+## Phase 45: sheets and ready-made rooms
+
+What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
+
+### The legend (A1)
+
+- A legend is a schedule (`ScheduleKind::Legend`), so it is placed, refreshed, undone, put on a sheet and exported like the
+  others. `Schedule.view` names the plan view it explains; `None` is the whole plan.
+- `cadcraft_arch::legend::rows_in(&Drawing, &Schedule)` makes the rows of every schedule. A legend needs the drawing and not
+  only the model, because what a view shows is a matter of layers: they are taken as a sheet takes them, as they were before a
+  plan view was opened and then by the view's rules.
+- **One symbol, one row.** Devices have a row for each kind (and one more for decorator plates, which are drawn with an extra
+  line), lights one for each shape, openings one for each way to be drawn: a fixed, a hung and a sliding window look the same
+  in the plan and share `Window`. Stairs have `up` and `down`. The order is fixed.
+- **The lines are the plan's own.** The first object of a kind is put into a wall along x and given to the same symbol maker
+  the plan uses, so a legend can't differ from the plan, and always lies the same way.
+- **Cells with lines.** `TableCell::drawing` (`CellDrawing`, polylines around the origin with a longer side of 1) is drawn in
+  place of the cell's text by `render::table`, for the window, plots and the block in a DXF. The text stays and is the
+  symbol's code: that is what CSV, and another program that builds the table anew, will show. A DXF table can't hold our
+  lines, so the reader draws them again (`swatch::draw_cells`).
+- A plan view that a legend shows can't be deleted, and a renamed one takes its legends along. Deleting a level deletes the legends
+  of its plan views with them.
+- Schedules, legends and lists get a free name by themselves ("Materials 2"). A file with two of one name keeps both: the second is
+  renamed when it is opened.
+- Not in a legend: outlines of furniture, plants and fixtures, callouts of sections and elevations, the north arrow.
+
+### Material swatches (A2)
+
+- A list of materials is a schedule too (`ScheduleKind::Material`), with `Schedule.room` for one room, `level` for one level.
+  `cadcraft_arch::material_rows` finds the surfaces of the shown objects and keeps each material once, tinted ones apart. It
+  goes by rooms and not by a camera: what a camera can see depends on what stands in the way, and the list would change with it.
+  A wall side is in the list of every room that lies on it, not only of the one at its middle.
+- The picture and the average color come from `cadcraft_arch3d::swatch`, which is above `arch` and has the material's
+  definition and pictures. Pictures are 96 pixels wide, made once and kept by what they are made of. They are put into the
+  drawing's `rasters` under `swatch:<hash>` and never into the file: `CellDrawing::picture` is that name and
+  `CellDrawing::fill` the average color, used when the picture isn't there.
+- `swatch::draw_cells` fills the cells of legends and swatch lists after a file is read. In a DXF each swatch is a SOLID of the
+  average color in the table's block, for programs that only know that.
+
+### Numbered notes on a picture (A3)
+
+- The notes are `ViewNote`s, the ones views have, in `SheetView::notes`. A note's number is its place in that list and is
+  stored nowhere, so there can be no gap. `at` runs from 0 to 1 from the lower left corner of the picture. A note with
+  `attach` hangs on a corner of what is to be seen of its object, plus `offset`.
+- `SheetView::taken` is the camera a picture was made with. `sheet.picture` makes it again with the camera as it is now:
+  `cadcraft_arch3d::picture` sends a ray through each free note's place in the old picture and looks where that point is in
+  the new one. From the same eye the direction is enough, from another one the ray's hit in the model counts. Notes on
+  objects go to the object. A picture from before this phase has no `taken`; it counts as made with the camera as it is.
+- **On the layout** a number is one block reference (`CADCRAFT_PICTURE_NOTE`, a disc with an attribute) and the list one
+  MTEXT, linked by XDATA (`picture-note`, `picture-list`). `picture_notes::refresh` runs after every command. It brings them
+  in line with the notes, and takes over what was done to them by hand: a number that was moved moves its note, a deleted
+  one takes it along. The list stays where it is put. A note whose object is gone is red and the list says so.
+- A free note whose subject is beside the new picture is marked and keeps, in `offset`, how far beside: a wider picture finds it again.
+  The list goes along with the edge of its picture unless somebody has put it elsewhere.
+- Between two pictures nothing moves: the picture still shows the object where it was.
+- `layout.copy` of a sheet makes a sheet (its own record, number, notes and images), so the copy's notes are live as well.
+- Not built: a leader from a number to its subject, changing a note's text or place in the list (delete it and make it anew).
+
+### Furnished rooms (A4)
+
+- `crates/arch/src/room_sets.json` has the sets: a name, a type, the least size, the door they are made for and a list of
+  pieces. A piece has a wall, the end `at` is measured from, a distance and, where needed, a size, a turn and the piece it
+  stands on. A set is added there and nowhere else. Dimensions and arrangements are ours; the items are the built-in
+  library's CC0 ones and our own.
+- `cadcraft_arch::room_sets::fit` finds the way in: the largest rectangle in the room along its longest wall, four turns, each
+  mirrored or not. It takes the way that leaves out the least. In the way are door swings (always the full width of the
+  leaf, on both sides), windows for what is higher than their sill, stairs with 0.8 m before the first step, posts, railings, floor
+  lamps and what stands in the room or reaches into it. The ceiling counts where the piece stands: under a slope, over a raised floor,
+  under a soffit. Pieces may
+  touch each other by 1 cm. A piece that doesn't fit is left out with the reason. Without its main piece a set isn't placed.
+  A piece that stands with its back to a wall in the set needs one in the room, cabinets and fixtures a real one: no divider, no glass;
+  what hangs needs one that is high enough. `replace` leaves lamps, railings and the machines of the house (heater, furnace, panel).
+- `room.furnish` places each piece with its own command (`cabinet`, `fixture`, `countertop`, `library.place`) inside one undo
+  step, so counters, moldings, schedules and trade codes work on them.
+- `grow` lets a corner cabinet take up the length a wall has more than the least size.
+- Open for later: sets of the user's own, saved in the same form.
+
+## Phase 35 plan
+
+## Phase 35: the edit toolbar (planned by the operator, 12-30)
+
+- **One table** (`crates/ui-egui/src/edit_actions`): kind of object, button, command, icon, when it is enabled and why not. The right-click menu, the bar and the tests read it. A button runs a registered command and writes it to the command history; what no command could do got one: `arch.each`, `arch.like`, `arch.next`, `opening.center`, `opening.join`, `opening.unjoin`, `wall.length`, and `fit` for `stair.edit`.
+- **The bar lies over the bottom of the pane** and takes no room from it. A bar that made the plan smaller would move the drawing under the pointer at every selection.
+- **Many objects, one step**: `arch.each` runs one edit command on each object without `Session::execute`, puts the drawing back at the first refusal and is one undo step. Properties of several objects use it.
+- **Doors that touch**: openings keep 0.05 m between their rough openings, so two doors touch when at most 0.10 m lies between those. The double door reaches from outer edge to outer edge and keeps the two it was made of (`Opening.joined`), so that taking it apart gives them back field for field; after a change of its size, or for a double door that was never two, it is halved.
+- **Centred in a room** means the middle of the wall's stretch between that room's inner faces, not the middle lines.
+- **Cameras** cannot be selected; their buttons show in the 3D pane while a saved camera is the active one and nothing is selected.
+- **Copy and mirror** already took walls, openings, rooms and cabinets. New is that they name what they leave out, and why.
+- `*VARIES*` is the word the program had for unlike values; Properties of several objects uses it too.
+

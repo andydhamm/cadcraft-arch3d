@@ -224,7 +224,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("wall.delete", "Delete Wall", run_wall_delete).menu(&["Architecture", "Walls", "Delete Wall"]),
         CommandSpec::new("opening.delete", "Delete Opening", run_opening_delete).menu(&["Architecture", "Doors and Windows", "Delete Opening"]),
-        CommandSpec::new("room.delete", "Delete Room", run_room_delete).menu(&["Architecture", "Rooms and Levels", "Delete Room"]),
+        CommandSpec::new("room.delete", "Delete Room", run_room_delete).menu(&["Architecture", "Rooms and Levels", "Delete", "Delete Room"]),
         CommandSpec::new("roof.delete", "Delete Roof", run_roof_delete).menu(&["Architecture", "Roof and Ceilings", "Roof", "Delete Roof"]),
         CommandSpec::new("stair.delete", "Delete Stair", run_stair_delete).menu(&["Architecture", "Stairs and Railings", "Delete Stair"]),
         CommandSpec::new("railing.delete", "Delete Railing", run_railing_delete).menu(&["Architecture", "Stairs and Railings", "Delete Railing"]),

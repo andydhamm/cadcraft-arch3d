@@ -199,7 +199,7 @@ impl Interactive for LayoutM {
             }
             Stage::RenameTo(from) => {
                 let to = need(name)?;
-                super::run_rename(s, &json!({ "from": from, "to": to })).map_err(retry)?;
+                super::run_rename_any(s, &json!({ "from": from, "to": to })).map_err(retry)?;
                 Ok(Step::Done)
             }
             Stage::Set => {

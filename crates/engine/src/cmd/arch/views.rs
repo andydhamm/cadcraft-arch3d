@@ -213,7 +213,7 @@ pub(super) fn label_id(raw: &str, prefix: char) -> Option<ArchId> {
 }
 
 /// The room `raw` names (a label or a room name), among the rooms of `level` when given.
-fn find_room<'a>(cmd: &str, arch: &'a ArchModel, raw: &str, level: Option<u32>) -> Result<&'a Room> {
+pub(super) fn find_room<'a>(cmd: &str, arch: &'a ArchModel, raw: &str, level: Option<u32>) -> Result<&'a Room> {
     let on_level = |r: &&Room| level.is_none_or(|l| r.level == l);
     let mut found: Vec<&Room> = label_id(raw, 'r').and_then(|id| arch.room(id)).into_iter().filter(on_level).collect();
     if found.is_empty() {

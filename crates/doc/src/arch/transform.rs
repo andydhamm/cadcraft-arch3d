@@ -178,6 +178,7 @@ impl ArchModel {
         out.left.extend(all.iter().filter(|(k, _)| !ORDER.contains(k)));
         if copy {
             self.copy_paint(&now);
+            self.copy_status(&now);
         }
         for i in areas {
             if let Some(a) = self.frame.as_mut().and_then(|f| f.areas.get_mut(i)) {

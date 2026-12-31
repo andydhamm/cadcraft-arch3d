@@ -2,7 +2,9 @@
 //! schedules with their rows, `{"sheets": true}` the sheets with their viewports, images and
 //! title blocks, and the sheet set. Read-only.
 
+use cadcraft_doc::arch::ScheduleKind;
 use cadcraft_doc::arch::sheet::{LINK_SCHEDULE, LINK_SHEET_IMAGE, LINK_SHEET_VIEW, LINK_TITLE, read_link, schedule_label};
+use cadcraft_doc::arch::{ViewNote, note_label};
 use cadcraft_doc::{Drawing, Entity, EntityKind, EntityStore};
 use serde_json::{Map as JsonMap, Value, json};
 
@@ -36,11 +38,8 @@ pub(crate) fn inspect_schedules(d: &Drawing, p: &Value, out: &mut JsonMap<String
                 .iter()
                 .find(|(r, k, _, e)| r == LINK_SCHEDULE && *k == label && matches!(e.kind, EntityKind::Table(_)))
                 .map(|l| l.3.handle.hex());
-            let rows: Vec<Value> = cadcraft_arch::schedule::rows(&d.arch, s)
-                .iter()
-                .map(|r| json!({"number": r.number, "count": r.count, "members": r.members, "cells": r.cells}))
-                .collect();
-            json!({
+            let rows = super::schedule::rows_json(&cadcraft_arch::legend::rows_in(d, s));
+            let mut out = json!({
                 "id": label,
                 "name": s.name,
                 "kind": s.kind.key(),
@@ -48,7 +47,14 @@ pub(crate) fn inspect_schedules(d: &Drawing, p: &Value, out: &mut JsonMap<String
                 "level": s.level,
                 "table": table,
                 "rows": rows,
-            })
+            });
+            if s.kind == ScheduleKind::Legend {
+                out["view"] = json!(s.view);
+            }
+            if s.kind == ScheduleKind::Material {
+                out["room"] = json!(s.room.map(cadcraft_doc::arch::room_label));
+            }
+            out
         })
         .collect();
     out.insert("schedules".to_string(), Value::Array(list));
@@ -80,7 +86,7 @@ pub(crate) fn inspect_sheets(d: &Drawing, p: &Value, out: &mut JsonMap<String, V
                         EntityKind::Image(i) => Some(i.path.clone()),
                         _ => None,
                     });
-                    json!({
+                    let mut row = json!({
                         "number": v.number,
                         "source": {"kind": v.source.kind_key(&d.arch), "name": v.source.name()},
                         "scale": v.scale,
@@ -88,7 +94,11 @@ pub(crate) fn inspect_sheets(d: &Drawing, p: &Value, out: &mut JsonMap<String, V
                         "size": v.size,
                         "viewport": viewport,
                         "image": image,
-                    })
+                    });
+                    if let (false, Some(o)) = (v.notes.is_empty(), row.as_object_mut()) {
+                        o.insert("notes".into(), v.notes.iter().enumerate().map(note_row).collect());
+                    }
+                    row
                 })
                 .collect();
             let mut title = JsonMap::new();
@@ -118,6 +128,12 @@ pub(crate) fn inspect_sheets(d: &Drawing, p: &Value, out: &mut JsonMap<String, V
         .collect();
     out.insert("sheets".to_string(), Value::Array(list));
     out.insert("sheetSet".to_string(), super::title_block::project_json(&d.arch.sheet_set));
+}
+
+/// A numbered note on a picture; `lost` when its object is gone.
+fn note_row((i, n): (usize, &ViewNote)) -> Value {
+    let attach = n.attach.map(|a| json!({"object": a.kind.label(a.object), "corner": a.corner}));
+    json!({"id": note_label(n.id), "number": i + 1, "text": n.text, "at": n.at, "attach": attach, "lost": n.detached})
 }
 
 #[cfg(test)]

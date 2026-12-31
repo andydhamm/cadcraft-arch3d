@@ -51,6 +51,26 @@ pub struct TableGeom {
     pub fills: Vec<TableFill>,
     pub lines: Vec<TableLine>,
     pub texts: Vec<TableText>,
+    pub pictures: Vec<TablePicture>,
+}
+
+/// A square with a colour and a picture in a cell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TablePicture {
+    /// The bottom left corner.
+    pub at: Vec2,
+    pub side: f64,
+    pub fill: [u8; 3],
+    /// Its name among the drawing's rasters.
+    pub picture: Option<String>,
+}
+
+impl TablePicture {
+    /// Its corners, counter-clockwise from the bottom left.
+    pub fn corners(&self) -> [Vec2; 4] {
+        let (o, s) = (self.at, self.side);
+        [o, o + Vec2::new(s, 0.0), o + Vec2::new(s, s), o + Vec2::new(0.0, s)]
+    }
 }
 
 /// Which cells are covered by a merge (and so not drawn on their own).
@@ -158,6 +178,7 @@ pub fn table_geometry(d: &Drawing, t: &Table) -> TableGeom {
         g.fills.extend(pg.fills);
         g.lines.extend(pg.lines);
         g.texts.extend(pg.texts);
+        g.pictures.extend(pg.pictures);
     }
     g
 }
@@ -352,9 +373,17 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
     }
     // Texts at their alignment point inside the margins.
     for a in &anchors {
-        let Some(cell) = t.cells.get(a.row).and_then(|row| row.get(a.col)).filter(|c| !c.text.is_empty()) else { continue };
+        let Some(cell) = t.cells.get(a.row).and_then(|row| row.get(a.col)) else { continue };
         let Some(cs) = styles.get(a.style) else { continue };
         let (x0, x1, y0, y1) = (x_at(a.col), x_at(a.col + a.cols), y_at(a.row), y_at(a.row + a.rows));
+        if let Some(drawing) = &cell.drawing {
+            let room = Vec2::new(x1 - x0 - 2.0 * cs.margin_h, y1 - y0 - 2.0 * cs.margin_v);
+            draw_cell(&mut g, drawing, p((x0 + x1) / 2.0, (y0 + y1) / 2.0), room);
+            continue;
+        }
+        if cell.text.is_empty() {
+            continue;
+        }
         let attach = cs.align.clamp(1, 9);
         let x = match (attach - 1) % 3 {
             0 => x0 + cs.margin_h,
@@ -383,6 +412,32 @@ fn layout(d: &Drawing, t: &Table) -> TableGeom {
         });
     }
     g
+}
+
+/// A cell's drawing around `center`, as large as `room` lets them be.
+fn draw_cell(g: &mut TableGeom, drawing: &cadcraft_doc::CellDrawing, center: Vec2, room: Vec2) {
+    if let Some(fill) = drawing.fill {
+        let side = room.x.min(room.y);
+        if side.is_finite() && side > 0.0 {
+            let at = center - Vec2::new(side, side) * 0.5;
+            g.pictures.push(TablePicture { at, side, fill, picture: drawing.picture.clone() });
+        }
+    }
+    let size = drawing.size();
+    let k = [(room.x, size.x), (room.y, size.y)].iter().filter(|(_, s)| *s > 1e-9).map(|(r, s)| r / s).fold(f64::INFINITY, f64::min);
+    if !k.is_finite() || k <= 0.0 {
+        return;
+    }
+    for l in &drawing.lines {
+        for s in l.windows(2) {
+            if let [a, b] = s {
+                let (a, b) = (center + *a * k, center + *b * k);
+                if a.is_finite() && b.is_finite() {
+                    g.lines.push(TableLine { a, b, color: Color::ByBlock, lineweight: Lineweight::ByBlock });
+                }
+            }
+        }
+    }
 }
 
 /// A cell style colour as drawn: ByBlock / ByLayer take the table's colour.
@@ -416,6 +471,27 @@ pub fn layout_table_text(d: &Drawing, tx: &TableText) -> cadcraft_fonts::MTextLa
     cadcraft_fonts::layout_mtext_with(&tx.text, &mp)
 }
 
+/// A swatch: its picture when the drawing has it loaded, else its colour.
+fn draw_picture(b: &mut Builder, ctx: &Ctx, p: &TablePicture, rgb: Ink) {
+    let loaded = p.picture.as_ref().and_then(|name| ctx.d.rasters.get(name).map(|r| (name, r)));
+    if let Some((name, raster)) = loaded {
+        let (w, h) = (f64::from(raster.width()), f64::from(raster.height()));
+        let image = cadcraft_doc::Image {
+            path: name.clone(),
+            insert: p.at.to3(0.0),
+            u: Vec2::new(p.side / w, 0.0).to3(0.0),
+            v: Vec2::new(0.0, p.side / h).to3(0.0),
+            size: Vec2::new(w, h),
+            ..cadcraft_doc::Image::default()
+        };
+        b.image(ctx, rgb, ctx.top, &image, raster);
+    } else {
+        let [r, g, bl] = p.fill;
+        let [a, c, d, e] = p.corners();
+        b.tris(ctx, style_ink(Color::True(cadcraft_color::Rgb(r, g, bl)), rgb), &[a, c, d, a, d, e]);
+    }
+}
+
 /// Draw a table into the display list.
 pub(crate) fn draw(b: &mut Builder, ctx: &Ctx, t: &Table, rgb: Ink, lw: f32) {
     let g = table_geometry(ctx.d, t);
@@ -424,6 +500,9 @@ pub(crate) fn draw(b: &mut Builder, ctx: &Ctx, t: &Table, rgb: Ink, lw: f32) {
             let [a, bb, c, dd] = f.corners;
             b.tris(ctx, style_ink(f.color, rgb), &[a, bb, c, a, c, dd]);
         }
+    }
+    for p in &g.pictures {
+        draw_picture(b, ctx, p, rgb);
     }
     for l in &g.lines {
         let w = match l.lineweight {

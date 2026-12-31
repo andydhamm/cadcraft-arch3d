@@ -1101,6 +1101,7 @@ impl Session {
         crate::guard::tests::panic_if_armed();
         let mut bare = Vec::new();
         if ok {
+            cmd::arch::status::settle(self, before);
             cmd::arch::furnish::settle(self, before);
             bare = cmd::arch::garage_floors::settle(self, before, uid);
             if !bare.is_empty() {
@@ -1115,6 +1116,7 @@ impl Session {
             cmd::arch::sheets::prune_sheets(self);
             cmd::arch::schedule::refresh_schedules(self);
             cmd::arch::sheets::fit_index_views(self);
+            cmd::arch::picture_notes::refresh(self, before);
         }
         cmd::groups::after_command(self, before);
         cmd::constraints::after_command(self, before, ok);

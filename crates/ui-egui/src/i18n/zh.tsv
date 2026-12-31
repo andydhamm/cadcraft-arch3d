@@ -486,6 +486,7 @@
 	Object Snap On (F3)	开启对象捕捉 (F3)
 	Object Snap Tracking	对象捕捉追踪
 	Object Snap Tracking (F11)	对象捕捉追踪 (F11)
+	Object Status	对象状态
 	Object type:	对象类型:
 	Off	关闭
 	Offset	偏移
@@ -2197,4 +2198,48 @@ menu	View	视图
 	The 3D view did not get any further. What was missing was drawn at once.	三维视图没有继续加载。缺少的部分已一次性绘制。
 	Waiting for the 3D view	正在等待三维视图
 	A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.	三维视图的一部分无法在后台生成。从现在起，窗口可能会短暂停顿。
+	Legend	图例
+	Symbols of	符号来自
+	Whole plan	整个平面图
+	Materials of	材料来自
+	Whole house	整栋房屋
+	Remake Picture	重新生成图片
+	Furnish Room	布置房间
+	List Furnished Rooms	房间布置列表
+	Click the place of a note on the picture	在图片上单击注释位置
+	Click the object of a note on the picture	在图片上单击注释对象
+	Enter the text of the note	输入注释文字
+	Click a picture	单击图片
+	Press Enter to make the picture again	按 Enter 重新生成图片
+	Enter the width of the picture on the paper, mm	输入图片在图纸上的宽度（毫米）
+	Choose the kind of room	选择房间类型
+	Choose a furnished room	选择房间布置
+	Click the room to furnish	单击要布置的房间
+	Click the room to furnish; its furniture goes	单击要布置的房间；原有家具将移除
+	Bath	浴室
+	Bedroom	卧室
+	Living	客厅
+	Office	办公室
+	Keep	保留
+	Place	位置
+	Kitchen on one wall	一字型厨房
+	Kitchen around a corner	L 型厨房
+	Kitchen on three walls	U 型厨房
+	Kitchen on two sides	双排厨房
+	Kitchen with an island	岛式厨房
+	Toilet with a small basin	带小洗手盆的卫生间
+	Bath with a shower	带淋浴的浴室
+	Bath with a tub	带浴缸的浴室
+	Bath for a family	家庭浴室
+	Bath with a tub, a shower and two basins	带浴缸、淋浴和双洗手盆的浴室
+	Bedroom for two	双人卧室
+	Bedroom for one	单人卧室
+	Bedroom with two beds	双床卧室
+	Living room with a sofa	带沙发的客厅
+	Living room with a dining table	带餐桌的客厅
+	Reading room	阅览室
+	Office with a desk in the room	书桌居中的办公室
+	Office with a desk at the wall	书桌靠墙的办公室
+	Office for two	双人办公室
+	Open a sheet with a picture first	请先打开带图片的图纸
 	Object Frames	对象边框

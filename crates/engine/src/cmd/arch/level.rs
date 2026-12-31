@@ -492,7 +492,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(LevelM::default()))),
         CommandSpec::new("level.edit", "Edit Level", run_level_edit).menu(&["Architecture", "Rooms and Levels", "Edit Level"]),
         CommandSpec::new("level.delete", "Delete Level", run_level_delete)
-            .menu(&["Architecture", "Rooms and Levels", "Delete Level"])
+            .menu(&["Architecture", "Rooms and Levels", "Delete", "Delete Level"])
             .interactive(|_| Ok(Box::new(DeleteLevelM::default()))),
         CommandSpec::new("level.show", "Show Level", run_level_show)
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])
@@ -616,8 +616,12 @@ fn level_to_delete(arch: &cadcraft_doc::arch::ArchModel) -> Option<usize> {
 }
 
 /// Delete a level with everything on it: its objects, plan views, schedules, dimensions, saved
-/// views and cameras, in one undo step.
+/// views and cameras, in one undo step. When a part of it is refused the drawing stays as it was.
 fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
+    super::sheets::guarded(s, |s| delete_level(s, p))
+}
+
+fn delete_level(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "level.delete";
     let arch = &s.doc()?.arch;
     let at = match p.get("level").filter(|v| !v.is_null()) {
@@ -630,16 +634,18 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let shown = arch.plan_level.map(|l| if l < level.index { l } else { l.saturating_sub(1) });
     let dims = arch.auto_dims.iter().any(|d| on(Some(d.level)));
     let views: Vec<String> = arch.plan_views.iter().filter(|v| on(v.level)).map(|v| v.name.clone()).collect();
-    let schedules: Vec<_> = arch.schedules.iter().filter(|c| on(c.level)).map(|c| cadcraft_doc::arch::schedule_label(c.id)).collect();
+    // A legend goes with the plan view it explains, and before it: a view that has one can't be deleted.
+    let explains = |c: &cadcraft_doc::arch::Schedule| c.view.as_ref().is_some_and(|v| views.iter().any(|n| n.trim().eq_ignore_ascii_case(v.trim())));
+    let schedules: Vec<_> = arch.schedules.iter().filter(|c| on(c.level) || explains(c)).map(|c| cadcraft_doc::arch::schedule_label(c.id)).collect();
     // These own more than their record: dimensions, a table, the open tab.
     if dims {
         run_within(s, "dimauto", &json!({ "level": level.index, "on": false }))?;
     }
-    for name in views {
-        run_within(s, "planview.delete", &json!({ "name": name }))?;
-    }
     for id in schedules {
         run_within(s, "schedule.delete", &json!({ "id": id }))?;
+    }
+    for name in views {
+        run_within(s, "planview.delete", &json!({ "name": name }))?;
     }
     let (gone, roofs) = super::delete::with_ceilings(s, |d| {
         let height = |m: &ArchModel, l: u32| m.level(l).map_or(f64::NEG_INFINITY, |l| l.elevation);

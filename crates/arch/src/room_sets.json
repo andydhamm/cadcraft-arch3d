@@ -1,0 +1,173 @@
+[
+  {"id": "kitchen-one-wall", "name": "Kitchen on one wall", "type": "kitchen", "size": [3.6, 2.1], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "sink base", "what": "cabinet:base", "wall": "back", "from": "start", "at": 1.36, "width": 0.8, "sinkBase": true, "main": true},
+   {"name": "sink", "what": "fixture:sink", "wall": "back", "from": "start", "at": 1.38, "width": 0.76, "depth": 0.5, "out": 0.05, "needs": "sink base"},
+   {"name": "refrigerator", "what": "fixture:refrigerator", "wall": "back", "from": "start", "at": 0.0},
+   {"name": "drawers", "what": "cabinet:base", "wall": "back", "from": "start", "at": 0.76, "width": 0.6, "fronts": "drawers", "drawers": 3},
+   {"name": "dishwasher", "what": "fixture:dishwasher", "wall": "back", "from": "start", "at": 2.16},
+   {"name": "counter over the dishwasher", "what": "countertop", "wall": "back", "from": "start", "at": 2.16, "width": 0.6, "depth": 0.625, "needs": "dishwasher"},
+   {"name": "range", "what": "fixture:range", "wall": "back", "from": "start", "at": 2.78},
+   {"name": "cabinet over the drawers", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 0.76, "width": 0.6},
+   {"name": "cabinet over the sink", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 1.36, "width": 0.8},
+   {"name": "cabinet over the dishwasher", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 2.16, "width": 0.6}
+  ]},
+  {"id": "kitchen-l", "name": "Kitchen around a corner", "type": "kitchen", "size": [2.7, 3.0], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "sink base", "what": "cabinet:base", "wall": "back", "from": "start", "at": 0.9, "width": 0.8, "sinkBase": true, "main": true},
+   {"name": "sink", "what": "fixture:sink", "wall": "back", "from": "start", "at": 0.92, "width": 0.76, "depth": 0.5, "out": 0.05, "needs": "sink base"},
+   {"name": "corner cabinet", "what": "cabinet:base", "wall": "back", "from": "start", "at": 0.0, "width": 0.9},
+   {"name": "dishwasher", "what": "fixture:dishwasher", "wall": "back", "from": "start", "at": 1.7},
+   {"name": "counter over the dishwasher", "what": "countertop", "wall": "back", "from": "start", "at": 1.7, "width": 0.6, "depth": 0.625, "needs": "dishwasher"},
+   {"name": "drawers", "what": "cabinet:base", "wall": "left", "from": "start", "at": 0.63, "width": 0.6, "fronts": "drawers", "drawers": 3},
+   {"name": "range", "what": "fixture:range", "wall": "left", "from": "start", "at": 1.24},
+   {"name": "refrigerator", "what": "fixture:refrigerator", "wall": "left", "from": "start", "at": 2.02},
+   {"name": "corner cabinet above", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 0.0, "width": 0.9},
+   {"name": "cabinet over the sink", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 0.9, "width": 0.8},
+   {"name": "cabinet over the dishwasher", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 1.7, "width": 0.6},
+   {"name": "cabinet over the drawers", "what": "cabinet:wall", "wall": "left", "from": "start", "at": 0.33, "width": 0.9}
+  ]},
+  {"id": "kitchen-u", "name": "Kitchen on three walls", "type": "kitchen", "size": [2.7, 3.0], "door": {"wall": "front", "from": "center", "at": 0.0, "width": 0.8}, "pieces": [
+   {"name": "sink base", "what": "cabinet:base", "wall": "back", "from": "center", "at": 0.0, "width": 0.8, "sinkBase": true, "main": true},
+   {"name": "sink", "what": "fixture:sink", "wall": "back", "from": "center", "at": 0, "width": 0.76, "depth": 0.5, "out": 0.05, "needs": "sink base"},
+   {"name": "left corner cabinet", "what": "cabinet:base", "wall": "back", "from": "start", "at": 0.0, "width": 0.95, "grow": 0.5},
+   {"name": "right corner cabinet", "what": "cabinet:base", "wall": "back", "from": "end", "at": 0.0, "width": 0.95, "grow": 0.5},
+   {"name": "range", "what": "fixture:range", "wall": "left", "from": "start", "at": 0.63},
+   {"name": "drawers", "what": "cabinet:base", "wall": "left", "from": "start", "at": 1.4, "width": 0.7, "fronts": "drawers", "drawers": 3},
+   {"name": "dishwasher", "what": "fixture:dishwasher", "wall": "right", "from": "start", "at": 0.63},
+   {"name": "counter over the dishwasher", "what": "countertop", "wall": "right", "from": "start", "at": 0.63, "width": 0.6, "depth": 0.625, "needs": "dishwasher"},
+   {"name": "refrigerator", "what": "fixture:refrigerator", "wall": "right", "from": "start", "at": 1.24},
+   {"name": "left corner cabinet above", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 0.0, "width": 0.95, "grow": 0.5},
+   {"name": "cabinet over the sink", "what": "cabinet:wall", "wall": "back", "from": "center", "at": 0.0, "width": 0.8},
+   {"name": "right corner cabinet above", "what": "cabinet:wall", "wall": "back", "from": "end", "at": 0.0, "width": 0.95, "grow": 0.5},
+   {"name": "cabinet over the drawers", "what": "cabinet:wall", "wall": "left", "from": "start", "at": 1.4, "width": 0.7}
+  ]},
+  {"id": "kitchen-galley", "name": "Kitchen on two sides", "type": "kitchen", "size": [2.3, 2.9], "door": {"wall": "front", "from": "center", "at": 0.0, "width": 0.8}, "pieces": [
+   {"name": "sink base", "what": "cabinet:base", "wall": "right", "from": "start", "at": 0.6, "width": 0.8, "sinkBase": true, "main": true},
+   {"name": "sink", "what": "fixture:sink", "wall": "right", "from": "start", "at": 0.62, "width": 0.76, "depth": 0.5, "out": 0.05, "needs": "sink base"},
+   {"name": "cabinet beside the sink", "what": "cabinet:base", "wall": "right", "from": "start", "at": 0.0, "width": 0.6},
+   {"name": "dishwasher", "what": "fixture:dishwasher", "wall": "right", "from": "start", "at": 1.4},
+   {"name": "counter over the dishwasher", "what": "countertop", "wall": "right", "from": "start", "at": 1.4, "width": 0.6, "depth": 0.625, "needs": "dishwasher"},
+   {"name": "refrigerator", "what": "fixture:refrigerator", "wall": "left", "from": "start", "at": 0.0},
+   {"name": "drawers", "what": "cabinet:base", "wall": "left", "from": "start", "at": 0.76, "width": 0.6, "fronts": "drawers", "drawers": 3},
+   {"name": "range", "what": "fixture:range", "wall": "left", "from": "start", "at": 1.38},
+   {"name": "cabinet beside the sink above", "what": "cabinet:wall", "wall": "right", "from": "start", "at": 0.0, "width": 0.6},
+   {"name": "cabinet over the sink", "what": "cabinet:wall", "wall": "right", "from": "start", "at": 0.6, "width": 0.8},
+   {"name": "cabinet over the dishwasher", "what": "cabinet:wall", "wall": "right", "from": "start", "at": 1.4, "width": 0.6},
+   {"name": "cabinet over the drawers", "what": "cabinet:wall", "wall": "left", "from": "start", "at": 0.76, "width": 0.6}
+  ]},
+  {"id": "kitchen-island", "name": "Kitchen with an island", "type": "kitchen", "size": [3.8, 4.2], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "sink base", "what": "cabinet:base", "wall": "back", "from": "start", "at": 1.36, "width": 0.8, "sinkBase": true, "main": true},
+   {"name": "sink", "what": "fixture:sink", "wall": "back", "from": "start", "at": 1.38, "width": 0.76, "depth": 0.5, "out": 0.05, "needs": "sink base"},
+   {"name": "refrigerator", "what": "fixture:refrigerator", "wall": "back", "from": "start", "at": 0.0},
+   {"name": "drawers", "what": "cabinet:base", "wall": "back", "from": "start", "at": 0.76, "width": 0.6, "fronts": "drawers", "drawers": 3},
+   {"name": "dishwasher", "what": "fixture:dishwasher", "wall": "back", "from": "start", "at": 2.16},
+   {"name": "counter over the dishwasher", "what": "countertop", "wall": "back", "from": "start", "at": 2.16, "width": 0.6, "depth": 0.625, "needs": "dishwasher"},
+   {"name": "range", "what": "fixture:range", "wall": "back", "from": "start", "at": 2.78},
+   {"name": "cabinet over the drawers", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 0.76, "width": 0.6},
+   {"name": "cabinet over the sink", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 1.36, "width": 0.8},
+   {"name": "cabinet over the dishwasher", "what": "cabinet:wall", "wall": "back", "from": "start", "at": 2.16, "width": 0.6},
+   {"name": "left island cabinet", "what": "cabinet:base", "wall": "back", "from": "center", "at": -0.45, "width": 0.9, "out": 1.65, "turn": 180},
+   {"name": "right island cabinet", "what": "cabinet:base", "wall": "back", "from": "center", "at": 0.45, "width": 0.9, "out": 1.65, "turn": 180},
+   {"name": "left stool", "what": "item:stool-bar", "wall": "back", "from": "center", "at": -0.6, "out": 2.32, "turn": 180},
+   {"name": "middle stool", "what": "item:stool-bar", "wall": "back", "from": "center", "at": 0.0, "out": 2.32, "turn": 180},
+   {"name": "right stool", "what": "item:stool-bar", "wall": "back", "from": "center", "at": 0.6, "out": 2.32, "turn": 180}
+  ]},
+  {"id": "bath-wc", "name": "Toilet with a small basin", "type": "bath", "size": [1.0, 1.9], "door": {"wall": "front", "from": "center", "at": 0.0, "width": 0.7}, "pieces": [
+   {"name": "toilet", "what": "fixture:toilet", "wall": "back", "from": "center", "at": 0.0, "main": true},
+   {"name": "basin", "what": "fixture:lavatory", "wall": "left", "from": "start", "at": 0.75, "width": 0.35, "depth": 0.25}
+  ]},
+  {"id": "bath-shower", "name": "Bath with a shower", "type": "bath", "size": [1.7, 2.1], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.7}, "pieces": [
+   {"name": "shower", "what": "fixture:shower", "wall": "back", "from": "start", "at": 0.0, "main": true},
+   {"name": "toilet", "what": "fixture:toilet", "wall": "back", "from": "end", "at": 0.15},
+   {"name": "basin", "what": "fixture:lavatory", "wall": "left", "from": "start", "at": 1.2},
+   {"name": "towel rack", "what": "item:towel-rack", "wall": "right", "from": "start", "at": 0.75, "elevation": 0.9}
+  ]},
+  {"id": "bath-tub", "name": "Bath with a tub", "type": "bath", "size": [1.6, 2.4], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.7}, "pieces": [
+   {"name": "tub", "what": "fixture:bathtub", "wall": "back", "from": "center", "at": 0.0, "main": true},
+   {"name": "toilet", "what": "fixture:toilet", "wall": "left", "from": "start", "at": 0.9},
+   {"name": "basin", "what": "fixture:lavatory", "wall": "left", "from": "start", "at": 1.6}
+  ]},
+  {"id": "bath-family", "name": "Bath for a family", "type": "bath", "size": [2.6, 2.5], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "tub", "what": "fixture:bathtub", "wall": "left", "from": "start", "at": 0.0, "main": true},
+   {"name": "toilet", "what": "fixture:toilet", "wall": "back", "from": "start", "at": 0.95},
+   {"name": "left vanity", "what": "cabinet:base", "wall": "back", "from": "end", "at": 0.2, "width": 0.8, "depth": 0.55, "height": 0.8, "sinkBase": true},
+   {"name": "basin in the left vanity", "what": "fixture:sink", "wall": "back", "from": "end", "at": 0.35, "width": 0.5, "depth": 0.4, "out": 0.08, "elevation": 0.838, "needs": "left vanity"},
+   {"name": "towel rack", "what": "item:towel-rack", "wall": "right", "from": "start", "at": 0.75, "elevation": 0.9}
+  ]},
+  {"id": "bath-main", "name": "Bath with a tub, a shower and two basins", "type": "bath", "size": [3.2, 3.0], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "tub", "what": "fixture:bathtub", "wall": "right", "from": "start", "at": 0.0, "main": true},
+   {"name": "shower", "what": "fixture:shower", "wall": "back", "from": "start", "at": 0.0},
+   {"name": "toilet", "what": "fixture:toilet", "wall": "back", "from": "start", "at": 1.2},
+   {"name": "first vanity", "what": "cabinet:base", "wall": "left", "from": "start", "at": 1.1, "width": 0.8, "depth": 0.55, "height": 0.8, "sinkBase": true},
+   {"name": "basin in the first vanity", "what": "fixture:sink", "wall": "left", "from": "start", "at": 1.25, "width": 0.5, "depth": 0.4, "out": 0.08, "elevation": 0.838, "needs": "first vanity"},
+   {"name": "second vanity", "what": "cabinet:base", "wall": "left", "from": "start", "at": 1.9, "width": 0.8, "depth": 0.55, "height": 0.8, "sinkBase": true},
+   {"name": "basin in the second vanity", "what": "fixture:sink", "wall": "left", "from": "start", "at": 2.05, "width": 0.5, "depth": 0.4, "out": 0.08, "elevation": 0.838, "needs": "second vanity"},
+   {"name": "towel rack", "what": "item:towel-rack", "wall": "front", "from": "start", "at": 0.8, "elevation": 0.9}
+  ]},
+  {"id": "bedroom-double", "name": "Bedroom for two", "type": "bedroom", "size": [3.1, 3.7], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "bed", "what": "item:bed-double-wood", "wall": "back", "from": "center", "at": 0.0, "main": true},
+   {"name": "left bedside table", "what": "item:table-bedside", "wall": "back", "from": "center", "at": -1.23},
+   {"name": "right bedside table", "what": "item:table-bedside", "wall": "back", "from": "center", "at": 1.23},
+   {"name": "dresser", "what": "item:dresser-6-drawers", "wall": "front", "from": "start", "at": 0.1},
+   {"name": "wardrobe", "what": "item:wardrobe-hanging", "wall": "front", "from": "start", "at": 1.2}
+  ]},
+  {"id": "bedroom-single", "name": "Bedroom for one", "type": "bedroom", "size": [2.6, 3.1], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "bed", "what": "item:bed-single", "wall": "back", "from": "start", "at": 0.05, "main": true},
+   {"name": "bedside table", "what": "item:table-bedside", "wall": "back", "from": "start", "at": 1.05},
+   {"name": "desk", "what": "item:desk", "wall": "right", "from": "start", "at": 0.55},
+   {"name": "desk chair", "what": "item:chair-dining-wood", "wall": "right", "from": "start", "at": 1.1, "out": 0.82, "turn": 180},
+   {"name": "wardrobe", "what": "item:wardrobe-hanging", "wall": "front", "from": "start", "at": 0.1}
+  ]},
+  {"id": "bedroom-twin", "name": "Bedroom with two beds", "type": "bedroom", "size": [3.0, 3.2], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "left bed", "what": "item:bed-single", "wall": "back", "from": "center", "at": -0.8, "main": true},
+   {"name": "right bed", "what": "item:bed-single", "wall": "back", "from": "center", "at": 0.8},
+   {"name": "bedside table", "what": "item:table-bedside", "wall": "back", "from": "center", "at": 0.0},
+   {"name": "left wardrobe", "what": "item:wardrobe-hanging", "wall": "front", "from": "start", "at": 0.1},
+   {"name": "right wardrobe", "what": "item:wardrobe-hanging", "wall": "front", "from": "start", "at": 0.72}
+  ]},
+  {"id": "living-sofa", "name": "Living room with a sofa", "type": "living", "size": [3.6, 3.9], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "sofa", "what": "item:sofa-chaise", "wall": "back", "from": "center", "at": 0.0, "main": true},
+   {"name": "coffee table", "what": "item:table-coffee-90", "wall": "back", "from": "center", "at": 0.0, "out": 1.75},
+   {"name": "left bookcase", "what": "item:bookcase", "wall": "front", "from": "start", "at": 0.2},
+   {"name": "right bookcase", "what": "item:bookcase", "wall": "front", "from": "start", "at": 1.15},
+   {"name": "plant", "what": "item:plant-large", "wall": "left", "from": "start", "at": 0.02, "width": 0.6, "depth": 0.5, "height": 1.1}
+  ]},
+  {"id": "living-dining", "name": "Living room with a dining table", "type": "living", "size": [3.6, 6.0], "door": {"wall": "right", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "sofa", "what": "item:sofa-chaise", "wall": "back", "from": "center", "at": 0.0, "main": true},
+   {"name": "coffee table", "what": "item:table-coffee-90", "wall": "back", "from": "center", "at": 0.0, "out": 1.75},
+   {"name": "dining table", "what": "item:table-dining-150", "wall": "front", "from": "center", "at": -0.3, "out": 0.85},
+   {"name": "left chair at the wall", "what": "item:chair-dining-wood", "wall": "front", "from": "center", "at": -0.68, "out": 0.26, "turn": 0},
+   {"name": "left chair across", "what": "item:chair-dining-wood", "wall": "front", "from": "center", "at": -0.68, "out": 1.76, "turn": 180},
+   {"name": "right chair at the wall", "what": "item:chair-dining-wood", "wall": "front", "from": "center", "at": 0.08, "out": 0.26, "turn": 0},
+   {"name": "right chair across", "what": "item:chair-dining-wood", "wall": "front", "from": "center", "at": 0.08, "out": 1.76, "turn": 180},
+   {"name": "bookcase", "what": "item:bookcase", "wall": "left", "from": "start", "at": 2.75}
+  ]},
+  {"id": "living-reading", "name": "Reading room", "type": "living", "size": [3.0, 3.0], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "left armchair", "what": "item:armchair", "wall": "back", "from": "center", "at": -0.65, "out": 0.1, "main": true},
+   {"name": "right armchair", "what": "item:armchair", "wall": "back", "from": "center", "at": 0.65, "out": 0.1},
+   {"name": "small table", "what": "item:table-bedside", "wall": "back", "from": "center", "at": 0.0, "out": 0.15},
+   {"name": "coffee table", "what": "item:table-coffee-90", "wall": "back", "from": "center", "at": 0.0, "out": 1.1},
+   {"name": "left bookcase", "what": "item:bookcase", "wall": "left", "from": "start", "at": 1.0},
+   {"name": "second bookcase", "what": "item:bookcase", "wall": "left", "from": "start", "at": 1.95}
+  ]},
+  {"id": "office-desk", "name": "Office with a desk in the room", "type": "office", "size": [2.9, 3.2], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "desk", "what": "item:desk", "wall": "back", "from": "center", "at": 0.0, "out": 1.05, "main": true},
+   {"name": "desk chair", "what": "item:armchair", "wall": "back", "from": "center", "at": 0.0, "out": 0.42},
+   {"name": "left bookcase", "what": "item:bookcase", "wall": "front", "from": "start", "at": 0.1},
+   {"name": "second bookcase", "what": "item:bookcase", "wall": "front", "from": "start", "at": 1.05},
+   {"name": "visitor chair", "what": "item:chair-dining-wood", "wall": "back", "from": "center", "at": -0.5, "out": 1.9, "turn": 180}
+  ]},
+  {"id": "office-wall", "name": "Office with a desk at the wall", "type": "office", "size": [2.4, 2.4], "door": {"wall": "front", "from": "end", "at": 0.12, "width": 0.8}, "pieces": [
+   {"name": "desk", "what": "item:desk", "wall": "back", "from": "center", "at": 0.0, "main": true},
+   {"name": "desk chair", "what": "item:armchair", "wall": "back", "from": "center", "at": 0.0, "out": 0.82, "turn": 180},
+   {"name": "bookcase", "what": "item:bookcase", "wall": "left", "from": "start", "at": 1.0},
+   {"name": "desk lamp", "what": "item:lamp-desk", "wall": "back", "from": "center", "at": 0.6, "out": 0.2, "elevation": 0.723, "needs": "desk"}
+  ]},
+  {"id": "office-two", "name": "Office for two", "type": "office", "size": [3.6, 3.2], "door": {"wall": "front", "from": "center", "at": 0.0, "width": 0.8}, "pieces": [
+   {"name": "left desk", "what": "item:desk", "wall": "left", "from": "start", "at": 0.6, "main": true},
+   {"name": "left desk chair", "what": "item:armchair", "wall": "left", "from": "start", "at": 1.1, "out": 0.82, "turn": 180},
+   {"name": "right desk", "what": "item:desk", "wall": "right", "from": "start", "at": 0.6},
+   {"name": "right desk chair", "what": "item:armchair", "wall": "right", "from": "start", "at": 1.1, "out": 0.82, "turn": 180},
+   {"name": "left bookcase", "what": "item:bookcase", "wall": "back", "from": "center", "at": -0.5},
+   {"name": "right bookcase", "what": "item:bookcase", "wall": "back", "from": "center", "at": 0.5}
+  ]}
+]

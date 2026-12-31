@@ -79,6 +79,7 @@ pub mod outlets_auto;
 pub mod paint;
 pub(crate) mod params;
 pub mod pick;
+pub(crate) mod picture_notes;
 pub mod plan_inspect;
 pub mod plant;
 pub mod planview;
@@ -90,6 +91,7 @@ pub mod roofplane;
 pub mod roofstyle;
 pub mod room;
 pub mod room_finish_inspect;
+pub(crate) mod room_furnish;
 pub mod room_moldings;
 pub mod roomdetect;
 pub mod roomlabel;
@@ -103,6 +105,7 @@ pub mod site;
 pub(crate) mod site_inspect;
 pub mod soffit;
 pub mod stair;
+pub mod status;
 pub mod stretch;
 pub mod sun;
 pub mod sunangle;
@@ -203,6 +206,8 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(sun::specs());
     v.extend(sheet::specs());
     v.extend(sheets::specs());
+    v.extend(picture_notes::specs());
+    v.extend(room_furnish::specs());
     v.extend(paint::specs());
     v.extend(archdetect::specs());
     v.extend(site::specs());
@@ -237,6 +242,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(cabinet_face::specs());
     v.extend(schedule::specs());
     v.extend(title_block::specs());
+    v.extend(status::specs());
     v
 }
 

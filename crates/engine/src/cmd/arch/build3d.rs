@@ -66,6 +66,10 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
 
     let rebuild_ms = elapsed_ms(t);
 
+    // The ceiling and terrain queries read the house as it will be, as the scene does.
+    let staged = cadcraft_arch::stage::at_stage(&arch_model, cadcraft_arch::stage::Stage::After);
+    let view_model = staged.as_ref().unwrap_or(&arch_model);
+
     let probe_points = parse_probe_points(params)?;
     let probe_results: Vec<Value> = probe_points
         .iter()
@@ -78,7 +82,7 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
                         "part": h.part,
                         "level": h.level,
                     });
-                    if let Some((name, layer)) = layer_hit(&arch_model, &h.id, &h.part, *p) {
+                    if let Some((name, layer)) = layer_hit(view_model, &h.id, &h.part, *p) {
                         hit["type"] = json!(name);
                         hit["layer"] = json!(layer);
                     }
@@ -122,11 +126,11 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
     if let (Some(points), Value::Object(obj)) = (ceiling_points, &mut reply) {
         let zs: Vec<Value> = points
             .iter()
-            .map(|p| cadcraft_arch::ceiling::finished_ceiling_at(&arch_model, ceiling_level, *p).map_or(Value::Null, |z| json!(z)))
+            .map(|p| cadcraft_arch::ceiling::finished_ceiling_at(view_model, ceiling_level, *p).map_or(Value::Null, |z| json!(z)))
             .collect();
         obj.insert("ceiling".to_string(), Value::Array(zs));
     }
-    if let (Some(fault), Value::Object(obj)) = (cadcraft_arch3d::site::terrain_fault(&arch_model), &mut reply) {
+    if let (Some(fault), Value::Object(obj)) = (cadcraft_arch3d::site::terrain_fault(view_model), &mut reply) {
         s.echo(format!("Warning: {fault}"));
         obj.insert("warnings".to_string(), json!([fault]));
     }

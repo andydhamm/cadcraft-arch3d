@@ -43,6 +43,7 @@ pub mod roof_trim;
 pub mod shared_map;
 pub mod sheet;
 pub mod site;
+pub mod status;
 pub mod timber;
 pub mod transform;
 pub mod trim;
@@ -83,6 +84,7 @@ pub use roof_trim::*;
 pub use shared_map::SharedMap;
 pub use sheet::*;
 pub use site::*;
+pub use status::*;
 pub use timber::*;
 pub use trim::*;
 pub use wall_type::*;
@@ -2456,6 +2458,10 @@ pub struct ArchModel {
     /// Paint by surface key.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub paints: std::collections::BTreeMap<String, Paint>,
+    /// Remodel status by object key (`wall/w4`, `opening/o0`, ...), skipped when empty so a
+    /// drawing without marks writes the same payload it did before statuses existed.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub statuses: std::collections::BTreeMap<String, ObjectStatus>,
     /// Material specs by name (phase 30), skipped when empty so older drawings stay byte-identical.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub materials: std::collections::BTreeMap<String, MaterialSpec>,
@@ -2584,6 +2590,7 @@ impl Default for ArchModel {
             hdr_images: Default::default(),
             sheet_images: Default::default(),
             paints: Default::default(),
+            statuses: Default::default(),
             materials: Default::default(),
             backdrop: None,
             look: Look::default(),
@@ -2731,6 +2738,7 @@ impl ArchModel {
             && self.hdr_images.is_empty()
             && self.sheet_images.is_empty()
             && self.paints.is_empty()
+            && self.statuses.is_empty()
             && self.backdrop.is_none()
             && self.look.is_default()
             && self.sun_angles.is_empty()
