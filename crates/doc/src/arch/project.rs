@@ -532,11 +532,7 @@ mod tests {
         if let Some(view) = d.views.last_mut() {
             view.name = "Plan view".into();
         }
-        d.layouts.push(Default::default());
-        if let Some(layout) = d.layouts.last_mut() {
-            layout.name = "Sheet1".into();
-            layout.tab_order = 0;
-        }
+        d.layouts.push(crate::Layout::new("Sheet1", 0));
 
         let items = project_items(&d, &Space::Model);
         let mut seen = HashSet::new();
@@ -572,14 +568,8 @@ mod tests {
     fn a_layout_that_is_a_sheet_is_not_listed_again() {
         let mut d = drawing();
         d.arch.sheets.push(Sheet { name: "A101".into(), number: "1".into(), ..Default::default() });
-        d.layouts.push(Default::default());
-        d.layouts.push(Default::default());
-        if let (Some(sheet), Some(plain)) = (d.layouts.first_mut(), d.layouts.get_mut(1)) {
-            sheet.name = "a101".into();
-            sheet.tab_order = 0;
-            plain.name = "Other".into();
-            plain.tab_order = 1;
-        }
+        d.layouts.push(crate::Layout::new("a101", 0));
+        d.layouts.push(crate::Layout::new("Other", 1));
 
         let sheets = refs(&project_items(&d, &Space::Model), ProjectGroup::Sheets);
         assert_eq!(sheets, vec!["sheet:A101", "layout:Other"]);
