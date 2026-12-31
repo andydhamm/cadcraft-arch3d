@@ -24,7 +24,10 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     let kind = ScheduleKind::from_key(kind_str).ok_or_else(|| EngineError::Other(format!("unknown kind: {kind_str}")))?;
 
     let columns = parse_columns(params.get("columns"), kind, &s.doc()?.arch)?;
-    let name = params.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| default_name(kind));
+    let name = match params.get("name").and_then(Value::as_str) {
+        Some(name) => name.to_string(),
+        None => s.doc()?.arch.free_schedule_name(&default_name(kind)),
+    };
     if name.is_empty() || name.len() > 256 {
         return Err(EngineError::Other("name is empty or too long".into()));
     }
@@ -1642,5 +1645,45 @@ mod tests {
             preview_header(&ScheduleM::default().preview(&s, Vec2::new(20.0, 9.0))),
             want.iter().map(|c| cadcraft_arch::schedule::column_title(c).to_string()).collect::<Vec<_>>()
         );
+    }
+
+    /// One list for each room, one legend for each view: every one has a name of its own, or a file opened again would lose them.
+    #[test]
+    fn two_lists_without_a_name_have_names_of_their_own_and_survive_a_file() {
+        let mut s = crate::Session::new();
+        s.new_drawing(true);
+        let run = |s: &mut crate::Session, id: &str, p: serde_json::Value| s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+        run(&mut s, "wall", json!({"points": [[0, 0], [8, 0], [8, 4], [0, 4]], "closed": true, "thickness": 0.2, "height": 2.7}));
+        run(&mut s, "wall", json!({"points": [[4, 0], [4, 4]], "thickness": 0.12, "height": 2.7}));
+        run(&mut s, "roomdetect", json!({}));
+        let names: Vec<String> =
+            ["r0", "r1"].map(|r| run(&mut s, "schedule", json!({"kind": "material", "room": r}))["name"].as_str().unwrap().to_string()).to_vec();
+        assert_eq!(names, ["Materials", "Materials 2"]);
+        let mut m = s.doc().unwrap().arch.clone();
+        assert!(m.validate().is_empty());
+        // A drawing from before that has two of one name keeps both.
+        m.schedules[1].name = "Materials".into();
+        assert_eq!(m.validate(), ["a second schedule `Materials` is now called `Materials 2`"]);
+        assert_eq!(m.schedules.len(), 2);
+    }
+
+    /// The legend of a level's plan goes with the level, and what can't be done leaves the drawing as it was.
+    #[test]
+    fn a_level_with_a_legend_of_its_plan_can_be_deleted() {
+        let mut s = crate::Session::new();
+        s.new_drawing(true);
+        let run = |s: &mut crate::Session, id: &str, p: serde_json::Value| s.execute(id, &p).unwrap_or_else(|e| panic!("{id} {p}: {e}"));
+        run(&mut s, "wall", json!({"points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true, "thickness": 0.2, "height": 2.7}));
+        run(&mut s, "level", json!({"above": 0}));
+        run(&mut s, "wall", json!({"points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true, "thickness": 0.2, "height": 2.7, "level": 1}));
+        let w = s.doc().unwrap().arch.walls.last().unwrap().id.0;
+        run(&mut s, "door", json!({"wall": format!("w{w}"), "offset": 2.0, "width": 0.9}));
+        run(&mut s, "planview", json!({"name": "Upper", "level": 1}));
+        run(&mut s, "schedule", json!({"kind": "legend", "view": "Upper"}));
+        run(&mut s, "level.delete", json!({"level": 1}));
+        let a = &s.doc().unwrap().arch;
+        assert!(a.levels.len() == 1 && a.schedules.is_empty() && a.plan_view("Upper").is_none());
+        s.undo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.schedules.len(), 1);
     }
 }

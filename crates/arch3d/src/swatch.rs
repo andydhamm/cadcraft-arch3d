@@ -26,6 +26,12 @@ fn kept() -> &'static Mutex<BTreeMap<String, Made>> {
 /// The cell of `surface`'s material: its colour, and its picture under a name in `rasters`. A material whose picture is
 /// missing keeps the colour that stands in for it in the 3D view.
 fn cell(model: &ArchModel, rasters: &mut Rasters, surface: &Surface) -> CellDrawing {
+    let quick = quick_key(model, surface);
+    let known = quick.as_ref().and_then(|q| keys().lock().unwrap_or_else(PoisonError::into_inner).get(q).cloned());
+    let held = known.and_then(|key| Some((kept().lock().unwrap_or_else(PoisonError::into_inner).get(&key).cloned()?, key)));
+    if let Some((made, key)) = held {
+        return shown(made, key, rasters);
+    }
     let def = crate::paint::surface_def(model, None, surface);
     let files = def.texture.as_deref().map(|k| k.strip_prefix("item:").unwrap_or(k)).and_then(|k| model.image_files.get(k));
     let what = format!("{:?}|{:?}|{:?}|{}", def.texture, def.base_color, def.mean_color, files.map_or(0, |f| f.bytes().len()));
@@ -40,6 +46,39 @@ fn cell(model: &ArchModel, rasters: &mut Rasters, surface: &Surface) -> CellDraw
         kept.insert(key.clone(), made.clone());
         made
     });
+    if let Some(q) = quick {
+        let mut keys = keys().lock().unwrap_or_else(PoisonError::into_inner);
+        if keys.len() >= MAX_KEPT {
+            keys.clear();
+        }
+        keys.insert(q, key.clone());
+    }
+    shown((fill, picture), key, rasters)
+}
+
+/// The names of the pictures made, by what is known of a material without making it.
+fn keys() -> &'static Mutex<BTreeMap<String, String>> {
+    static KEYS: OnceLock<Mutex<BTreeMap<String, String>>> = OnceLock::new();
+    KEYS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// What tells the painted material of a surface from every other, without drawing its pattern: a list of materials looks after
+/// every command. `None` for one nobody painted.
+fn quick_key(model: &ArchModel, surface: &Surface) -> Option<String> {
+    let paint = model.paints.get(&surface.key())?;
+    let material = paint.material.as_ref()?;
+    let spec = match material {
+        cadcraft_doc::arch::MaterialRef::Item(id) => model.materials.get(id),
+        _ => None,
+    };
+    let texture = spec.and_then(|s| s.texture.as_ref());
+    let file = texture.and_then(|t| model.image_files.get(t)).map(|f| fnv1a64_hex(f.bytes()));
+    let image = texture.and_then(|t| model.images.get(t)).map(|i| (i.width, i.height, fnv1a64_hex(&i.rgba)));
+    Some(format!("{surface:?}|{paint:?}|{spec:?}|{file:?}|{image:?}"))
+}
+
+/// A cell with this colour and picture, the picture under its name in `rasters`.
+fn shown((fill, picture): Made, key: String, rasters: &mut Rasters) -> CellDrawing {
     let picture = picture.map(|p| {
         if rasters.get(&key).is_none() {
             rasters.insert(&key, p);
@@ -108,24 +147,26 @@ pub fn draw_cells(d: &mut Drawing) {
     for (s, column) in pictured {
         let label = schedule_label(s.id);
         let rows = rows_in(d, &s);
-        let table = d
-            .model
-            .iter()
-            .find(|e| matches!(e.kind, EntityKind::Table(_)) && read_link(&e.common.xdata).is_some_and(|(r, k, _)| r == LINK_SCHEDULE && k == label));
-        let Some(mut entity) = table.map(|e| (**e).clone()) else { continue };
-        if let EntityKind::Table(t) = &mut entity.kind {
-            // The title and the headers come first. Only a table that still has these rows gets their pictures.
-            let head = usize::from(t.title) + usize::from(t.header);
-            if t.cells.len() != rows.len() + head {
-                continue;
-            }
-            for (cells, row) in t.cells.iter_mut().skip(head).zip(&rows) {
-                if let Some(cell) = cells.get_mut(column).filter(|c| c.text == row.row.number) {
-                    cell.drawing = cell_drawing(&d.arch, &mut rasters, row);
+        // A copy of the table has the link too.
+        let linked = |e: &cadcraft_doc::Entity| {
+            matches!(e.kind, EntityKind::Table(_)) && read_link(&e.common.xdata).is_some_and(|(r, k, _)| r == LINK_SCHEDULE && k == label)
+        };
+        let tables: Vec<_> = d.model.iter().filter(|e| linked(e)).map(|e| (**e).clone()).collect();
+        for mut entity in tables {
+            if let EntityKind::Table(t) = &mut entity.kind {
+                // The title and the headers come first. Only a table that still has these rows gets their pictures.
+                let head = usize::from(t.title) + usize::from(t.header);
+                if t.cells.len() != rows.len() + head {
+                    continue;
+                }
+                for (cells, row) in t.cells.iter_mut().skip(head).zip(&rows) {
+                    if let Some(cell) = cells.get_mut(column).filter(|c| c.text == row.row.number) {
+                        cell.drawing = cell_drawing(&d.arch, &mut rasters, row);
+                    }
                 }
             }
+            d.model.replace(entity);
         }
-        d.model.replace(entity);
     }
     d.rasters = rasters;
 }

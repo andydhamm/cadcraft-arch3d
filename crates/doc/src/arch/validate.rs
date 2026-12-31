@@ -593,14 +593,35 @@ impl ArchModel {
         self.views = valid_views;
     }
 
-    /// The schedules: invalid, repeated and extra ones are dropped.
+    /// `name`, or the first of `name 2`, `name 3` .. that no schedule has yet.
+    pub fn free_schedule_name(&self, name: &str) -> String {
+        let taken = |n: &str| self.schedules.iter().any(|s| s.name.trim().to_lowercase() == n.trim().to_lowercase());
+        let mut free = name.to_string();
+        let mut k = 2;
+        while taken(&free) {
+            free = format!("{name} {k}");
+            k += 1;
+        }
+        free
+    }
+
+    /// The schedules: invalid and extra ones and those with an id that is taken are dropped; one with a name that is taken gets
+    /// another (a program before phase 45 gave every list of a kind the same one).
     fn repair_schedules(&mut self, messages: &mut Vec<String>) {
         let level_count = self.levels.len();
         let before = self.schedules.len();
         let mut seen_ids = std::collections::BTreeSet::new();
         let mut seen_names = std::collections::BTreeSet::new();
-        self.schedules
-            .retain(|s| validate_schedule(s, level_count).is_ok() && seen_ids.insert(s.id) && seen_names.insert(s.name.trim().to_lowercase()));
+        self.schedules.retain(|s| validate_schedule(s, level_count).is_ok() && seen_ids.insert(s.id));
+        let again: Vec<usize> =
+            (0..self.schedules.len()).filter(|i| self.schedules.get(*i).is_some_and(|s| !seen_names.insert(s.name.trim().to_lowercase()))).collect();
+        for i in again {
+            let Some(name) = self.schedules.get(i).map(|s| self.free_schedule_name(s.name.trim())) else { continue };
+            if let Some(s) = self.schedules.get_mut(i) {
+                messages.push(format!("a second schedule `{}` is now called `{name}`", s.name.trim()));
+                s.name = name;
+            }
+        }
         self.schedules.truncate(MAX_SCHEDULES);
         if self.schedules.len() != before {
             messages.push(format!("{} invalid or repeated schedule(s) dropped", before - self.schedules.len()));
@@ -613,6 +634,17 @@ impl ArchModel {
     /// The sheets: invalid, repeated and extra ones are dropped.
     fn repair_sheets(&mut self, messages: &mut Vec<String>) {
         for v in self.sheets.iter_mut().flat_map(|s| &mut s.views) {
+            let had = v.notes.len();
+            v.notes.truncate(MAX_VIEW_NOTES);
+            v.notes.retain(|n| validate_note(n).is_ok() && n.at.iter().all(|x| (0.0..=1.0).contains(x)));
+            if v.notes.len() != had {
+                messages.push(format!("{} invalid or extra note(s) on an image of a sheet dropped", had - v.notes.len()));
+            }
+            let mut ids = std::collections::BTreeSet::new();
+            if !v.notes.iter().all(|n| ids.insert(n.id)) {
+                (0..).zip(&mut v.notes).for_each(|(i, n)| n.id = i);
+                v.next_note_id = 0;
+            }
             // The link of a number has room for ids up to this.
             if v.notes.iter().any(|n| n.id > super::sheet::MAX_LINKED) {
                 (0..).zip(&mut v.notes).for_each(|(i, n)| n.id = i);

@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use cadcraft_arch::casework::{cabinet_defaults, fixture_defaults};
 use cadcraft_arch::room_sets::{Asked, Fit, Piece, PiecePlace, PieceSize, RoomSet, Taken, fit, set, sets};
-use cadcraft_doc::arch::{CabinetKind, FixtureKind, Placement, Room, room_label};
+use cadcraft_doc::arch::{CabinetKind, FixtureKind, FixtureShape, Placement, Room, room_label};
 use cadcraft_doc::{ArchModel, Drawing};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
@@ -93,14 +93,62 @@ fn fixture_kind(name: &str) -> Option<FixtureKind> {
     super::casework::FIXTURE_KINDS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
 }
 
-/// What stands in a room: the command that deletes it, its label and its place.
-fn standing(m: &ArchModel, room: &Room) -> Vec<(&'static str, String, Taken)> {
+/// Something that stands on the floor of a room or hangs on its walls.
+struct Standing {
+    /// The command that deletes it, `None` for what `replace` leaves alone.
+    cmd: Option<&'static str>,
+    label: String,
+    taken: Taken,
+    /// Whether its middle is in the room: what only reaches in from the next one is in the way, and stays.
+    inside: bool,
+}
+
+/// What `replace` never takes: the machines a house runs on.
+const SERVICES: [FixtureKind; 8] = [
+    FixtureKind::WaterHeater,
+    FixtureKind::WaterHeaterTankless,
+    FixtureKind::Furnace,
+    FixtureKind::AirHandler,
+    FixtureKind::HeatPump,
+    FixtureKind::WaterSoftener,
+    FixtureKind::SumpPump,
+    FixtureKind::ElectricalPanel,
+];
+/// Half the width a floor lamp takes, metres.
+const LAMP: f64 = 0.18;
+
+/// What stands in a room or reaches into it.
+fn standing(m: &ArchModel, room: &Room) -> Vec<Standing> {
     let mut out = Vec::new();
-    let mut add = |cmd: &'static str, label: String, name: &str, spot: PiecePlace| {
-        if point_in_polygon(&room.polygon, spot.center()) {
-            let band = [spot.solid.elevation, spot.solid.elevation + spot.solid.height];
-            out.push((cmd, label.clone(), Taken { outline: spot.outline().to_vec(), band, what: format!("the {name} {label}") }));
+    let near = |ring: &[Vec2]| {
+        let meets = |of: fn(&Vec2) -> f64| {
+            let span = |r: &[Vec2]| r.iter().map(of).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+            let ((a, b), (c, d)) = (span(ring), span(&room.polygon));
+            a < d && b > c
+        };
+        meets(|p| p.x) && meets(|p| p.y)
+    };
+    let mut push = |cmd: Option<&'static str>, label: String, outline: Vec<Vec2>, band: [f64; 2], name: &str| {
+        let middle = outline.iter().fold(Vec2::ZERO, |a, b| a + *b) * (1.0 / outline.len().max(1) as f64);
+        if near(&outline) {
+            let inside = point_in_polygon(&room.polygon, middle);
+            out.push(Standing { cmd, taken: Taken { outline, band, what: format!("the {name} {label}") }, label, inside });
         }
+    };
+    for l in m.lights.iter().filter(|l| l.level == room.level && l.shape == FixtureShape::FloorLamp) {
+        let ring = [(-LAMP, -LAMP), (LAMP, -LAMP), (LAMP, LAMP), (-LAMP, LAMP)].map(|(x, y)| l.position + Vec2::new(x, y));
+        push(None, cadcraft_doc::arch::light_label(l.id), ring.to_vec(), [0.0, cadcraft_doc::arch::DEFAULT_FLOOR_LAMP_HEIGHT], "floor lamp");
+    }
+    for r in m.railings.iter().filter(|r| r.level == room.level) {
+        for (a, b) in r.path.iter().zip(r.path.iter().skip(1)) {
+            let side = (*b - *a).normalized().perp();
+            let (n, shift) = (side * (r.thickness.max(0.02) / 2.0), side * r.inset);
+            let ring = vec![*a + shift - n, *b + shift - n, *b + shift + n, *a + shift + n];
+            push(None, cadcraft_doc::arch::railing_label(r.id), ring, [0.0, r.height], "railing");
+        }
+    }
+    let mut add = |cmd: &'static str, label: String, name: &str, spot: PiecePlace| {
+        push(Some(cmd), label, spot.outline().to_vec(), [spot.solid.elevation, spot.solid.elevation + spot.solid.height], name);
     };
     let ray = |deg: f64| Vec2::new(deg.to_radians().cos(), deg.to_radians().sin());
     for f in m.furnishings.iter().filter(|f| f.level == room.level && !f.on_terrain && f.placement != Placement::Ceiling) {
@@ -111,12 +159,18 @@ fn standing(m: &ArchModel, room: &Room) -> Vec<(&'static str, String, Taken)> {
     }
     for f in m.fixtures.iter().filter(|f| f.level == room.level) {
         let spot = PiecePlace::new(0, PieceSize::new(f.width, f.depth, f.height, f.elevation), f.position, ray(f.rotation + 90.0));
-        add("fixture.delete", cadcraft_doc::arch::fixture_label(f.id), "fixture", spot);
+        if !SERVICES.contains(&f.kind) {
+            add("fixture.delete", cadcraft_doc::arch::fixture_label(f.id), "fixture", spot);
+        }
     }
     for c in m.cabinets.iter().filter(|c| c.level == room.level) {
         let spot =
             PiecePlace::new(0, PieceSize::new(c.width, c.depth, c.height + c.counter_thickness, c.elevation), c.position, ray(c.rotation + 90.0));
         add("cabinet.delete", cadcraft_doc::arch::cabinet_label(c.id), "cabinet", spot);
+    }
+    for f in m.fixtures.iter().filter(|f| f.level == room.level && SERVICES.contains(&f.kind)) {
+        let spot = PiecePlace::new(0, PieceSize::new(f.width, f.depth, f.height, f.elevation), f.position, ray(f.rotation + 90.0));
+        push(None, cadcraft_doc::arch::fixture_label(f.id), spot.outline().to_vec(), [f.elevation, f.elevation + f.height], "fixture");
     }
     out
 }
@@ -141,9 +195,18 @@ fn tops(m: &ArchModel, room: &Room) -> Vec<Taken> {
     out
 }
 
-fn height_of(d: &Drawing, room: &Room) -> f64 {
+/// The ceiling over a place, above the floor of the room: that of a slope where the room is under one, a tray's border and a soffit
+/// where they hang lower.
+fn height_of<'a>(d: &'a Drawing, room: &'a Room) -> impl Fn(Vec2) -> f64 + 'a {
     let level = d.arch.level(room.level);
-    cadcraft_arch::area::effective_ceiling(room, level).filter(|h| h.is_finite()).unwrap_or(f64::INFINITY)
+    let elevation = level.map_or(0.0, |l| l.elevation);
+    let raised = cadcraft_arch::floor::room_floor(&d.arch, room) - elevation;
+    let usual = cadcraft_arch::area::effective_ceiling(room, level).filter(|h| h.is_finite()).unwrap_or(f64::INFINITY);
+    move |p| {
+        let over = cadcraft_arch::ceiling::finished_ceiling_in(&d.arch, room, p).map_or(usual, |z| z - elevation);
+        let soffit = cadcraft_arch::ceiling::soffit::bottom_at(&d.arch, room.level, p).map_or(f64::INFINITY, |z| z - elevation);
+        over.min(soffit) - raised
+    }
 }
 
 fn run_furnish(s: &mut Session, p: &Value) -> Result<Value> {
@@ -171,9 +234,10 @@ fn furnish(s: &mut Session, p: &Value) -> Result<Value> {
 
     let mut removed = Vec::new();
     if replace {
-        for (cmd, id, _) in standing(&s.doc()?.arch, &room) {
+        for Standing { cmd, label: id, .. } in standing(&s.doc()?.arch, &room).into_iter().filter(|x| x.inside) {
+            let Some(cmd) = cmd else { continue };
             // What stood on a cabinet has gone with it.
-            if standing(&s.doc()?.arch, &room).iter().any(|(_, x, _)| *x == id) {
+            if standing(&s.doc()?.arch, &room).iter().any(|x| x.label == id) {
                 run_within(s, cmd, &json!({ "id": id }))?;
                 removed.push(id);
             }
@@ -192,19 +256,25 @@ fn furnish(s: &mut Session, p: &Value) -> Result<Value> {
     let solids: Vec<PieceSize> = sizes.iter().filter_map(|x| x.as_ref().ok().copied()).collect();
     let unknown = set.pieces.iter().zip(&sizes).filter_map(|(p, x)| x.as_ref().err().map(|e| (p.name.clone(), e.clone())));
     let mut left_out: Vec<(String, String)> = unknown.collect();
+    if let Some((p, Err(why))) = set.pieces.iter().zip(&sizes).find(|(p, x)| p.main && x.is_err()) {
+        return Err(bad(CMD, format!("{} can't be placed: {} ({why})", set.name, p.name)));
+    }
     let set = RoomSet { pieces: known, ..set.clone() };
 
     let d = s.doc()?;
     let there = standing(&d.arch, &room);
     let label = room_label(room.id);
-    let mut there: Vec<Taken> = there.into_iter().map(|x| x.2).collect();
+    let mut there: Vec<Taken> = there.into_iter().map(|x| x.taken).collect();
     there.extend(tops(&d.arch, &room));
-    let full = !there.is_empty();
-    let fit = fit(&d.arch, &room, &set, &solids, height_of(d, &room), there, ask).map_err(|why| {
+    let into = |there: Vec<Taken>| fit(&d.arch, &room, &set, &solids, &height_of(d, &room), there, ask);
+    // Whether it is the furniture that leaves no room: without it more would find a place.
+    let bare = if there.is_empty() { 0 } else { into(Vec::new()).map_or(0, |f| f.placed.len()) };
+    let full = bare > 0;
+    let fit = into(there).map_err(|why| {
         let hint = if full { ". The room has furniture: `replace` takes it away first" } else { "" };
         bad(CMD, format!("{} does not go into room {label}: {why}{hint}", set.name))
     })?;
-    if full && fit.placed.len() * 4 < set.pieces.len() * 3 {
+    if bare > fit.placed.len() && fit.placed.len() * 4 < set.pieces.len() * 3 {
         let (some, all) = (fit.placed.len(), set.pieces.len());
         let why =
             format!("room {label} is too full of furniture: only {some} of {all} pieces find a place. `replace` takes the furniture away first");
@@ -213,6 +283,10 @@ fn furnish(s: &mut Session, p: &Value) -> Result<Value> {
     let mut placed = Vec::new();
     for spot in &fit.placed {
         let Some(piece) = set.pieces.get(spot.piece) else { continue };
+        if let Some(host) = piece.needs.as_ref().filter(|n| left_out.iter().any(|(name, _)| name == *n)) {
+            left_out.push((piece.name.clone(), format!("there is no {host}")));
+            continue;
+        }
         match put(s, piece, spot, room.level) {
             Ok(id) => placed.push(json!({ "name": piece.name, "id": id })),
             Err(e) if piece.main => return Err(e),
@@ -396,6 +470,98 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.fixtures.len(), 3);
     }
 
+    /// A room is out of the way of what stands over its edges only as far as it reaches in.
+    #[test]
+    fn a_floor_lamp_a_railing_and_the_neighbours_table_are_in_the_way() {
+        let mut s = room(4.2, 4.2);
+        run(&mut s, "lightfixture", json!({"type": "Floor lamp", "at": [2.1, 0.5]}));
+        run(&mut s, "railing", json!({"points": [[1.2, 3.4], [3.0, 3.4]]}));
+        let r = run(&mut s, CMD, json!({"room": "r0", "set": "bedroom-double"}));
+        let d = s.doc().unwrap();
+        let there = standing(&d.arch, d.arch.room(cadcraft_doc::ArchId(0)).unwrap());
+        let (fixed, placed): (Vec<_>, Vec<_>) = there.iter().partition(|x| x.cmd.is_none());
+        assert_eq!(fixed.len(), 2, "{r}");
+        for (a, b) in fixed.iter().flat_map(|a| placed.iter().map(move |b| (a, b))) {
+            assert!(cadcraft_arch::room_sets::overlap(&a.taken.outline, &b.taken.outline) < 0.011, "{} is on {}", b.label, a.label);
+        }
+        // `replace` leaves both where they are.
+        let r = run(&mut s, CMD, json!({"room": "r0", "set": "bedroom-double", "replace": true}));
+        assert!(!r["removed"].as_array().unwrap().is_empty());
+        assert_eq!((s.doc().unwrap().arch.lights.len(), s.doc().unwrap().arch.railings.len()), (1, 1));
+    }
+
+    #[test]
+    fn the_machines_of_the_house_stay_when_the_furniture_goes() {
+        let mut s = room(4.0, 4.0);
+        run(&mut s, "fixture", json!({"kind": "water-heater", "at": [3.5, 3.9], "rotation": 180}));
+        run(&mut s, "fixture", json!({"kind": "toilet", "at": [1.0, 3.9], "rotation": 180}));
+        let r = run(&mut s, CMD, json!({"room": "r0", "set": "bath-shower", "replace": true}));
+        assert_eq!(r["removed"], json!(["fx1"]));
+        assert!(s.doc().unwrap().arch.fixtures.iter().any(|f| f.kind == FixtureKind::WaterHeater));
+    }
+
+    /// Low eaves: nothing goes up through the slope.
+    #[test]
+    fn under_a_slope_what_is_too_high_is_left_out() {
+        let mut s = Session::new();
+        s.new_drawing(true);
+        run(
+            &mut s,
+            "wall",
+            json!({"points": [[-0.1, -0.1], [5.1, -0.1], [5.1, 5.1], [-0.1, 5.1]], "closed": true, "thickness": 0.2, "exterior": true, "height": 1.5}),
+        );
+        run(&mut s, "roomdetect", json!({}));
+        run(&mut s, "roofauto", json!({"pitch": 8, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]}));
+        run(&mut s, "room.edit", json!({"id": "r0", "flatCeiling": false}));
+        run(&mut s, CMD, json!({"room": "r0", "set": "kitchen-l"}));
+        let d = s.doc().unwrap();
+        let r = d.arch.room(cadcraft_doc::ArchId(0)).unwrap();
+        for x in standing(&d.arch, r) {
+            let low =
+                x.taken.outline.iter().filter_map(|p| cadcraft_arch::ceiling::finished_ceiling_in(&d.arch, r, p.lerp(Vec2::new(2.5, 2.5), 0.02)));
+            let low = low.fold(f64::INFINITY, f64::min);
+            assert!(x.taken.band[1] <= low + 0.02, "{} goes up to {} under {low}", x.label, x.taken.band[1]);
+        }
+    }
+
+    /// In an L the largest rectangle has a side without a wall.
+    #[test]
+    fn a_kitchen_in_an_l_stands_at_its_walls() {
+        let mut s = Session::new();
+        s.new_drawing(true);
+        let ring = json!([[-0.1, -0.1], [5.2, -0.1], [5.2, 1.98], [3.2, 1.98], [3.2, 3.4], [-0.1, 3.4]]);
+        run(&mut s, "wall", json!({"points": ring, "closed": true, "thickness": 0.2, "exterior": true, "height": 2.7}));
+        run(&mut s, "roomdetect", json!({}));
+        for set in ["kitchen-l", "kitchen-one-wall", "bath-family"] {
+            if s.execute(CMD, &json!({"room": "r0", "set": set, "replace": true})).is_err() {
+                continue;
+            }
+            let d = s.doc().unwrap();
+            let r = d.arch.room(cadcraft_doc::ArchId(0)).unwrap();
+            for c in d.arch.fixtures.iter().filter(|f| f.kind == FixtureKind::Refrigerator || f.kind == FixtureKind::Toilet) {
+                let ring = r.polygon.iter().zip(r.polygon.iter().cycle().skip(1));
+                let near = ring.map(|(a, b)| cadcraft_arch::poly::point_segment_dist(c.position, *a, *b)).fold(f64::INFINITY, f64::min);
+                assert!(near < 0.04, "{set}: a fixture stands {near} m from any wall");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_hangs_on_a_divider_or_a_low_wall() {
+        for extra in [json!({"divider": true}), json!({"height": 1.0}), json!({"type": "glass"})] {
+            let mut s = Session::new();
+            s.new_drawing(true);
+            run(&mut s, "wall", json!({"points": [[0, 4.8], [0, 0], [4.6, 0], [4.6, 4.8]], "thickness": 0.2, "exterior": true, "height": 2.7}));
+            let mut w = json!({"points": [[4.6, 4.8], [0, 4.8]], "thickness": 0.1});
+            extra.as_object().unwrap().iter().for_each(|(k, v)| w[k] = v.clone());
+            run(&mut s, "wall", w);
+            run(&mut s, "roomdetect", json!({}));
+            let _ = s.execute(CMD, &json!({"room": "r0", "set": "kitchen-one-wall", "turn": 180}));
+            let hung = s.doc().unwrap().arch.cabinets.iter().filter(|c| c.kind == CabinetKind::Wall).count();
+            assert_eq!(hung, 0, "{extra}");
+        }
+    }
+
     #[test]
     fn every_piece_is_known_and_its_parameters_are_its_commands_own() {
         let mut s = room(8.0, 8.0);
@@ -420,7 +586,7 @@ mod tests {
             let d = s.doc().unwrap();
             let r = d.arch.room(cadcraft_doc::ArchId(0)).unwrap().clone();
             let counter = [[2.0, 1.5], [4.0, 1.5], [4.0, 3.5], [2.0, 3.5]].map(|p| Vec2::new(p[0], p[1]));
-            for (_, id, t) in standing(&d.arch, &r) {
+            for Standing { label: id, taken: t, .. } in standing(&d.arch, &r) {
                 let apart = cadcraft_arch::room_sets::overlap(&t.outline, &counter) < 0.011 || t.band[0] > 0.9 - 1e-6;
                 assert!(apart, "{}: {id} {t:?}", set.id);
             }

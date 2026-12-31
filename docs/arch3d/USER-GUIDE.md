@@ -1563,7 +1563,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 `turn` (0, 90, 180 or 270: the set's back wall at the lower, right, upper or left side of the plan) and `mirrored` choose the way
 round yourself. `replace` takes the furniture, cabinets and fixtures of
-the room away first; without it, a room in which less than three quarters of the set finds a place is refused. The cabinets and fixtures are ordinary ones: change, move or delete each as usual. In a room that isn't
+the room away first (lamps, railings, a water heater or a panel stay); without it, a room in which furniture leaves less than three
+quarters of the set a place is refused. The cabinets and fixtures are ordinary ones: change, move or delete each as usual. In a room that isn't
 a rectangle the largest one in it is used, and the command says so.
 
 ## Numbered notes on a picture

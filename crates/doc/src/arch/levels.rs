@@ -206,8 +206,12 @@ impl ArchModel {
     /// down by `lowered`. Cameras outside stay.
     fn move_cameras(&mut self, index: u32, z: f64, lowered: f64) {
         let floors: Vec<Option<u32>> = self.cameras.iter().map(|c| self.camera_level(c)).collect();
-        let above: Vec<bool> = floors.iter().map(|f| f.and_then(|f| self.level(f)).is_some_and(|l| l.elevation > z + 1e-9)).collect();
-        for (c, _) in self.cameras.iter_mut().zip(&above).filter(|(_, up)| **up) {
+        // The cameras the images on sheets were taken with go along, so that their notes still find what they are about.
+        let taken = self.sheets.iter().flat_map(|s| &s.views).filter_map(|v| v.taken.as_deref());
+        let on: Vec<Option<u32>> = floors.iter().copied().chain(taken.map(|c| self.camera_level(c))).collect();
+        let above: Vec<bool> = on.iter().map(|f| f.and_then(|f| self.level(f)).is_some_and(|l| l.elevation > z + 1e-9)).collect();
+        let taken = self.sheets.iter_mut().flat_map(|s| &mut s.views).filter_map(|v| v.taken.as_deref_mut());
+        for (c, _) in self.cameras.iter_mut().chain(taken).zip(&above).filter(|(_, up)| **up) {
             for c in [Some(&mut c.eye_height), c.saved.as_mut().map(|s| &mut s.eye_height)].into_iter().flatten().flatten() {
                 *c -= lowered;
             }

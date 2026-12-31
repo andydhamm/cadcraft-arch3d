@@ -1437,8 +1437,11 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
 - **Cells with lines.** `TableCell::drawing` (`CellDrawing`, polylines around the origin with a longer side of 1) is drawn in
   place of the cell's text by `render::table`, for the window, plots and the block in a DXF. The text stays and is the
   symbol's code: that is what CSV, and another program that builds the table anew, will show. A DXF table can't hold our
-  lines, so the reader draws them again (`legend::draw_symbols`).
-- A plan view that a legend shows can't be deleted, and a renamed one takes its legends along.
+  lines, so the reader draws them again (`swatch::draw_cells`).
+- A plan view that a legend shows can't be deleted, and a renamed one takes its legends along. Deleting a level deletes the legends
+  of its plan views with them.
+- Schedules, legends and lists get a free name by themselves ("Materials 2"). A file with two of one name keeps both: the second is
+  renamed when it is opened.
 - Not in a legend: outlines of furniture, plants and fixtures, callouts of sections and elevations, the north arrow.
 
 ### Material swatches (A2)
@@ -1446,6 +1449,7 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
 - A list of materials is a schedule too (`ScheduleKind::Material`), with `Schedule.room` for one room, `level` for one level.
   `cadcraft_arch::material_rows` finds the surfaces of the shown objects and keeps each material once, tinted ones apart. It
   goes by rooms and not by a camera: what a camera can see depends on what stands in the way, and the list would change with it.
+  A wall side is in the list of every room that lies on it, not only of the one at its middle.
 - The picture and the average color come from `cadcraft_arch3d::swatch`, which is above `arch` and has the material's
   definition and pictures. Pictures are 96 pixels wide, made once and kept by what they are made of. They are put into the
   drawing's `rasters` under `swatch:<hash>` and never into the file: `CellDrawing::picture` is that name and
@@ -1466,6 +1470,8 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   MTEXT, linked by XDATA (`picture-note`, `picture-list`). `picture_notes::refresh` runs after every command. It brings them
   in line with the notes, and takes over what was done to them by hand: a number that was moved moves its note, a deleted
   one takes it along. The list stays where it is put. A note whose object is gone is red and the list says so.
+- A free note whose subject is beside the new picture is marked and keeps, in `offset`, how far beside: a wider picture finds it again.
+  The list goes along with the edge of its picture unless somebody has put it elsewhere.
 - Between two pictures nothing moves: the picture still shows the object where it was.
 - `layout.copy` of a sheet makes a sheet (its own record, number, notes and images), so the copy's notes are live as well.
 - Not built: a leader from a number to its subject, changing a note's text or place in the list (delete it and make it anew).
@@ -1478,8 +1484,12 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   library's CC0 ones and our own.
 - `cadcraft_arch::room_sets::fit` finds the way in: the largest rectangle in the room along its longest wall, four turns, each
   mirrored or not. It takes the way that leaves out the least. In the way are door swings (always the full width of the
-  door, on both sides), windows for what is higher than their sill, stairs, posts and what stands in the room. Pieces may
+  leaf, on both sides), windows for what is higher than their sill, stairs with 0.8 m before the first step, posts, railings, floor
+  lamps and what stands in the room or reaches into it. The ceiling counts where the piece stands: under a slope, over a raised floor,
+  under a soffit. Pieces may
   touch each other by 1 cm. A piece that doesn't fit is left out with the reason. Without its main piece a set isn't placed.
+  A piece that stands with its back to a wall in the set needs one in the room, cabinets and fixtures a real one: no divider, no glass;
+  what hangs needs one that is high enough. `replace` leaves lamps, railings and the machines of the house (heater, furnace, panel).
 - `room.furnish` places each piece with its own command (`cabinet`, `fixture`, `countertop`, `library.place`) inside one undo
   step, so counters, moldings, schedules and trade codes work on them.
 - `grow` lets a corner cabinet take up the length a wall has more than the least size.

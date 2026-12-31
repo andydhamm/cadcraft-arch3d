@@ -47,7 +47,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("layout.setarea", "Set Layout Area", areas::run_setarea)
             .params("{handle: viewport (or layout: a layout name, its first viewport; with window, a layout that has none gets one), window?: [[x1,y1],[x2,y2]] (shows exactly that area, in any proportion: the viewport takes its shape), center?: [x,y], height?} (without window: the model area it shows, keeping the viewport's shape) → {layout, handle, center, height}"),
         CommandSpec::new("layout.delete", "Delete Layout", run_delete).params("{name}"),
-        CommandSpec::new("layout.rename", "Rename Layout", run_rename).params("{from?: current layout, to}"),
+        CommandSpec::new("layout.rename", "Rename Layout", run_rename_any).params("{from?: current layout, to}"),
         CommandSpec::new("layout.copy", "Copy Layout", run_copy).params("{from, to?}"),
         CommandSpec::new("layout.list", "List Layouts", run_list).params("→ [{name, tabOrder, page, viewports}]").noundo(),
         CommandSpec::new("layout.saveas", "Save Layout as Template", saveas::run_saveas)
@@ -496,6 +496,16 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "deleted": name }))
 }
 
+/// `layout.rename`: the layout of a sheet is renamed with its sheet, so that this keeps its views and notes.
+fn run_rename_any(s: &mut Session, p: &Value) -> Result<Value> {
+    let asked = str_param(p, "from").map(str::to_string).or_else(|| s.layout_space().layout().map(str::to_string)).unwrap_or_default();
+    let of_sheet = s.doc()?.arch.sheet(&asked).map(|x| x.name.clone()).filter(|n| s.doc().is_ok_and(|d| d.layout(n).is_some()));
+    let (Some(from), Some(to)) = (of_sheet, str_param(p, "to")) else { return run_rename(s, p) };
+    let to = check_name("layout.rename", s.doc()?, to, Some(&from))?;
+    super::run_within(s, "sheet.edit", &json!({ "name": from, "rename": to }))?;
+    Ok(json!({ "from": from, "to": to }))
+}
+
 pub(crate) fn run_rename(s: &mut Session, p: &Value) -> Result<Value> {
     let from = match (str_param(p, "from"), s.layout_space().layout()) {
         (Some(f), _) => f.to_string(),
@@ -581,7 +591,9 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     // The labels of the copy follow the copies of their outlines.
     super::blocks::roomtag::relink(d, &copies.into_iter().collect::<Vec<_>>());
     if d.arch.sheet(&from).is_some() {
-        super::arch::picture_notes::copy_sheet(d, &from, &to);
+        if !super::arch::picture_notes::copy_sheet(d, &from, &to) {
+            s.echo(format!("Sheet {to}: the drawing holds as many sheet images as it can, so those of the copy are not saved with it."));
+        }
         super::arch::title_block::refresh_title_blocks(s)?;
     }
     Ok(json!({ "name": to }))

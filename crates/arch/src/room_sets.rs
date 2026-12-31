@@ -17,12 +17,18 @@ const TOUCH: f64 = 0.01;
 const OVER_SILL: f64 = 0.05;
 /// How far into the room the place in front of a window reaches, metres.
 const WINDOW_DEPTH: f64 = 0.3;
-/// A door or passage keeps at least and at most this much of the room free, metres.
+/// A door or passage keeps at least and at most this much of the room free, metres; a hinged leaf as much as it is wide.
 const DOOR_DEPTH: [f64; 2] = [0.6, 1.0];
+/// Free floor before the first step of a stair, metres.
+const STAIR_FOOT: f64 = 0.8;
+/// Straight sides of a room at least this long are walls to put things at, metres.
+const LONG_SIDE: f64 = 0.3;
 /// A back edge this close to a wall is at it, metres.
 const AT_WALL: f64 = 0.03;
 /// Widest a growing piece gets, metres: the widest cabinet.
 const MAX_WIDTH: f64 = 1.5;
+/// Most reasons told why a set does not go into a room: each way round can have its own.
+const REASONS: usize = 4;
 /// Places tried for the sides of the rectangle in a room that is not made of right angles.
 const SAMPLES: usize = 14;
 
@@ -269,13 +275,18 @@ fn largest(room: &Room) -> Option<(Rect, bool)> {
     let holes: Vec<Vec<Vec2>> = room.holes.iter().map(|h| h.iter().map(|p| Vec2::new((*p - a).dot(x), (*p - a).dot(y))).collect()).collect();
     let straight = |r: &Vec<Vec2>| r.iter().zip(r.iter().cycle().skip(1)).all(|(p, q)| (p.x - q.x).abs() < 1e-3 || (p.y - q.y).abs() < 1e-3);
     let square = straight(&local) && holes.iter().all(straight);
-    let ticks = |of: fn(&Vec2) -> f64| {
+    let ticks = |of: fn(&Vec2) -> f64, other: fn(&Vec2) -> f64| {
         // A side of the rectangle runs along a wall of the room or of what stands free in it.
         let mut t: Vec<f64> = local.iter().chain(holes.iter().flatten().filter(|p| p.is_finite())).map(of).collect();
         let (lo, hi) = t.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| (l.min(*v), h.max(*v)));
         if !square || t.len() > 40 {
             if t.len() > SAMPLES {
-                t = vec![lo, hi];
+                // Of a round or slanted room the straight walls count, the longest first.
+                let rings = std::iter::once(&local).chain(&holes);
+                let sides = rings.flat_map(|r| r.iter().zip(r.iter().cycle().skip(1))).filter(|(p, q)| (of(p) - of(q)).abs() < 1e-3);
+                let mut long: Vec<(f64, f64)> = sides.map(|(p, q)| ((other(p) - other(q)).abs(), of(p))).filter(|s| s.0 >= LONG_SIDE).collect();
+                long.sort_by(|a, b| b.0.total_cmp(&a.0));
+                t = long.into_iter().take(SAMPLES).map(|s| s.1).chain([lo, hi]).collect();
             }
             t.extend((1..SAMPLES).map(|i| lo + (hi - lo) * i as f64 / SAMPLES as f64));
         }
@@ -283,7 +294,7 @@ fn largest(room: &Room) -> Option<(Rect, bool)> {
         t.dedup_by(|p, q| (*p - *q).abs() < 1e-6);
         t
     };
-    let (xs, ys) = (ticks(|p| p.x), ticks(|p| p.y));
+    let (xs, ys) = (ticks(|p| p.x, |p| p.y), ticks(|p| p.y, |p| p.x));
     let mut best: Option<([f64; 4], f64)> = None;
     for (i, &x0) in xs.iter().enumerate() {
         for &x1 in xs.iter().skip(i + 1) {
@@ -328,13 +339,25 @@ fn inside(ring: &[Vec2], holes: &[Vec<Vec2>], [x0, y0, x1, y1]: [f64; 4]) -> boo
     std::iter::once(ring).chain(holes.iter().map(Vec::as_slice)).all(|r| r.iter().zip(r.iter().cycle().skip(1)).all(|(a, b)| !crosses(*a, *b)))
 }
 
+/// How far into the room the place in front of a door or a passage reaches.
+fn door_depth(o: &cadcraft_doc::arch::Opening) -> f64 {
+    use cadcraft_doc::arch::DoorOperation::{DualSwing, Swing};
+    let leaf = o.door_type().filter(|d| matches!(d.operation, Swing | DualSwing)).map(|d| o.width / f64::from(d.leaves.max(1)));
+    o.width.clamp(DOOR_DEPTH[0], DOOR_DEPTH[1]).max(leaf.unwrap_or(0.0))
+}
+
 /// What keeps places free in a room: the doors' swings and the windows of its walls, stairs and posts.
 fn taken(model: &ArchModel, room: &Room) -> Vec<Taken> {
     let mut out = Vec::new();
     for w in model.walls.iter().filter(|w| crate::room::wall_on_level(model, w, room.level)) {
-        let Some(dir) = crate::wall::wall_dir(w) else { continue };
+        let Some(path) = w.path() else { continue };
         for o in model.openings.iter().filter(|o| o.host == w.id) {
-            let (a, b) = (w.start + dir * (o.offset - o.width / 2.0), w.start + dir * (o.offset + o.width / 2.0));
+            // Of a curved wall the chord between the two sides of the opening.
+            let (a, b) = (path.point(o.offset - o.width / 2.0, 0.0), path.point(o.offset + o.width / 2.0, 0.0));
+            let dir = (b - a).normalized();
+            if !dir.is_finite() || dir.len() < 0.5 {
+                continue;
+            }
             for side in [dir.perp(), dir.perp() * -1.0] {
                 let face = side * (w.thickness / 2.0);
                 let middle = (a + b) * 0.5 + face;
@@ -345,7 +368,7 @@ fn taken(model: &ArchModel, room: &Room) -> Vec<Taken> {
                 let (depth, what, from) = match o.kind {
                     OpeningKind::Window => (WINDOW_DEPTH, "window", o.sill + OVER_SILL),
                     OpeningKind::Niche => (WINDOW_DEPTH, "niche", o.sill),
-                    _ => (o.width.clamp(DOOR_DEPTH[0], DOOR_DEPTH[1]), "door", 0.0),
+                    _ => (door_depth(o), "door", 0.0),
                 };
                 let (p, q) = (a + face, b + face);
                 out.push(Taken {
@@ -359,6 +382,13 @@ fn taken(model: &ArchModel, room: &Room) -> Vec<Taken> {
     let mut whole = |outline: Vec<Vec2>, what: String| out.push(Taken { outline, band: [0.0, f64::INFINITY], what });
     for s in &model.stairs {
         if s.from_level == room.level {
+            let up = Vec2::new(s.direction.cos(), s.direction.sin());
+            if let Some(first) = crate::stair_layout::stair_parts(model, s).iter().flat_map(|p| p.flights.iter()).next() {
+                let ring = first.footprint();
+                let ((u, _), (v0, v1)) = (crate::panelling::extent(&ring, up), crate::panelling::extent(&ring, up.perp()));
+                let foot = [(u - STAIR_FOOT, v0), (u, v0), (u, v1), (u - STAIR_FOOT, v1)].map(|(u, v)| up * u + up.perp() * v).to_vec();
+                whole(foot, format!("the foot of the stair s{}", s.id.0));
+            }
             for f in crate::stair_layout::stair_parts(model, s).iter().flat_map(|p| p.flights.iter()) {
                 whole(f.footprint(), format!("the stair s{}", s.id.0));
             }
@@ -451,26 +481,38 @@ impl Frame {
 }
 
 /// The best way to put `set` into `room`: of the four turns, mirrored or not (or of the one asked for), the one that
-/// leaves out the least. `solids` are the pieces' sizes, `height` is the room's, `there` what stands in it. Without its
+/// leaves out the least. `solids` are the pieces' sizes, `height` gives the ceiling over a place above the room's floor, `there`
+/// is what stands in the room. Without its
 /// main piece a set isn't placed.
-pub fn fit(model: &ArchModel, room: &Room, set: &RoomSet, solids: &[PieceSize], height: f64, there: Vec<Taken>, ask: Asked) -> Result<Fit, String> {
+pub fn fit(
+    model: &ArchModel,
+    room: &Room,
+    set: &RoomSet,
+    solids: &[PieceSize],
+    height: &dyn Fn(Vec2) -> f64,
+    there: Vec<Taken>,
+    ask: Asked,
+) -> Result<Fit, String> {
     let (rect, part) = largest(room).ok_or("the room has no outline")?;
     let mut taken = taken(model, room);
     taken.extend(there);
     let Asked { turn, mirrored } = ask;
     let mut best: Option<(Fit, (usize, f64))> = None;
-    let mut why = String::new();
+    let mut why: Vec<String> = Vec::new();
     for t in 0..4 {
         for m in [false, true] {
             if turn.is_some_and(|x| x != t) || mirrored.is_some_and(|x| x != m) {
                 continue;
             }
-            let fit = attempt(room, set, solids, height, &rect, (t, m), &taken, part);
+            let fit = attempt((model, room), set, solids, height, &rect, (t, m), &taken, part);
             let missing = fit.left_out.iter().find(|(i, _)| set.pieces.get(*i).is_some_and(|p| p.main));
             if let Some((i, reason)) = missing {
+                let name = set.pieces.get(*i).map_or("", |p| p.name.as_str());
+                let one = format!("its {name} does not fit: {reason}");
                 if why.is_empty() {
-                    let name = set.pieces.get(*i).map_or("", |p| p.name.as_str());
-                    why = format!("its {name} does not fit: {reason}");
+                    why.push(one);
+                } else if !why.iter().any(|w| w.ends_with(reason.as_str())) && why.len() < REASONS {
+                    why.push(reason.clone());
                 }
                 continue;
             }
@@ -481,15 +523,15 @@ pub fn fit(model: &ArchModel, room: &Room, set: &RoomSet, solids: &[PieceSize], 
             }
         }
     }
-    best.map(|(f, _)| f).ok_or(why)
+    best.map(|(f, _)| f).ok_or_else(|| why.join("; or "))
 }
 
 #[allow(clippy::too_many_arguments)]
 fn attempt(
-    room: &Room,
+    (model, room): (&ArchModel, &Room),
     set: &RoomSet,
     solids: &[PieceSize],
-    height: f64,
+    height: &dyn Fn(Vec2) -> f64,
     rect: &Rect,
     (turn, mirrored): (u32, bool),
     taken: &[Taken],
@@ -505,8 +547,11 @@ fn attempt(
                 return Err(format!("there is no {n}"));
             }
             let (outline, band) = (spot.outline(), spot.band());
-            if band[1] > height + 1e-6 {
-                return Err(format!("the ceiling is {:.2} m too low for it", band[1] - height));
+            // Under a slope the lowest place over it counts; a little inside, for the ceiling ends at the wall.
+            let middle = spot.center();
+            let over = outline.iter().map(|p| height(p.lerp(middle, 0.05))).fold(height(middle), f64::min);
+            if band[1] > over + 1e-6 {
+                return Err(format!("the ceiling is {:.2} m too low for it", band[1] - over));
             }
             let apart = |b: [f64; 2]| band[1].min(b[1]) - band[0].max(b[0]) <= TOUCH;
             if let Some(t) = taken.iter().find(|t| !apart(t.band) && overlap(&outline, &t.outline) > TOUCH) {
@@ -518,8 +563,15 @@ fn attempt(
             if let Some(s) = other {
                 return Err(format!("the {} is there", name(s.piece)));
             }
-            if p.needs.is_none() && spot.solid.elevation > 0.0 && !at_wall(room, &spot) {
+            let hangs = spot.solid.elevation > 0.0;
+            let backed = p.out == 0.0 && p.turn == 0.0;
+            if p.needs.is_none() && hangs && !at_wall(model, room, &spot, band[1]) {
                 return Err("there is no wall to hang it on".into());
+            }
+            // What stands with its back to a wall in the set does so in the room. Furniture may stand against a divider.
+            let built = p.what.starts_with("cabinet:") || p.what.starts_with("fixture:");
+            if p.needs.is_none() && !hangs && backed && !(at_side(room, &spot) && (!built || at_wall(model, room, &spot, LONG_SIDE))) {
+                return Err("there is no wall behind it".into());
             }
             Ok(spot)
         });
@@ -531,8 +583,34 @@ fn attempt(
     fit
 }
 
-/// Whether the back of a piece is along a wall of the room.
-fn at_wall(room: &Room, s: &PiecePlace) -> bool {
+/// Whether the back of a piece is along walls that are there from the floor up to `top` (above the room's floor) and can carry it:
+/// not a divider, glass or a low wall.
+fn at_wall(model: &ArchModel, room: &Room, s: &PiecePlace, top: f64) -> bool {
+    let floor = model.level(room.level).map_or(0.0, |l| l.elevation) + room.floor_height.unwrap_or(0.0);
+    let carries = |w: &&cadcraft_doc::Wall| {
+        !w.divider
+            && !w.is_glass()
+            && crate::room::wall_on_level(model, w, room.level)
+            && crate::wall_top::wall_span(model, w).is_some_and(|(_, z)| z + TOUCH >= floor + top)
+    };
+    let walls: Vec<_> = model.walls.iter().filter(carries).collect();
+    let [a, b, ..] = s.outline();
+    // Both ends and the middle have wall behind them.
+    [a, a.mid(b), b].iter().all(|p| {
+        walls.iter().any(|w| {
+            let Some(path) = w.path() else { return false };
+            if path.is_curved() {
+                return at_side(room, s);
+            }
+            let (d, len) = ((w.end - w.start).normalized(), w.start.dist(w.end));
+            let (u, v) = ((*p - w.start).dot(d), (*p - w.start).dot(d.perp()));
+            (v.abs() - w.thickness / 2.0).abs() <= AT_WALL && u >= -w.thickness && u <= len + w.thickness
+        })
+    })
+}
+
+/// Whether the back of a piece is along a side of the room.
+fn at_side(room: &Room, s: &PiecePlace) -> bool {
     let [a, b, ..] = s.outline();
     [a, b].iter().all(|p| {
         room.polygon.iter().zip(room.polygon.iter().cycle().skip(1)).any(|(q, r)| {
@@ -589,6 +667,27 @@ mod tests {
         assert!(part && r.size[0] * r.size[1] > 14.0 && r.size[0] * r.size[1] <= 18.0 + 1e-6, "a square of 18 fits a circle of 3: {r:?}");
     }
 
+    /// A room with a bow in one wall: its straight walls still carry the sides of the rectangle.
+    #[test]
+    fn a_bow_does_not_move_the_furniture_off_the_straight_walls() {
+        let mut points = vec![[0.0, 0.0], [5.0, 0.0], [5.0, 4.0], [3.5, 4.0]];
+        points.extend((1..16).map(|i| (f64::from(i) * 11.25f64).to_radians()).map(|a| [2.5 + a.cos(), 4.0 + 0.7 * a.sin()]));
+        points.extend([[1.5, 4.0], [0.0, 4.0]]);
+        let (r, _) = largest(&room(&points)).unwrap();
+        assert!((r.size[0] * r.size[1] - 20.0).abs() < 1e-6, "all of 5 by 4 m: {r:?}");
+    }
+
+    #[test]
+    fn a_wide_leaf_keeps_its_whole_swing_and_a_pair_half_of_it() {
+        use cadcraft_doc::arch::{DoorOperation, DoorType, Opening, OpeningType};
+        let door = |width: f64, leaves: u8| {
+            let mut o = Opening { width, ..Opening::default() };
+            o.set_type(OpeningType::Door(DoorType { operation: DoorOperation::Swing, leaves, leaves_set: true, ..Default::default() }));
+            door_depth(&o)
+        };
+        assert_eq!([door(1.4, 1), door(0.5, 1), door(1.8, 2), door(2.4, 2)], [1.4, 0.6, 1.0, 1.2]);
+    }
+
     #[test]
     fn overlap_is_the_least_way_out() {
         let sq = |x: f64, y: f64| [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].map(|p| Vec2::new(p[0] + x, p[1] + y));
@@ -604,15 +703,15 @@ mod tests {
         let model = ArchModel::default();
         for t in 0..4 {
             for m in [false, true] {
-                let f = fit(&model, &r, s, &solids(s), 2.4, Vec::new(), Asked { turn: Some(t), mirrored: Some(m) }).unwrap();
+                let f = fit(&model, &r, s, &solids(s), &|_| 2.4, Vec::new(), Asked { turn: Some(t), mirrored: Some(m) }).unwrap();
                 let bed = f.placed.iter().find(|x| x.piece == 0).unwrap();
-                assert!(at_wall(&r, bed), "turn {t} {m}: {bed:?}");
+                assert!(at_side(&r, bed), "turn {t} {m}: {bed:?}");
                 assert!(point_in_polygon(&r.polygon, bed.center()));
                 let to_middle = Vec2::new(4.0, 3.5) - bed.back;
                 assert!(to_middle.dot(bed.facing) > 0.0, "it faces the room");
             }
         }
-        let x = |m| fit(&model, &r, s, &solids(s), 2.4, Vec::new(), Asked { turn: Some(0), mirrored: Some(m) }).unwrap().placed[0].center().x;
+        let x = |m| fit(&model, &r, s, &solids(s), &|_| 2.4, Vec::new(), Asked { turn: Some(0), mirrored: Some(m) }).unwrap().placed[0].center().x;
         assert!((x(false) + x(true) - 8.0).abs() < 1e-9, "{} {}", x(false), x(true));
     }
 
@@ -622,11 +721,11 @@ mod tests {
         let mut sizes = solids(s);
         sizes[0].width = 1.9;
         let narrow = room(&[[0.0, 0.0], [2.2, 0.0], [2.2, 3.7], [0.0, 3.7]]);
-        let f = fit(&ArchModel::default(), &narrow, s, &sizes, 2.4, Vec::new(), Asked { turn: Some(0), mirrored: Some(false) }).unwrap();
+        let f = fit(&ArchModel::default(), &narrow, s, &sizes, &|_| 2.4, Vec::new(), Asked { turn: Some(0), mirrored: Some(false) }).unwrap();
         assert_eq!(f.left_out.iter().map(|(i, _)| s.pieces[*i].name.as_str()).collect::<Vec<_>>(), ["left bedside table", "right bedside table"]);
         assert!(f.left_out[0].1.contains("too short"), "{:?}", f.left_out);
         let tiny = room(&[[0.0, 0.0], [1.5, 0.0], [1.5, 1.5], [0.0, 1.5]]);
-        let e = fit(&ArchModel::default(), &tiny, s, &sizes, 2.4, Vec::new(), Asked::default()).unwrap_err();
+        let e = fit(&ArchModel::default(), &tiny, s, &sizes, &|_| 2.4, Vec::new(), Asked::default()).unwrap_err();
         assert!(e.contains("bed does not fit"), "{e}");
     }
 
@@ -636,7 +735,7 @@ mod tests {
         let mut r = room(&[[0.0, 0.0], [9.0, 0.0], [9.0, 5.0], [0.0, 5.0]]);
         r.holes = vec![hole(4.0, 2.0)];
         let s = set("bedroom-single").unwrap();
-        let f = fit(&ArchModel::default(), &r, s, &solids(s), 2.4, Vec::new(), Asked::default()).unwrap();
+        let f = fit(&ArchModel::default(), &r, s, &solids(s), &|_| 2.4, Vec::new(), Asked::default()).unwrap();
         assert!(f.part && !f.placed.is_empty());
         for x in &f.placed {
             assert!(overlap(&x.outline(), &r.holes[0]) < 1e-6, "{x:?}");

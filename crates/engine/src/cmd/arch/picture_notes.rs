@@ -33,6 +33,8 @@ use crate::{Session, cmd::arch::look::effective_look};
 
 /// The block of a number: a disc of radius [`DISC`] around the origin with a number 1 high in it.
 const BLOCK: &str = "CADCRAFT_PICTURE_NOTE";
+/// How far beside a picture the subject of a lost note is still remembered, in pictures.
+const FARTHEST: f64 = 100.0;
 /// The attribute with the number.
 const TAG: &str = "NUMBER";
 /// Radius of the disc for a number 1 high.
@@ -203,8 +205,8 @@ impl Taken {
         self.filter.apply(&Scene3d::build(m))
     }
 
-    fn hit(&self, scene: &Scene3d, origin: Vec3, dir: Vec3) -> Option<cadcraft_arch3d::pick::PickHit> {
-        scene.pick_filtered(&Bvh::build(scene), origin, dir, &|h| self.filter.accepts(h.point))
+    fn hit(&self, (scene, tree): &(Scene3d, Bvh), origin: Vec3, dir: Vec3) -> Option<cadcraft_arch3d::pick::PickHit> {
+        scene.pick_filtered(tree, origin, dir, &|h| self.filter.accepts(h.point))
     }
 }
 
@@ -403,6 +405,26 @@ fn list_place(d: &Drawing, sheet: &str, view: u32, frame: &Frame, unit: f64) -> 
     if end > right || taken { below } else { beside }
 }
 
+/// Where the list goes when its picture was moved or made larger: along, unless somebody had put it elsewhere, and unless it was moved
+/// by the same command.
+fn list_follows(
+    (before, was, old): (&Drawing, &Frame, Option<Handle>),
+    (d, frame, list): (&Drawing, &Frame, Option<Handle>),
+    (sheet, view): (&str, u32),
+    unit: f64,
+) -> Option<(Handle, Vec2)> {
+    let at = |d: &Drawing, h: Handle| {
+        d.layout(sheet)?.entities.iter().find(|e| e.handle == h).and_then(|e| match &e.kind {
+            EntityKind::MText(m) => Some(Vec2::new(m.insert.x, m.insert.y)),
+            _ => None,
+        })
+    };
+    let (h, then) = (list?, at(before, old?)?);
+    let near = |a: Vec2, b: Vec2| a.dist(b) * unit < 0.01;
+    (near(then, list_place(before, sheet, view, was, unit)) && at(d, h).is_some_and(|now| near(now, then)))
+        .then(|| (h, list_place(d, sheet, view, frame, unit)))
+}
+
 /// Bring the numbers and the list of a picture in line with its notes. Without the image there are none.
 fn draw(d: &mut Drawing, sheet: &str, view: u32) -> Result<()> {
     let notes = view_mut(d, sheet, view).map(|v| v.notes.clone()).unwrap_or_default();
@@ -508,12 +530,20 @@ pub(crate) fn refresh(s: &mut Session, before: Option<&Arc<Drawing>>) {
     }
     let Ok(d) = s.doc() else { return };
     let mut changed: Vec<(String, u32, Option<Vec<ViewNote>>)> = Vec::new();
+    let mut lists: Vec<(Handle, Vec2)> = Vec::new();
+    let unit = super::sheets::paper_unit(d);
     for sheet in &d.arch.sheets {
         for v in pictures(&sheet.views).filter(|v| !v.notes.is_empty()) {
             let now = drawn(d, &sheet.name, v.number);
             let known = before.map(|b| drawn(b, &sheet.name, v.number)).unwrap_or_default();
             let frame = now.image.map(|(_, f)| f);
             let still = frame.is_some() && frame == known.image.map(|(_, f)| f);
+            if let (Some(f), Some((_, was)), Some(b)) = (frame, known.image, before)
+                && f != was
+                && let Some(moved) = list_follows((b, &was, known.list), (d, &f, now.list), (&sheet.name, v.number), unit)
+            {
+                lists.push(moved);
+            }
             let mut notes = v.notes.clone();
             if frame.is_some() {
                 notes.retain(|n| now.numbers.contains_key(&n.id) || !known.numbers.contains_key(&n.id));
@@ -532,6 +562,10 @@ pub(crate) fn refresh(s: &mut Session, before: Option<&Arc<Drawing>>) {
                         n.offset = [n.offset[0] + step[0], n.offset[1] + step[1]];
                     }
                     n.at = place;
+                    // Put on its subject by hand, a free note is lost no more.
+                    if n.attach.is_none() {
+                        (n.detached, n.offset) = (false, [0.0; 2]);
+                    }
                 }
             }
             let differs = notes != v.notes;
@@ -540,10 +574,17 @@ pub(crate) fn refresh(s: &mut Session, before: Option<&Arc<Drawing>>) {
             }
         }
     }
-    if changed.is_empty() {
+    if changed.is_empty() && lists.is_empty() {
         return;
     }
     let Ok(d) = s.doc_mut() else { return };
+    for (h, at) in lists {
+        let _ = d.modify_entity(h, |e| {
+            if let EntityKind::MText(m) = &mut e.kind {
+                m.insert = Vec3::new(at.x, at.y, 0.0);
+            }
+        });
+    }
     for (sheet, number, notes) in changed {
         if let (Some(notes), Some(v)) = (notes, view_mut(d, &sheet, number)) {
             v.notes = notes;
@@ -600,16 +641,18 @@ fn agrees(d: &Drawing, sheet: &str, v: &SheetView, now: &Drawn) -> bool {
         })
 }
 
-/// A copied layout of a sheet is a sheet of its own, with its own numbers, list and pictures. `to` is the new layout.
-pub(crate) fn copy_sheet(d: &mut Drawing, from: &str, to: &str) {
+/// A copied layout of a sheet is a sheet of its own, with its own numbers, list and pictures. `to` is the new layout. False when an image of
+/// it is too much for the drawing to be saved with.
+pub(crate) fn copy_sheet(d: &mut Drawing, from: &str, to: &str) -> bool {
     use cadcraft_doc::arch::sheet::MAX_SHEETS;
-    let Some(mut sheet) = d.arch.sheet(from).cloned() else { return };
+    let Some(mut sheet) = d.arch.sheet(from).cloned() else { return true };
     if d.arch.sheets.len() >= MAX_SHEETS || d.arch.sheet(to).is_some() {
-        return;
+        return true;
     }
+    let mut saved = true;
     let old = std::mem::replace(&mut sheet.name, to.to_string());
     sheet.number = super::sheets::next_tool_number(d);
-    let Some(layout) = d.layout(to) else { return };
+    let Some(layout) = d.layout(to) else { return true };
     let linked: Vec<(Handle, String, u32, Option<String>)> = layout
         .entities
         .iter()
@@ -635,7 +678,7 @@ pub(crate) fn copy_sheet(d: &mut Drawing, from: &str, to: &str) {
                 let mut used = d.arch.sheet_images.keys().cloned().collect::<Vec<_>>();
                 used.push(new.clone());
                 let used = used.into_iter().collect();
-                d.arch.store_sheet_image(new, data, &used);
+                saved &= d.arch.store_sheet_image(new, data, &used);
             }
         }
         let Some((new, _)) = own else { continue };
@@ -647,6 +690,7 @@ pub(crate) fn copy_sheet(d: &mut Drawing, from: &str, to: &str) {
         });
     }
     d.arch.sheets.push(sheet);
+    saved
 }
 
 // ---------- sheet.picture ----------
@@ -727,23 +771,35 @@ fn follow(m: &ArchModel, old: &SheetView, camera: &Camera3d, pixels: [u32; 2]) -
     let turned = was.picture.camera != new.picture.camera;
     let scene = old.notes.iter().any(|n| n.attach.is_some()).then(|| new.scene(m));
     // What a free note is about is what the old camera saw there, with what that one cut away.
-    let seen_then = turned.then(|| was.scene(m));
+    let free = old.notes.iter().any(|n| n.attach.is_none());
+    let seen_then = (turned && free).then(|| {
+        let scene = was.scene(m);
+        let tree = Bvh::build(&scene);
+        (scene, tree)
+    });
     let ratio = |p: [u32; 2]| f64::from(p[0]) / f64::from(p[1]);
     let stretch = ratio(was.picture.pixels) / ratio(new.picture.pixels);
     let follow = |n: &ViewNote| {
         let mut n = n.clone();
+        // A lost note keeps how far beside the picture its subject was, so that a wider one finds it again.
+        let subject = [n.at[0] + n.offset[0], n.at[1] + n.offset[1]];
         let there = match (&n.attach, &scene) {
             (Some(a), Some(scene)) => {
                 n.offset[0] *= stretch;
                 corner_in(&new, scene, a).map(|c| [c[0] + n.offset[0], c[1] + n.offset[1]])
             }
-            _ => was.picture.same_subject(n.at, &new.picture, |o, d| seen_then.as_ref().and_then(|x| was.hit(x, o, d)).map(|h| h.distance)),
+            _ if n.detached && n.offset == [0.0, 0.0] => None,
+            _ => was.picture.same_subject(subject, &new.picture, |o, d| seen_then.as_ref().and_then(|x| was.hit(x, o, d)).map(|h| h.distance)),
         };
         // An object that is not to be seen, or a subject beside the picture: the note keeps its place and says so.
         let seen = |at: &[f64; 2]| n.attach.is_some() || at.iter().all(|x| (-1e-6..=1.0 + 1e-6).contains(x));
         match there.filter(seen) {
             Some(at) => (n.at, n.detached) = (inside(at), false),
             None => n.detached = true,
+        }
+        if n.attach.is_none() {
+            let beside = there.filter(|at| n.detached && at.iter().all(|x| x.is_finite() && x.abs() < FARTHEST));
+            n.offset = beside.map_or([0.0; 2], |at| [at[0] - n.at[0], at[1] - n.at[1]]);
         }
         n
     };
@@ -811,10 +867,12 @@ impl NoteM {
         let t = taken_of(&d.arch, "view.note", view).map_err(super::sheets::retry)?;
         let scene = t.scene(&d.arch);
         let (origin, dir) = t.picture.ray(at).ok_or_else(none)?;
-        let hit = t.hit(&scene, origin, dir).ok_or_else(none)?;
+        let tree = Bvh::build(&scene);
+        let seen = (scene, tree);
+        let hit = t.hit(&seen, origin, dir).ok_or_else(none)?;
         let kind = arch_kind(hit.owner).ok_or_else(none)?;
         let a = NoteAttach { kind, object: hit.object, corner: Corner::Center, ..NoteAttach::default() };
-        let c = corner_in(&t, &scene, &a).ok_or_else(none)?;
+        let c = corner_in(&t, &seen.0, &a).ok_or_else(none)?;
         Ok(json!({ "attach": {"object": kind.label(hit.object), "corner": "center"}, "offset": [at[0] - c[0], at[1] - c[1]] }))
     }
 }
@@ -1097,6 +1155,71 @@ mod tests {
         assert_eq!(paths.len(), 4, "{paths:?}");
         let d = s.doc().unwrap();
         assert!(paths.iter().all(|p| d.rasters.get(p).is_some() && d.arch.sheet_images.contains_key(p)), "{paths:?}");
+    }
+
+    fn list_at(s: &Session) -> Vec2 {
+        let l = s.doc().unwrap().layout("P1").unwrap();
+        let list = |e: &Arc<Entity>| match (&e.kind, read_link(&e.common.xdata)?.0.as_str()) {
+            (EntityKind::MText(m), LINK_PICTURE_LIST) => Some(Vec2::new(m.insert.x, m.insert.y)),
+            _ => None,
+        };
+        l.entities.iter().find_map(list).unwrap()
+    }
+
+    /// The list stands beside its picture and goes along with the edge of it, unless somebody has put it elsewhere.
+    #[test]
+    fn the_list_goes_along_with_a_larger_picture() {
+        let mut s = sheet();
+        run(&mut s, "view.note", json!({"sheet": "P1", "text": "A", "at": [0.5, 0.5]}));
+        let (was, small) = (list_at(&s), view(&s).size[0]);
+        run(&mut s, "sheet.picture", json!({"sheet": "P1", "width": small + 40.0}));
+        let v = view(&s);
+        let (d, unit) = (s.doc().unwrap(), super::super::sheets::paper_unit(s.doc().unwrap()));
+        let right = drawn(d, "P1", v.number).image.unwrap().1.bounds();
+        let now = list_at(&s);
+        assert!(now != was && (now.x > right.max.x - 1e-9 || now.y < right.min.y + 1e-9), "{now:?} is over the picture {right:?} ({unit})");
+        // By hand to another place: there it stays.
+        let h = drawn(s.doc().unwrap(), "P1", v.number).list.unwrap();
+        s.doc_mut()
+            .unwrap()
+            .modify_entity(h, |e| {
+                if let EntityKind::MText(m) = &mut e.kind {
+                    m.insert.y -= 5.0
+                }
+            })
+            .unwrap();
+        let put = list_at(&s);
+        run(&mut s, "sheet.picture", json!({"sheet": "P1", "width": small}));
+        assert_eq!(list_at(&s), put);
+    }
+
+    /// A narrow picture cuts the subject off; a wide one finds it where it was.
+    #[test]
+    fn a_note_that_fell_out_of_the_picture_comes_back_to_its_subject() {
+        let mut s = sheet();
+        run(&mut s, "view.note", json!({"sheet": "P1", "text": "A", "at": [0.05, 0.3]}));
+        let SheetSource::Camera { pixels, .. } = view(&s).source else { panic!("a picture") };
+        run(&mut s, "sheet.picture", json!({"sheet": "P1", "width": 60, "pixels": [pixels[1] / 2, pixels[1]]}));
+        assert!(view(&s).notes[0].detached);
+        run(&mut s, "sheet.picture", json!({"sheet": "P1", "pixels": [pixels[1] / 2, pixels[1] - 16]}));
+        assert!(view(&s).notes[0].detached, "still beside it");
+        run(&mut s, "sheet.picture", json!({"sheet": "P1", "width": 100, "pixels": pixels}));
+        let n = view(&s).notes[0].clone();
+        assert!(!n.detached && n.offset == [0.0, 0.0], "{n:?}");
+        assert!((n.at[0] - 0.05).abs() < 2e-3 && (n.at[1] - 0.3).abs() < 2e-3, "{n:?}");
+    }
+
+    #[test]
+    fn a_renamed_layout_keeps_its_sheet_and_notes() {
+        let mut s = sheet();
+        run(&mut s, "view.note", json!({"sheet": "P1", "text": "A", "at": [0.5, 0.5]}));
+        assert_eq!(run(&mut s, "layout.rename", json!({"from": "P1", "to": "P2"})), json!({"from": "P1", "to": "P2"}));
+        let d = s.doc().unwrap();
+        let sheet = d.arch.sheet("P2").expect("the sheet goes by the new name");
+        assert_eq!(sheet.views[0].notes.len(), 1);
+        assert_eq!(drawn(d, "P2", 1).numbers.len(), 1);
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.sheet("P1").is_some());
     }
 
     #[test]

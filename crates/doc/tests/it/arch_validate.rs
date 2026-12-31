@@ -204,7 +204,8 @@ fn a_model_with_every_fault_is_repaired_only_where_it_can_be() {
     expected.sun_angles.truncate(1);
     expected.views.truncate(2);
     expected.views[1].notes.truncate(1);
-    expected.schedules = vec![schedule(0, "Doors"), schedule(3, "Rooms")];
+    // One with a name that is taken gets another: a list is not thrown away for its name.
+    expected.schedules = vec![schedule(0, "Doors"), schedule(1, "doors 2"), schedule(3, "Rooms")];
     expected.sheets.truncate(1);
     expected.plan_views = vec![plan_view("Working"), plan_view("Upper")];
     expected.open_plan_views.truncate(1);
@@ -359,7 +360,8 @@ const EXPECTED: &str = "
     view `South`: 1 invalid or extra note(s) dropped
     view `East`: 1 invalid or extra note(s) dropped
     view `East`: invalid definition
-    3 invalid or repeated schedule(s) dropped
+    a second schedule `doors` is now called `doors 2`
+    2 invalid or repeated schedule(s) dropped
     next_schedule_id: next id 0 is not above the largest id in use 3
     3 invalid or repeated sheet(s) dropped
     plan view `Upper` level reset to `any`
