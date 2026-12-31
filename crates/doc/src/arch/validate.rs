@@ -3,7 +3,7 @@
 use super::{
     ArchModel, CeilingBeams, Look, MAX_CABINETS, MAX_CAMERAS, MAX_FIXTURES, MAX_OPENINGS, MAX_RAILINGS, MAX_ROOF_EDGES, MAX_ROOF_PLANES, MAX_ROOFS,
     MAX_ROOMS, MAX_SCHEDULES, MAX_SHEETS, MAX_STAIRS, MAX_SUN_ANGLES, MAX_VIEW_NOTES, MAX_VIEWS, MAX_WALLS, MIN_OPENING_WIDTH, MIN_WALL_LENGTH,
-    MIN_WALL_THICKNESS, OpeningTrim, RailingHost, RoomType, Wainscot, WallTrim, is_builtin_wall_type, repair_plan_views, validate_note,
+    MIN_WALL_THICKNESS, Opening, OpeningTrim, RailingHost, RoomType, Wainscot, WallTrim, is_builtin_wall_type, repair_plan_views, validate_note,
     validate_schedule, validate_sheet,
 };
 
@@ -42,16 +42,24 @@ impl ArchModel {
     pub fn validate(&mut self) -> Vec<String> {
         let mut messages = Vec::new();
         self.repair_statuses(&mut messages);
+        if self.statuses.is_empty() && self.as_built.take().is_some() {
+            messages.push("as_built dropped: no remodel marks".into());
+        }
         messages.extend(self.validate_framing());
         self.repair_trim(&mut messages);
         self.repair_look(&mut messages);
         self.repair_roof_curves(&mut messages);
         self.repair_wall_types(&mut messages);
         self.check_walls(&mut messages);
+        self.repair_joined_doors(&mut messages);
         self.check_openings(&mut messages);
         self.repair_floor_heights(&mut messages);
         self.check_rooms(&mut messages);
         self.check_roofs(&mut messages);
+        if let Some(kept) = &self.as_built {
+            self.check_room_list(&kept.rooms, "as_built", &mut messages);
+            self.check_roof_list(&kept.roofs, &kept.covered_roofs, "as_built", &mut messages);
+        }
         self.check_dormers(&mut messages);
         self.check_stairs(&mut messages);
         self.check_railings(&mut messages);
@@ -113,6 +121,14 @@ impl ArchModel {
             if let Some(Err(e)) = r.framing.as_ref().map(|f| f.check()) {
                 r.framing = None;
                 drop(super::roof_label(r.id), "framing", e);
+            }
+        }
+        if let Some(kept) = &mut self.as_built {
+            for r in kept.roofs.iter_mut().chain(&mut kept.covered_roofs) {
+                if let Some(Err(e)) = r.framing.as_ref().map(|f| f.check()) {
+                    r.framing = None;
+                    drop(super::roof_label(r.id), "framing", e);
+                }
             }
         }
     }
@@ -234,6 +250,25 @@ impl ArchModel {
         }
     }
 
+    /// A joined door whose parts are not doors, or whose numbers are not right, is taken apart: the
+    /// opening keeps itself and forgets the two it was made of.
+    fn repair_joined_doors(&mut self, messages: &mut Vec<String>) {
+        let is_door = |o: &Opening| matches!(o.kind, super::OpeningKind::Door);
+        let sound = |o: &Opening| {
+            is_door(o) && o.width.is_finite() && o.width > 0.0 && o.height.is_finite() && o.height > 0.0 && o.offset.is_finite() && o.joined.is_none()
+        };
+        for o in &mut self.openings {
+            if o.joined.is_none() {
+                continue;
+            }
+            if o.joined.as_ref().is_some_and(|j| sound(&j.doors[0]) && sound(&j.doors[1])) {
+                continue;
+            }
+            messages.push(format!("{}: its joined doors are not sound, taken apart", o.id));
+            o.joined = None;
+        }
+    }
+
     /// The openings' count, values, hosts and ids.
     fn check_openings(&self, messages: &mut Vec<String>) {
         if self.openings.len() > MAX_OPENINGS {
@@ -311,93 +346,109 @@ impl ArchModel {
 
     /// The rooms' count, rings, areas, levels and ids.
     fn check_rooms(&self, messages: &mut Vec<String>) {
-        if self.rooms.len() > MAX_ROOMS {
-            messages.push(format!("model has {} rooms, max {MAX_ROOMS}", self.rooms.len()));
+        self.check_room_list(&self.rooms, "", messages);
+    }
+
+    /// The rooms of one list (`""` for the live rooms, `"as_built"` for the kept ones): the same
+    /// checks as the live list, with duplicates counted inside the list only, so a kept room may
+    /// share an id with a live room.
+    fn check_room_list(&self, rooms: &[super::Room], prefix: &str, messages: &mut Vec<String>) {
+        let said = |id: super::ArchId, what: String| {
+            if prefix.is_empty() { format!("{id}: {what}") } else { format!("{prefix} room {id}: {what}") }
+        };
+        if rooms.len() > MAX_ROOMS {
+            messages.push(format!("{}model has {} rooms, max {MAX_ROOMS}", if prefix.is_empty() { "" } else { "as_built " }, rooms.len()));
         }
 
-        for r in &self.rooms {
-            let id = format!("{}", r.id);
+        for r in rooms {
+            let id = r.id;
             if r.polygon.len() < 3 {
-                messages.push(format!("{}: outer polygon has {} vertices (<3)", id, r.polygon.len()));
+                messages.push(said(id, format!("outer polygon has {} vertices (<3)", r.polygon.len())));
             }
             for p in &r.polygon {
                 if !p.is_finite() {
-                    messages.push(format!("{}: non-finite polygon point", id));
+                    messages.push(said(id, "non-finite polygon point".into()));
                     break;
                 }
             }
             for hole in &r.holes {
                 if hole.len() < 3 {
-                    messages.push(format!("{}: hole has {} vertices (<3)", id, hole.len()));
+                    messages.push(said(id, format!("hole has {} vertices (<3)", hole.len())));
                 }
                 for p in hole {
                     if !p.is_finite() {
-                        messages.push(format!("{}: non-finite hole point", id));
+                        messages.push(said(id, "non-finite hole point".into()));
                         break;
                     }
                 }
             }
             if !r.interior_area.is_finite() || r.interior_area < 0.0 {
-                messages.push(format!("{}: invalid interior area {}", id, r.interior_area));
+                messages.push(said(id, format!("invalid interior area {}", r.interior_area)));
             }
             if !r.standard_area.is_finite() || r.standard_area < 0.0 {
-                messages.push(format!("{}: invalid standard area {}", id, r.standard_area));
+                messages.push(said(id, format!("invalid standard area {}", r.standard_area)));
             }
             if self.level(r.level).is_none() {
-                messages.push(format!("{}: unknown level {}", id, r.level));
+                messages.push(said(id, format!("unknown level {}", r.level)));
             }
         }
 
-        for id in repeated(self.rooms.iter().map(|x| x.id)) {
-            messages.push(format!("duplicate room id {}", id));
+        for id in repeated(rooms.iter().map(|x| x.id)) {
+            messages.push(if prefix.is_empty() { format!("duplicate room id {id}") } else { format!("as_built: duplicate room id {id}") });
         }
     }
 
     /// The roofs' count, values, planes, edges and ids.
     fn check_roofs(&self, messages: &mut Vec<String>) {
-        if self.roofs.len().max(self.covered_roofs.len()) > MAX_ROOFS {
-            messages.push(format!("model has {} roofs, max {MAX_ROOFS}", self.roofs.len()));
+        self.check_roof_list(&self.roofs, &self.covered_roofs, "", messages);
+    }
+
+    /// The roofs of one pair of lists, as [`check_room_list`](Self::check_room_list) does for rooms.
+    fn check_roof_list(&self, roofs: &[super::Roof], covered: &[super::Roof], prefix: &str, messages: &mut Vec<String>) {
+        let said = |id: super::ArchId, what: String| {
+            if prefix.is_empty() { format!("{id}: {what}") } else { format!("{prefix} roof {id}: {what}") }
+        };
+        if roofs.len().max(covered.len()) > MAX_ROOFS {
+            messages.push(format!("{}model has {} roofs, max {MAX_ROOFS}", if prefix.is_empty() { "" } else { "as_built " }, roofs.len()));
         }
 
-        for r in &self.roofs {
-            let id = format!("{}", r.id);
-
+        for r in roofs {
             if !r.pitch_rise.is_finite() || !r.pitch_run.is_finite() || !r.overhang.is_finite() || !r.thickness.is_finite() {
-                messages.push(format!("{}: non-finite numeric value", id));
+                messages.push(said(r.id, "non-finite numeric value".into()));
                 continue;
             }
 
             if r.pitch_run <= 0.0 {
-                messages.push(format!("{}: pitch run {} must be positive", id, r.pitch_run));
+                messages.push(said(r.id, format!("pitch run {} must be positive", r.pitch_run)));
             }
 
             if let Err(e) = r.shape.check().and_then(|()| r.trim.check()) {
-                messages.push(format!("{}: {e}", id));
+                messages.push(said(r.id, e.to_string()));
             }
 
             if r.planes.len() > MAX_ROOF_PLANES {
-                messages.push(format!("{}: {} planes, max {MAX_ROOF_PLANES}", id, r.planes.len()));
+                messages.push(said(r.id, format!("{} planes, max {MAX_ROOF_PLANES}", r.planes.len())));
             }
 
             if r.edges.len() > MAX_ROOF_EDGES {
-                messages.push(format!("{}: {} edges, max {MAX_ROOF_EDGES}", id, r.edges.len()));
+                messages.push(said(r.id, format!("{} edges, max {MAX_ROOF_EDGES}", r.edges.len())));
             }
 
             for (i, p) in r.planes.iter().enumerate() {
                 if !p.slope.is_finite() || !p.projected_area.is_finite() || !p.thickness.is_finite() || !p.overhang.is_finite() {
-                    messages.push(format!("{}: plane {} has non-finite value", id, i));
+                    messages.push(said(r.id, format!("plane {i} has non-finite value")));
                 }
             }
 
             for (i, e) in r.edges.iter().enumerate() {
                 if !e.a.is_finite() || !e.b.is_finite() || !e.za.is_finite() || !e.zb.is_finite() {
-                    messages.push(format!("{}: edge {} has non-finite value", id, i));
+                    messages.push(said(r.id, format!("edge {i} has non-finite value")));
                 }
             }
         }
 
-        for id in repeated(self.roofs.iter().chain(&self.covered_roofs).map(|x| x.id)) {
-            messages.push(format!("duplicate roof id {}", id));
+        for id in repeated(roofs.iter().chain(covered).map(|x| x.id)) {
+            messages.push(if prefix.is_empty() { format!("duplicate roof id {id}") } else { format!("as_built: duplicate roof id {id}") });
         }
     }
 
@@ -408,6 +459,16 @@ impl ArchModel {
                 if p.profile.as_ref().is_some_and(|f| !f.is_valid()) {
                     messages.push(format!("roof {}: plane {} had an unusable profile, taken off", r.id, i));
                     p.profile = None;
+                }
+            }
+        }
+        if let Some(kept) = &mut self.as_built {
+            for r in kept.roofs.iter_mut().chain(&mut kept.covered_roofs) {
+                for (i, p) in r.planes.iter_mut().enumerate() {
+                    if p.profile.as_ref().is_some_and(|f| !f.is_valid()) {
+                        messages.push(format!("as_built roof {}: plane {} had an unusable profile, taken off", r.id, i));
+                        p.profile = None;
+                    }
                 }
             }
         }

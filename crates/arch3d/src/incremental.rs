@@ -458,13 +458,19 @@ fn changed_ids<T: PartialEq>(prev: &[T], next: &[T], id: impl Fn(&T) -> ArchId) 
     a.keys().chain(b.keys()).filter(|k| a.get(k) != b.get(k)).copied().collect()
 }
 
-/// `model` as the house will be after the remodel, or the same `Arc` when nothing is
-/// demolished: the cache keeps the staged model, so [`changed_objects`] compares staged
-/// models and a status change shows as the objects it takes out.
-fn staged_model(model: Arc<ArchModel>) -> Arc<ArchModel> {
-    match cadcraft_arch::stage::at_stage(&model, cadcraft_arch::stage::Stage::After) {
-        Some(staged) => Arc::new(staged),
-        None => model,
+/// `model` as `stage`, for a cache that shows that stage. For `After` this is the house as it will
+/// be, or the same `Arc` when nothing is demolished: the cache keeps the staged model, so
+/// [`changed_objects`] compares staged models and a status change shows as the objects it takes
+/// out. The `AsBuilt` model carries the kept
+/// rooms and roofs and no marks, so [`changed_objects`] compares as-built models between
+/// updates of an as-built cache, and never mixes with the `After` cache's model.
+fn staged_model_for(model: Arc<ArchModel>, stage: cadcraft_arch::stage::Stage) -> Arc<ArchModel> {
+    match stage {
+        cadcraft_arch::stage::Stage::After => match cadcraft_arch::stage::at_stage(&model, cadcraft_arch::stage::Stage::After) {
+            Some(staged) => Arc::new(staged),
+            None => model,
+        },
+        cadcraft_arch::stage::Stage::AsBuilt => Arc::new(cadcraft_arch::stage::as_built_model(&model)),
     }
 }
 
@@ -490,12 +496,23 @@ pub struct SceneCache {
 impl SceneCache {
     /// A full build of `model`, of the house as it will be (existing and new objects only).
     pub fn new(model: &ArchModel) -> (SceneCache, RebuildStats) {
-        SceneCache::made(staged_model(Arc::new(model.clone())), Sections::default(), None)
+        SceneCache::new_at(model, cadcraft_arch::stage::Stage::After)
+    }
+
+    /// A full build of `model` as `stage`. A cache for one stage keeps its own staged model, so
+    /// switching between the as-built and the after states never reuses the other state's parts.
+    pub fn new_at(model: &ArchModel, stage: cadcraft_arch::stage::Stage) -> (SceneCache, RebuildStats) {
+        SceneCache::made(staged_model_for(Arc::new(model.clone()), stage), Sections::default(), None)
     }
 
     /// The scene of `model`, but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
     pub fn new_in_steps(model: Arc<ArchModel>, at_once: usize) -> (SceneCache, RebuildStats) {
-        SceneCache::made(staged_model(model), Sections::default(), Some(at_once))
+        SceneCache::new_in_steps_at(model, cadcraft_arch::stage::Stage::After, at_once)
+    }
+
+    /// [`new_in_steps`](Self::new_in_steps) as `stage`.
+    pub fn new_in_steps_at(model: Arc<ArchModel>, stage: cadcraft_arch::stage::Stage, at_once: usize) -> (SceneCache, RebuildStats) {
+        SceneCache::made(staged_model_for(model, stage), Sections::default(), Some(at_once))
     }
 
     /// A build with nothing of `prev` but the parts that need not be made again.
@@ -511,12 +528,23 @@ impl SceneCache {
     /// [`changed_objects`]), else only the parts whose inputs changed are made again. Either way the
     /// materials, textures and backdrop are filled again from `model`.
     pub fn update(&mut self, model: &ArchModel) -> RebuildStats {
-        self.bring_up_to(staged_model(Arc::new(model.clone())), None)
+        self.update_at(model, cadcraft_arch::stage::Stage::After)
+    }
+
+    /// [`SceneCache::update`] as `stage`: bring an as-built cache up to the kept model, and an
+    /// after cache up to the after model, each from its own previous staged model.
+    pub fn update_at(&mut self, model: &ArchModel, stage: cadcraft_arch::stage::Stage) -> RebuildStats {
+        self.bring_up_to(staged_model_for(Arc::new(model.clone()), stage), None)
     }
 
     /// [`SceneCache::update`], but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
     pub fn update_in_steps(&mut self, model: Arc<ArchModel>, at_once: usize) -> RebuildStats {
-        self.bring_up_to(staged_model(model), Some(at_once))
+        self.update_in_steps_at(model, cadcraft_arch::stage::Stage::After, at_once)
+    }
+
+    /// [`update_in_steps`](Self::update_in_steps) as `stage`.
+    pub fn update_in_steps_at(&mut self, model: Arc<ArchModel>, stage: cadcraft_arch::stage::Stage, at_once: usize) -> RebuildStats {
+        self.bring_up_to(staged_model_for(model, stage), Some(at_once))
     }
 
     fn bring_up_to(&mut self, model: Arc<ArchModel>, at_once: Option<usize>) -> RebuildStats {
@@ -2498,5 +2526,33 @@ mod tests {
         let stats = cache.update(&next);
         assert_eq!(stats.rebuilt, 1, "The furnishing should be rebuilt due to paint change");
         assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest());
+    }
+
+    #[test]
+    fn an_as_built_cache_stays_as_built_between_after_updates() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut m = p17_house(false);
+        m.push_wall(Wall::new(Vec2::new(6.0, 0.0), Vec2::new(6.0, 8.0), 0.2));
+        let before = m.clone();
+        m.set_status("wall", ArchId(4), Some(ObjectStatus::Demolish));
+        m.snapshot_as_built();
+        let mut next = m.clone();
+        next.push_wall(Wall::new(Vec2::new(3.0, 0.0), Vec2::new(3.0, 8.0), 0.2));
+        next.set_status("wall", ArchId(5), Some(ObjectStatus::New));
+
+        let (mut after_cache, _) = SceneCache::new(&next);
+        assert_eq!(after_cache.scene().digest(), Scene3d::build(&next).digest());
+        let (mut built_cache, _) = SceneCache::new_at(&next, cadcraft_arch::stage::Stage::AsBuilt);
+        assert_eq!(built_cache.scene().digest(), Scene3d::build_at(&next, cadcraft_arch::stage::Stage::AsBuilt).digest());
+        assert_eq!(built_cache.scene().digest(), Scene3d::build(&before).digest(), "as built is the house of before the mark");
+        assert_ne!(built_cache.scene().digest(), after_cache.scene().digest());
+        let mut moved = next.clone();
+        moved.walls[0].thickness = 0.3;
+        after_cache.update(&moved);
+        assert_eq!(after_cache.scene().digest(), Scene3d::build(&moved).digest());
+        assert_eq!(built_cache.scene().digest(), Scene3d::build_at(&next, cadcraft_arch::stage::Stage::AsBuilt).digest());
+        built_cache.update_at(&moved, cadcraft_arch::stage::Stage::AsBuilt);
+        assert_eq!(built_cache.scene().digest(), Scene3d::build_at(&moved, cadcraft_arch::stage::Stage::AsBuilt).digest());
+        assert_ne!(built_cache.scene().digest(), after_cache.scene().digest(), "the two states still differ after the edit");
     }
 }

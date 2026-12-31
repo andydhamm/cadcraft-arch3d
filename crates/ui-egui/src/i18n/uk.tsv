@@ -2061,6 +2061,13 @@
 	Filled	Суцільна заливка
 	Air gap	Повітряний зазор
 	As the house	Як у будинку
+	As Built	Як побудовано
+	Demolition	Демонтаж
+	New Work	Нова робота
+	Remodel Plan Views	Плани перепланування
+	Stage	Етап
+	3D Stage	Етап 3D
+	After	Після
 	Board	Плита
 	By function	За призначенням
 	Delete Wall Type	Видалити тип стіни
@@ -2632,3 +2639,17 @@
 	Office for two	Кабінет для двох
 	Open a sheet with a picture first	Спершу відкрийте аркуш із зображенням
 	Object Frames	Рамки об'єктів
+	Settings	Налаштування
+	Hardware	Фурнітура
+	The hardware this door is fitted with	Фурнітура, установлену на цих дверях
+	This door has no hardware	Ці двері не мають фурнітури
+	Whether this wall ends in a gable	Чи закінчується ця стіна фронтоном
+	Gable End works on one wall at a time	Фронтон діє лише на одну стіну за раз
+	Select one object	Вибрати один об'єкт
+	Open the Properties of the selection	Відкрити властивості вибраного
+	Copy the selected objects	Копіювати вибрані об'єкти
+	Move the selected objects	Перемістити вибрані об'єкти
+	Delete the selected objects	Видалити вибрані об'єкти
+	Save what is selected as the drawing's default of its kind	Зберегти вибране як типове значення цього типу в кресленні
+	Turn the furnishing	Повернути меблі
+	Replace the furnishing with another item from the library	Замінити меблі іншим елементом із бібліотеки

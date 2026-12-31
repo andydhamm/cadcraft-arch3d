@@ -32,6 +32,7 @@ use crate::Session;
 /// `furnishing` and `electrical`, which count the furnishings and plates built; parts with no
 /// mesh are left out.
 fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
+    let stage = super::stage_param::parse_stage("build3d", params)?;
     let incremental = parse_bool_param(params, "incremental")?;
     let show_digest = parse_bool_param(params, "digest")?;
     let ceiling_points = parse_ceiling_points(params)?;
@@ -41,34 +42,48 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
     let arch_revision = s.doc()?.arch_revision;
     let t = Instant::now();
 
+    // Each stage keeps its own cache: an as-built build never reuses the after parts, or
+    // the two houses would mix.
     let (scene, stats) = {
         let st = s.state_mut()?;
+        let cache_slot = if stage == cadcraft_arch::stage::Stage::AsBuilt { &mut st.scene_cache_as_built } else { &mut st.scene_cache };
         if incremental {
-            match st.scene_cache.as_mut() {
+            match cache_slot.as_mut() {
                 Some(cache) => {
-                    let stats = cache.update(&arch_model);
+                    let stats = cache.update_at(&arch_model, stage);
                     (cache.scene().clone(), stats)
                 }
                 None => {
-                    let (cache, stats) = cadcraft_arch3d::SceneCache::new(&arch_model);
+                    let (cache, stats) = cadcraft_arch3d::SceneCache::new_at(&arch_model, stage);
                     let scene = cache.scene().clone();
-                    st.scene_cache = Some(cache);
+                    *cache_slot = Some(cache);
                     (scene, stats)
                 }
             }
         } else {
-            let (cache, stats) = cadcraft_arch3d::SceneCache::new(&arch_model);
+            let (cache, stats) = cadcraft_arch3d::SceneCache::new_at(&arch_model, stage);
             let scene = cache.scene().clone();
-            st.scene_cache = Some(cache);
+            *cache_slot = Some(cache);
             (scene, stats)
         }
     };
 
     let rebuild_ms = elapsed_ms(t);
 
-    // The ceiling and terrain queries read the house as it will be, as the scene does.
-    let staged = cadcraft_arch::stage::at_stage(&arch_model, cadcraft_arch::stage::Stage::After);
-    let view_model = staged.as_ref().unwrap_or(&arch_model);
+    // The ceiling and terrain queries read the same stage the scene does.
+    let view_model_owned;
+    let view_model: &cadcraft_doc::arch::ArchModel = if stage == cadcraft_arch::stage::Stage::AsBuilt {
+        view_model_owned = cadcraft_arch::stage::as_built_model(&arch_model);
+        &view_model_owned
+    } else {
+        match cadcraft_arch::stage::at_stage(&arch_model, cadcraft_arch::stage::Stage::After) {
+            Some(staged) => {
+                view_model_owned = staged;
+                &view_model_owned
+            }
+            None => &arch_model,
+        }
+    };
 
     let probe_points = parse_probe_points(params)?;
     let probe_results: Vec<Value> = probe_points
@@ -123,6 +138,11 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
         // The ground plane out to the far plane is not a mesh: `meshes` and `parts` never count it.
         "horizon": u8::from(scene.horizon.is_some()),
     });
+    if params.get("stage").is_some() {
+        if let Value::Object(obj) = &mut reply {
+            obj.insert("stage".to_string(), json!(super::stage_param::stage_word(stage)));
+        }
+    }
     if let (Some(points), Value::Object(obj)) = (ceiling_points, &mut reply) {
         let zs: Vec<Value> = points
             .iter()

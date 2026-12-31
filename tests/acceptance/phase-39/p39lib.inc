@@ -43,6 +43,27 @@ def st_wall_status(rows, nth=-1):
     return {row['id']: row.get('status') for row in objects_named(inspected(rows, nth), 'walls', 'walls')}
 
 
+def st_wall_handles(setup):
+    """{wall id: handle} of the walls `setup` draws, from one inspect of it."""
+    rows = st_go(setup + [ST_INSPECT], "wall handles")
+    return {row['id']: row['handle'] for row in objects_named(inspected(rows), 'walls', 'walls')}
+
+
+def st_room_at(rows, x, nth=-1):
+    """The room of the nth inspect whose polygon contains (x, 4) — House H rooms run north-south."""
+    for r in objects_named(inspected(rows, nth), 'rooms', 'rooms'):
+        poly = [(p[0], p[1]) for p in r['polygon']]
+        inside, j = False, len(poly) - 1
+        for i in range(len(poly)):
+            (xi, yi), (xj, yj) = poly[i], poly[j]
+            if (yi > 4) != (yj > 4) and x < (xj - xi) * (4 - yi) / (yj - yi) + xi:
+                inside = not inside
+            j = i
+        if inside:
+            return r
+    fail(f"no room contains x = {x} at y = 4: {[r['id'] for r in objects_named(inspected(rows, nth), 'rooms', 'rooms')]}")
+
+
 def st_has_status(rows, nth=-1):
     """Whether any wall or opening row of the nth inspect reply carries a status key."""
     insp = inspected(rows, nth)

@@ -522,6 +522,23 @@ impl Scene3d {
         // The scene is of the house as it will be: existing and new objects only.
         let staged = cadcraft_arch::stage::at_stage(model, cadcraft_arch::stage::Stage::After);
         let model = staged.as_ref().unwrap_or(model);
+        Self::build_staged(model)
+    }
+
+    /// Build the scene of `model` as `stage`: `After` as [`build`](Self::build), `AsBuilt` from
+    /// the kept rooms and roofs on the walls that stood before the remodel.
+    pub fn build_at(model: &ArchModel, stage: cadcraft_arch::stage::Stage) -> Scene3d {
+        match stage {
+            cadcraft_arch::stage::Stage::After => Self::build(model),
+            cadcraft_arch::stage::Stage::AsBuilt => {
+                let model = cadcraft_arch::stage::as_built_model(model);
+                Self::build_staged(&model)
+            }
+        }
+    }
+
+    /// Build a scene from a model that is already the stage to show: no staging is done here.
+    fn build_staged(model: &ArchModel) -> Scene3d {
         let mut scene = incremental::Sections::make(model, None).into_scene(model);
         scene.horizon = site::horizon_mesh(model);
         fill_materials(model, &mut scene);
@@ -950,6 +967,11 @@ fn mesh_xy_bounds(mesh: &Mesh) -> Bounds2 {
 /// Top-level convenience wrapping [`Scene3d::build`].
 pub fn build(model: &ArchModel) -> Scene3d {
     Scene3d::build(model)
+}
+
+/// Build the full 3D scene of `model` as `stage` (see [`Scene3d::build_at`]).
+pub fn build_at(model: &ArchModel, stage: cadcraft_arch::stage::Stage) -> Scene3d {
+    Scene3d::build_at(model, stage)
 }
 
 /// Incremental rebuild that reuses unchanged meshes.

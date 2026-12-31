@@ -16,6 +16,7 @@ use crate::garage::GarageDoors;
 use crate::roof::{Footprint, outer_footprints, under_one_roof};
 
 mod ceiling;
+pub mod count;
 #[cfg(test)]
 mod fit_tests;
 mod floor;
@@ -33,6 +34,7 @@ mod wall;
 #[cfg(test)]
 mod wall_tests;
 
+pub use count::{CountRow, count};
 pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
 pub use member::{
     Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, edit_place, of_mesh, part_of, part_word, place_of,

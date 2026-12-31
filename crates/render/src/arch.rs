@@ -10,7 +10,7 @@ use crate::{DPrim, DisplayList, Kind, NO_LAYER, Options};
 
 use cadcraft_doc::arch::curve::WallPath;
 pub use cadcraft_doc::arch::roof_handle;
-use cadcraft_doc::arch::{Opening, OpeningKind, railing_handle, stair_handle};
+use cadcraft_doc::arch::{ObjectStatus, Opening, OpeningKind, PlanViewStage, railing_handle, stair_handle};
 pub use cadcraft_doc::{is_arch_handle, opening_handle, room_handle};
 
 /// Stable proxy handle for an architectural object: arch objects have no entity handle, so
@@ -109,15 +109,39 @@ pub fn build_arch(d: &Drawing, opts: &Options, plotting: bool) -> DisplayList {
     build_arch_with(d, plotting, &crate::arch_plan::plan_annotation(d), Scale::of_model(opts))
 }
 
+/// How a staged plan view draws an object by its remodel status. `Normal` is the
+/// drawing as it always has been; the other two only choose inks and fills, never geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StageLook {
+    Normal,
+    /// Demolished objects dashed in their own ink and hollow, everything else grey and hollow.
+    Demolition,
+    /// New objects in their own ink, everything else grey and hollow.
+    NewWork,
+}
+
+/// Grey for an existing object in a stage view: a true colour, so it stays grey on any layer.
+fn grey_ink() -> crate::Ink {
+    crate::ink(Color::True(Rgb(128, 128, 128)), Color::Index(7), Color::Index(7))
+}
+
 /// [`build_arch`] with the plan annotation given (the active view's, made at `plan_level`) and the scale it is drawn
 /// at.
 pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::plan::PlanAnnotation, scale: Scale) -> DisplayList {
-    // The plan is of the house as it will be: existing and new objects only. Take the copy
-    // once here and draw the staged drawing throughout, so the walls join without the
-    // demolished ones and their openings go with them.
+    // The stage comes from the view being drawn, never from the session: a sheet viewport
+    // sets `active_plan_view` to its own view before calling, so each viewport stages
+    // itself. With no stage the plan is the After house, as before.
+    let stage = cadcraft_arch::plan::active_view(&d.arch).and_then(|v| v.stage);
+    let (staged, look) = match stage {
+        Some(PlanViewStage::AsBuilt) => (Some(cadcraft_arch::stage::as_built_model(&d.arch)), StageLook::Normal),
+        Some(PlanViewStage::Demolition) => (Some(cadcraft_arch::stage::as_built_model(&d.arch)), StageLook::Demolition),
+        Some(PlanViewStage::NewWork) => (cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After), StageLook::NewWork),
+        None => (cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After), StageLook::Normal),
+    };
+    // Statuses are read from the drawing as stored; keep it only for a look that uses them.
+    let stored_arch = if look == StageLook::Normal { None } else { Some(d.arch.clone()) };
     let mut owned: Option<Drawing> = None;
     let mut owned_ann: Option<cadcraft_arch::plan::PlanAnnotation> = None;
-    let staged = cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After);
     let d = match &staged {
         Some(arch) => {
             let mut staged_drawing = d.clone();
@@ -142,8 +166,12 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
     push_opening_symbols(d, &mut list, plotting);
 
     // Plan annotation: labels (room names and the view's extras), then the lines (roof linework
-    // and the view's overlays), as `cadcraft_arch::plan::annotate` made them.
-    crate::arch_plan::push_plan_labels(d, &mut list, plotting, ann);
+    // and the view's overlays), as `cadcraft_arch::plan::annotate` made them. The label range is
+    // remembered: a stage look re-inks an object's lines by handle, never its labels.
+    let labels = list.prims.len()..{
+        crate::arch_plan::push_plan_labels(d, &mut list, plotting, ann);
+        list.prims.len()
+    };
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, false);
 
     push_stairs(d, &mut list, plotting);
@@ -160,6 +188,11 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
     crate::arch_framing::push_framing(d, &mut list, plotting);
     crate::arch_framing::push_frame(d, &mut list, plotting, house.as_ref());
 
+    // One place for the stage look: every object's lines are in the list now, so re-ink them by
+    // handle from the drawing as stored. As-built and stage-less plans never reach here.
+    if let Some(stored) = &stored_arch {
+        apply_stage_look(&mut list, look, stored, labels);
+    }
     list
 }
 
@@ -309,6 +342,202 @@ fn push_wall(
         if edge.iter().all(|p| p.is_finite()) {
             push_polyline_with_transparency(list, handle, ink, &edge, transparency);
         }
+    }
+}
+
+/// Dash length and gap of a demolished object's outline, metres.
+const DASH: f64 = 0.15;
+const GAP: f64 = 0.1;
+/// A line needing more dashes than this is drawn solid.
+const MAX_DASHES: f64 = 10_000.0;
+
+/// Whether `pts` needs more dashes than [`MAX_DASHES`] allows.
+fn too_many_dashes(pts: &[Vec2]) -> bool {
+    let total: f64 = pts.windows(2).map(|w| w[1].dist(w[0])).sum();
+    !total.is_finite() || total / (DASH + GAP) > MAX_DASHES
+}
+
+/// The dash pieces of `pts`: the [`DASH`]/[`GAP`] pattern running on along the whole polyline,
+/// so a chord shorter than one dash does not restart it (an arc of short chords would come out
+/// solid). A piece is cut at a vertex, but the pattern carries over it. Callers keep
+/// [`too_many_dashes`] polylines solid instead.
+fn dash_pieces(pts: &[Vec2]) -> Vec<Vec<Vec2>> {
+    let period = DASH + GAP;
+    let mut pieces = Vec::new();
+    let mut phase = 0.0; // distance into the dash/gap period at the current point
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = a.dist(b);
+        if !(len >= 1e-12) || !len.is_finite() {
+            continue;
+        }
+        let dir = (b - a) * (1.0 / len);
+        let mut at = a;
+        let mut left = len;
+        while left > 1e-12 {
+            let in_dash = phase < DASH;
+            let step = (if in_dash { DASH - phase } else { period - phase }).min(left);
+            if step <= 1e-12 {
+                phase = if in_dash { DASH } else { 0.0 };
+                continue;
+            }
+            if in_dash {
+                pieces.push(vec![at, at + dir * step]);
+            }
+            at += dir * step;
+            left -= step;
+            phase += step;
+            if phase >= period - 1e-12 {
+                phase = 0.0;
+            }
+        }
+    }
+    pieces
+}
+
+/// `pts` as dash pieces of [`DASH`] metres, each its own prim on `handle` so picking still
+/// resolves to the object.
+fn push_dashed_polyline(list: &mut DisplayList, handle: Handle, ink: &crate::Ink, pts: &[Vec2], transparency: u8) {
+    if too_many_dashes(pts) {
+        push_polyline_with_transparency(list, handle, ink, pts, transparency);
+        return;
+    }
+    for piece in dash_pieces(pts) {
+        push_polyline_with_transparency(list, handle, ink, &piece, transparency);
+    }
+}
+
+/// What the stage look does with one object's prims.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StageRestyle {
+    /// As drawn.
+    Keep,
+    /// Grey and hollow: what stays in either stage view.
+    Grey,
+    /// Dashed in its own ink and hollow: what goes in the demolition view.
+    Dashed,
+}
+
+/// The stage look for the object `kind`/`id` in `stored` (the drawing as stored, whose marks
+/// the staged copy has taken out). Views and rooms that are not decks keep their ink: a view's
+/// prims are its dimensions and callouts, a room's are its labels.
+fn stage_restyle(look: StageLook, stored: &cadcraft_doc::arch::ArchModel, kind: &str, id: cadcraft_doc::ArchId) -> StageRestyle {
+    if kind == "view" {
+        return StageRestyle::Keep;
+    }
+    if kind == "room" && !stored.room(id).is_some_and(|r| r.room_type == cadcraft_doc::arch::RoomType::Deck) {
+        return StageRestyle::Keep;
+    }
+    match stored.effective_status(kind, id) {
+        // New work keeps its ink in the new view; in the demolition view it is not there.
+        Some(ObjectStatus::New) if look == StageLook::NewWork => StageRestyle::Keep,
+        // Demolished work is dashed in the demolition view; in the new view it is not there.
+        Some(ObjectStatus::Demolish) if look == StageLook::Demolition => StageRestyle::Dashed,
+        // Existing, unmarked, or a kind with no status of its own: grey in both stage views.
+        _ => StageRestyle::Grey,
+    }
+}
+
+/// Re-ink every prim of `list` for a demolition or new-work view, by its handle and the mark
+/// the object carries in `stored`. Fills go with grey and dashed prims, so the stage views are
+/// hollow; new work keeps its fills. `labels` are the prims `push_plan_labels` made: room
+/// labels, dimensions and marks keep their ink.
+fn apply_stage_look(list: &mut DisplayList, look: StageLook, stored: &cadcraft_doc::arch::ArchModel, labels: std::ops::Range<usize>) {
+    let old = std::mem::take(&mut list.prims);
+    let had_layers = list.prim_layers.len() == old.len();
+    let old_layers = if had_layers { std::mem::take(&mut list.prim_layers) } else { Vec::new() };
+    let had_pens = list.pens.len() == old.len();
+    let old_pens = if had_pens { std::mem::take(&mut list.pens) } else { Vec::new() };
+    let mut first_new: Vec<Option<usize>> = Vec::with_capacity(old.len());
+    for (i, prim) in old.iter().enumerate() {
+        let restyle = if labels.contains(&i) {
+            StageRestyle::Keep
+        } else {
+            cadcraft_doc::arch::arch_object(prim.handle).map_or(StageRestyle::Keep, |o| stage_restyle(look, stored, o.kind, o.id))
+        };
+        let mut keep_original = false;
+        match (prim.kind, restyle) {
+            (Kind::Tris, StageRestyle::Grey | StageRestyle::Dashed) => {
+                // Hollow: the fill goes, the outline below stays.
+                first_new.push(None);
+            }
+            (Kind::Polyline, StageRestyle::Grey) => {
+                let points = list.points(prim).to_vec();
+                let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
+                list.verts.extend_from_slice(&points);
+                list.prims.push(DPrim {
+                    handle: prim.handle,
+                    color: Rgb(128, 128, 128),
+                    aci7: false,
+                    lw: prim.lw,
+                    transparency: prim.transparency,
+                    kind: Kind::Polyline,
+                    start,
+                    len: u32::try_from(points.len()).unwrap_or(u32::MAX),
+                });
+                if had_layers {
+                    list.prim_layers.push(old_layers[i]);
+                }
+                if had_pens {
+                    list.pens.push(old_pens[i].clone());
+                }
+                first_new.push(Some(list.prims.len() - 1));
+            }
+            (Kind::Polyline, StageRestyle::Dashed) => {
+                let points = list.points(prim).to_vec();
+                if too_many_dashes(&points) {
+                    keep_original = true;
+                } else {
+                    let before = list.prims.len();
+                    for piece in dash_pieces(&points) {
+                        let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
+                        list.verts.extend_from_slice(&piece);
+                        list.prims.push(DPrim {
+                            handle: prim.handle,
+                            color: prim.color,
+                            aci7: prim.aci7,
+                            lw: prim.lw,
+                            transparency: prim.transparency,
+                            kind: Kind::Polyline,
+                            start,
+                            len: u32::try_from(piece.len()).unwrap_or(u32::MAX),
+                        });
+                        if had_layers {
+                            list.prim_layers.push(old_layers[i]);
+                        }
+                        if had_pens {
+                            list.pens.push(old_pens[i].clone());
+                        }
+                    }
+                    first_new.push(if list.prims.len() > before { Some(before) } else { None });
+                }
+            }
+            _ => keep_original = true,
+        }
+        if keep_original {
+            list.prims.push(*prim);
+            if had_layers {
+                list.prim_layers.push(old_layers[i]);
+            }
+            if had_pens {
+                list.pens.push(old_pens[i].clone());
+            }
+            first_new.push(Some(list.prims.len() - 1));
+        }
+    }
+    // Plot texts name a prim by index; follow it to its first replacement, or drop it.
+    if !list.texts.is_empty() {
+        let mut kept = Vec::with_capacity(list.texts.len());
+        for mut t in std::mem::take(&mut list.texts) {
+            if t.prim < crate::display::PlotText::CLIPPED {
+                match first_new.get(t.prim as usize).and_then(|f| *f) {
+                    Some(n) => t.prim = n as u32,
+                    None => continue,
+                }
+            }
+            kept.push(t);
+        }
+        list.texts = kept;
     }
 }
 
@@ -2852,6 +3081,31 @@ mod tests {
         assert!(list.prims.is_empty(), "zero thickness wall should be skipped");
     }
 
+    /// A wall stored carrying an id the counter did not give it is drawn only under the id the
+    /// counter gave: nothing takes the stored id's handle.
+    #[test]
+    fn a_wall_pushed_with_a_foreign_id_draws_under_its_own_handle() {
+        let mut d = Drawing::new_metric();
+        let id = d.arch.push_wall(Wall {
+            id: ArchId(42),
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        assert_eq!(id, ArchId(0), "push_wall gives the wall the counter's id");
+        assert!(d.arch.wall(ArchId(0)).is_some() && !d.arch.wall(ArchId(42)).is_some());
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+
+        let h = arch_handle(ArchId(0));
+        let foreign = arch_handle(ArchId(42));
+        assert!(!list.prims.is_empty(), "the wall drew nothing");
+        assert!(list.prims.iter().any(|p| p.handle == h), "no prim under the wall's own handle");
+        assert!(!list.prims.iter().any(|p| p.handle == foreign), "nothing may be drawn under the stored id");
+    }
+
     #[test]
     fn plan_poché_nan_thickness_is_skipped() {
         let mut d = Drawing::new_metric();
@@ -2859,5 +3113,232 @@ mod tests {
         d.touch_arch();
         let list = build_arch(&d, &Options::default(), false);
         assert!(list.prims.is_empty(), "NaN thickness wall should be skipped");
+    }
+
+    /// House H with W (w4) demolished and a new wall (w5) at x = 3, and one stage view open.
+    fn staged_house(stage: cadcraft_doc::arch::PlanViewStage) -> Drawing {
+        let mut d = Drawing::new_metric();
+        for (a, b) in [((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 8.0)), ((10.0, 8.0), (0.0, 8.0)), ((0.0, 8.0), (0.0, 0.0))] {
+            d.arch.add_wall(wall(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), 0.2));
+        }
+        d.arch.add_wall(wall(Vec2::new(6.0, 0.0), Vec2::new(6.0, 8.0), 0.2));
+        d.arch.add_wall(wall(Vec2::new(3.0, 0.0), Vec2::new(3.0, 8.0), 0.2));
+        d.arch.set_status("wall", ArchId(4), Some(ObjectStatus::Demolish));
+        d.arch.set_status("wall", ArchId(5), Some(ObjectStatus::New));
+        d.arch.plan_views.push(cadcraft_doc::arch::PlanView { name: "Stage".into(), stage: Some(stage), ..Default::default() });
+        d.arch.active_plan_view = Some("Stage".into());
+        d.touch_arch();
+        d
+    }
+
+    fn prims_for<'a>(list: &'a DisplayList, id: ArchId) -> Vec<&'a DPrim> {
+        list.prims.iter().filter(|p| p.handle == arch_handle(id)).collect()
+    }
+
+    #[test]
+    fn demolition_dashes_the_demolished_wall_and_greys_the_rest() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let d = staged_house(PlanViewStage::Demolition);
+        let list = build_arch(&d, &Options::default(), false);
+        let w4 = prims_for(&list, ArchId(4));
+        assert!(w4.len() > 20, "the demolished wall is dash pieces, each pickable: {}", w4.len());
+        assert!(w4.iter().all(|p| p.kind == Kind::Polyline && p.len == 2), "demolished outline is dashes, not a solid ring");
+        let w0 = prims_for(&list, ArchId(0));
+        assert!(w0.iter().any(|p| p.kind == Kind::Polyline && p.color == Rgb(128, 128, 128)), "existing walls are grey");
+        assert!(w0.iter().all(|p| p.kind != Kind::Tris) && w4.iter().all(|p| p.kind != Kind::Tris), "stage walls are hollow");
+        assert!(prims_for(&list, ArchId(5)).is_empty(), "the new wall is not in the demolition view");
+    }
+
+    #[test]
+    fn new_work_fills_the_new_wall_and_greys_the_rest() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let d = staged_house(PlanViewStage::NewWork);
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(prims_for(&list, ArchId(5)).iter().any(|p| p.kind == Kind::Tris), "the new wall is filled");
+        let w0 = prims_for(&list, ArchId(0));
+        assert!(w0.iter().any(|p| p.kind == Kind::Polyline && p.color == Rgb(128, 128, 128)) && w0.iter().all(|p| p.kind != Kind::Tris));
+        assert!(prims_for(&list, ArchId(4)).is_empty(), "the demolished wall is not in the new view");
+    }
+
+    #[test]
+    fn as_built_draws_the_demolished_wall_solid_and_no_new_wall() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let d = staged_house(PlanViewStage::AsBuilt);
+        let list = build_arch(&d, &Options::default(), false);
+        let w4 = prims_for(&list, ArchId(4));
+        assert!(w4.iter().any(|p| p.kind == Kind::Tris) && w4.iter().any(|p| p.kind == Kind::Polyline && p.len > 2), "as built is the normal look");
+        assert!(prims_for(&list, ArchId(5)).is_empty());
+    }
+
+    #[test]
+    fn a_demolished_door_is_dashed_in_demolition_and_gone_in_new_work() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let mut d = Drawing::new_metric();
+        for (a, b) in [((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 8.0)), ((10.0, 8.0), (0.0, 8.0)), ((0.0, 8.0), (0.0, 0.0))] {
+            d.arch.add_wall(wall(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), 0.2));
+        }
+        d.arch.push_opening(Opening::new(ArchId(0), 2.0, 1.0, 2.1, OpeningKind::Door));
+        d.arch.set_status("opening", ArchId(0), Some(ObjectStatus::Demolish));
+        let open = |d: &mut Drawing, stage: PlanViewStage| {
+            d.arch.plan_views.push(cadcraft_doc::arch::PlanView { name: "Stage".into(), stage: Some(stage), ..Default::default() });
+            d.arch.active_plan_view = Some("Stage".into());
+        };
+        open(&mut d, PlanViewStage::Demolition);
+        let list = build_arch(&d, &Options::default(), false);
+        let door: Vec<&DPrim> = list.prims.iter().filter(|p| p.handle == opening_handle(ArchId(0))).collect();
+        assert!(door.len() >= 4 && door.iter().all(|p| p.len == 2), "the demolished door is dashes on its own handle: {}", door.len());
+        d.arch.plan_view_mut("Stage").unwrap().stage = Some(PlanViewStage::NewWork);
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(list.prims.iter().all(|p| p.handle != opening_handle(ArchId(0))), "the demolished door is gone in the new view");
+        // The host wall's outline runs straight across the door's place: one polyline, no gap edges.
+        let w0: Vec<&DPrim> = prims_for(&list, ArchId(0)).into_iter().filter(|p| p.kind == Kind::Polyline).collect();
+        assert_eq!(w0.len(), 1, "a closed wall has only its outline: {}", w0.len());
+    }
+
+    /// A demolished door's swing is an arc of chords each shorter than one dash: the dash pattern
+    /// runs on along the whole polyline, so no gap-free run is longer than one dash.
+    #[test]
+    fn dashed_polyline_keeps_one_pattern_across_short_chords() {
+        let ink = grey_ink();
+        let mut list = DisplayList::default();
+        let pts: Vec<Vec2> = (0..=48).map(|i| Vec2::from_angle(i as f64 * std::f64::consts::TAU / 48.0)).collect();
+        push_dashed_polyline(&mut list, Handle(1), &ink, &pts, 0);
+        assert!(list.prims.len() > 8, "a circle of short chords is many dash pieces: {}", list.prims.len());
+        assert!(list.prims.iter().all(|p| p.kind == Kind::Polyline && p.len == 2), "each dash piece is one segment");
+        // Consecutive pieces that touch end to start are one gap-free run.
+        let mut run = 0.0;
+        let mut prev_end: Option<Vec2> = None;
+        for p in &list.prims {
+            let (a, b) = (list.verts[p.start as usize], list.verts[(p.start + 1) as usize]);
+            if prev_end.is_some_and(|e| e.dist(a) < 1e-9) {
+                run += a.dist(b);
+            } else {
+                run = a.dist(b);
+            }
+            assert!(run <= DASH + 1e-9, "gap-free run {run} is longer than one dash");
+            prev_end = Some(b);
+        }
+    }
+
+    /// The demolition look by handle: a demolished cabinet, post and roof are dashed in their own
+    /// ink, an existing stair and fixture are grey, and a room label keeps its ink.
+    #[test]
+    fn demolition_look_reaches_cabinets_stairs_fixtures_posts_and_roofs() {
+        use cadcraft_doc::arch::{
+            CabinetKind, FixtureKind, Post, Roof, RoofEdge, RoofEdgeKind, Room, Stair, cabinet_handle, fixture_handle, post_handle, roof_handle,
+            stair_handle,
+        };
+        let mut d = staged_house(PlanViewStage::Demolition);
+        // staged_house already marks w4 demolish and w5 new; add the other kinds.
+        let cid = d.arch.push_cabinet(cadcraft_arch::casework::cabinet_defaults(CabinetKind::Base));
+        let sid = d.arch.push_stair(Stair {
+            run: 1.0,
+            tread_depth: 0.25,
+            width: 1.0,
+            well: vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 1.0)],
+            ..Stair::default()
+        });
+        let fid = d.arch.push_fixture(cadcraft_arch::casework::fixture_defaults(FixtureKind::Sink));
+        let pid = d.arch.push_post(Post::default());
+        let rid = d.arch.push_roof(Roof {
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), ..RoofEdge::default() }],
+            ..Roof::default()
+        });
+        d.arch.push_room(Room {
+            polygon: vec![Vec2::new(1.0, 1.0), Vec2::new(5.0, 1.0), Vec2::new(5.0, 3.0), Vec2::new(1.0, 3.0)],
+            name: "Hall".into(),
+            ..Room::default()
+        });
+        d.arch.set_status("cabinet", cid, Some(ObjectStatus::Demolish));
+        d.arch.set_status("post", pid, Some(ObjectStatus::Demolish));
+        d.arch.set_status("roof", rid, Some(ObjectStatus::Demolish));
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+        let of = |h: Handle| list.prims.iter().filter(|p| p.handle == h).collect::<Vec<_>>();
+        let cab = of(cabinet_handle(cid));
+        assert!(
+            cab.len() > 2 && cab.iter().all(|p| p.kind == Kind::Polyline && p.len == 2 && p.color != Rgb(128, 128, 128)),
+            "a demolished cabinet is dashed in its own ink: {}",
+            cab.len()
+        );
+        let stair = of(stair_handle(sid));
+        assert!(!stair.is_empty() && stair.iter().all(|p| p.color == Rgb(128, 128, 128)), "an existing stair is grey");
+        let fix = of(fixture_handle(fid));
+        assert!(!fix.is_empty() && fix.iter().all(|p| p.color == Rgb(128, 128, 128)), "an existing fixture is grey");
+        let post = of(post_handle(pid));
+        assert!(post.iter().all(|p| p.kind != Kind::Tris && p.color != Rgb(128, 128, 128)), "a demolished post is hollow and in its own ink");
+        assert!(post.iter().all(|p| p.len == 2), "a demolished post's outlines are dash pieces");
+        let roof = of(roof_handle(rid));
+        assert!(
+            roof.len() > 4 && roof.iter().all(|p| p.len == 2 && p.color != Rgb(128, 128, 128)),
+            "a demolished roof's lines are dashed in their own ink: {}",
+            roof.len()
+        );
+        let label = of(room_handle(ArchId(0)));
+        assert!(!label.is_empty() && label.iter().all(|p| p.color != Rgb(128, 128, 128)), "a room label keeps its ink");
+    }
+
+    /// The new-work look by handle: a new cabinet keeps its ink and an existing stair is grey;
+    /// things without a status count as existing and are grey too.
+    #[test]
+    fn new_work_look_greys_existing_and_statusless_objects() {
+        use cadcraft_doc::arch::{
+            CabinetKind, ElectricalDevice, ElectricalKind, FixtureKind, Furnishing, LightFixture, Plant, Stair, WallSide, cabinet_handle,
+            electrical_handle, fixture_handle, furnishing_handle, light_handle, plant_handle, stair_handle,
+        };
+        let mut d = staged_house(PlanViewStage::NewWork);
+        let cid = d.arch.push_cabinet(cadcraft_arch::casework::cabinet_defaults(CabinetKind::Base));
+        let sid = d.arch.push_stair(Stair {
+            run: 1.0,
+            tread_depth: 0.25,
+            width: 1.0,
+            well: vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(2.0, 1.0)],
+            ..Stair::default()
+        });
+        let fid = d.arch.push_fixture(cadcraft_arch::casework::fixture_defaults(FixtureKind::Sink));
+        let lid = ArchId(0);
+        d.arch.lights.push(LightFixture::new(lid, "Pot", Vec2::new(2.0, 2.0)));
+        d.arch.plants.push(Plant { id: ArchId(0), species: "Sugar Maple".into(), position: Vec2::new(8.0, 6.0), age: 5.0, ..Default::default() });
+        d.arch.furnishings.push(Furnishing {
+            id: ArchId(0),
+            category: "Furniture".into(),
+            symbol_type: "chair".into(),
+            size: [1.0, 1.0, 1.0],
+            ..Default::default()
+        });
+        d.arch.electrical.push(ElectricalDevice {
+            id: ArchId(0),
+            kind: ElectricalKind::Duplex,
+            wall: ArchId(0),
+            side: WallSide::Left,
+            offset: 1.0,
+            height: 0.3,
+            level: 0,
+            ..Default::default()
+        });
+        d.arch.set_status("cabinet", cid, Some(ObjectStatus::New));
+        d.arch.set_status("fixture", fid, Some(ObjectStatus::New));
+        d.touch_arch();
+        let list = build_arch(&d, &Options::default(), false);
+        let of = |h: Handle| list.prims.iter().filter(|p| p.handle == h).collect::<Vec<_>>();
+        assert!(of(cabinet_handle(cid)).iter().any(|p| p.color != Rgb(128, 128, 128)), "a new cabinet keeps its ink");
+        assert!(of(fixture_handle(fid)).iter().any(|p| p.color != Rgb(128, 128, 128)), "a new fixture keeps its ink");
+        assert!(
+            !of(stair_handle(sid)).is_empty() && of(stair_handle(sid)).iter().all(|p| p.color == Rgb(128, 128, 128)),
+            "an existing stair is grey in new work"
+        );
+        for (h, what) in [
+            (light_handle(lid), "light"),
+            (plant_handle(ArchId(0)), "plant"),
+            (furnishing_handle(ArchId(0)), "furnishing"),
+            (electrical_handle(ArchId(0)), "electrical"),
+        ] {
+            let prims = of(h);
+            assert!(
+                !prims.is_empty() && prims.iter().all(|p| p.color == Rgb(128, 128, 128)),
+                "a {what} without a status is grey in new work: {}",
+                prims.len()
+            );
+        }
     }
 }
