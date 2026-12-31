@@ -706,10 +706,66 @@ mod tests {
 
     #[test]
     fn empty_drawing_has_no_items() {
-        let d = Drawing::new_metric();
+        let mut d = Drawing::new_metric();
+        // A new metric drawing has a default level. Clear it to test truly empty.
+        d.arch.levels.clear();
         let items = project_items(&d, &Space::Model);
-        assert!(items.is_empty());
+        assert!(items.is_empty(), "items: {:?}", items);
         assert!(group_of(&d, ProjectGroup::Floors).is_empty());
+    }
+
+    #[test]
+    fn pins_are_truncated_at_max_pins() {
+        let mut d = Drawing::new_metric();
+        d.arch.plan_views.clear();
+        // Add enough plan views to exceed MAX_PINS
+        for i in 0..(ArchModel::MAX_PINS + 10) {
+            d.arch.plan_views.push(PlanView { name: format!("Plan {}", i), ..Default::default() });
+        }
+        // Pin all of them
+        d.arch.project_pins = (0..(ArchModel::MAX_PINS + 10)).map(|i| format!("plan:Plan {}", i)).collect();
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should only contain MAX_PINS items
+        assert_eq!(pinned.len(), ArchModel::MAX_PINS, "pinned count should be capped");
+
+        // The first MAX_PINS pins should be present
+        for i in 0..ArchModel::MAX_PINS {
+            assert!(pinned.contains(&format!("plan:Plan {}", i)), "missing pin {}", i);
+        }
+        // The last ones should not be
+        assert!(!pinned.contains(&format!("plan:Plan {}", ArchModel::MAX_PINS)), "pin beyond cap should be missing");
+    }
+
+    #[test]
+    fn project_ref_parse_splits_at_first_colon() {
+        // Key contains a colon
+        let parsed = ProjectRef::parse("plan:my:plan").expect("parse");
+        assert_eq!(parsed.kind, ProjectKind::Plan);
+        assert_eq!(parsed.key, "my:plan");
+
+        // Invalid kind
+        assert!(ProjectRef::parse("bad:key").is_none());
+
+        // Empty key
+        assert!(ProjectRef::parse("plan:").is_none());
+
+        // Empty string
+        assert!(ProjectRef::parse("").is_none());
+    }
+
+    #[test]
+    fn layout_exists_check_works() {
+        let mut d = Drawing::new_metric();
+        d.layouts.push(crate::Layout::new("TestLayout", 0));
+
+        let item = ProjectRef { kind: ProjectKind::Layout, key: "TestLayout".into() };
+        assert!(item.exists(&d), "layout should exist");
+
+        let missing = ProjectRef { kind: ProjectKind::Layout, key: "Missing".into() };
+        assert!(!missing.exists(&d), "missing layout should not exist");
     }
 
     #[test]
