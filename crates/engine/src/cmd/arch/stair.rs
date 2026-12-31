@@ -557,8 +557,12 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     let direction = parse_direction("stair", p)?;
     let width = parse_width("stair", p)?.unwrap_or(1.0);
 
-    // --- shape, turn and split: unknown names refused ---
-    let shape = ShapeEdit::parse("stair", p)?;
+    // --- shape, turn and split: unknown names refused. `fit` is a `stair.edit` key alone. ---
+    let mut shape_params = p.clone();
+    if let Some(o) = shape_params.as_object_mut() {
+        o.remove("fit");
+    }
+    let shape = ShapeEdit::parse("stair", &shape_params)?;
 
     // --- phase-17 detail: validated before anything is written ---
     let detail = Detail::parse("stair", p)?;
@@ -1352,7 +1356,8 @@ mod tests {
         let mut s = two_level_session();
         s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
         let before = s.doc().unwrap().arch.stairs[0].clone();
-        assert_eq!((before.risers, before.rise), (16, 2.7));
+        assert_eq!(before.risers, 16);
+        assert!((before.rise - 2.7).abs() < 1e-9, "{}", before.rise);
         // A rise of its own, then back to the floor above.
         s.execute("stair.edit", &json!({"id": "s0", "totalRise": 4.0})).unwrap();
         let edited = s.doc().unwrap().arch.stairs[0].clone();
