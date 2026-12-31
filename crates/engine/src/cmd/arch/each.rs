@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value, json};
 
 use crate::Result;
-use crate::cmd::{CommandSpec, bad};
-use crate::session::Session;
+use crate::Session;
+use crate::cmd::{CommandSpec, bad, find_command};
 
 /// Commands that `arch.each` can run on a list of ids.
 const COMMANDS: &[&str] = &[
@@ -76,7 +76,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let before = s.state()?.doc.clone();
     let mut changed = Vec::new();
     let mut replies = Vec::new();
-    let spec = crate::cmd::find_command(cmd).ok_or_else(|| bad("arch.each", format!("unknown command {cmd}")))?;
+    let spec = find_command(cmd).ok_or_else(|| bad("arch.each", format!("unknown command {cmd}")))?;
 
     for id in &ids {
         let mut obj = params_obj.clone();
