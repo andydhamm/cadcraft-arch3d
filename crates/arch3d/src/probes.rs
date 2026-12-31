@@ -106,9 +106,12 @@ pub fn probe_illuminance(scene: &Scene3d, point: Vec3, normal: Vec3, settings: &
             ..ProbeAnswer::default()
         };
     };
-    let rgb = grid.at(point, normal);
-    let lux = rgb.map(luminance).unwrap_or(0.0);
-    ProbeAnswer { rgb, lux, in_room: true, stats: grid.stats(start.elapsed().as_secs_f64(), threads) }
+    let Some(rgb) = grid.at(point, normal) else {
+        // In a space, but its room has no grid (no ceiling space): the probes cannot answer
+        // there, and the caller gives the direct light instead.
+        return ProbeAnswer { in_room: false, stats: grid.stats(start.elapsed().as_secs_f64(), threads), ..ProbeAnswer::default() };
+    };
+    ProbeAnswer { rgb: Some(rgb), lux: luminance(rgb), in_room: true, stats: grid.stats(start.elapsed().as_secs_f64(), threads) }
 }
 
 fn luminance(c: [f64; 3]) -> f64 {
@@ -240,7 +243,11 @@ impl RoomGrid {
                 }
             }
         }
-        (weight_sum > 0.0).then(|| faces.map(|f| f.map(|v| v / weight_sum)))
+        if weight_sum > 0.0 {
+            return Some(faces.map(|f| f.map(|v| v / weight_sum)));
+        }
+        // No usable neighbour: the nearest usable probe of this room, or none.
+        self.faces_at(p)
     }
 
     /// The first-pass faces at `p`.
@@ -804,7 +811,12 @@ impl<'a> Solver<'a> {
             let info = self.rays.materials.get(hit.mesh);
             if info.is_some_and(|m| m.glass) && glass < GLASS_MAX {
                 glass += 1;
-                weight *= GLASS;
+                // Glass lets GLASS through at normal incidence, less at a steep angle:
+                // Schlick's approximation of Fresnel at the glazing IOR.
+                let cos_i = (-hit.normal.dot(dir)).clamp(0.0, 1.0);
+                let f0: f64 = ((1.756_f64 - 1.0) / (1.756_f64 + 1.0)).powi(2);
+                let fresnel = f0 + (1.0 - f0) * (1.0 - cos_i).powi(5);
+                weight *= GLASS * (1.0 - fresnel) / (1.0 - f0);
                 from = hit.point + dir * OFFSET;
                 continue;
             }
