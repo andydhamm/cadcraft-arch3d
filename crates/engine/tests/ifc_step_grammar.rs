@@ -355,6 +355,31 @@ fn parse_data(text: &str) -> Result<BTreeMap<u32, (String, Vec<Token>)>, String>
     Ok(instances)
 }
 
+/// FNV-1a (64-bit) over the export's bytes: a pinned hash needs no old program
+/// and no checksum crate, and any moved instance number changes it.
+fn fnv1a(text: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+#[test]
+fn an_unmarked_demo_house_export_is_the_bytes_it_wrote_before_phase_39() {
+    // `SOURCE_DATE_EPOCH=1793556000` (2026-11-01T18:00:00) and a fixed file
+    // name, so the header is fixed too. A drawing without marks must export
+    // exactly as before phase 39: property sets where they are asked for, in
+    // the same order, so every instance number is the old one.
+    let mut session = build_demo_house();
+    let drawing = session.doc().expect("a drawing");
+    let opts = cadcraft_io::ifc::IfcOptions { timestamp: 1_793_556_000, file_name: "demo.ifc".into(), ..Default::default() };
+    let text = cadcraft_io::ifc::write_drawing(drawing, &opts);
+    assert!(!text.contains("Status"), "the demo house has no marks");
+    assert_eq!(format!("{:#018x}", fnv1a(&text)), "0x94830869065e7785", "actual hash: {:#018x}", fnv1a(&text));
+}
+
 #[test]
 fn every_instance_of_the_demo_house_ifc_parses() {
     let mut session = build_demo_house();
