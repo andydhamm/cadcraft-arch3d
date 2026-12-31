@@ -423,4 +423,28 @@ rr = st_go(outer_only + ['roomdetect {}', cmd('arch.inspect', {"levels": True})]
 if marked_grade != inspected(rr).get('aboveGradeArea'):
     fail(f"the above-grade area of a marked house is the control's: {marked_grade} != {inspected(rr).get('aboveGradeArea')}")
 print("ok: sections and the above-grade area agree with a house where W was never drawn")
+
+# 16. Rooms stored before the mark follow the walls too. Mark W, no roomdetect: the rooms are the
+#     pre-mark ones, divided by W. Moving every wall by 100, or one outer wall by 1, takes them
+#     with the walls — they do not stay at the old faces. The merged room of a roomdetect after
+#     the mark follows the same way.
+handles = st_wall_handles(ST_HOUSE)
+move_all = cmd('move', {"handles": [handles[w] for w in ('w0', 'w1', 'w2', 'w3', 'w4')], "delta": [100, 0]})
+rr = st_go(ST_HOUSE + [MARK_W4, move_all, ROOM_INSPECT], "mark W, no roomdetect, move all by 100")
+if round(st_room_at(rr, 108.0)['interiorArea'], 4) != 29.64 or round(st_room_at(rr, 102.0)['interiorArea'], 4) != 45.24:
+    fail(f"the pre-mark rooms follow a move of every wall: {room_areas(rr)} at {[r['polygon'] for r in objects_named(inspected(rr), 'rooms', 'rooms')]}")
+rr = st_go(ST_HOUSE + [MARK_W4, cmd('arch.wall.move', {"id": "w1", "distance": 1}), ROOM_INSPECT],
+           "mark W, no roomdetect, move w1 by 1")
+if round(st_room_at(rr, 8.0)['interiorArea'], 4) != 21.84 or round(st_room_at(rr, 2.0)['interiorArea'], 4) != 45.24:
+    fail(f"the pre-mark east room follows its wall to x = 8.9: B 21.84, A 45.24: {room_areas(rr)}")
+rr = st_go(ST_HOUSE + [MARK_W4, 'roomdetect {}', move_all, ROOM_INSPECT],
+           "mark W, roomdetect, move all by 100")
+if room_areas(rr) != [(76.44, 76.44)] and room_areas(rr) != [(76.44, 86.4)]:
+    # The one merged room keeps its interior; its standard area is measured against the
+    # walls that stay (the outer faces), which a 100 m move does not change.
+    if len(room_areas(rr)) != 1 or round(room_areas(rr)[0][0], 4) != 76.44:
+        fail(f"the merged room follows a move of every wall: {room_areas(rr)}")
+if round(max(p[0] for p in st_room_at(rr, 108.0)['polygon']), 4) != 109.9:
+    fail(f"the merged room stands at the moved walls, not at the old ones: {st_room_at(rr, 108.0)['polygon']}")
+print("ok: rooms stored before the mark follow the walls, with or without a roomdetect")
 print("PASS 02")
