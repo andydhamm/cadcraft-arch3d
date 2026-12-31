@@ -1,5 +1,5 @@
 //! What is done with a selected roof or dormer: gutters on the roof, a dormer or skylight
-//! from it, and editing or deleting a dormer that is selected.
+//! from it, and deleting a dormer that is selected (its kind and sizes are in Properties).
 
 use serde_json::json;
 
@@ -38,16 +38,6 @@ pub(super) const ROWS: &[Action] = &[
         does: add_skylight,
     },
     Action {
-        id: "roofs.dormerEdit",
-        label: "Edit Dormer",
-        tip: "Change the dormer's kind and sizes",
-        icon: Icon::ArchDormer,
-        kinds: &["dormer"],
-        several: false,
-        command: "dormer.edit",
-        does: edit_dormer,
-    },
-    Action {
         id: "roofs.dormerDelete",
         label: "Delete Dormer",
         tip: "Take the dormer out of the roof",
@@ -75,14 +65,6 @@ fn add_dormer(_subject: &Subject) -> Does {
 /// Start the skylight tool; it asks where in the slope.
 fn add_skylight(_subject: &Subject) -> Does {
     Does::Start("skylight")
-}
-
-/// Edit the selected dormer; `dormer.edit` acts on the selection.
-fn edit_dormer(subject: &Subject) -> Does {
-    match subject.one() {
-        Some(id) => Does::Run { command: "dormer.edit", params: json!({ "id": id }), checked: None },
-        None => Does::No("Select one dormer"),
-    }
 }
 
 /// Delete the selected dormer.

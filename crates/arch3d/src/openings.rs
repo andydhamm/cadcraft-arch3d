@@ -158,7 +158,7 @@ fn track_step(o: &Opening) -> f64 {
 /// `b_center + b_dir * v + b_normal * b_tau`, and the `u` of that point on the first line.
 /// A line in plan: `center + dir * u + normal * tau`.
 #[derive(Clone, Copy)]
-struct FaceLine {
+pub(crate) struct FaceLine {
     center: Vec2,
     dir: Vec2,
     normal: Vec2,
@@ -166,11 +166,11 @@ struct FaceLine {
 }
 
 impl FaceLine {
-    fn new(center: Vec2, dir: Vec2, tau: f64) -> Self {
+    pub(crate) fn new(center: Vec2, dir: Vec2, tau: f64) -> Self {
         Self { center, dir, normal: dir.perp(), tau }
     }
     /// Where this line meets `other`, and the `u` of that point on this line.
-    fn meeting(self, other: Self) -> Option<(Vec2, f64)> {
+    pub(crate) fn meeting(self, other: Self) -> Option<(Vec2, f64)> {
         let rhs = (other.center - self.center) + other.normal * other.tau - self.normal * self.tau;
         let det = -self.dir.x * other.dir.y + self.dir.y * other.dir.x;
         if det.abs() < 1e-12 {
@@ -804,7 +804,7 @@ pub fn opening_meshes_with_corner(
     if let Some((_spec, meshes)) = projecting {
         ordered.extend(meshes);
     }
-    ordered.extend(crate::opening_dress::meshes(o, wall, (base, top), roof_top, kind_prefix));
+    ordered.extend(crate::opening_dress::meshes(o, wall, (base, top), roof_top, kind_prefix, corner.as_ref()));
     if let Some(place) = place {
         ordered.extend(crate::shutters::meshes(o, wall, (base, top), place));
     }

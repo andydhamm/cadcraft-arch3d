@@ -354,7 +354,7 @@ mod tests {
         cadcraft_doc::arch::arch_handle(id)
     }
 
-    /// A roof offers its gutters and the dormer tools; a dormer offers edit and delete; a
+    /// A roof offers its gutters and the dormer tools; a dormer can be deleted; a
     /// window offers the corner join and the take-apart.
     #[test]
     fn the_phase_40_details_have_rows_for_their_selection() {
@@ -377,9 +377,7 @@ mod tests {
             assert!(roof.contains(&id), "a roof offers {id}: {roof:?}");
         }
         let dormer = offered(&mut app, cadcraft_doc::arch::dormer_handle(ArchId(0)));
-        for id in ["roofs.dormerEdit", "roofs.dormerDelete"] {
-            assert!(dormer.contains(&id), "a dormer offers {id}: {dormer:?}");
-        }
+        assert!(dormer.contains(&"roofs.dormerDelete"), "a dormer can be deleted: {dormer:?}");
         let window = offered(&mut app, cadcraft_doc::arch::opening_handle(ArchId(0)));
         for id in ["openings.shutters", "openings.windowBox", "openings.corner", "openings.uncorner"] {
             assert!(window.contains(&id), "a window offers {id}: {window:?}");

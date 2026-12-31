@@ -2300,14 +2300,8 @@ menu	View	视图
 	Take a corner window apart into two ordinary windows	将角落窗拆分为两个普通窗户
 	Put a dormer in the roof's slope	在屋顶坡面上放置老虎窗
 	Put a skylight in the roof's slope	在屋顶坡面上放置天窗
-	Change the dormer's kind and sizes	更改老虎窗的类型和尺寸
 	Take the dormer out of the roof	从屋顶中移除老虎窗
-	Turn this roof's gutters on or off	打开或关闭此屋顶的檐沟
 	Gutters work on one roof at a time	檐沟一次只适用于一个屋顶
-	Start the dormer tool; it asks where in the slope	启动老虎窗工具；它会询问坡面上的位置
-	Start the skylight tool; it asks where in the slope	启动天窗工具；它会询问坡面上的位置
-	Edit the selected dormer; `dormer.edit` acts on the selection	编辑所选老虎窗；`dormer.edit` 作用于所选对象
-	Delete the selected dormer	删除所选老虎窗
 	Select one dormer	选择一个老虎窗
 	This window is not joined at a corner	此窗户未在角落连接
 	A pair of shutters beside the frame, on the outside face	窗框旁的一对百叶窗，位于外侧面
