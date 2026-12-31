@@ -71,16 +71,27 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
         out.extend(merged(&over_plan(&b.frame, &pane), "window-glass-dormer", b.id));
     } else {
         out.extend(roof(i));
+        // The cheeks and the end walls as one mesh: where a cheek meets an
+        // end wall their faces lie in one plane, and as one mesh the joint
+        // is smooth and draws no line down the cheek.
+        let mut walls: Vec<Mesh> = Vec::new();
         for left in [true, false] {
             let side: Vec<Piece> = b.cheeks.iter().filter(|c| c.ring.iter().any(|p| (p.x < 0.0) == left && p.x != 0.0)).cloned().collect();
-            out.extend(merged(&over_plan(&b.frame, &side), DORMER_WALL, b.id).map(|m| i.wall.dress(m, DORMER_WALL)));
+            walls.extend(merged(&over_plan(&b.frame, &side), DORMER_WALL, b.id));
         }
         if let Some(f) = &b.front {
-            out.extend(front_wall(b, f).map(|m| i.wall.dress(m, DORMER_WALL)));
+            walls.extend(front_wall(b, f));
             out.extend(f.window.iter().flat_map(|w| window(b, *w)));
         }
         if let Some(f) = &b.back {
-            out.extend(front_wall(b, f).map(|m| i.wall.dress(m, DORMER_WALL)));
+            walls.extend(front_wall(b, f));
+        }
+        let mut walls = std::mem::take(&mut walls).into_iter();
+        if let Some(mut all) = walls.next() {
+            for m in walls {
+                crate::boards::append(&mut all, m);
+            }
+            out.push(i.wall.dress(all, DORMER_WALL));
         }
     }
     out.retain(|m| !m.indices.is_empty());
@@ -94,8 +105,7 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
 fn roof(i: &DormerIn) -> Vec<Mesh> {
     let b = &i.built;
     finished_roof(i).unwrap_or_else(|| {
-        let lifted = |z: &Linear| Linear { c: z.c + b.lift, ..*z };
-        let slabs: Vec<Piece> = b.facets.iter().map(|(ring, z)| Piece::new(ring.clone(), *z, lifted(z))).collect();
+        let slabs: Vec<Piece> = b.facets.iter().map(|(ring, z, lift)| Piece::new(ring.clone(), *z, Linear { c: z.c + lift, ..*z })).collect();
         merged(&over_plan(&b.frame, &slabs), DORMER_ROOF, b.id).map(|m| i.roof.dress(m, DORMER_ROOF)).into_iter().collect()
     })
 }
@@ -112,10 +122,10 @@ fn finished_at(i: &DormerIn, scale: f64) -> Option<Vec<Mesh>> {
     let lining = |_: &Side| if i.soffit.is_some() { Lining::Sloped } else { Lining::None };
     let finish = EdgeFinish::new(&board, &lining);
     let (mut slab, mut fascia, mut rake, mut soffit): (Vec<RoofBlock>, Vec<RoofBlock>, Vec<RoofBlock>, Vec<RoofBlock>) = Default::default();
-    for (k, (_, z)) in b.facets.iter().enumerate() {
+    for (k, (_, z, lift)) in b.facets.iter().enumerate() {
         let sides = facet_sides(b, k)?;
         let under = plane_of(&b.frame, z);
-        let thickness = b.lift / under.a.hypot(under.b).hypot(1.0);
+        let thickness = lift / under.a.hypot(under.b).hypot(1.0);
         let made = roof_board::at_scale(&Slab::new(&sides, Height::Plane(under), thickness), &finish, scale)?;
         slab.extend(made.slab);
         soffit.extend(made.soffit.into_iter().flatten());
@@ -136,7 +146,7 @@ fn finished_at(i: &DormerIn, scale: f64) -> Option<Vec<Mesh>> {
 
 /// The sides of facet `k` over the plan: closed where another facet goes on or the main roof is met.
 fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
-    let (ring, z) = b.facets.get(k)?;
+    let (ring, z, _) = b.facets.get(k)?;
     let ring = cadcraft_arch::poly::ensure_ccw(ring);
     // The walls stand at the front line, and so far from the middle.
     let half = b.front.as_ref().map_or(0.0, |f| f.outer.iter().map(|p| p.x.abs()).fold(0.0, f64::max));
@@ -145,7 +155,7 @@ fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
     let sides = ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| p.dist(**q) > 1e-6).map(|(p, q)| {
         let line = [*p, *q];
         let others = b.facets.iter().enumerate().filter(|(j, _)| *j != k);
-        let met: f64 = others.flat_map(|(_, (o, _))| shared(&line, o)).filter(|(r, s)| (*s - *r).dot(*q - *p) > 0.0).map(|(r, s)| r.dist(s)).sum();
+        let met: f64 = others.flat_map(|(_, (o, _, _))| shared(&line, o)).filter(|(r, s)| (*s - *r).dot(*q - *p) > 0.0).map(|(r, s)| r.dist(s)).sum();
         let clear = [p, q].iter().any(|c| z.at(**c) > b.main_at_local(**c) + 1e-4);
         let (len, d) = (p.dist(*q), *q - *p);
         let edge = if met > len * 0.5 || !clear {
