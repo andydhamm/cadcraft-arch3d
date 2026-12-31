@@ -578,4 +578,30 @@ impl Placing {
             self.at(&mut e.b);
         }
     }
+
+    /// Transform a room in place, as [`ArchModel::transform_objects`] does for a room that
+    /// goes whole: the outline, its holes and the directions of its deck boards, beams and
+    /// framing. The id, name, finishes and heights stay.
+    pub fn transform_room(&self, r: &mut super::Room) {
+        self.ring(&mut r.polygon, &mut r.deck_rails);
+        r.holes.iter_mut().for_each(|h| self.outline(h));
+        r.deck_boards = r.deck_boards.map(|a| self.degrees(a).rem_euclid(180.0));
+        if let Some(c) = &mut r.ceiling_beams {
+            c.direction = c.direction.map(|a| self.degrees(a).rem_euclid(180.0));
+        }
+        if let Some(f) = &mut r.framing {
+            for way in [&mut f.joist_direction, &mut f.ceiling_joist_direction] {
+                *way = way.map(|a| self.degrees(a).rem_euclid(180.0));
+            }
+        }
+    }
+
+    /// Transform a roof in place, as [`ArchModel::transform_objects`] does for a roof that
+    /// goes whole. The id, pitch, covering and shape stay; a manual roof stays manual and a
+    /// hand-edited one stays hand-edited.
+    pub fn transform_roof(&self, r: &mut super::Roof) {
+        self.roof(r);
+        r.framing.iter_mut().flat_map(|f| &mut f.planes).for_each(|p| self.at(&mut p.at));
+        r.hand_edited = !r.manual;
+    }
 }

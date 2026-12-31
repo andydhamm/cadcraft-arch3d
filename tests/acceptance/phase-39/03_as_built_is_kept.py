@@ -351,4 +351,91 @@ rr = st_go(ST_HOUSE + [cmd('arch.inspect', {"rooms": True, "stage": "after"}), I
 if room_sig(rr, 0) != room_sig(rr, 1) or inspected(rr, 0).get('note'):
     fail(f"stage after is the drawing as it stands, with no note: {room_sig(rr, 0)}")
 print("ok: hostile stages are refused; asBuilt with no marks is the drawing as it is, with a note")
+
+# 13. Move every wall by 100: the kept rooms and the live rooms go with them. The as-built
+#     digest is the digest of the same house moved the same way without any mark.
+handles = st_wall_handles(setup)
+MOVE_ALL = cmd('move', {"handles": [handles[w] for w in ('w0', 'w1', 'w2', 'w3', 'w4')], "delta": [100, 0]})
+rr = st_go(setup + [MARK_W4, MOVE_ALL, INSPECT_RR, INSPECT_AB], "mark W, move every wall by 100")
+if room_areas(rr, -2) != [29.64, 45.24] or room_areas(rr, -1) != [29.64, 45.24]:
+    fail(f"both states keep their areas after a move of every wall: live {room_areas(rr, -2)}, asBuilt {room_areas(rr, -1)}")
+if round(max(p[0] for p in room_by_x(rr, 108.0, -1)['polygon']), 4) != 109.9 or \
+        round(min(p[0] for p in room_by_x(rr, 102.0, -1)['polygon']), 4) != 100.1:
+    fail(f"the as-built rooms stand at the moved walls, not at 5.9 and 9.9: {room_sig(rr, -1)}")
+if sorted((s[1], s[2]) for s in room_sig(rr, -1)) != [('A', 'wood'), ('B', 'tile')]:
+    fail(f"the moved as-built rooms keep names and finishes: {room_sig(rr, -1)}")
+if sorted((round(p[0] - 100.0, 4), round(p[1], 4)) for s in room_sig(rr, -1) for p in json.loads(s[4])) != \
+        sorted((round(p[0], 4), round(p[1], 4)) for s in pre_sig for p in json.loads(s[4])):
+    fail(f"the as-built polygons are the pre-mark ones, shifted by 100: {room_sig(rr, -1)} != {pre_sig}")
+control_moved = st_go(setup + [MOVE_ALL, DIGEST], "the same house moved, no mark")
+if digest_of(setup + [MARK_W4, MOVE_ALL], "asBuilt digest after a move of every wall", DIGEST_AB) != \
+        reply_with(control_moved, 'digest')['digest']:
+    fail("build3d asBuilt after a move of every wall is the digest of the house moved the same way, unmarked")
+print("ok: moving every wall takes the kept rooms with it")
+
+# 14. Rotate every wall: the kept house turns with the live one.
+ROTATE_ALL = cmd('rotate', {"handles": [handles[w] for w in ('w0', 'w1', 'w2', 'w3', 'w4')], "base": [5, 4], "angle": 30})
+rr = st_go(setup + [MARK_W4, ROTATE_ALL, INSPECT_RR, INSPECT_AB], "mark W, rotate every wall by 30")
+if room_areas(rr, -1) != [29.64, 45.24] or sorted((s[1], s[2]) for s in room_sig(rr, -1)) != [('A', 'wood'), ('B', 'tile')]:
+    fail(f"the as-built rooms turn with the walls, names and finishes kept: {room_sig(rr, -1)}")
+control_turned = st_go(setup + [ROTATE_ALL, DIGEST], "the same house turned, no mark")
+if digest_of(setup + [MARK_W4, ROTATE_ALL], "asBuilt digest after a turn", DIGEST_AB) != \
+        reply_with(control_turned, 'digest')['digest']:
+    fail("build3d asBuilt after a turn is the digest of the house turned the same way, unmarked")
+print("ok: turning every wall takes the kept rooms with it")
+
+# 15. Mirror every wall with erase across the y axis: the kept house is the mirror image.
+MIRROR_ALL = cmd('mirror', {"handles": [handles[w] for w in ('w0', 'w1', 'w2', 'w3', 'w4')], "p1": [0, 0], "p2": [0, 1], "erase": True})
+rr = st_go(setup + [MARK_W4, MIRROR_ALL, INSPECT_RR, INSPECT_AB], "mark W, mirror every wall")
+if room_by_x(rr, -2.0, -1).get('name') != 'A' or room_by_x(rr, -8.0, -1).get('name') != 'B':
+    fail(f"mirrored, A is on the east side and B on the west: {room_sig(rr, -1)}")
+control_mirrored = st_go(setup + [MIRROR_ALL, DIGEST], "the same house mirrored, no mark")
+if digest_of(setup + [MARK_W4, MIRROR_ALL], "asBuilt digest after a mirror", DIGEST_AB) != \
+        reply_with(control_mirrored, 'digest')['digest']:
+    fail("build3d asBuilt after a mirror is the digest of the house mirrored the same way, unmarked")
+print("ok: mirroring every wall takes the kept rooms with it")
+
+# 16. A manual roof goes with a move of every wall too, not only an automatic one.
+MANUAL_HOUSE = [cmd('wall', {"points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": True, "thickness": 0.2}),
+                cmd('wall', {"points": [[3, 0], [3, 4]], "thickness": 0.2}),
+                'roomdetect {}',
+                cmd('roofplane', {"polygon": [[0, 0], [6, 0], [6, 4], [0, 4], [0, 0]], "baseEdge": [0, 0, 6, 0], "pitch": 6})]
+manual_handles = st_wall_handles(MANUAL_HOUSE)
+roof_handle = objects_named(inspected(st_go(MANUAL_HOUSE + [INSPECT_RR], "manual house")), 'roofs', 'roofs')[0]['handle']
+MANUAL_MOVE = cmd('move', {"handles": [manual_handles[w] for w in ('w0', 'w1', 'w2', 'w3', 'w4')] + [roof_handle], "delta": [100, 0]})
+rr = st_go(MANUAL_HOUSE + [cmd('arch.status', {"ids": ["w4"], "status": "demolish"}), MANUAL_MOVE, INSPECT_RR, INSPECT_AB],
+           "manual roof, mark, move every wall by 100")
+if not objects_named(inspected(rr, -2), 'roofs', 'roofs')[0].get('manual'):
+    fail(f"the live roof is the manual one: {objects_named(inspected(rr, -2), 'roofs', 'roofs')}")
+if roof_sig(rr, -1) != roof_sig(st_go(MANUAL_HOUSE + [MANUAL_MOVE, INSPECT_RR], "manual roof, moved, no mark")):
+    fail("the as-built manual roof is the manual roof of the house moved the same way, unmarked")
+if not all(p[0] > 50.0 for r in objects_named(inspected(rr, -1), 'roofs', 'roofs') for plane in r['planes'] for p in plane['ring']):
+    fail(f"the as-built manual roof stands at the moved walls: {roof_sig(rr, -1)[:300]}")
+print("ok: a manual roof goes with a move of every wall in asBuilt")
+
+# 17. A copy of every wall takes no kept rooms along: asBuilt rooms are still the house of
+#     before the mark. (The copied demolished wall itself is in the AsBuilt stage, as every
+#     demolished wall is, so the digest is not the pre-mark one — the rooms are the point.)
+rr = st_go(setup + [MARK_W4, cmd('copy', {"handles": [handles[w] for w in ('w0', 'w1', 'w2', 'w3', 'w4')], "delta": [100, 0]}),
+                    INSPECT_AB], "mark W, copy every wall by 100")
+if room_sig(rr, 0) != pre_sig:
+    fail(f"a copy leaves the as-built rooms where they were: {room_sig(rr, 0)} != {pre_sig}")
+print("ok: a copy takes no kept rooms along")
+
+# 18. Moving some walls — one existing wall by its handle — stays right in both states.
+rr = st_go(setup + [MARK_W4, cmd('move', {"handles": [handles['w1']], "delta": [-1, 0]}), INSPECT_RR, INSPECT_AB],
+           "mark W, move only the east wall west by 1")
+if round(room_by_x(rr, 8.0, -2)['interiorArea'], 4) != 21.84 or round(room_by_x(rr, 2.0, -2)['interiorArea'], 4) != 45.24:
+    fail(f"the live rooms follow the one wall: {room_areas(rr, -2)}")
+if round(room_by_x(rr, 8.0, -1)['interiorArea'], 4) != 21.84 or round(room_by_x(rr, 2.0, -1)['interiorArea'], 4) != 45.24:
+    fail(f"the as-built rooms follow the one wall: {room_areas(rr, -1)}")
+print("ok: moving one wall by its handle stays right in both states")
+
+# 19. Scale keeps its size refusal for building parts, kept rooms included: nothing moves.
+rc, rr, so, se = run(setup + [MARK_W4, cmd('scale', {"handles": [handles[w] for w in ('w0', 'w1', 'w2', 'w3', 'w4')], "base": [0, 0], "factor": 2.0}), INSPECT_AB], expect_ok=False)
+if rc != 0 or len(errors(se)) != 1 or 'keep their size' not in errors(se)[0].lower():
+    fail(f"scaling building parts is refused: {errors(se) or se[-300:]}")
+if room_sig(rr) != pre_sig:
+    fail(f"a refused scale leaves the as-built rooms: {room_sig(rr)}")
+print("ok: a refused scale moves nothing in either state")
 print("PASS 03")
