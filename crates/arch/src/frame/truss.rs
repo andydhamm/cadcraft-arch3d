@@ -61,7 +61,7 @@ fn finite(v: f64) -> bool {
 
 fn unit(d: Vec2) -> Option<Vec2> {
     let len = (d.x * d.x + d.y * d.y).sqrt();
-    finite(d.x) && finite(d.y) && finite(len) && len > EPS
+    (finite(d.x) && finite(d.y) && finite(len) && len > EPS).then(|| Vec2::new(d.x / len, d.y / len))
 }
 
 fn perp(d: Vec2) -> Vec2 {
@@ -161,11 +161,11 @@ impl Shape {
         }
     }
 
-    fn chord_slope(&self, u: f64) -> f64 {
+    fn chord_slope(&self, _u: f64) -> f64 {
         if self.kind == TrussKind::Scissor {
-            self.under_line(u).map_or(0.0, |(a, b)| if u <= (self.span.0 + self.span.1) / 2.0 { 0.5 * b } else { 0.5 * b })
+            self.under.first().map_or(0.0, |(_, b)| 0.5 * b)
         } else {
-            let _ = a_placeholder(&self.under_line(u));
+            // A level bottom chord has no slope of its own.
             0.0
         }
     }
@@ -190,7 +190,13 @@ impl Shape {
     }
 
     fn bottom_top(&self, u: f64) -> f64 {
-        self.chord_top(u).min(self.under_at(u)).max(self.foot)
+        // A scissor's bottom chord rises with the roof, so its top is what its webs stand on; a level chord's top is
+        // clipped by the top chord's underside where that lies lower.
+        if self.kind == TrussKind::Scissor {
+            self.chord_top(u)
+        } else {
+            (self.foot + f64::from(self.size.depth)).min(self.under_at(u)).max(self.foot)
+        }
     }
 
     fn trims_for(&self, d: Vec2, u0: f64, u1: f64, top: [f64; 3]) -> Vec<Trim> {
@@ -265,7 +271,7 @@ impl Shape {
 
     fn web(&self, d: Vec2, p: Vec2, n: f64, bt: f64, tt: f64) -> Option<Bar> {
         let bu = self.panel(bt);
-        let tu = if self.kind == TrussKind::Mono && ((bt == 0.5 && tt == f64::NAN) || false) { self.high_end() } else { self.panel(tt) };
+        let tu = if tt.is_nan() { self.mono_top_panel() } else { self.panel(tt) };
         let bottom = self.bottom_top(bu);
         let top = self.under_at(tu);
         if top <= bottom + 1e-3 {
@@ -275,17 +281,19 @@ impl Shape {
         let depth = f64::from(self.size.depth);
         let axis = if (tu - bu).abs() > 1e-6 { (top - bottom) / (tu - bu) } else { 0.0 };
         let upright = slope_depth(depth, axis);
+        // A scissor's bottom chord slopes with the roof, so a web over it cannot sit on a level seat: it starts where
+        // its foot plane lies on the chord.
         let (bottom_plane, top_plane, seats) = if self.kind == TrussKind::Scissor {
             let slope = self.chord_slope(bu);
-            let z0 = self.chord_foot(bu);
-            let bottom = plane(slope, d, bu, z0);
+            let z0 = self.chord_foot(bu) + upright;
+            let foot = plane(slope, d, bu, z0);
             let top = plane(slope, d, bu, z0 + upright);
-            (bottom, top, Vec::new())
+            (foot, top, Vec::new())
         } else {
-            let bottom = plane(axis, d, bu, bottom - upright);
+            let foot = plane(axis, d, bu, bottom - upright);
             let top = plane(axis, d, bu, bottom + upright);
             let seats = vec![Seat::new((u0, u1), bottom)];
-            (bottom, top, seats)
+            (foot, top, seats)
         };
         let trims = self.trims_for(d, u0, u1, top_plane);
         let board = Board {
@@ -353,29 +361,36 @@ impl Shape {
             out.push(bar);
         }
 
+        // A web that cannot stand (nothing between the two chords) is left out.
+        let mut web = |bt: f64, tt: f64| {
+            if let Some(bar) = self.web(d, p, n, bt, tt) {
+                out.push(bar);
+            }
+        };
         match self.kind {
-            TrussKind::KingPost => out.push(self.web(d, p, n, 0.5, 0.5)),
+            TrussKind::KingPost => web(0.5, 0.5),
             TrussKind::Fink => {
-                out.push(self.web(d, p, n, 1.0 / 3.0, 1.0 / 4.0));
-                out.push(self.web(d, p, n, 1.0 / 3.0, 0.5));
-                out.push(self.web(d, p, n, 2.0 / 3.0, 3.0 / 4.0));
-                out.push(self.web(d, p, n, 2.0 / 3.0, 0.5));
+                web(1.0 / 3.0, 1.0 / 4.0);
+                web(1.0 / 3.0, 0.5);
+                web(2.0 / 3.0, 3.0 / 4.0);
+                web(2.0 / 3.0, 0.5);
             }
             TrussKind::Howe => {
-                out.push(self.web(d, p, n, 0.25, 0.25));
-                out.push(self.web(d, p, n, 0.5, 0.5));
-                out.push(self.web(d, p, n, 0.75, 0.75));
-                out.push(self.web(d, p, n, 0.5, 0.25));
-                out.push(self.web(d, p, n, 0.5, 0.75));
+                web(0.25, 0.25);
+                web(0.5, 0.5);
+                web(0.75, 0.75);
+                web(0.5, 0.25);
+                web(0.5, 0.75);
             }
             TrussKind::Scissor => {
-                out.push(self.web(d, p, n, 0.5, 0.5));
-                out.push(self.web(d, p, n, 0.5, 0.25));
-                out.push(self.web(d, p, n, 0.5, 0.75));
+                web(0.5, 0.5);
+                web(0.5, 0.25);
+                web(0.5, 0.75);
             }
             TrussKind::Mono => {
-                out.push(self.web(d, p, n, 0.5, 0.5));
-                out.push(self.web(d, p, n, 0.5, 0.5));
+                web(0.5, 0.5);
+                // To the high end, a little inside it.
+                web(0.5, f64::NAN);
             }
         }
 
