@@ -43,6 +43,7 @@ pub fn to_file_value(ui: &UiState) -> Result<Value, String> {
         "showPalettes": ui.show_palettes,
         "showToolbar": ui.show_toolbar,
         "showFileTabs": ui.show_file_tabs,
+        "showEditBar": ui.show_edit_bar,
         "showStatusBar": ui.show_status_bar,
         "showCommandLine": ui.show_command_line,
         "showViewcube": ui.show_viewcube,
