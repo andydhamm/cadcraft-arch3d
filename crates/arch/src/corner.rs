@@ -41,9 +41,14 @@ pub struct CornerGeometry {
     pub len: f64,
     pub dir: Vec2,
     pub normal: Vec2,
+    /// The other wall's length and direction (start to end).
+    pub other_len: f64,
+    pub other_dir: Vec2,
     /// The end of this wall, and the end of the other wall, at the corner.
     pub end: WallEnd,
     pub other_end: WallEnd,
+    /// The other window of the pair.
+    pub other: ArchId,
 }
 
 /// The end point of `wall` at `end`.
@@ -133,8 +138,11 @@ pub fn corner_geometry(model: &ArchModel, o: &Opening) -> Option<CornerGeometry>
         len,
         dir,
         normal: dir.perp(),
+        other_len: other_wall.length(),
+        other_dir,
         end,
         other_end,
+        other: corner.other,
     })
 }
 

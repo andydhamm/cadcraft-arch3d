@@ -1162,7 +1162,12 @@ impl Sections {
         let openings = parts(po, opening_items, |i| {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
-            let mut made = openings::opening_meshes_with_place(&map, &i.opening, i.span, i.roof_top.as_deref(), i.place.as_ref());
+            let corner = i
+                .opening
+                .corner
+                .as_ref()
+                .and_then(|_| openings::corner_build(model, &i.opening, i.span.map_or(0.0, |s| s.0), i.span.map_or(0.0, |s| s.1)));
+            let mut made = openings::opening_meshes_with_corner(&map, &i.opening, i.span, i.roof_top.as_deref(), i.place.as_ref(), corner);
             if i.opening.window_box.is_some()
                 && let (Some(w), Some(span), Some(place)) = (i.host.as_ref(), i.span, i.place.as_ref())
             {
