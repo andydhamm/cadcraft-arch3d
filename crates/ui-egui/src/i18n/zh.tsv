@@ -1087,7 +1087,6 @@
 	Options	选项
 	Display	显示
 	Open and Save	打开和保存
-	Selection	选择
 	User Preferences	用户偏好
 	Profiles	配置文件
 	Interface theme	界面主题
@@ -2273,9 +2272,6 @@ menu	View	视图
 	Gable End works on one wall at a time	山墙一次只作用于一面墙
 	Select one object	选择一个对象
 	Open the Properties of the selection	打开所选内容的特性
-	Copy the selected objects	复制所选对象
-	Move the selected objects	移动所选对象
-	Delete the selected objects	删除所选对象
 	Save what is selected as the drawing's default of its kind	将所选内容存为该类型图形的默认值
 	Turn the furnishing	旋转家具
 	Replace from Library	从库中替换
