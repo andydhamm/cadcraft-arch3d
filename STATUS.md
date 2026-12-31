@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 22:46 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 23:01 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 8 of 18 segments merged · 2 of 11 acceptance checks**
 
@@ -43,10 +43,10 @@ Updated 2026-12-31 22:46 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 2 / 11 | 35.9 h so far · expected done Jan 01 20:35–Jan 06 04:20 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 35.9 h so far · expected done Jan 03 13:10–Feb 11 17:59 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 22.6 h so far · expected done Jan 02 12:06–Jan 09 13:24 UTC |
-| 36 | The project browser and your own toolbars | building | 0 / 11 | 18.6 h so far · expected done Jan 01 00:48–Feb 13 03:13 UTC |
+| 33 | Framing: the count, and changes by hand | building | 2 / 11 | 36.2 h so far · expected done Jan 01 20:50–Jan 06 04:35 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 36.2 h so far · expected done Jan 03 13:25–Feb 11 18:14 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 22.9 h so far · expected done Jan 02 12:21–Jan 09 13:39 UTC |
+| 36 | The project browser and your own toolbars | building | 0 / 11 | 18.8 h so far · expected done Jan 01 01:03–Feb 13 03:28 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
