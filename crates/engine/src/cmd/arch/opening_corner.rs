@@ -287,6 +287,12 @@ mod tests {
         s
     }
 
+    fn joined_house() -> Session {
+        let mut s = corner_house();
+        s.execute("opening.corner", &json!({"ids": ["o0", "o1"]})).unwrap();
+        s
+    }
+
     fn openings(s: &mut Session) -> Vec<Value> {
         s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"].as_array().unwrap().clone()
     }
@@ -331,5 +337,101 @@ mod tests {
         let mut s = corner_house();
         let e = s.execute("opening.corner", &json!({"ids": ["o0", "o0"]})).unwrap_err();
         assert!(e.to_string().contains("two windows"), "{e}");
+    }
+
+    fn corner_arch(s: &mut Session) -> cadcraft_doc::ArchModel {
+        s.doc().unwrap().arch.clone()
+    }
+
+    #[test]
+    fn moving_a_corner_window_alone_is_refused_and_a_drag_stays() {
+        let mut s = joined_house();
+        let e = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).unwrap_err();
+        assert!(e.to_string().contains("joined at a corner"), "{e}");
+        assert!((corner_arch(&mut s).opening(ArchId(0)).unwrap().offset - 9.4).abs() < 1e-9);
+        let oh = cadcraft_doc::arch::opening_handle(ArchId(0)).hex();
+        assert!(s.execute("grip.stretch", &json!({"handle": oh, "index": 0, "to": [5.0, 0.0]})).is_err());
+        assert!((corner_arch(&mut s).opening(ArchId(0)).unwrap().offset - 9.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn joining_doors_refuses_windows_and_sashes_may_change() {
+        let mut s = joined_house();
+        assert!(s.execute("opening.join", &json!({"ids": ["o0", "o1"]})).unwrap_err().to_string().contains("only doors"));
+        s.execute("opening.edit", &json!({"id": "o0", "sashes": 3})).unwrap();
+        let arch = corner_arch(&mut s);
+        assert!(arch.opening(ArchId(0)).unwrap().corner.is_some());
+        assert!(arch.opening(ArchId(1)).unwrap().corner.is_some());
+    }
+
+    #[test]
+    fn copying_one_corner_window_alone_makes_an_ordinary_window() {
+        let mut s = joined_house();
+        let oh = cadcraft_doc::arch::opening_handle(ArchId(0)).hex();
+        s.execute("copy", &json!({"handles": [oh], "delta": [-3.0, 0.0]})).unwrap();
+        let arch = corner_arch(&mut s);
+        assert_eq!(arch.openings.len(), 3);
+        let copy = arch.openings.iter().find(|o| o.id != ArchId(0) && o.id != ArchId(1)).unwrap();
+        assert!(copy.corner.is_none(), "a copy alone keeps no link: {copy:?}");
+        assert!((copy.offset - 6.4).abs() < 1e-9, "a copy lands at the delta: {}", copy.offset);
+        assert!(arch.opening(ArchId(0)).unwrap().corner.is_some());
+    }
+
+    #[test]
+    fn deleting_a_corner_wall_frees_the_other_window() {
+        let mut s = joined_house();
+        s.execute("wall.delete", &json!({"id": "w0"})).unwrap();
+        let arch = corner_arch(&mut s);
+        assert_eq!(arch.openings.len(), 1);
+        assert!(arch.opening(ArchId(1)).unwrap().corner.is_none());
+    }
+
+    #[test]
+    fn splitting_a_corner_wall_keeps_the_corner() {
+        let mut s = joined_house();
+        s.execute("wall.split", &json!({"id": "w0", "at": [4.0, 0.0]})).unwrap();
+        let arch = corner_arch(&mut s);
+        let a = arch.opening(ArchId(0)).unwrap();
+        assert!(a.corner.is_some(), "the corner window keeps its link");
+        // It now stands on the second half, whose length is 6, at its end.
+        assert!((a.offset - 5.4).abs() < 1e-9, "offset on the new half: {}", a.offset);
+        assert!(cadcraft_arch::corner::corner_geometry(&arch, a).is_some());
+    }
+
+    #[test]
+    fn stretching_a_corner_wall_keeps_the_corner_closed() {
+        let mut s = joined_house();
+        s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]})).unwrap();
+        let arch = corner_arch(&mut s);
+        assert!((arch.opening(ArchId(0)).unwrap().offset - 11.4).abs() < 1e-9, "o0 follows the new end");
+        assert!((arch.opening(ArchId(1)).unwrap().offset - 0.6).abs() < 1e-9);
+        assert!(arch.opening(ArchId(0)).unwrap().corner.is_some());
+        assert!(arch.opening(ArchId(1)).unwrap().corner.is_some());
+    }
+
+    #[test]
+    fn rotating_both_walls_and_windows_keeps_the_corner() {
+        let mut s = joined_house();
+        let handles: Vec<String> = ["wall", "wall", "opening", "opening"].iter().zip([0u32, 1, 0, 1]).map(|(k, id)| {
+            cadcraft_doc::arch::object_handle(k, ArchId(id)).unwrap().hex()
+        }).collect();
+        s.execute("rotate", &json!({"handles": handles, "base": [0.0, 0.0], "angle": 90.0})).unwrap();
+        let arch = corner_arch(&mut s);
+        let a = arch.opening(ArchId(0)).unwrap();
+        assert!(a.corner.is_some());
+        assert!(cadcraft_arch::corner::corner_geometry(&arch, &a).is_some(), "the rotated corner still meets");
+    }
+
+    #[test]
+    fn mirroring_both_walls_and_windows_keeps_the_corner() {
+        let mut s = joined_house();
+        let handles: Vec<String> = ["wall", "wall", "opening", "opening"].iter().zip([0u32, 1, 0, 1]).map(|(k, id)| {
+            cadcraft_doc::arch::object_handle(k, ArchId(id)).unwrap().hex()
+        }).collect();
+        s.execute("mirror", &json!({"handles": handles, "p1": [0.0, 0.0], "p2": [0.0, 8.0]})).unwrap();
+        let arch = corner_arch(&mut s);
+        let (a, b) = (arch.opening(ArchId(0)).unwrap(), arch.opening(ArchId(1)).unwrap());
+        assert!(a.corner.is_some() && b.corner.is_some());
+        assert!(cadcraft_arch::corner::corner_geometry(&arch, &a).is_some(), "the mirrored corner still meets");
     }
 }

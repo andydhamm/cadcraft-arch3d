@@ -304,10 +304,24 @@ fn slide(model: &mut ArchModel, (kind, id): ObjectId, m: &Mat3, by: &Placing, co
         wall_under(model, wall, m.apply(at)).ok_or_else(|| bad("move", format!("{label} needs a wall: there is none where it would go")))?;
     if kind == "opening" {
         let mut o = model.opening(id).ok_or_else(gone)?.clone();
+        if o.corner.is_some() && !copy {
+            return Err(bad("move", format!("{} is joined at a corner: it stays at the corner (take it apart with opening.uncorner first)", label)));
+        }
         (o.host, o.offset) = (to, u);
         by.opening(&mut o, was, now);
         if copy {
             o.mull_group = None;
+            if let Some(corner) = o.corner.take() {
+                // A copy of one window of a pair is an ordinary window: it keeps no
+                // link, and a copy left where it stood pulls back to the least distance.
+                if to == host && (u - offset).abs() < 1e-9 {
+                    let len = model.wall(to).map_or(0.0, |w| w.length());
+                    o.offset = match corner.end {
+                        cadcraft_doc::arch::WallEnd::End => (len - 0.15 - o.rough_width / 2.0).clamp(0.0, len),
+                        cadcraft_doc::arch::WallEnd::Start => (0.15 + o.rough_width / 2.0).clamp(0.0, len),
+                    };
+                }
+            }
             return Ok((kind, model.push_opening(o)));
         }
         model.openings.iter_mut().filter(|x| x.id == id).for_each(|x| *x = o.clone());

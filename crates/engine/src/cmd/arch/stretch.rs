@@ -83,6 +83,11 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
     // collected first and applied once that borrow has ended.
     let mut reoffsets: Vec<(usize, f64)> = Vec::new();
     for (oi, o) in arch.openings.iter().enumerate() {
+        if o.corner.is_some() {
+            // A corner window follows its wall's end, not its world place: it is
+            // settled back to the corner below, once the walls have moved.
+            continue;
+        }
         let Some((_, old_start, old_end)) = old_walls.iter().find(|(wid, _, _)| *wid == o.host) else {
             continue;
         };
@@ -118,6 +123,21 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
     }
     for o in arch.openings.iter().filter(|o| o.window_box.is_some()) {
         cadcraft_arch::window_box::check(arch, o).map_err(|e| bad(cmd, e))?;
+    }
+    let _ = cadcraft_arch::corner::settle_corners(arch);
+    // A corner pair that no longer fits its shortened walls refuses the whole move.
+    let mut checked = std::collections::HashSet::new();
+    for o in arch.openings.iter().filter(|o| o.corner.is_some()).cloned().collect::<Vec<_>>() {
+        if !checked.insert(o.id) {
+            continue;
+        }
+        if let Some(partner) = arch.opening(o.corner.as_ref().map(|c| c.other).unwrap_or(o.id)) {
+            let post = o.corner.as_ref().map_or(0.0, |c| c.post);
+            cadcraft_arch::corner::validate_corner(arch, &o, partner, post).map_err(|e| bad(cmd, e.0))?;
+            if let Some(c) = &o.corner {
+                checked.insert(c.other);
+            }
+        }
     }
     // Shift framing edits for walls whose start moved, so pieces stay where they are in the world.
     for (wid, old_start, _) in old_walls {

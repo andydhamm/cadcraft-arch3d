@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::{ArchId, ArchModel, CounterRef, ElectricalDevice, FurnishingHost, Hinge, Opening, RailingHost, RoomType, Surface, Swing};
+use super::{ArchId, ArchModel, CornerWindow, CounterRef, ElectricalDevice, FurnishingHost, Hinge, Opening, RailingHost, RoomType, Surface, Swing, WallEnd};
 use super::{electrical::WallSide, paint::Side};
 use cadcraft_geom::{Mat3, Vec2};
 
@@ -288,10 +288,17 @@ impl ArchModel {
                     }
                     if copy {
                         o.mull_group = o.mull_group.and_then(|g| new("opening", g));
-                        if let Some(corner) = &mut o.corner {
+                        if let Some(corner) = o.corner.take().map(|c| *c) {
                             match new("opening", corner.other) {
-                                Some(other) => corner.other = other,
-                                None => o.corner = None,
+                                Some(other) => o.corner = Some(Box::new(CornerWindow { other, ..corner })),
+                                None => {
+                                    // Copied without its partner, it is an ordinary
+                                    // window at the least distance from the end.
+                                    o.offset = match corner.end {
+                                        WallEnd::End => (long - 0.15 - o.rough_width / 2.0).clamp(0.0, long),
+                                        WallEnd::Start => (0.15 + o.rough_width / 2.0).clamp(0.0, long),
+                                    };
+                                }
                             }
                         }
                     }
