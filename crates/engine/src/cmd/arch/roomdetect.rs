@@ -214,18 +214,8 @@ fn run_roomdetect(s: &mut Session, p: &Value) -> Result<Value> {
                 tray.room = room.id;
             }
         }
-        match &staged {
-            // Standard areas are measured against the walls that stay, not the demolished ones.
-            Some(staged) => {
-                let values: Vec<(f64, f64)> =
-                    d.arch.rooms.iter().map(|r| (cadcraft_arch::area::interior_area(r), cadcraft_arch::area::standard_area(staged, r))).collect();
-                for (room, (interior, standard)) in d.arch.rooms.iter_mut().zip(values) {
-                    room.interior_area = interior;
-                    room.standard_area = standard;
-                }
-            }
-            None => cadcraft_arch::area::refresh_areas(&mut d.arch),
-        }
+        // Standard areas are measured against the walls that stay: `refresh_areas` stages.
+        cadcraft_arch::area::refresh_areas(&mut d.arch);
         d.touch_arch();
 
         let rooms: Vec<Value> = d

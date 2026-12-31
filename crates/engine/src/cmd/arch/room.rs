@@ -485,6 +485,8 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     if room_type == RoomType::OpenBelow {
         let Some(ip) = cadcraft_geom::region::interior_point(&new_poly) else {
             cadcraft_arch::area::refresh_areas(&mut d.arch);
+            // What was just stored, measured against the walls that stay.
+            let standard_area = d.arch.room(id).map_or(standard_area, |r| r.standard_area);
             d.touch_arch();
             return Ok(json!({
                 "id": format!("r{}", id.0),
@@ -512,6 +514,8 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     }
     cadcraft_arch::area::refresh_areas(&mut d.arch);
     reseat(&mut d.arch, &seated_before);
+    // What was just stored, measured against the walls that stay.
+    let standard_area = d.arch.room(id).map_or(standard_area, |r| r.standard_area);
     d.touch_arch();
 
     Ok(json!({

@@ -418,13 +418,19 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         if doc.arch.roofs[idx].manual {
             return Ok(json!({"manual": true, "rebuilt": false}));
         }
-        // Replace
+        // Replace. The roof just asked for does not inherit the mark of the one it
+        // replaces: a demolished roof asked for again is a new roof, and stands.
         let mut new_roof = built_roof;
         new_roof.id = doc.arch.roofs[idx].id;
+        let had_mark = doc.arch.status_of("roof", new_roof.id).is_some();
         new_roof.covering = doc.arch.roofs[idx].covering;
         new_roof.framing.clone_from(&doc.arch.roofs[idx].framing);
         unset = cadcraft_arch::frame::follow(&doc.arch.roofs[idx], &mut new_roof);
+        let roof_id = new_roof.id;
         doc.arch.roofs[idx] = new_roof;
+        if had_mark {
+            doc.arch.set_status("roof", roof_id, Some(cadcraft_doc::arch::ObjectStatus::New));
+        }
         rebuilt = true;
     } else {
         // Push new

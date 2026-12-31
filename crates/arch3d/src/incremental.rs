@@ -458,13 +458,13 @@ fn changed_ids<T: PartialEq>(prev: &[T], next: &[T], id: impl Fn(&T) -> ArchId) 
     a.keys().chain(b.keys()).filter(|k| a.get(k) != b.get(k)).copied().collect()
 }
 
-/// `model` as the house will be after the remodel, or a clone of it when nothing is demolished:
-/// the cache keeps the staged model, so [`changed_objects`] compares staged models and a status
-/// change shows as the objects it takes out.
-fn staged_model(model: &ArchModel) -> Arc<ArchModel> {
-    match cadcraft_arch::stage::at_stage(model, cadcraft_arch::stage::Stage::After) {
+/// `model` as the house will be after the remodel, or the same `Arc` when nothing is
+/// demolished: the cache keeps the staged model, so [`changed_objects`] compares staged
+/// models and a status change shows as the objects it takes out.
+fn staged_model(model: Arc<ArchModel>) -> Arc<ArchModel> {
+    match cadcraft_arch::stage::at_stage(&model, cadcraft_arch::stage::Stage::After) {
         Some(staged) => Arc::new(staged),
-        None => Arc::new(model.clone()),
+        None => model,
     }
 }
 
@@ -490,12 +490,12 @@ pub struct SceneCache {
 impl SceneCache {
     /// A full build of `model`, of the house as it will be (existing and new objects only).
     pub fn new(model: &ArchModel) -> (SceneCache, RebuildStats) {
-        SceneCache::made(staged_model(model), Sections::default(), None)
+        SceneCache::made(staged_model(Arc::new(model.clone())), Sections::default(), None)
     }
 
     /// The scene of `model`, but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
     pub fn new_in_steps(model: Arc<ArchModel>, at_once: usize) -> (SceneCache, RebuildStats) {
-        SceneCache::made(staged_model(&model), Sections::default(), Some(at_once))
+        SceneCache::made(staged_model(model), Sections::default(), Some(at_once))
     }
 
     /// A build with nothing of `prev` but the parts that need not be made again.
@@ -511,12 +511,12 @@ impl SceneCache {
     /// [`changed_objects`]), else only the parts whose inputs changed are made again. Either way the
     /// materials, textures and backdrop are filled again from `model`.
     pub fn update(&mut self, model: &ArchModel) -> RebuildStats {
-        self.bring_up_to(staged_model(model), None)
+        self.bring_up_to(staged_model(Arc::new(model.clone())), None)
     }
 
     /// [`SceneCache::update`], but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
     pub fn update_in_steps(&mut self, model: Arc<ArchModel>, at_once: usize) -> RebuildStats {
-        self.bring_up_to(staged_model(&model), Some(at_once))
+        self.bring_up_to(staged_model(model), Some(at_once))
     }
 
     fn bring_up_to(&mut self, model: Arc<ArchModel>, at_once: Option<usize>) -> RebuildStats {
