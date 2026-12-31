@@ -521,7 +521,7 @@ mod tests {
         let cases = [
             ("bay", spec()),
             ("box", ProjectionSpec { depth: 0.5, side_angle: 90.0, ..spec() }),
-            ("bow", ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 4 }),
+            ("bow", ProjectionSpec { depth: 0.5, side_angle: 0.0, panels: 4, ..spec() }),
         ];
         for (name, s) in cases {
             let meshes = projecting_meshes(&bay_window(), Some(&wall()), &s, 0.0, None);
