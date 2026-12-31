@@ -6372,6 +6372,9 @@ mod tests {
         let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
         m.push_opening(Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door));
         m.push_opening(Opening::new(w, 5.0, 0.9, 2.1, OpeningKind::Door));
+        // Leave a gap at id 1 so we can test insertion between 0 and 2.
+        m.openings[1].id = ArchId(2);
+        m.next_opening_id = 3;
         assert_eq!(m.openings.len(), 2);
         // Put a new opening with id 1 (between 0 and 2).
         let mut o = Opening::new(w, 3.0, 0.9, 2.1, OpeningKind::Door);
