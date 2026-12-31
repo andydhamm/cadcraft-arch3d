@@ -76,6 +76,7 @@ pub mod moldingline;
 pub mod next;
 pub mod niche;
 pub mod opening;
+pub mod opening_corner;
 pub mod opening_edit;
 pub mod opening_join;
 pub mod outlets_auto;
@@ -222,6 +223,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(terrain_query::specs());
     v.extend(plant::specs());
     v.extend(defaults::specs());
+    v.extend(opening_corner::specs());
     v.extend(opening_join::specs());
     v.extend(next::specs());
     v.extend(lightfixture::specs());

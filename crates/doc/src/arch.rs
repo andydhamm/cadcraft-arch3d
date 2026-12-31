@@ -1028,6 +1028,9 @@ pub struct Opening {
     /// The box under the sill, on the wall's outside face; `None` for most openings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_box: Option<WindowBox>,
+    /// The other window this one meets glass to glass at a corner; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner: Option<Box<CornerWindow>>,
 }
 
 impl Default for Opening {
@@ -1075,8 +1078,39 @@ impl Default for Opening {
             joined: None,
             shutters: None,
             window_box: None,
+            corner: None,
         }
     }
+}
+
+/// Which end of a wall: the end a corner window meets the other wall at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WallEnd {
+    #[default]
+    Start,
+    End,
+}
+
+impl WallEnd {
+    /// The other end of the same wall.
+    pub fn other(self) -> WallEnd {
+        match self {
+            WallEnd::Start => WallEnd::End,
+            WallEnd::End => WallEnd::Start,
+        }
+    }
+}
+
+/// Two windows joined glass to glass at an outside corner. Each window carries one, and the two
+/// answer each other: `other` is the other window and `end` is the end of this window's own wall
+/// the corner is at. `post` is the width of the post between the panes, 0 for glass meeting glass.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CornerWindow {
+    pub other: ArchId,
+    pub end: WallEnd,
+    #[serde(default)]
+    pub post: f64,
 }
 
 impl Opening {
@@ -1139,6 +1173,7 @@ impl Opening {
             joined: None,
             shutters: None,
             window_box: None,
+            corner: None,
         }
     }
 }

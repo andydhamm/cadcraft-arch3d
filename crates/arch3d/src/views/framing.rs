@@ -71,6 +71,7 @@ fn kind_of(m: &Member) -> ArchKind {
     match m.key.host.framed {
         Framed::Wall => ArchKind::Wall,
         Framed::Roof => ArchKind::Roof,
+        Framed::Dormer => ArchKind::Dormer,
         Framed::Floor | Framed::Ceiling => ArchKind::Room,
         Framed::Level => ArchKind::Level,
     }

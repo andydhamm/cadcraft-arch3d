@@ -490,6 +490,19 @@ fn opening_row(
         }),
     );
     obj.insert(
+        "corner".to_string(),
+        o.corner.as_ref().map_or(Value::Null, |c| {
+            json!({
+                "other": format!("o{}", c.other.0),
+                "end": match c.end {
+                    cadcraft_doc::arch::WallEnd::Start => "start",
+                    cadcraft_doc::arch::WallEnd::End => "end",
+                },
+                "post": c.post,
+            })
+        }),
+    );
+    obj.insert(
         "windowBox".to_string(),
         o.window_box.as_ref().map_or(Value::Null, |b| {
             json!({

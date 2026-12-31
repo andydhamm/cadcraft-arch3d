@@ -160,6 +160,7 @@ fn parse_target(model: &ArchModel, target: &str) -> Result<Target, String> {
         K::Countertop,
         K::Backsplash,
         K::MoldingLine,
+        K::Dormer,
     ]
     .into_iter()
     .find(|kind| kind.label(id) == label && exists(model, *kind, id))

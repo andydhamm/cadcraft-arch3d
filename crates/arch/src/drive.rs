@@ -157,6 +157,11 @@ pub fn translate_wall(model: &mut ArchModel, id: ArchId, delta: Vec2) -> Result<
                 crate::opening::project_to_wall(&clone, opening.host, old_world)
                     .ok_or_else(|| format!("opening o{} could not stay on wall w{}", opening.id.0, opening.host.0))?
             };
+            if opening.corner.is_some() {
+                // A corner window stays at the wall's end, however the wall went: its offset
+                // is re-set from the corner below.
+                continue;
+            }
             let validated = crate::opening::validate_placement(
                 &clone,
                 opening.host,
@@ -187,6 +192,7 @@ pub fn translate_wall(model: &mut ArchModel, id: ArchId, delta: Vec2) -> Result<
         }
     }
 
+    crate::corner::settle_corners(&mut clone);
     *model = clone;
     let out: Vec<ArchId> = moved.iter().copied().collect();
     Ok(out)
