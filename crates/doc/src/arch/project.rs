@@ -156,7 +156,7 @@ impl ProjectRef {
             ProjectKind::View => d.arch.view_by_label(&self.key).is_some(),
             ProjectKind::Camera => d.arch.camera_by_name(&self.key).is_some(),
             ProjectKind::Sheet => d.arch.sheet(&self.key).is_some(),
-            ProjectKind::Layout => layout_ref(&self.key).is_some(),
+            ProjectKind::Layout => d.layouts.iter().any(|l| l.name.eq_ignore_ascii_case(&self.key)),
             ProjectKind::Schedule => d.arch.schedule_by_ref(&self.key).is_some(),
             ProjectKind::Saved => d.views.iter().any(|v| v.name.eq_ignore_ascii_case(&self.key)),
         }
@@ -631,5 +631,56 @@ mod tests {
         let items = project_items(&d, &Space::Model);
         assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["plan:Floor"]);
         assert_eq!(refs(&items, ProjectGroup::Plans), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_pin_to_a_missing_layout_is_passed_over() {
+        let mut d = drawing();
+        d.layouts.clear();
+        d.layouts.push(crate::Layout::new("A101", 0));
+        d.arch.project_pins = vec!["layout:Missing".into(), "layout:A101".into()];
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["layout:A101"]);
+    }
+
+    #[test]
+    fn rename_pin_updates_the_stored_string() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+        d.arch.project_pins = vec!["plan:Floor".into()];
+
+        d.arch.rename_pin(ProjectKind::Plan, "Floor", "Ground");
+        assert_eq!(d.arch.project_pins, vec!["plan:Ground"]);
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["plan:Ground"]);
+    }
+
+    #[test]
+    fn rename_pin_does_nothing_if_old_name_is_not_pinned() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+        d.arch.project_pins = vec!["plan:Floor".into()];
+
+        d.arch.rename_pin(ProjectKind::Plan, "Roof", "Attic");
+        assert_eq!(d.arch.project_pins, vec!["plan:Floor"]);
+    }
+
+    #[test]
+    fn project_ref_parse_rejects_empty_key() {
+        assert_eq!(ProjectRef::parse("plan:"), None);
+        assert_eq!(ProjectRef::parse("level:"), None);
+        assert_eq!(ProjectRef::parse(":"), None);
+        assert_eq!(ProjectRef::parse(""), None);
+    }
+
+    #[test]
+    fn project_kind_from_key_is_case_sensitive() {
+        assert_eq!(ProjectKind::from_key("plan"), Some(ProjectKind::Plan));
+        assert_eq!(ProjectKind::from_key("PLAN"), None);
+        assert_eq!(ProjectKind::from_key("Plan"), None);
     }
 }
