@@ -350,7 +350,7 @@ mod tests {
         // fifth holds the related members.
         let rels: Vec<&Vec<String>> = inst.values().filter(|(e, _)| e == "IFCRELDEFINESBYPROPERTIES").map(|(_, p)| p).collect();
         let set_of =
-            |value: &u32| inst.iter().filter(|(_, (e, _))| e == "IFCPROPERTYSET").find(|(_, p)| refs(&(*p)[4]).contains(value)).map(|(n, _)| *n);
+            |value: &u32| inst.iter().filter(|(_, (e, _))| e == "IFCPROPERTYSET").find(|(_, (_, p))| refs(&p[4]).contains(value)).map(|(n, _)| *n);
         let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map_or_else(Vec::new, |p| refs(&p[4]));
         let mut grouped = 0;
         for (_, p) in &quantities {
