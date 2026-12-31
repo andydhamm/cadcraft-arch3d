@@ -72,6 +72,7 @@ pub mod material_new;
 mod materials_inspect;
 pub mod modern;
 pub mod moldingline;
+pub mod next;
 pub mod niche;
 pub mod opening;
 pub mod opening_edit;
@@ -217,6 +218,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(terrain_query::specs());
     v.extend(plant::specs());
     v.extend(defaults::specs());
+    v.extend(next::specs());
     v.extend(lightfixture::specs());
     v.extend(lightset::specs());
     v.extend(connections::specs());

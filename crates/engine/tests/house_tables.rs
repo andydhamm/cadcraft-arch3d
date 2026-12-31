@@ -437,6 +437,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("section", json!({"from": [4, -1], "to": [4, 8]})),
         ("view.edit", json!({"id": "v0"})),
         ("view.delete", json!({"id": "v0"})),
+        ("arch.next", json!({"at": [8, 2]})),
+        ("arch.next", json!({"at": [8, 2], "reach": 0.2})),
         ("view.note", json!({"view": "v0", "text": "Note", "at": [1, 1]})),
         ("view.note", json!({"view": "v0", "text": "Note", "attach": {"object": "o0", "corner": "topLeft"}})),
         ("view.dim", json!({"view": "v0", "from": [0, 0], "to": [2, 0]})),
