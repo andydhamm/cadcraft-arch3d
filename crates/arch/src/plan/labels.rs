@@ -675,7 +675,109 @@ mod tests {
         };
         let step = block.box_h / 4.0;
         let placed = block.at(Vec2::new(2.0, 1.5 + step));
-        let free = block.places().into_iter().find(|at| !placed.overlaps(&block.at(*at)));
-        assert_eq!(free, Some(Vec2::new(2.0, 1.5 - step)));
+        let free = block.places().into_iter().find(|at| !placed.overlaps(&block.at(*at))).unwrap_or(Vec2::ZERO);
+        // The places a quarter of the block's height from the anchor lie in its hole (y 1.0 to 2.0),
+        // so they are not taken; the first free place inside the room is nine steps up, and of the
+        // three at that distance the first direction (up) is taken.
+        assert!((free.dist(block.anchor) - step * 9.0).abs() < 1e-12, "{free:?}");
+        assert!(block.is_inside_room(free), "{free:?}");
+        assert!(!block.is_inside_room(Vec2::new(2.0, 1.5 - step)));
+        assert!(!block.is_inside_room(Vec2::new(2.0, 1.5 + step)));
+        // Nothing nearer that is inside the room, clear of the holes and free, was passed over.
+        let better = block
+            .places()
+            .into_iter()
+            .filter(|p| block.is_inside_room(*p) && !placed.overlaps(&block.at(*p)) && p.dist(free) < free.dist(block.anchor) - 1e-9)
+            .count();
+        assert_eq!(better, 0);
+    }
+
+    #[test]
+    fn overlap_is_the_same_whichever_way_round() {
+        let a = LabelBlock {
+            room_id: 1,
+            lines: Vec::new(),
+            anchor: Vec2::new(0.0, 0.0),
+            box_w: 3.0,
+            box_h: 1.0,
+            stack: 1.0,
+            polygon: rect(0.0, 0.0, 10.0, 10.0),
+            holes: Vec::new(),
+        };
+        for at in [Vec2::new(1.0, 0.2), Vec2::new(-2.0, 0.9), Vec2::new(5.0, 0.0), Vec2::new(0.0, 0.0)] {
+            let b = a.at(at);
+            assert_eq!(a.overlaps(&b), b.overlaps(&a), "{at:?}");
+        }
+        // Two boxes whose edges only touch do not lie over one another.
+        let touching = a.at(Vec2::new(0.0, 1.0));
+        assert!(!a.overlaps(&touching) && !touching.overlaps(&a));
+    }
+
+    #[test]
+    fn a_degenerate_room_takes_no_place() {
+        // A polygon of NaN, of one point and of an infinite coordinate cannot place anything, and
+        // must not panic or return a place outside every box.
+        let hostile = LabelBlock {
+            room_id: 5,
+            lines: Vec::new(),
+            anchor: Vec2::new(f64::NAN, f64::NAN),
+            box_w: 1.0,
+            box_h: 1.0,
+            stack: 1.0,
+            polygon: vec![Vec2::new(f64::NAN, 0.0), Vec2::ZERO, Vec2::new(f64::INFINITY, 1.0)],
+            holes: Vec::new(),
+        };
+        assert!(hostile.places().is_empty());
+        let one_point = LabelBlock {
+            room_id: 6,
+            lines: Vec::new(),
+            anchor: Vec2::new(1.0, 1.0),
+            box_w: 1.0,
+            box_h: 1.0,
+            stack: 1.0,
+            polygon: vec![Vec2::new(1.0, 1.0)],
+            holes: Vec::new(),
+        };
+        assert!(one_point.places().is_empty());
+    }
+
+    #[test]
+    fn a_block_under_the_last_overlap_clears_it_and_the_ones_before() {
+        let block = LabelBlock {
+            room_id: 7,
+            lines: Vec::new(),
+            anchor: Vec2::new(0.0, 0.0),
+            box_w: 1.0,
+            box_h: 1.0,
+            stack: 1.0,
+            polygon: rect(0.0, 0.0, 10.0, 10.0),
+            holes: Vec::new(),
+        };
+        let first = block.at(Vec2::new(0.0, 0.4));
+        let last = block.at(Vec2::new(0.0, 0.6));
+        assert!(first.overlaps(&block) && last.overlaps(&block));
+        let moved = block.at(under_last(&block, &[first, last]));
+        // Under the last one it lies over (0.6 + 0.5 + 0.5 + 0.01 below), not under the first.
+        assert!((moved.anchor.y + 1.61).abs() < 1e-12, "{:?}", moved.anchor);
+        assert!(!moved.overlaps(&first) && !moved.overlaps(&last));
+    }
+
+    #[test]
+    fn a_huge_block_falls_to_a_finite_place() {
+        let block = LabelBlock {
+            room_id: 8,
+            lines: Vec::new(),
+            anchor: Vec2::new(4.0e307, 4.0e307),
+            box_w: 4.0e307,
+            box_h: 4.0e307,
+            stack: 4.0e307,
+            polygon: rect(0.0, 0.0, 8.0e307, 8.0e307),
+            holes: Vec::new(),
+        };
+        let placed = block.clone();
+        assert!(placed.overlaps(&block));
+        let moved = block.at(under_last(&block, &[placed]));
+        assert!(moved.anchor.is_finite(), "{:?}", moved.anchor);
+        assert!((moved.anchor.y + 0.01).abs() < 1e-12, "{:?}", moved.anchor);
     }
 }
