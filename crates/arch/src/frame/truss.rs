@@ -409,7 +409,7 @@ impl Shape {
                 out.push(bar);
             }
         }
-        out.into_iter().flatten().collect()
+        out
     }
 
     /// The peak of the top chord underside.
