@@ -38,7 +38,9 @@ mod wall_tests;
 
 pub use count::{CountRow, count};
 pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
-pub use member::{Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, of_mesh};
+pub use member::{
+    Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, edit_place, of_mesh, part_of, part_word, place_of,
+};
 pub use slope_settings::{follow, point_in};
 
 /// Most members of one kind in one object.

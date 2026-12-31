@@ -990,6 +990,9 @@ impl Panels<'_> {
         crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
         ui.painter().rect_filled(body, 0.0, crate::theme::Tokens::get().canvas);
         crate::canvas::show(self.app, ui);
+        if let Some(rect) = self.app.canvas.rect {
+            crate::edit_bar::show(self.app, ui, "canvas", rect);
+        }
         crate::canvas::focus_opened(self.app, ui.ctx());
         crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
     }

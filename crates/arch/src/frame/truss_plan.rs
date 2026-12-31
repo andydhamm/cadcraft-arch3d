@@ -1,28 +1,28 @@
-//! Which roofs get trusses, and why not.
+//! Which roofs get trusses, what these are laid out from, and why the others keep their rafters.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room, TrussKind as DocTrussKind};
+use cadcraft_doc::arch::{ArchId, ArchModel, DormerKind, Roof, RoofStyle, RoofSystem, Room, TrussKind as Asked};
 use cadcraft_geom::Vec2;
 
-use super::roof::slope::Slope;
-use super::roof::{beside, in_the_way};
-use crate::ceiling;
-use crate::frame::WallAt;
-use crate::poly;
+use super::WallAt;
+use super::roof::slope::{ONE_CORNER, SAME_WAY, Slope};
+use super::roof::{beside, cut, in_the_way, is_framed};
+use super::truss::TrussKind;
+use crate::panelling::extent;
 
-/// The kind of truss to use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrussKind {
-    /// A single slope (shed roof).
-    Mono,
-    /// Standard king post truss (up to 5m span).
-    KingPost,
-    /// Fink truss (up to 10m span).
-    Fink,
-    /// Howe truss (over 10m span).
-    Howe,
-    /// Scissor truss for vaulted ceilings.
-    Scissor,
-}
+/// The least rise of a roof with trusses (m per m).
+const LEAST_RISE: f64 = 0.06;
+/// The most a truss spans, and how far the simpler kinds go (m).
+const LONGEST: f64 = 18.0;
+const KING_POST: f64 = 5.0;
+const FINK: f64 = 10.0;
+/// How much of a ridge may have no wall under its eave, at each end and past the overhang (m).
+const PAST_THE_WALL: f64 = 0.3;
+/// Ceilings nearer than this in height are at one (m).
+const ONE_CEILING: f64 = 2e-3;
+/// The least height of a bottom chord where it is cut under the roof (m).
+const LEAST_END: f64 = 5e-3;
+/// Heights and edges of two slopes nearer than this meet (m).
+const MEETS: f64 = 0.01;
 
 /// What the trusses of a roof are laid out from.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,16 +32,15 @@ pub(super) struct TrussPlan {
     pub d: Vec2,
     /// Along `d`, between the outer faces of the studs that carry it.
     pub span: (f64, f64),
-    /// Absolute; for a scissor truss None: the plates stay where the rafters want them.
+    /// The height of the plates and of the underside of the bottom chords, absolute; for a scissor truss `None`: the
+    /// plates stay where the rafters want them.
     pub foot: Option<f64>,
+    /// The walls that carry it: at the low end of `span` and at the high one.
     pub bearing: [ArchId; 2],
 }
 
-/// Determines if `roof` can be framed with trusses and plans them.
-///
-/// Returns `None` if the roof's framing system is not set to Trusses.
-/// Returns `Err(reason)` if trusses are requested but not suitable.
-/// Returns `Ok(plan)` if trusses are suitable.
+/// The trusses of `roof`, one of the roofs of `model`: `None` when it does not ask for them, and in plain words the reason
+/// when it asks and keeps its rafters. `slopes` are those it is framed with, `dormers` those that stand in the roofs.
 pub(super) fn plan(
     model: &ArchModel,
     roof: &Roof,
@@ -49,480 +48,362 @@ pub(super) fn plan(
     walls: &[WallAt],
     dormers: &[crate::dormer::Built],
 ) -> Option<Result<TrussPlan, String>> {
-    // Only proceed if the roof explicitly asks for trusses.
-    let framing = roof.framing.as_ref()?;
-    if framing.system.as_ref().is_none_or(|s| !matches!(s, FramingSystem::Trusses)) {
-        return None;
+    let own = roof.framing.as_deref()?;
+    (own.system == Some(RoofSystem::Trusses)).then(|| decide(model, roof, slopes, (walls, dormers), own.truss_kind))
+}
+
+fn decide(
+    model: &ArchModel,
+    roof: &Roof,
+    slopes: &[Slope],
+    (walls, dormers): (&[WallAt], &[crate::dormer::Built]),
+    asked: Option<Asked>,
+) -> Result<TrussPlan, String> {
+    let no = |text: &str| Err(text.to_string());
+    if roof.planes.iter().filter(|p| is_framed(p)).any(|p| p.profile.as_ref().is_some_and(|q| q.smooth)) {
+        return no("a curved roof is not framed with trusses");
+    }
+    let Some(first) = slopes.first().filter(|_| slopes.iter().all(|s| s.grad.len() >= LEAST_RISE)) else {
+        return no("its slope is too flat for trusses");
+    };
+    let d = first.grad.normalized();
+    let outline = one_rectangle(slopes, d);
+    if roof.shape.style == RoofStyle::Hip || (outline.is_some() && slopes.iter().any(is_slanted)) {
+        return no("a hip is not framed with trusses");
+    }
+    let Some(outline) = outline.filter(|_| rise_to_one_ridge(slopes, d)) else { return no("its outline is not one rectangle") };
+    if let Some(other) = beside(&model.roofs)(roof).first().or(in_the_way(&model.roofs, roof).first()) {
+        return Err(format!("it runs into {}", cadcraft_doc::arch::roof_label(other.id)));
+    }
+    if dormers.iter().any(|b| b.roof == roof.id && b.kind != DormerKind::Skylight) {
+        return no("a dormer stands in it");
     }
 
-    // 1. Slope checks
-    if slopes.is_empty() {
-        return Some(Err("its slope is too flat for trusses".into()));
+    let last = slopes.last().unwrap_or(first);
+    let low = bearing(walls, roof, (first, d, -1.0))?;
+    let high = bearing(walls, roof, (last, d, 1.0))?;
+    if low.id == high.id {
+        return no("nothing carries it at one side");
     }
+    let span = (low.outer, high.outer);
 
-    // Check for curved slopes.
-    let is_curved = matches!(roof.shape.style, RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::Arched | RoofStyle::Curved);
-    if is_curved {
-        return Some(Err("a curved roof is not framed with trusses".into()));
-    }
-
-    // Check rise. Slope has `grad` (gradient vector) and `z0`.
-    // `grad` is the direction up the slope. Its length is the rise per unit horizontal distance.
-    if slopes.iter().any(|s| s.grad.len() < 0.06) {
-        return Some(Err("its slope is too flat for trusses".into()));
-    }
-
-    // 2. Hip check
-    if roof.shape.style == RoofStyle::Hip {
-        return Some(Err("a hip is not framed with trusses".into()));
-    }
-
-    if slopes.len() > 2 {
-        return Some(Err("its outline is not one rectangle".into()));
-    }
-
-    if slopes.len() == 2 {
-        if roof.shape.style != RoofStyle::Gable && roof.shape.style != RoofStyle::Shed {
-            return Some(Err("a hip is not framed with trusses".into()));
-        }
-    }
-
-    // 3. Outline check
-    let beside_roofs = beside(&model.roofs);
-    if beside_roofs(roof).iter().any(|r| r.id != roof.id) {
-        return Some(Err("it runs into another roof".into()));
-    }
-    let in_way = in_the_way(&model.roofs, roof);
-    if !in_way.is_empty() {
-        return Some(Err("it runs into another roof".into()));
-    }
-
-    // 4. Dormer check
-    let has_dormer = dormers.iter().any(|b| b.roof == roof.id && b.kind != cadcraft_doc::arch::DormerKind::Skylight);
-    if has_dormer {
-        return Some(Err("a dormer stands in it".into()));
-    }
-
-    // 5. Support check
-    // Every room with a ceiling on the roof's level whose centre lies under it.
-    let rooms: Vec<&Room> = model
-        .rooms
-        .iter()
-        .filter(|r| {
-            r.level == roof.level
-                && r.room_type.has_ceiling()
-                && slopes.iter().any(|s| s.rings.iter().any(|ring| cadcraft_geom::point_in_polygon(ring, crate::poly::centre(&r.polygon))))
-        })
-        .collect();
-
+    let in_it = |p: Vec2| slopes.iter().any(|s| s.holds(p));
+    let under = |r: &&Room| r.level == roof.level && r.room_type.has_ceiling() && r.polygon.len() >= 3 && in_it(crate::poly::centre(&r.polygon));
+    let rooms: Vec<&Room> = model.rooms.iter().filter(under).collect();
+    let vaulted = rooms.iter().filter(|r| !r.flat_ceiling).count();
     if rooms.is_empty() {
-        return Some(Err("there is no room under it".into()));
+        return no("there is no room under it");
     }
-
-    // Determine ceiling heights
-    let mut heights: Vec<f64> = Vec::new();
-    let mut vaulted_count = 0;
-    let mut flat_count = 0;
-
-    for room in &rooms {
-        if room.flat_ceiling {
-            flat_count += 1;
-            if let Some(z) = ceiling::flat_ceiling_z(model, room) {
-                heights.push(z);
-            }
-        } else {
-            vaulted_count += 1;
-        }
+    if vaulted > 0 && vaulted < rooms.len() {
+        return no("some of its rooms are vaulted and some are not");
     }
-
-    if vaulted_count > 0 && flat_count > 0 {
-        return Some(Err("some of its rooms are vaulted and some are not".into()));
-    }
-
-    let is_vaulted = vaulted_count > 0;
-
-    if !is_vaulted {
+    let vaulted = vaulted > 0;
+    let mut foot = None;
+    if !vaulted {
+        let heights: Vec<f64> = rooms.iter().filter_map(|r| ceiling_of(model, r)).collect();
+        let (lo, hi) = heights.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), z| (a.min(*z), b.max(*z)));
         if heights.is_empty() {
-            return Some(Err("there is no room under it".into()));
+            return no("there is no room under it");
         }
-        let min_h = heights.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max_h = heights.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        if max_h - min_h > 0.002 {
-            return Some(Err("its ceilings are at different heights".into()));
+        if hi - lo > ONE_CEILING {
+            return no("its ceilings are at different heights");
         }
+        // The roof is as high all along a wall that carries it.
+        let over = [(first, span.0), (last, span.1)].map(|(s, u)| s.z0 + s.grad.dot(d) * u);
+        // The high wall of a shed roof is no eave.
+        let eave = if slopes.len() == 1 { over[0] } else { over[0].min(over[1]) };
+        if hi > eave - LEAST_END {
+            return no("its ceiling is higher than its eaves");
+        }
+        foot = Some(hi);
     }
-
-    // Check for floors of higher levels inside the roof outline
-    let roof_level_elev = model.level(roof.level).map_or(0.0, |l| l.elevation);
-    let higher_levels: Vec<u32> = model.levels.iter().filter(|l| l.elevation > roof_level_elev).map(|l| l.index).collect();
-
-    // Combine all rings from all slopes to form the roof outline
-    let roof_outline: Vec<Vec2> = slopes.iter().flat_map(|s| s.rings.iter().flat_map(|r| r.clone())).collect();
-
-    for level in higher_levels {
-        let has_floor = model
-            .rooms
-            .iter()
-            .any(|r| r.level == level && r.room_type.has_floor() && cadcraft_geom::point_in_polygon(&roof_outline, crate::poly::centre(&r.polygon)));
-        if has_floor {
-            return Some(Err("a floor lies in it".into()));
-        }
+    if a_floor_lies_in(model, roof, &outline) {
+        return no("a floor lies in it");
     }
-
-    // Calculate span and bearing walls
-    // We need to find the two walls that carry the roof at the eaves.
-
-    // Determine the direction up the slope (square to the ridge).
-    let d = slopes[0].grad.normalized();
-
-    // Find bearing walls. These are walls that run along the eaves.
-    let mut bearing_walls: Vec<(ArchId, f64)> = Vec::new();
-
-    // The ridge direction is perpendicular to `d`.
-    let ridge_dir = d.perp();
-
-    for w in walls {
-        if w.stud.is_none() {
-            continue;
-        }
-
-        let w_dir = (w.wall.end - w.wall.start).normalized();
-
-        // Check if wall is parallel to the ridge (i.e., perpendicular to the slope direction `d`)
-        if (w_dir.cross(ridge_dir)).abs() < 0.01 {
-            // Check if wall is close to the eave.
-            let mid = w.wall.start.mid(w.wall.end);
-            // Use point_segment_dist to check distance to outline edges
-            let mut min_dist = f64::INFINITY;
-            for ring in &roof_outline {
-                // roof_outline is a flat vec of points, not rings.
-                // We need to check distance to the segments of the outline.
-                // The outline is formed by the rings of the slopes.
-                // Let's assume roof_outline is a polygon boundary.
-                // Actually roof_outline is flat. We should reconstruct rings or check against slope rings.
-                // Let's check against the rings of the slopes directly.
-            }
-
-            // Simpler check: is the point inside the roof outline? Or near it?
-            // The previous code used point_polygon_dist which doesn't exist.
-            // Let's use point_segment_dist against the edges of the first slope's ring.
-            if let Some(ring) = slopes.first().and_then(|s| s.rings.first()) {
-                for i in 0..ring.len() {
-                    let a = ring[i];
-                    let b = ring[(i + 1) % ring.len()];
-                    let dist = crate::poly::point_segment_dist(mid, a, b);
-                    if dist < min_dist {
-                        min_dist = dist;
-                    }
-                }
-            }
-
-            if min_dist < 0.5 {
-                bearing_walls.push((w.wall.id, 0.0));
-            }
-        }
+    let long = span.1 - span.0;
+    if long > LONGEST {
+        return Err(format!("it spans {long:.1} m, and trusses are drawn up to {LONGEST:.0} m"));
     }
+    let kind = kind_of(asked, slopes.len() == 1, vaulted, long)?;
+    Ok(TrussPlan { kind, d, span, foot: foot.filter(|_| kind != TrussKind::Scissor), bearing: [low.id, high.id] })
+}
 
-    // Deduplicate bearing walls
-    bearing_walls.sort_by_key(|(id, _)| *id);
-    bearing_walls.dedup_by_key(|(id, _)| *id);
+/// The kind asked for when it fits, else the one its span and its ceiling want.
+fn kind_of(asked: Option<Asked>, shed: bool, vaulted: bool, long: f64) -> Result<TrussKind, String> {
+    let no = |text: &str| Err(text.to_string());
+    Ok(match asked {
+        Some(Asked::Mono) if !shed => return no("a mono truss needs a shed roof"),
+        Some(k) if shed && k != Asked::Mono => return no("a shed roof takes mono trusses"),
+        Some(Asked::Scissor) if !vaulted => return no("a scissor truss needs a vaulted ceiling"),
+        // The bottom chord of a mono truss is level, as those of the other kinds are.
+        Some(Asked::KingPost | Asked::Fink | Asked::Howe | Asked::Mono) if vaulted => return no("over a vaulted ceiling only a scissor truss fits"),
+        None if shed && vaulted => return no("over a vaulted ceiling only a scissor truss fits"),
+        Some(Asked::Mono) => TrussKind::Mono,
+        Some(Asked::KingPost) => TrussKind::KingPost,
+        Some(Asked::Fink) => TrussKind::Fink,
+        Some(Asked::Howe) => TrussKind::Howe,
+        Some(Asked::Scissor) => TrussKind::Scissor,
+        None if shed => TrussKind::Mono,
+        None if vaulted => TrussKind::Scissor,
+        None if long <= KING_POST => TrussKind::KingPost,
+        None if long <= FINK => TrussKind::Fink,
+        None => TrussKind::Howe,
+    })
+}
 
-    if bearing_walls.is_empty() {
-        return Some(Err("nothing carries it at one side".into()));
-    }
-
-    let (bearing, span) = if slopes.len() == 1 {
-        if bearing_walls.len() < 2 {
-            return Some(Err("nothing carries it at one side".into()));
-        }
-        let ids: Vec<ArchId> = bearing_walls.iter().map(|(id, _)| *id).collect();
-        let pos = |id: ArchId| -> Option<f64> {
-            let w = model.wall(id)?;
-            let mid = w.start.mid(w.end);
-            Some(mid.dot(d))
-        };
-        let p0 = pos(ids[0]).unwrap_or(0.0);
-        let p1 = pos(ids[1]).unwrap_or(0.0);
-        let span = (p0.min(p1), p0.max(p1));
-        ([ids[0], ids[1]], span)
-    } else {
-        if bearing_walls.len() < 2 {
-            return Some(Err("nothing carries it at one side".into()));
-        }
-        let ids: Vec<ArchId> = bearing_walls.iter().map(|(id, _)| *id).collect();
-        let pos = |id: ArchId| -> Option<f64> {
-            let w = model.wall(id)?;
-            let mid = w.start.mid(w.end);
-            Some(mid.dot(d))
-        };
-        let p0 = pos(ids[0]).unwrap_or(0.0);
-        let p1 = pos(ids[1]).unwrap_or(0.0);
-        let span = (p0.min(p1), p0.max(p1));
-        ([ids[0], ids[1]], span)
+/// Whether a side of `s` is neither level nor along its rafters.
+fn is_slanted(s: &Slope) -> bool {
+    let ring = s.rings.first().map_or(&[][..], |r| r.as_slice());
+    let turns = |a: Vec2, b: Vec2| {
+        let e = (b - a).normalized();
+        a.dist(b) > ONE_CORNER && e.dot(s.along).abs().min(e.cross(s.along).abs()) > SAME_WAY
     };
+    ring.iter().zip(ring.iter().cycle().skip(1)).any(|(a, b)| turns(*a, *b))
+}
 
-    let span_len = span.1 - span.0;
-    if span_len > 18.0 {
-        return Some(Err(format!("it spans {:.1} m, and trusses are drawn up to 18 m", span_len)));
-    }
+/// The rectangle along `d` that `slopes` fill together, when they fill one.
+fn one_rectangle(slopes: &[Slope], d: Vec2) -> Option<Vec<Vec2>> {
+    let rings = || slopes.iter().filter_map(|s| s.rings.first());
+    let all: Vec<Vec2> = rings().flatten().copied().collect();
+    let n = d.perp();
+    let ((u0, u1), (v0, v1)) = (extent(&all, d), extent(&all, n));
+    let filled: f64 = rings().map(|r| crate::poly::ring_area(r)).sum();
+    // A crack as wide as a corner is no more than drawn numbers make.
+    let near = ((u1 - u0) + (v1 - v0)) * ONE_CORNER;
+    let whole = (u1 - u0) * (v1 - v0);
+    (whole.is_finite() && (whole - filled).abs() <= near).then(|| [(u0, v0), (u1, v0), (u1, v1), (u0, v1)].map(|(u, v)| d * u + n * v).to_vec())
+}
 
-    // Determine kind
-    let asked = roof.framing.as_ref().and_then(|f| f.truss_kind);
-    let kind = if let Some(k) = asked {
-        match k {
-            DocTrussKind::Mono if slopes.len() != 1 => return Some(Err("a mono truss needs a shed roof".into())),
-            DocTrussKind::Mono => TrussKind::Mono,
-            _ if slopes.len() == 1 => return Some(Err("a shed roof takes mono trusses".into())),
-            DocTrussKind::Scissor if !is_vaulted => return Some(Err("a scissor truss needs a vaulted ceiling".into())),
-            DocTrussKind::Scissor => TrussKind::Scissor,
-            _ if is_vaulted => return Some(Err("over a vaulted ceiling only a scissor truss fits".into())),
-            _ => {
-                if span_len <= 5.0 {
-                    TrussKind::KingPost
-                } else if span_len <= 10.0 {
-                    TrussKind::Fink
-                } else {
-                    TrussKind::Howe
-                }
+/// Whether `slopes` are one, or two as steep as each other that rise to one level ridge.
+fn rise_to_one_ridge(slopes: &[Slope], d: Vec2) -> bool {
+    let [a, b] = slopes else { return slopes.len() == 1 };
+    let along = |s: &Slope| s.rings.first().map_or((0.0, 0.0), |r| extent(r, d));
+    let ridge = d * along(a).1;
+    (a.grad + b.grad).len() < SAME_WAY * a.grad.len() && (along(b).0 - along(a).1).abs() < MEETS && (a.under(ridge) - b.under(ridge)).abs() < MEETS
+}
+
+/// A wall that carries one side of a roof, and where the outer face of its studs is.
+struct Bearing {
+    id: ArchId,
+    outer: f64,
+}
+
+/// The outermost outside wall under the eave of the slope `s` of `roof`: at the low end of `d`, or at the high one.
+fn bearing(walls: &[WallAt], roof: &Roof, (s, d, out): (&Slope, Vec2, f64)) -> Result<Bearing, String> {
+    let ring = s.rings.first().map_or(&[][..], |r| r.as_slice());
+    let n = d.perp();
+    let ((u0, u1), (v0, v1)) = (extent(ring, d), extent(ring, n));
+    let end = roof.overhang.max(0.0) + PAST_THE_WALL;
+    let (from, to) = (v0 + end, v1 - end);
+    // The strips of outside walls that run along the eave under this slope: how far out, and what stretch of it.
+    let mut under: Vec<(f64, (f64, f64), f64, &WallAt)> = Vec::new();
+    for w in walls.iter().filter(|w| w.wall.exterior && !w.wall.divider && w.wall.base_level == roof.level) {
+        for (a, b, half) in w.strips.iter().map(|t| t.timber()) {
+            let (u, v) = (a.mid(b).dot(d), (a.dot(n).min(b.dot(n)), a.dot(n).max(b.dot(n))));
+            let level = (b - a).normalized().dot(d).abs() < SAME_WAY;
+            if level && u > u0 && u < u1 && v.1 > from && v.0 < to {
+                under.push((u * out, v, half, w));
             }
         }
-    } else {
-        if slopes.len() == 1 {
-            TrussKind::Mono
-        } else if is_vaulted {
-            TrussKind::Scissor
-        } else if span_len <= 5.0 {
-            TrussKind::KingPost
-        } else if span_len <= 10.0 {
-            TrussKind::Fink
-        } else {
-            TrussKind::Howe
-        }
-    };
-
-    // Foot height
-    let foot = if kind == TrussKind::Scissor {
-        None
-    } else {
-        if is_vaulted {
-            return Some(Err("over a vaulted ceiling only a scissor truss fits".into()));
-        }
-        heights.first().copied()
-    };
-
-    // Check if ceiling is higher than eaves
-    if let Some(f) = foot {
-        // Eave height is the lowest point of the roof.
-        let eave_z = slopes.iter().map(|s| s.z0).fold(f64::INFINITY, f64::min);
-        if f > eave_z + 0.002 {
-            return Some(Err("its ceiling is higher than its eaves".into()));
-        }
     }
+    let nothing = || "nothing carries it at one side".to_string();
+    let line = under.iter().map(|x| x.0).fold(f64::NEG_INFINITY, f64::max);
+    // Walls in one line carry it together.
+    under.retain(|x| line - x.0 < ONE_CORNER);
+    under.sort_by(|x, y| x.1.0.total_cmp(&y.1.0).then(x.3.wall.id.cmp(&y.3.wall.id)));
+    if let Some(bare) = under.iter().find(|x| x.3.stud.is_none()) {
+        return Err(format!("{} has no studs", cadcraft_doc::arch::wall_label(bare.3.wall.id)));
+    }
+    let mut reached = from;
+    for (_, v, ..) in &under {
+        if v.0 > reached + MEETS {
+            return Err(nothing());
+        }
+        reached = reached.max(v.1);
+    }
+    let long = |x: &&(f64, (f64, f64), f64, &WallAt)| x.1.1 - x.1.0;
+    let main = under.iter().max_by(|x, y| long(x).total_cmp(&long(y))).filter(|_| reached >= to - MEETS).ok_or_else(nothing)?;
+    Ok(Bearing { id: main.3.wall.id, outer: (main.0 + main.2) * out })
+}
 
-    Some(Ok(TrussPlan { kind, d, span, foot, bearing }))
+/// The height of the flat ceiling of `room`, over a tray that of its top.
+fn ceiling_of(model: &ArchModel, room: &Room) -> Option<f64> {
+    let points = room.polygon.iter().copied().chain([crate::poly::centre(&room.polygon)]);
+    Some(crate::ceiling::flat_ceiling_z(model, room)? + points.map(|p| crate::ceiling::tray::lift(model, room, p)).fold(0.0, f64::max))
+}
+
+/// Whether a room of a higher level has its floor inside the rectangle `outline`.
+fn a_floor_lies_in(model: &ArchModel, roof: &Roof, outline: &[Vec2]) -> bool {
+    let elevation = |l: u32| model.level(l).map_or(0.0, |l| l.elevation);
+    let over = elevation(roof.level) + ONE_CEILING;
+    let outline = crate::poly::ensure_ccw(outline);
+    let lies = |r: &Room| {
+        // The outline is the convex one of the two; a room that only touches it from the side does not lie in it.
+        let shared = cut::common(&crate::poly::ensure_ccw(&r.polygon), &outline);
+        shared.len() >= 3 && crate::poly::ring_area(&shared) > 0.01
+    };
+    model.rooms.iter().any(|r| elevation(r.level) > over && r.room_type.has_floor() && r.polygon.len() >= 3 && lies(r))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::frame::HouseFrame;
-    use crate::frame::roof::slopes as get_slopes;
-    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, RoofStyle, Room, RoomType, Wall};
-    use cadcraft_geom::Vec2;
+    use cadcraft_doc::arch::{Dormer, Level, RoofFraming, RoofShape};
 
-    fn house() -> ArchModel {
-        let mut m = ArchModel::default();
-        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
-        for i in 0..4 {
-            m.push_wall(Wall::new(c[i], c[(i + 1) % 4], 0.2));
-        }
-        let polygon = [(0.1, 0.1), (7.9, 0.1), (7.9, 5.9), (0.1, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
-        m.rooms.push(Room { polygon, room_type: RoomType::Living, ..Default::default() });
-        m.levels.push(Level { index: 0, elevation: 0.0, ..Default::default() });
-        m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
+    use super::super::wall_tests::{inside, round};
+    use super::super::{PrintsOf, Timber, roof};
+    use super::*;
+
+    /// A house of 2.7 m walls round `corners`, its ceilings flat at `ceiling`, under a roof of the style `style`, turned by
+    /// `turn` degrees.
+    fn house(corners: &[(f64, f64)], ceiling: f64, style: RoofStyle, turn: f64) -> ArchModel {
+        let (s, c) = turn.to_radians().sin_cos();
+        // To the millimetre, as a drawing that was read in has them.
+        let mm = |v: f64| (v * 1e3).round() / 1e3;
+        let mut m = round(&corners.iter().map(|(x, y)| (mm(x * c - y * s), mm(x * s + y * c))).collect::<Vec<_>>());
+        let found = crate::room::detect_rooms_at_level(&m, 0);
+        m.rooms = found.into_iter().enumerate().map(|(k, r)| Room { ceiling_height: Some(ceiling), id: ArchId(k as u32), ..r }).collect();
+        cover(&mut m, style);
         m
     }
 
-    fn add_gable_roof(m: &mut ArchModel) {
-        let roof = crate::roof::build_roof(m, 0, &Default::default()).expect("a roof");
-        m.push_roof(roof);
+    fn cover(m: &mut ArchModel, style: RoofStyle) {
+        let shape = RoofShape { style, ..Default::default() };
+        let wish = Roof { shape, pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
+        m.roofs = vec![crate::roof::build_roof(m, 0, &wish).expect("a roof")];
+        ask(m, None);
+    }
+
+    fn ask(m: &mut ArchModel, truss_kind: Option<Asked>) {
+        m.roofs[0].framing = Some(Box::new(RoofFraming { system: Some(RoofSystem::Trusses), truss_kind, ..Default::default() }));
+    }
+
+    fn of(m: &ArchModel) -> Option<Result<TrussPlan, String>> {
+        let f = super::super::settings(m).expect("a frame");
+        let timber = Timber { layout: f.layout(), standard: f.standard, material: f.material.clone(), joist_asked: false };
+        let mut prints = PrintsOf::new(m, Default::default());
+        let walls = WallAt::of(m, (f, &timber.layout), &mut prints);
+        plan(m, &m.roofs[0], &roof::slopes(&m.roofs[0], &timber).0, &walls, &crate::dormer::standing_in(m))
+    }
+
+    fn made(m: &ArchModel) -> TrussPlan {
+        of(m).expect("it asks for trusses").unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn why(m: &ArchModel) -> String {
+        of(m).expect("it asks for trusses").expect_err("it keeps its rafters")
+    }
+
+    fn box_of(x: f64, y: f64) -> [(f64, f64); 4] {
+        [(0.0, 0.0), (x, 0.0), (x, y), (0.0, y)]
     }
 
     #[test]
     fn the_kind_follows_the_span_the_roof_and_the_ceiling() {
-        let mut m = house();
-        add_gable_roof(&mut m);
-
-        // Set framing to trusses
-        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
-
-        let frame = HouseFrame::make(&m, None);
-        let walls_at: Vec<WallAt> = m
-            .walls
-            .iter()
-            .map(|w| WallAt {
-                wall: w,
-                span: Some((0.0, 2.4)),
-                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
-                outer: cadcraft_doc::arch::Side::Right,
-                strips: vec![],
-            })
-            .collect();
-
-        let dormers = vec![];
-        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
-
-        let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
-        assert!(result.is_some());
-        let truss_plan = result.unwrap().expect("should be ok");
-
-        // Span is 8m (approx, depending on wall thickness and offset)
-        // 8m span -> Fink (5-10m)
-        assert_eq!(truss_plan.kind, TrussKind::Fink);
-
-        // Change span to small
-        m.walls[1].end.x = 4.0; // Make it 4m wide
-        m.walls[2].start.x = 4.0;
-        m.walls[2].end.x = 4.0;
-        m.walls[3].end.x = 4.0;
-        m.rooms[0].polygon[1].x = 3.9;
-        m.rooms[0].polygon[2].x = 3.9;
-
-        let roof = crate::roof::build_roof(&m, 0, &Default::default()).expect("a roof");
-        m.roofs[0] = roof;
-        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
-
-        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<WallAt> = m
-            .walls
-            .iter()
-            .map(|w| WallAt {
-                wall: w,
-                span: Some((0.0, 2.4)),
-                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
-                outer: cadcraft_doc::arch::Side::Right,
-                strips: vec![],
-            })
-            .collect();
-
-        let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
-        let truss_plan = result.unwrap().expect("should be ok");
-        assert_eq!(truss_plan.kind, TrussKind::KingPost);
-
-        // Vaulted ceiling
-        m.rooms[0].flat_ceiling = false;
-        let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
-        let truss_plan = result.unwrap().expect("should be ok");
-        assert_eq!(truss_plan.kind, TrussKind::Scissor);
+        use RoofStyle::{Gable, Shed};
+        for (deep, kind) in [(4.5, TrussKind::KingPost), (7.0, TrussKind::Fink), (12.0, TrussKind::Howe)] {
+            assert_eq!(made(&house(&box_of(14.0, deep), 2.4, Gable, 0.0)).kind, kind, "{deep}");
+        }
+        let mut m = house(&box_of(10.0, 7.0), 2.4, Gable, 0.0);
+        ask(&mut m, Some(Asked::Howe));
+        assert_eq!(made(&m).kind, TrussKind::Howe);
+        ask(&mut m, Some(Asked::Mono));
+        assert_eq!(why(&m), "a mono truss needs a shed roof");
+        ask(&mut m, Some(Asked::Scissor));
+        assert_eq!(why(&m), "a scissor truss needs a vaulted ceiling");
+        m.rooms.iter_mut().for_each(|r| r.flat_ceiling = false);
+        assert_eq!((made(&m).kind, made(&m).foot), (TrussKind::Scissor, None));
+        ask(&mut m, None);
+        assert_eq!(made(&m).kind, TrussKind::Scissor);
+        ask(&mut m, Some(Asked::Fink));
+        assert_eq!(why(&m), "over a vaulted ceiling only a scissor truss fits");
+        let mut m = house(&box_of(10.0, 7.0), 2.4, Shed, 0.0);
+        assert_eq!(made(&m).kind, TrussKind::Mono);
+        ask(&mut m, Some(Asked::Fink));
+        assert_eq!(why(&m), "a shed roof takes mono trusses");
+        m.roofs[0].framing = None;
+        assert_eq!(of(&m), None);
     }
 
     #[test]
     fn an_l_house_a_hip_and_a_dormer_keep_rafters_with_the_reason() {
-        let mut m = house();
-
-        // Hip roof
-        m.roofs.push(crate::roof::build_roof(&m, 0, &Default::default()).expect("a roof"));
-        m.roofs[0].shape.style = RoofStyle::Hip;
-        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
-
-        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<WallAt> = m
-            .walls
-            .iter()
-            .map(|w| WallAt {
-                wall: w,
-                span: Some((0.0, 2.4)),
-                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
-                outer: cadcraft_doc::arch::Side::Right,
-                strips: vec![],
-            })
-            .collect();
-
-        let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &[]);
-        assert!(result.is_some());
-        let err = result.unwrap().err().expect("should be err");
-        assert!(err.contains("hip"), "{err}");
-
-        // Dormer
-        let mut m2 = house();
-        add_gable_roof(&mut m2);
-        m2.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
-        m2.dormers
-            .push(cadcraft_doc::arch::Dormer { at: Vec2::new(4.0, 0.8), ..cadcraft_doc::arch::Dormer::of(cadcraft_doc::arch::DormerKind::Shed) });
-
-        let built = crate::dormer::resolve(&m2);
-        let dormers: Vec<_> = built.iter().filter_map(|(_, r)| r.as_ref().ok().cloned()).collect();
-
-        let slopes = get_slopes(&m2.roofs[0], &Default::default()).0;
-        let walls_at: Vec<WallAt> = m2
-            .walls
-            .iter()
-            .map(|w| WallAt {
-                wall: w,
-                span: Some((0.0, 2.4)),
-                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
-                outer: cadcraft_doc::arch::Side::Right,
-                strips: vec![],
-            })
-            .collect();
-
-        let result = plan(&m2, &m2.roofs[0], &slopes, &walls_at, &dormers);
-        let err = result.unwrap().err().expect("should be err");
-        assert!(err.contains("dormer"), "{err}");
+        let ell = [(0.0, 0.0), (11.0, 0.0), (11.0, 5.0), (8.0, 5.0), (8.0, 9.0), (0.0, 9.0)];
+        for turn in [0.0, 30.0] {
+            assert_eq!(why(&house(&ell, 2.4, RoofStyle::Gable, turn)), "its outline is not one rectangle");
+            assert_eq!(why(&house(&box_of(10.0, 7.0), 2.4, RoofStyle::Hip, turn)), "a hip is not framed with trusses");
+        }
+        assert_eq!(why(&house(&box_of(10.0, 7.0), 2.4, RoofStyle::Arched, 0.0)), "a curved roof is not framed with trusses");
+        let mut m = house(&box_of(10.0, 7.0), 2.4, RoofStyle::Gable, 0.0);
+        m.push_dormer(Dormer { at: Vec2::new(5.0, 1.0), width: 1.2, ..Dormer::of(DormerKind::Skylight) });
+        assert!(crate::dormer::standing_in(&m).len() == 1 && of(&m).is_some_and(|p| p.is_ok()), "a skylight alone does not keep the rafters");
+        m.push_dormer(Dormer {
+            at: Vec2::new(2.5, 0.8),
+            width: 1.4,
+            pitch: 4.0,
+            window_width: 0.8,
+            window_height: 0.5,
+            wall_height: 0.7,
+            ..Dormer::of(DormerKind::Gable)
+        });
+        assert_eq!(crate::dormer::standing_in(&m).len(), 2, "{:?}", crate::dormer::resolve(&m).last());
+        assert_eq!(why(&m), "a dormer stands in it");
+        // A roof on the wall beside it.
+        let mut m = house(&box_of(10.0, 7.0), 2.4, RoofStyle::Gable, 0.0);
+        let mut other = m.roofs[0].clone();
+        other.id = ArchId(7);
+        m.roofs.insert(0, other);
+        m.roofs.swap(0, 1);
+        assert_eq!(why(&m), "it runs into r7");
+        assert!(why(&house(&box_of(24.0, 20.0), 2.4, RoofStyle::Gable, 0.0)).starts_with("it spans 20.1 m, and trusses"));
     }
 
     #[test]
     fn a_ceiling_over_the_eave_keeps_rafters() {
-        let mut m = house();
-        add_gable_roof(&mut m);
-        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
-
-        // Set ceiling very high
-        m.rooms[0].ceiling_height = Some(3.0); // Higher than eaves (2.4)
-
-        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<WallAt> = m
-            .walls
-            .iter()
-            .map(|w| WallAt {
-                wall: w,
-                span: Some((0.0, 2.4)),
-                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
-                outer: cadcraft_doc::arch::Side::Right,
-                strips: vec![],
-            })
-            .collect();
-
-        let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &[]);
-        let err = result.unwrap().err().expect("should be err");
-        assert!(err.contains("ceiling is higher"), "{err}");
+        let mut m = house(&box_of(10.0, 7.0), 2.9, RoofStyle::Gable, 0.0);
+        assert_eq!(why(&m), "its ceiling is higher than its eaves");
+        m.rooms[0].ceiling_height = Some(2.4);
+        assert!(of(&m).is_some_and(|p| p.is_ok()));
+        // Two rooms.
+        inside(&mut m, (4.0, 0.0), (4.0, 7.0));
+        let found = crate::room::detect_rooms_at_level(&m, 0);
+        m.rooms = found.into_iter().enumerate().map(|(k, r)| Room { ceiling_height: Some(2.4), id: ArchId(k as u32), ..r }).collect();
+        assert_eq!((m.rooms.len(), made(&m).foot), (2, Some(2.4)));
+        m.rooms[1].ceiling_height = Some(2.3);
+        assert_eq!(why(&m), "its ceilings are at different heights");
+        m.rooms[1].flat_ceiling = false;
+        assert_eq!(why(&m), "some of its rooms are vaulted and some are not");
+        // A floor in the roof, and one beside it.
+        m.rooms[1] = Room { ceiling_height: Some(2.4), flat_ceiling: true, ..m.rooms[1].clone() };
+        m.levels = vec![Level { index: 0, ..Default::default() }, Level { index: 1, elevation: 3.0, ..Default::default() }];
+        let up = |x: f64| [(x, 2.0), (x + 3.0, 2.0), (x + 3.0, 5.0), (x, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.rooms.push(Room { id: ArchId(9), level: 1, polygon: up(20.0), ..m.rooms[0].clone() });
+        assert!(of(&m).is_some_and(|p| p.is_ok()), "{:?}", of(&m));
+        m.rooms[2].polygon = up(3.0);
+        assert_eq!(why(&m), "a floor lies in it");
+        m.rooms.clear();
+        assert_eq!(why(&m), "there is no room under it");
     }
 
     #[test]
     fn the_span_is_between_the_outer_faces_of_the_studs() {
-        let mut m = house();
-        add_gable_roof(&mut m);
-        m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
-
-        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
-        let walls_at: Vec<WallAt> = m
-            .walls
-            .iter()
-            .map(|w| WallAt {
-                wall: w,
-                span: Some((0.0, 2.4)),
-                stud: cadcraft_doc::arch::LumberSize::named("2x4"),
-                outer: cadcraft_doc::arch::Side::Right,
-                strips: vec![],
-            })
-            .collect();
-
-        let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &[]);
-        let truss_plan = result.unwrap().expect("should be ok");
-
-        // Span should be roughly 8m minus wall thicknesses/studs
-        // The exact value depends on the bearing wall detection logic.
-        // We just check it's reasonable.
-        assert!(truss_plan.span.1 - truss_plan.span.0 > 7.0 && truss_plan.span.1 - truss_plan.span.0 < 8.5);
+        for turn in [0.0, 30.0, 90.0, 200.0] {
+            let m = house(&box_of(10.0, 7.0), 2.4, RoofStyle::Gable, turn);
+            let p = made(&m);
+            assert!((p.span.1 - p.span.0 - 7.106).abs() < 1e-3, "{turn}: {:?}", p.span);
+            assert_eq!(p.foot, Some(2.4));
+            // The first wall is at the end of the first slope, whichever that is.
+            let at = |id: ArchId| m.wall(id).map(|w| w.start.mid(w.end).dot(p.d)).expect("a wall");
+            assert!((at(p.bearing[0]) - p.span.0).abs() < 0.11 && (at(p.bearing[1]) - p.span.1).abs() < 0.11, "{turn}: {p:?}");
+        }
+        // No wall under one eave, then one that stops short, then one without studs.
+        let mut m = house(&box_of(10.0, 7.0), 2.4, RoofStyle::Gable, 0.0);
+        let k = m.walls.iter().position(|w| w.id == made(&m).bearing[0]).expect("a wall");
+        m.walls[k].end = m.walls[k].start.lerp(m.walls[k].end, 0.8);
+        assert_eq!(why(&m), "nothing carries it at one side");
+        let gone = m.walls.remove(k);
+        assert_eq!(why(&m), "nothing carries it at one side");
+        let mut m = house(&box_of(10.0, 7.0), 2.4, RoofStyle::Gable, 0.0);
+        m.walls[k].wall_type = "Glass".into();
+        m.walls[k].thickness = 0.02;
+        assert_eq!(why(&m), format!("{} has no studs", cadcraft_doc::arch::wall_label(gone.id)));
     }
 }

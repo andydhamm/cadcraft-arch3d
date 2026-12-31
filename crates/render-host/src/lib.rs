@@ -856,8 +856,12 @@ mod tests {
     use cadcraft_geom::Vec2;
 
     /// The picture of the window is the picture `render` writes, and it can be stopped.
+    ///
+    /// Takes the crate's lock: the renderer is one device for the whole process, and
+    /// `a_panic_or_a_lost_card_does_not_end_rendering` destroys it while it holds that lock.
     #[test]
     fn a_picture_is_what_render_makes() {
+        let _g = reset();
         let mut d = room();
         // The renderer of `render` is shared and knows a scene by this number: one of its own beside the other tests.
         d.arch_revision = 990_001;
