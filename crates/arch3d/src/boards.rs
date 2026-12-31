@@ -159,6 +159,14 @@ pub(crate) fn frame_meshes(object: ArchId, level: f64, members: &[Member]) -> Ve
     meshes(&BoardsIn { base: "frame", object, level, boards, ..Default::default() })
 }
 
+/// One member's mesh, at `level`, named and laid out exactly as the merged frame mesh names it.
+///
+/// A mesh with no triangle is returned empty; the object number is temporary because IFC pieces
+/// know their host object from the frame and do not rely on this placeholder.
+pub fn member_mesh(level: f64, m: &Member) -> Mesh {
+    frame_meshes(ArchId(0), level, std::slice::from_ref(m)).into_iter().next().unwrap_or_default()
+}
+
 fn board(b: &Board, object: ArchId) -> Mesh {
     let mut mesh = Mesh::new("", object);
     let mut rise = 0.0;
