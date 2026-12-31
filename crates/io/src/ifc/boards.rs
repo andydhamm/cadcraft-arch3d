@@ -345,21 +345,24 @@ mod tests {
                 assert!(inst[&v].1[3].parse::<f64>().is_ok(), "the length is a number: {}", inst[&v].1[3]);
             }
         }
-        // Every set is related to the pieces that are as long, and one length holds more than one piece.
+        // Every set is related by a relation to the pieces that are as long, and one length holds more than one
+        // piece. The quantity's set holds it among its values; the relation's sixth attribute is that set and its
+        // fifth holds the related members.
         let rels: Vec<&Vec<String>> = inst.values().filter(|(e, _)| e == "IFCRELDEFINESBYPROPERTIES").map(|(_, p)| p).collect();
-        // `IfcRelDefinesByProperties`'s fifth attribute holds the related members; its sixth
-        // attribute is the property definition being related to them.
+        let set_of =
+            |value: &u32| inst.iter().filter(|(_, (e, _))| e == "IFCPROPERTYSET").find(|(_, p)| refs(&p[4]).contains(value)).map(|(n, _)| *n);
         let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map_or_else(Vec::new, |p| refs(&p[4]));
-        for (n, p) in &quantities {
-            let set = refs(&p[6])[0];
-            let own = p.join(",");
-            assert!(refs(&own).contains(&set), "the set names its quantity");
-            let held = related(&n);
-            assert!(!held.is_empty(), "the set {n} is related by a relation");
-            assert!(held.len() > 1, "one length holds more than one piece: {held:?}");
+        let mut grouped = 0;
+        for (_, p) in &quantities {
+            let value = refs(&p[6]).first().copied().expect("a quantity set holds its values");
+            let Some(set) = set_of(&value) else { panic!("the quantity is not held by a set") };
+            let held = related(&set);
+            assert!(!held.is_empty(), "the set {set} is related by a relation");
             for h in held {
                 assert_eq!(inst[&h].0, "IFCMEMBER");
             }
+            grouped += (held.len() > 1) as usize;
         }
+        assert!(grouped > 0, "one length holds more than one piece: {quantities:?}");
     }
 }
