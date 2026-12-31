@@ -1505,7 +1505,7 @@ finals out of a full run. The photoreal finals take much longer than everything 
 ## Schedules and labels
 
 A schedule is a live TABLE in the drawing, linked to a `Schedule` record by id (`sc0`, `sc1`, …). The kinds are
-`door`, `window`, `cabinet`, `room`, `electrical`, `fixture` and `sheet`. A `sheet` schedule is the sheet index: the
+`door`, `window`, `cabinet`, `room`, `electrical`, `fixture`, `sheet`, `legend` and `material`. A `sheet` schedule is the sheet index: the
 number and title of every sheet, kept up to date. `schedule {"kind": "door", "at": [x, y]}` places one on `A-ANNO-SCHD`; its
 rows are recomputed after every command that changes the model, so a resized door moves into its group at once.
 Identical items share one number: doors (and garage doors and cased openings) group by kind, style, width and height;
@@ -1513,6 +1513,19 @@ windows by style, width, height and sill; cabinets by kind, width, depth, height
 their floor, wall and ceiling finishes. Numbers are `D01`, `W01`, `C01`, … in order of each group's lowest id, derived
 on every read, never stored. `opening.edit {"id", "width"?, "height"?, "sill"?, "style"?}` resizes an opening and
 re-validates it against the placement limits.
+
+A `legend` shows each electrical and plan symbol a plan view uses, once, with its name: `schedule {"kind": "legend",
+"view": "Electrical"}`. Without `view` it goes by the open plan view, with `"view": "all"` by the whole plan. The drawing in
+its `symbol` column has the lines of the symbol in the plan; an export to CSV has the symbol's code there. The rows follow the
+plan like those of every schedule: with the last three-way switch its row is gone. A plan view that a legend shows can be
+renamed but not deleted.
+
+A `material` schedule shows the materials you really see, once each: `schedule {"kind": "material", "room": "Kitchen"}`. The
+`swatch` column has a small picture of the material, or its color, and `where` tells what it is on, floor first, then walls,
+ceiling and the rest. Without `room`, or with `"room": "all"`, it lists the house, with `level` one level. Painted, a surface's
+swatch follows. A tint makes a swatch of its own. An export to CSV has the material's key in the `swatch` column, and another
+program that opens the DXF shows each swatch as a square of the material's average color. In the window it is **Schedule** >
+**Material**, and **Materials of** in the Properties of the table chooses the room. Send it to a sheet like every schedule.
 
 The numbers also draw in the plan: a plan view whose `labels.numbers` is on (Working, Floor Plan, Kitchen & Bath)
 puts each door, window and cabinet number beside it on `A-DOOR-IDEN`, `A-GLAZ-IDEN` and `A-FLOR-CASE-IDEN`, and every
@@ -1530,6 +1543,47 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'arch.inspect {"schedules":true}' \
   --save schedules.dxf
 ```
+
+## Furnished rooms
+
+**Furnish Room** (Architecture > Rooms and Levels) puts a whole room of furniture into a room of your plan: five kitchens, five baths, three bedrooms, three
+living rooms and three offices. Choose the kind, then the room, and click inside the room. The set is turned and mirrored so
+that most of it fits, away from door swings and high windows, and the command line names what was left out and why. One undo
+takes it all away. In a script:
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points":[[0,0],[4,0],[4,3.4],[0,3.4]],"closed":true,"thickness":0.2,"exterior":true}' \
+  --cmd 'roomdetect {}' \
+  --cmd 'door {"wall":"w0","offset":3.2,"width":0.8}' \
+  --cmd 'room.furnish.list {}' \
+  --cmd 'room.furnish {"room":"r0","set":"kitchen-l"}' \
+  --save kitchen.dxf
+```
+
+`turn` (0, 90, 180 or 270: the set's back wall at the lower, right, upper or left side of the plan) and `mirrored` choose the way
+round yourself. `replace` takes the furniture, cabinets and fixtures of
+the room away first (lamps, railings, a water heater or a panel stay); without it, a room in which furniture leaves less than three
+quarters of the set a place is refused. The cabinets and fixtures are ordinary ones: change, move or delete each as usual. In a room that isn't
+a rectangle the largest one in it is used, and the command says so.
+
+## Numbered notes on a picture
+
+A camera picture on a sheet can carry numbers, with a list of what they mean beside it. Open the sheet, choose **View Note**
+(Architecture > Dimensions and Schedules), click a place on the picture and type the text; go on with the next one, or press Enter. With **Object** the note hangs on
+the wall, opening, room, cabinet or fixture you click. In a script:
+
+```text
+view.note {"sheet":"A5","text":"Oiled oak","at":[0.2,0.3]}
+view.note {"sheet":"A5","text":"Drawers","attach":{"object":"cb0","corner":"center"}}
+view.note.delete {"sheet":"A5","id":"n0"}
+sheet.picture {"sheet":"A5","width":200,"pixels":[1600,900]}
+```
+
+`at` runs from 0 to 1 from the picture's lower left corner; `picture` is the view's number when a sheet has more than one.
+The numbers always run from 1 without a gap. Move a number with the mouse, or select it and press Delete: its note goes
+along. The list can be moved too. **Remake Picture** (`sheet.picture`) makes a picture again, larger or after changes in the
+house; each number stays on what it was about. When a note's object has been deleted, its number is red and the list says it.
 
 ## Interior elevations and view notes
 

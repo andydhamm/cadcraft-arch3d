@@ -25,7 +25,34 @@ fn sanitize_sheet_image_name(s: &str) -> String {
     if safe.is_empty() { "sheet".to_string() } else { safe }
 }
 
-fn camera_from_saved(c: &Camera3d) -> Result<Camera> {
+/// The name of the image of view `number` on a sheet.
+pub(super) fn image_name(sheet: &str, number: u32) -> String {
+    format!("sheet-{}-{number}.png", sanitize_sheet_image_name(sheet))
+}
+
+/// A name for the image of picture `number` of `sheet` that no other image has: the names of two sheets can come to the same
+/// letters, and an image is one for all that name it.
+pub(super) fn own_image_name(d: &cadcraft_doc::Drawing, sheet: &str, number: u32) -> String {
+    let base = image_name(sheet, number);
+    let mine = |e: &cadcraft_doc::Entity| {
+        cadcraft_doc::arch::read_link(&e.common.xdata).is_some_and(|(r, k, n)| r == LINK_SHEET_IMAGE && n == number && k.eq_ignore_ascii_case(sheet))
+    };
+    let used: std::collections::BTreeSet<String> = d
+        .layouts
+        .iter()
+        .flat_map(|l| l.entities.iter())
+        .chain(d.model.iter())
+        .filter(|e| !mine(e))
+        .filter_map(|e| if let cadcraft_doc::EntityKind::Image(i) = &e.kind { Some(i.path.to_ascii_lowercase()) } else { None })
+        .collect();
+    let stem = base.trim_end_matches(".png");
+    std::iter::once(base.clone())
+        .chain((2..=used.len() + 2).map(|i| format!("{stem}-{i}.png")))
+        .find(|n| !used.contains(&n.to_ascii_lowercase()))
+        .unwrap_or_else(|| base.clone())
+}
+
+pub(super) fn camera_from_saved(c: &Camera3d) -> Result<Camera> {
     match c.kind {
         CameraKind::Orbit | CameraKind::Overview => {
             let target = c.target.unwrap_or([0.0; 3]);
@@ -123,7 +150,7 @@ pub(crate) fn place_camera_image(s: &mut Session, layout: &str, sheet: &str, vie
 
     let render_width_mm = *width;
     let render_height_mm = render_width_mm * (f64::from(h) / f64::from(w));
-    let image_name = format!("sheet-{}-{}.png", sanitize_sheet_image_name(sheet_name), view.number);
+    let image_name = own_image_name(doc, sheet_name, view.number);
     // `view.at` is the centre in paper mm; the layout works in drawing units of `unit` mm.
     let lower_left = [(view.at[0] - render_width_mm / 2.0) / unit, (view.at[1] - render_height_mm / 2.0) / unit];
 

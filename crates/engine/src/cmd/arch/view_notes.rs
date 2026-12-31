@@ -21,7 +21,9 @@ const MIN_DIM: f64 = 1e-6;
 /// Command specs for the view-note commands.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("view.note", "View Note", run_note).menu(&["Architecture", "Dimensions and Schedules", "View Note"]),
+        CommandSpec::new("view.note", "View Note", run_note)
+            .menu(&["Architecture", "Dimensions and Schedules", "View Note"])
+            .interactive(|s| Ok(Box::new(super::picture_notes::NoteM::new(s)))),
         CommandSpec::new("view.dim", "View Dimension", run_dim).menu(&["Architecture", "Dimensions and Schedules", "View Dimension"]),
         CommandSpec::new("view.note.delete", "Delete View Note", run_delete).menu(&["Architecture", "Dimensions and Schedules", "Delete View Note"]),
     ]
@@ -69,7 +71,7 @@ fn parse_object(label: &str) -> Option<(ArchKind, ArchId)> {
     rest.parse::<u32>().ok().map(|n| (kind, ArchId(n)))
 }
 
-fn attach_of(cmd: &str, key: &str, v: &Value) -> Result<NoteAttach> {
+pub(super) fn attach_of(cmd: &str, key: &str, v: &Value) -> Result<NoteAttach> {
     let err = || {
         bad(
             cmd,
@@ -87,6 +89,11 @@ fn attach_of(cmd: &str, key: &str, v: &Value) -> Result<NoteAttach> {
         parse_object(label).ok_or_else(|| bad(cmd, format!("`{key}.object` `{label}` is not a wall, opening, room, cabinet or fixture label")))?;
     let corner = o.get("corner").and_then(Value::as_str).and_then(Corner::from_key).ok_or_else(err)?;
     Ok(NoteAttach { kind, object, corner, ..Default::default() })
+}
+
+pub(super) fn layer_of(cmd: &str, v: &Value) -> Result<String> {
+    let name = v.as_str().filter(|l| !l.trim().is_empty() && l.chars().count() <= 255 && !l.chars().any(char::is_control));
+    name.map(str::to_string).ok_or_else(|| bad(cmd, "`layer` must be a non-empty name without control characters"))
 }
 
 /// A point given as view coordinates or as an attachment.
@@ -138,6 +145,12 @@ fn commit(s: &mut Session, cmd: &str, id: ArchId, mut note: ViewNote, layer: &st
 
 fn run_note(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.note";
+    if present(p, "sheet").is_some() {
+        return super::picture_notes::run_note(s, p);
+    }
+    if present(p, "picture").is_some() {
+        return Err(bad(CMD, "`picture` goes with `sheet`"));
+    }
     let view = fresh_view(s, CMD, p)?;
     let text = present(p, "text").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`text` is required"))?;
     if text.is_empty() || text.chars().count() > MAX_NOTE_TEXT || text.chars().any(char::is_control) {
@@ -168,11 +181,7 @@ fn run_note(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let layer = match present(p, "layer") {
         None => "A-ANNO-NOTE".to_string(),
-        Some(v) => v
-            .as_str()
-            .filter(|l| !l.trim().is_empty() && l.chars().count() <= 255 && !l.chars().any(char::is_control))
-            .ok_or_else(|| bad(CMD, "`layer` must be a non-empty name without control characters"))?
-            .to_string(),
+        Some(v) => layer_of(CMD, v)?,
     };
     let at = [at[0] + offset[0], at[1] + offset[1]];
     let note = ViewNote { kind, text: text.to_string(), at, attach, offset, height, layer: layer.clone(), ..ViewNote::default() };
@@ -218,6 +227,12 @@ fn run_dim(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.note.delete";
+    if present(p, "sheet").is_some() {
+        return super::picture_notes::run_delete(s, p);
+    }
+    if present(p, "picture").is_some() {
+        return Err(bad(CMD, "`picture` goes with `sheet`"));
+    }
     let view = fresh_view(s, CMD, p)?;
     let label = present(p, "id").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`id` (such as \"n0\") is required"))?;
     let note = view

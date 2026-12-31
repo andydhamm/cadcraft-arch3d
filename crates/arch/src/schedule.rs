@@ -20,6 +20,13 @@ pub struct ScheduleRow {
     pub cells: Vec<String>,
 }
 
+impl ScheduleRow {
+    /// A row that counts its members.
+    pub fn new(number: String, members: Vec<String>, cells: Vec<String>) -> ScheduleRow {
+        ScheduleRow { number, count: members.len(), members, cells }
+    }
+}
+
 fn mm(value: f64) -> Option<i64> {
     if !value.is_finite() || value < 0.0 || value > 1_000_000.0 {
         return None;
@@ -263,6 +270,8 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             ScheduleKind::Electrical => electrical_rows(model, s),
             ScheduleKind::Fixture => fixture_rows(model, s),
             ScheduleKind::Sheet => sheet_rows(model, s),
+            // `crate::legend::rows_in` makes the rows with pictures: what a view shows is a matter of the drawing's layers.
+            ScheduleKind::Legend | ScheduleKind::Material => Vec::new(),
         }
     };
     rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
@@ -645,8 +654,13 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
         ScheduleKind::Door => door_list(model, s),
         ScheduleKind::Window => window_list(model, s),
         ScheduleKind::Cabinet => cabinet_list(model, s),
-        // Rooms, devices, fixtures and sheets have no type mark to group by.
-        ScheduleKind::Room | ScheduleKind::Electrical | ScheduleKind::Fixture | ScheduleKind::Sheet => return Vec::new(),
+        // Rooms, devices, fixtures, sheets, symbols and materials have no type mark to group by.
+        ScheduleKind::Room
+        | ScheduleKind::Electrical
+        | ScheduleKind::Fixture
+        | ScheduleKind::Sheet
+        | ScheduleKind::Legend
+        | ScheduleKind::Material => return Vec::new(),
     };
     rows_from_items(items, &s.columns)
 }
@@ -661,6 +675,8 @@ pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "ports", "height", "level"],
         ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height", "level"],
         ScheduleKind::Sheet => &["number", "title", "size", "count"],
+        ScheduleKind::Legend => &["symbol", "code", "name", "count"],
+        ScheduleKind::Material => &["swatch", "name", "where"],
     }
 }
 
@@ -674,6 +690,8 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "height"],
         ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height"],
         ScheduleKind::Sheet => &["number", "title"],
+        ScheduleKind::Legend => &["symbol", "name"],
+        ScheduleKind::Material => &["swatch", "name"],
     }
 }
 
@@ -718,6 +736,10 @@ pub fn column_title(key: &str) -> &'static str {
         "ports" => "Ports",
         "title" => "Title",
         "size" => "Size",
+        "symbol" => "Symbol",
+        "code" => "Code",
+        "swatch" => "Swatch",
+        "where" => "Where",
         _ => "",
     }
 }

@@ -1115,6 +1115,7 @@ impl Session {
             cmd::arch::sheets::prune_sheets(self);
             cmd::arch::schedule::refresh_schedules(self);
             cmd::arch::sheets::fit_index_views(self);
+            cmd::arch::picture_notes::refresh(self, before);
         }
         cmd::groups::after_command(self, before);
         cmd::constraints::after_command(self, before, ok);

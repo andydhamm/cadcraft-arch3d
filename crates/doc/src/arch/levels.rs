@@ -54,6 +54,10 @@ impl ArchModel {
             v.reference.iter_mut().for_each(|r| f(&mut r.level));
         }
         for v in self.sheets.iter_mut().flat_map(|s| &mut s.views) {
+            if let Some(c) = &mut v.taken {
+                c.level.iter_mut().for_each(&mut *f);
+                c.saved.iter_mut().filter_map(|s| s.level.as_mut()).for_each(&mut *f);
+            }
             if let SheetSource::Plan { level: Some(level), .. } = &mut v.source {
                 f(level);
             }
@@ -202,8 +206,12 @@ impl ArchModel {
     /// down by `lowered`. Cameras outside stay.
     fn move_cameras(&mut self, index: u32, z: f64, lowered: f64) {
         let floors: Vec<Option<u32>> = self.cameras.iter().map(|c| self.camera_level(c)).collect();
-        let above: Vec<bool> = floors.iter().map(|f| f.and_then(|f| self.level(f)).is_some_and(|l| l.elevation > z + 1e-9)).collect();
-        for (c, _) in self.cameras.iter_mut().zip(&above).filter(|(_, up)| **up) {
+        // The cameras the images on sheets were taken with go along, so that their notes still find what they are about.
+        let taken = self.sheets.iter().flat_map(|s| &s.views).filter_map(|v| v.taken.as_deref());
+        let on: Vec<Option<u32>> = floors.iter().copied().chain(taken.map(|c| self.camera_level(c))).collect();
+        let above: Vec<bool> = on.iter().map(|f| f.and_then(|f| self.level(f)).is_some_and(|l| l.elevation > z + 1e-9)).collect();
+        let taken = self.sheets.iter_mut().flat_map(|s| &mut s.views).filter_map(|v| v.taken.as_deref_mut());
+        for (c, _) in self.cameras.iter_mut().chain(taken).zip(&above).filter(|(_, up)| **up) {
             for c in [Some(&mut c.eye_height), c.saved.as_mut().map(|s| &mut s.eye_height)].into_iter().flatten().flatten() {
                 *c -= lowered;
             }
@@ -244,6 +252,9 @@ impl ArchModel {
         self.auto_dims.retain(|x| x.level != index);
         self.schedules.retain(|x| x.level != Some(index));
         self.views.retain(|x| x.level != Some(index));
+        // A legend of a plan that goes has nothing left to list.
+        let plans: Vec<String> = self.plan_views.iter().filter(|x| x.level == Some(index)).map(|x| x.name.trim().to_lowercase()).collect();
+        self.schedules.retain(|x| x.view.as_ref().is_none_or(|v| !plans.contains(&v.trim().to_lowercase())));
         self.plan_views.retain(|x| x.level != Some(index));
         let cameras: Vec<String> = self.cameras.iter().filter(|c| c.level == Some(index)).map(|c| c.name.clone()).collect();
         cameras.iter().for_each(|name| drop(self.remove_camera(name)));

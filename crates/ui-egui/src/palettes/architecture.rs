@@ -41,6 +41,7 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchLevels, "level.show", "Show Level"),
             (Icon::ArchMolding, "room.moldings", "Room Moldings"),
             (Icon::ArchMolding, "room.wainscot", "Wainscot"),
+            (Icon::ArchFill, "room.furnish", "Furnish Room"),
         ],
     ),
     ("Stairs and Railings", &[(Icon::ArchStair, "stair", "Stair"), (Icon::ArchRailing, "railing", "Railing")], &[]),
