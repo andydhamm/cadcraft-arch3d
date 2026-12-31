@@ -79,47 +79,44 @@ fn run_join(s: &mut Session, v: &Value) -> crate::Result<Value> {
     else {
         return Err(bad(JOIN, "`ids`: unknown opening"));
     };
-    let source = keep.clone();
 
     let left_edge = a.offset.min(b.offset) - a.width.min(b.width) / 2.0;
     let right_edge = a.offset.max(b.offset) + a.width.max(b.width) / 2.0;
     let width = right_edge - left_edge;
     let offset = (left_edge + right_edge) / 2.0;
+
+    // The double door is a clone of the one nearer the wall's start, with the id of the first of `ids`.
+    let mut source = keep.clone();
     let allowance = source.rough_width - source.width;
-
-    model.remove_opening(other_id);
-    if let Some(src) = model.openings.iter_mut().find(|o| o.id == source_id) {
-        src.id = ids[0];
-        src.offset = offset;
-        src.width = width;
-        src.rough_width = width + allowance;
-        src.rough_height = src.height + allowance;
-        if let Some(mut d) = src.door_type() {
-            d.leaves = 2;
-            d.leaves_set = true;
-            src.set_type(OpeningType::Door(d));
-        }
-        src.joined = pack_joined(&[source.clone(), other.clone()]);
+    source.id = ids[0];
+    source.offset = offset;
+    source.width = width;
+    source.rough_width = width + allowance;
+    source.rough_height = source.height + allowance;
+    if let Some(mut d) = source.door_type() {
+        d.leaves = 2;
+        d.leaves_set = true;
+        source.set_type(OpeningType::Door(d));
     }
+    source.joined = pack_joined(&[keep.clone(), other.clone()]);
 
-    let check = model
-        .openings
-        .iter()
-        .find(|o| o.id == ids[0])
-        .map(|o| validate_placement(model, o.host, o.offset, o.width, o.sill, o.height, o.kind, &o.opening_type(), None));
-    match check {
-        Some(Ok(_)) => {
-            let out = model.openings.iter().find(|o| o.id == ids[0]).map(reply_opening);
+    // Both doors are out while the double one is asked about: the wall then holds no opening, so the
+    // placement check is answered by what else is on the wall and not by a door that is becoming it.
+    model.remove_opening(other_id);
+    model.remove_opening(source_id);
+    match validate_placement(model, source.host, source.offset, source.width, source.sill, source.height, source.kind, &source.opening_type(), None) {
+        Ok(_) => {
+            model.put_opening(source);
             doc.touch_arch();
-            out.ok_or_else(|| bad(JOIN, format!("`ids`: unknown opening `{}`", ids[0])))
+            match model.openings.iter().find(|o| o.id == ids[0]) {
+                Some(o) => Ok(reply_opening(o)),
+                None => Err(bad(JOIN, format!("`ids`: unknown opening `{}`", ids[0]))),
+            }
         }
-        Some(Err(e)) => {
-            restore_join(model, Some(&keep), Some(&other));
+        Err(e) => {
+            model.put_opening(keep);
+            model.put_opening(other);
             Err(bad(JOIN, format!("`ids`: {}", e)))
-        }
-        None => {
-            restore_join(model, Some(&keep), Some(&other));
-            Err(bad(JOIN, format!("`ids`: unknown opening `{}`", ids[0])))
         }
     }
 }
@@ -173,8 +170,8 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
         return Err(bad(UNJOIN, format!("`id`: {} does not fit as two doors", id)));
     }
 
-    let left = single_opening(&before, host, left_offset, each, sill, height, left_ty, Hinge::Left);
-    let right = single_opening(&before, host, right_offset, each, sill, height, right_ty, Hinge::Right);
+    let left = single_opening(&before, host, &left_ty, Single { offset: left_offset, width: each, hinge: Hinge::Left });
+    let right = single_opening(&before, host, &right_ty, Single { offset: right_offset, width: each, hinge: Hinge::Right });
     let a = model.push_opening(left);
     let b = model.push_opening(right);
     doc.touch_arch();
@@ -234,15 +231,6 @@ fn clear_distance(a: &Opening, b: &Opening) -> f64 {
         a0 - b1
     } else {
         0.0
-    }
-}
-
-fn restore_join(model: &mut cadcraft_doc::arch::ArchModel, source: Option<&Opening>, other: Option<&Opening>) {
-    if let Some(o) = source {
-        model.put_opening(o.clone());
-    }
-    if let Some(o) = other {
-        model.put_opening(o.clone());
     }
 }
 
@@ -322,20 +310,25 @@ fn single_ty(ty: &DoorType) -> DoorType {
     single
 }
 
-/// The `hinge` of one of the two doors, on its outer side.
-fn single_opening(base: &Opening, host: ArchId, offset: f64, width: f64, sill: f64, height: f64, ty: OpeningType, hinge: Hinge) -> Opening {
+/// One single door of a double one: where it stands, how wide it is and which side it hangs on.
+struct Single {
+    offset: f64,
+    width: f64,
+    hinge: Hinge,
+}
+
+/// The `hinge` of one of the two doors, on its outer side; everything else is as the double door has it.
+fn single_opening(base: &Opening, host: ArchId, ty: &OpeningType, s: Single) -> Opening {
     let allowance = base.rough_width - base.width;
     let mut o = base.clone();
     o.host = host;
-    o.offset = offset;
-    o.width = width;
-    o.rough_width = width + allowance;
-    o.sill = sill;
-    o.height = height;
-    o.rough_height = height + allowance;
+    o.offset = s.offset;
+    o.width = s.width;
+    o.rough_width = s.width + allowance;
+    o.rough_height = base.height + allowance;
     o.joined = None;
-    o.hinge = hinge;
-    o.set_type(ty);
+    o.hinge = s.hinge;
+    o.set_type(ty.clone());
     o
 }
 
