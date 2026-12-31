@@ -284,7 +284,8 @@ impl<'a> RoofParts<'a> {
 
     fn planes(&self) -> &[Vec<usize>] {
         match self {
-            RoofParts::Made { planes, .. } | RoofParts::Edited { planes, .. } => planes.as_slice(),
+            RoofParts::Made { planes, .. } => planes,
+            RoofParts::Edited { planes, .. } => planes.as_slice(),
         }
     }
 }
@@ -369,7 +370,7 @@ impl HouseFrame {
     }
 
     /// The members `made`, or the ones a change by hand made from them.
-    fn picked(&self, framed: Framed, id: ArchId, made: &Members) -> &Members {
+    fn picked<'a>(&'a self, framed: Framed, id: ArchId, made: &'a Members) -> &'a Members {
         self.edited.get(&(framed, id)).map_or(made, |o| o.members())
     }
 
@@ -582,7 +583,7 @@ impl HouseFrame {
         let floors = self
             .floors
             .iter()
-            .flat_map(|(id, f)| {
+            .flat_map(move |(id, f)| {
                 f.made.rooms.iter().map(move |(room, made)| self.picked(Framed::Floor, *room, made)).chain(std::iter::once(self.picked(
                     Framed::Level,
                     *id,
@@ -593,7 +594,7 @@ impl HouseFrame {
         let ceilings = self
             .ceilings
             .iter()
-            .flat_map(|(id, c)| c.made.rooms.iter().map(move |(room, made)| self.picked(Framed::Ceiling, *room, made)))
+            .flat_map(move |(id, c)| c.made.rooms.iter().map(move |(room, made)| self.picked(Framed::Ceiling, *room, made)))
             .flat_map(|made| made.iter());
         let roofs = self.roofs.iter().flat_map(|(id, p)| self.picked(Framed::Roof, *id, &p.made.members).iter());
         let dormers = self.dormers.values().flat_map(|p| p.made.members.iter());

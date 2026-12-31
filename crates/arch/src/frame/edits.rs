@@ -169,7 +169,7 @@ fn rules_for(frame: &super::HouseFrame, model: &ArchModel, host: (Framed, ArchId
                 .unwrap_or_else(|| (Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)));
             Rules::along(a, b, out, frame.stud_spacing(host.1).unwrap_or(REACH))
         }
-        Framed::Level | Framed::Floor | Framed::Ceiling | Framed::Roof => {
+        Framed::Level | Framed::Floor | Framed::Ceiling | Framed::Roof | Framed::Dormer => {
             let _ = base;
             Rules::in_outline(None, REACH)
         }
