@@ -33,6 +33,7 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     }
 
     let level = one_level("schedule", &s.doc()?.arch, params.get("level"))?;
+    let status = parse_status_filter(kind, params.get("status"))?;
     let group = parse_group(params.get("group"))?;
     let view = match params.get("view") {
         Some(v) => parse_legend_view(s.doc()?, kind, Some(v))?,
@@ -53,7 +54,9 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     let id = doc.arch.next_schedule_id;
     let label = format!("sc{id}");
 
-    let mut schedule = Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, group, view, ..Schedule::default() };
+    let status_word = status.as_ref().map(|s| s.name().to_string());
+    let mut schedule =
+        Schedule { id: ArchId(id), name: name.clone(), kind, columns: columns.clone(), level, group, view, status, ..Schedule::default() };
     (schedule.room, schedule.at) = (room, [at.x, at.y]);
 
     let rows = rows_in(&doc, &schedule);
@@ -96,6 +99,9 @@ fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     if kind == ScheduleKind::Material {
         out["room"] = json!(room.map(room_label));
     }
+    if let Some(status) = status_word {
+        out["status"] = json!(status);
+    }
     Ok(out)
 }
 
@@ -107,9 +113,32 @@ pub(crate) fn rows_json(rows: &[LegendRow]) -> Vec<Value> {
             if !r.lines.is_empty() {
                 v["symbol"] = r.lines.iter().map(|l| l.iter().map(|p| json!([p.x, p.y])).collect::<Value>()).collect();
             }
+            if let Some(ink) = r.ink {
+                v["ink"] = json!(ink);
+            }
+            if let Some(fill) = r.fill {
+                v["fill"] = json!(fill);
+            }
             v
         })
         .collect()
+}
+
+/// The `status` filter of a schedule: `existing`, `demolish` or `new`, `all` or null for no
+/// filter. Only doors, windows, cabinets and fixtures list by status; a sheet index does not.
+fn parse_status_filter(kind: ScheduleKind, v: Option<&Value>) -> Result<Option<cadcraft_doc::arch::ObjectStatus>> {
+    let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(None) };
+    let word =
+        v.as_str().map(str::trim).ok_or_else(|| EngineError::Other("status must be \"existing\", \"demolish\", \"new\", \"all\" or null".into()))?;
+    if word.eq_ignore_ascii_case("all") {
+        return Ok(None);
+    }
+    if !matches!(kind, ScheduleKind::Door | ScheduleKind::Window | ScheduleKind::Cabinet | ScheduleKind::Fixture) {
+        return Err(EngineError::Other(format!("`status` belongs to a door, window, cabinet or fixture schedule, not to a {} schedule", kind.key())));
+    }
+    cadcraft_doc::arch::ObjectStatus::parse(word)
+        .ok_or_else(|| EngineError::Other(format!("unknown status: {word} (existing, demolish, new, all)")))
+        .map(Some)
 }
 
 /// The room whose materials are listed: a room's label or name, or `"all"` or null for the whole house.
@@ -224,6 +253,14 @@ fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
         }
     }
 
+    if let Some(v) = params.get("status") {
+        let status = parse_status_filter(schedule.kind, Some(v))?;
+        if status != schedule.status {
+            schedule.status = status;
+            changed = true;
+        }
+    }
+
     if !changed {
         return Err(EngineError::Other("no changes specified".into()));
     }
@@ -267,6 +304,7 @@ fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     let columns = schedule.columns.clone();
     let view = (schedule.kind == ScheduleKind::Legend).then(|| schedule.view.clone());
     let room = (schedule.kind == ScheduleKind::Material).then_some(schedule.room);
+    let status = schedule.status.as_ref().map(|s| s.name().to_string());
 
     doc.arch.schedules[idx] = schedule;
     s.state_mut()?.doc = Arc::new(doc);
@@ -284,6 +322,9 @@ fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     }
     if let Some(room) = room {
         out["room"] = json!(room.map(room_label));
+    }
+    if let Some(status) = status {
+        out["status"] = json!(status);
     }
     Ok(out)
 }
@@ -1297,6 +1338,26 @@ mod tests {
     }
 
     /// Hostile column lists are refused and leave the drawing and the schedule set untouched.
+    #[test]
+    fn a_status_filter_is_refused_for_other_kinds_and_unknown_words() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0, 0], [10, 0]]})).unwrap();
+        let rev = s.state().unwrap().revision;
+        for p in [
+            json!({"kind": "sheet", "status": "new"}),
+            json!({"kind": "window", "status": "gone"}),
+            json!({"kind": "window", "status": 3}),
+            json!({"kind": "legend", "status": "new"}),
+        ] {
+            assert!(s.execute("schedule", &p).is_err(), "{p}");
+        }
+        assert_eq!(s.state().unwrap().revision, rev);
+        assert!(s.doc().unwrap().arch.schedules.is_empty());
+        let ok = s.execute("schedule", &json!({"kind": "window", "status": "demolish"})).unwrap();
+        assert_eq!(ok["status"], "demolish");
+        assert_eq!(ok["rows"].as_array().map(Vec::len), Some(0));
+    }
+
     #[test]
     fn a_hostile_columns_list_is_refused_and_changes_nothing() {
         let mut s = session_with_a_hardware_door();

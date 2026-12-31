@@ -135,7 +135,12 @@ fn srgb(c: [f32; 3]) -> [u8; 3] {
 pub fn cell_drawing(model: &ArchModel, rasters: &mut Rasters, row: &LegendRow) -> Option<CellDrawing> {
     match &row.swatch {
         Some(surface) => Some(cell(model, rasters, surface)),
-        None => cadcraft_arch::legend::symbol_drawing(&row.lines),
+        None => {
+            let mut drawing = cadcraft_arch::legend::symbol_drawing(&row.lines)?;
+            drawing.ink = row.ink;
+            drawing.fill = row.fill;
+            Some(drawing)
+        }
     }
 }
 

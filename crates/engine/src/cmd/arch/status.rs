@@ -19,7 +19,29 @@ const STATUS_KINDS: [&str; 8] = ["wall", "opening", "roof", "stair", "cabinet", 
 
 /// Command specs for the remodel status.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("arch.status", "Object Status", run)]
+    vec![CommandSpec::new("arch.status", "Object Status", run), CommandSpec::new("arch.demolition", "Demolition List", run_demolition)]
+}
+
+/// The list of what is to be demolished: walls with their length and face area, and how many
+/// of each other kind reads as demolished. Read-only; [`cadcraft_arch::status_list::by_status`]
+/// is the pure function behind it.
+fn run_demolition(s: &mut Session, _p: &Value) -> Result<Value> {
+    let summary = cadcraft_arch::status_list::by_status(&s.doc()?.arch, ObjectStatus::Demolish);
+    Ok(json!({
+        "status": "demolish",
+        "walls": summary.walls.iter().map(|w| json!({
+            "id": cadcraft_doc::arch::wall_label(w.id),
+            "length": w.length,
+            "area": w.area,
+        })).collect::<Vec<_>>(),
+        "openings": summary.openings,
+        "stairs": summary.stairs,
+        "cabinets": summary.cabinets,
+        "fixtures": summary.fixtures,
+        "roofs": summary.roofs,
+        "posts": summary.posts,
+        "decks": summary.decks,
+    }))
 }
 
 /// The status a word names, or a refusal naming the word.
@@ -311,6 +333,19 @@ mod tests {
         let mark = s.log_mark();
         s.execute("wall", &json!({"points": [[5, 0], [5, 8]], "thickness": 0.2})).unwrap();
         assert!(s.log_since(mark).iter().all(|l| !l.contains("does not show")), "no stage view, no warning: {:?}", s.log_since(mark));
+    }
+
+    #[test]
+    fn the_demolition_list_gives_a_wall_less_its_two_half_thicknesses() {
+        let mut s = house();
+        s.execute("arch.status", &json!({"ids": ["w4"], "status": "demolish"})).unwrap();
+        let r = s.execute("arch.demolition", &json!({})).unwrap();
+        assert_eq!(r["status"], "demolish");
+        assert_eq!(r["walls"].as_array().map(Vec::len), Some(1));
+        assert_eq!(r["walls"][0]["id"], "w4");
+        assert!((r["walls"][0]["length"].as_f64().unwrap() - 7.8).abs() < 1e-9);
+        assert!((r["walls"][0]["area"].as_f64().unwrap() - 7.8 * 2.7).abs() < 1e-9);
+        assert_eq!(r["openings"], 0);
     }
 
     #[test]

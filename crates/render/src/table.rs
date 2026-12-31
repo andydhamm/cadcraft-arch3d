@@ -429,11 +429,15 @@ fn draw_cell(g: &mut TableGeom, drawing: &cadcraft_doc::CellDrawing, center: Vec
         return;
     }
     for l in &drawing.lines {
+        let ink = match drawing.ink {
+            Some([r, g, b]) => Color::True(cadcraft_color::Rgb(r, g, b)),
+            None => Color::ByBlock,
+        };
         for s in l.windows(2) {
             if let [a, b] = s {
                 let (a, b) = (center + *a * k, center + *b * k);
                 if a.is_finite() && b.is_finite() {
-                    g.lines.push(TableLine { a, b, color: Color::ByBlock, lineweight: Lineweight::ByBlock });
+                    g.lines.push(TableLine { a, b, color: ink, lineweight: Lineweight::ByBlock });
                 }
             }
         }
