@@ -171,6 +171,13 @@ impl ArchModel {
         self.paints.retain(|key, _| key.strip_prefix(object).is_none_or(|rest| !(rest.is_empty() || rest.starts_with('/'))));
     }
 
+    /// Drop the remodel status of the object `id` of `kind`, if it has one.
+    fn drop_status(&mut self, kind: &str, id: ArchId) {
+        if let Some(key) = ArchModel::status_key(kind, id) {
+            self.statuses.remove(&key);
+        }
+    }
+
     /// Drop the paint of a terrain or a path that is no longer there.
     pub fn prune_ground_paint(&mut self) {
         let terrain = self.terrain.as_ref();
@@ -210,9 +217,11 @@ impl ArchModel {
         }
         for id in &ids {
             self.drop_paint(&format!("wall/{}", wall_label(*id)));
+            self.drop_status("wall", *id);
         }
         for id in &gone.openings {
             self.drop_paint(&Surface::Casing(*id).object_key());
+            self.drop_status("opening", *id);
         }
         for id in &gone.electrical {
             self.drop_paint(&Surface::Electrical(*id).key());
@@ -226,6 +235,7 @@ impl ArchModel {
     /// Remove an opening by id. Returns true if it was found.
     pub fn remove_opening(&mut self, id: ArchId) -> bool {
         self.drop_paint(&Surface::Casing(id).object_key());
+        self.drop_status("opening", id);
         !take(&mut self.openings, |o| o.id, |o| o.id == id).is_empty()
     }
 
@@ -244,6 +254,7 @@ impl ArchModel {
             v.room = v.room.filter(|r| *r != id);
         }
         self.drop_paint(&format!("room/{}", a::room_label(id)));
+        self.drop_status("room", id);
         true
     }
 
@@ -255,6 +266,7 @@ impl ArchModel {
             self.dormers.iter().filter(|d| gone.iter().any(|r| over(r, d)) && !rest.iter().any(|r| over(r, d))).map(|d| d.id).collect();
         self.dormers.retain(|d| !lost.contains(&d.id));
         self.drop_paint(&Surface::Roof(id).key());
+        self.drop_status("roof", id);
         !take(&mut self.roofs, |r| r.id, |r| r.id == id).is_empty()
     }
 
@@ -269,6 +281,7 @@ impl ArchModel {
             r.holes.retain(|h| h.len() != stair.well.len() || !h.iter().all(on_well));
         }
         self.railings.retain(|r| r.host == RailingHost::Deck || r.follows != Some(id));
+        self.drop_status("stair", id);
         if let Some(room) = well.filter(|r| self.room(*r).is_some_and(|r| r.room_type == RoomType::OpenBelow)) {
             self.remove_room(room);
         }
@@ -303,6 +316,7 @@ impl ArchModel {
             }
         }
         self.drop_paint(&format!("cabinet/{}", a::cabinet_label(id)));
+        self.drop_status("cabinet", id);
         true
     }
 

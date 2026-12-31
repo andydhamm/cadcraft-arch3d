@@ -309,7 +309,7 @@ pub(crate) fn parse_arch_told(text: &str) -> Option<(ArchModel, Vec<String>)> {
     // Validate the model to drop invalid views and enforce caps, matching the
     // read-time validation pattern used for cameras and other entities.
     let mut told = model.validate();
-    told.retain(|note| note.starts_with("wall type `") || note.contains("made as thick as its type"));
+    told.retain(|note| note.starts_with("wall type `") || note.starts_with("status `") || note.contains("made as thick as its type"));
 
     Some((model, told))
 }
@@ -831,6 +831,19 @@ mod tests {
         let parsed = parse_arch(&text).expect("a v8 payload without look must parse");
         assert_eq!(parsed.look, cadcraft_doc::arch::Look::default());
         assert!(parsed.sun_angles.is_empty());
+    }
+
+    #[test]
+    fn a_status_for_an_object_that_is_not_there_is_dropped_and_said() {
+        let mut m = one_wall_model();
+        m.set_status("wall", cadcraft_doc::ArchId(0), Some(cadcraft_doc::arch::ObjectStatus::Demolish));
+        m.statuses.insert("wall/w99".into(), cadcraft_doc::arch::ObjectStatus::Demolish);
+        let json = serde_json::json!({ "version": 9, "model": m }).to_string();
+        let text = crate::dxf_ext::json_chunks(&json).join("");
+        let (parsed, told) = parse_arch_told(&text).expect("a payload with a ghost status parses");
+        assert_eq!(parsed.status_of("wall", cadcraft_doc::ArchId(0)), Some(cadcraft_doc::arch::ObjectStatus::Demolish));
+        assert!(parsed.statuses.get("wall/w99").is_none(), "the ghost mark is gone");
+        assert!(told.iter().any(|note| note.contains("wall/w99") && note.contains("dropped")), "{told:?}");
     }
 
     #[test]

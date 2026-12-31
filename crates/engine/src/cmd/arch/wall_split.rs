@@ -210,6 +210,10 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
         second.split = Some(WallSplit { height: h, upper: "Glass".to_string(), upper_thickness, ..Default::default() });
     }
     let second_id = model.push_wall(second);
+    // The second half keeps the first one's remodel status, before the new-object rule looks at it.
+    if let Some(status) = model.status_of("wall", id) {
+        model.set_status("wall", second_id, Some(status));
+    }
     if let Some(first) = model.walls.get_mut(index) {
         first.end = split_pt;
         first.join_end = cadcraft_doc::arch::JoinKind::Butt;
