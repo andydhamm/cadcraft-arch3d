@@ -4,7 +4,7 @@
 
 use cadcraft_arch::frame::HouseFrame;
 use cadcraft_arch::plan::framing::{FrameParts, framing_plan};
-use cadcraft_arch::plan::{PlanAnnotation, PlanFill, PlanLabelKind, active_view, annotate, opened_level};
+use cadcraft_arch::plan::{PlanAnnotation, PlanFill, PlanLabelKind, active_view, annotate, annotate_staged, opened_level};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{ArchModel, PlanKind, PlanView, handle_json};
 use serde_json::{Map as JsonMap, Value, json};
@@ -22,6 +22,7 @@ fn view_row(v: &PlanView) -> Value {
         "name": v.name,
         "level": v.level,
         "kind": v.kind.key(),
+        "stage": v.stage.map(|s| s.key()),
         "labels": {"name": v.labels.name, "area": v.labels.area, "dimensions": v.labels.dimensions, "ceiling": v.labels.ceiling, "numbers": v.labels.numbers},
         "annotation": {"layer": v.annotation.layer, "textStyle": v.annotation.text_style, "dimStyle": v.annotation.dim_style},
         "reference": v.reference.map(|r| json!({"level": r.level, "color": hex(r.color), "transparency": r.transparency})),
@@ -120,7 +121,7 @@ pub(crate) fn inspect_plan(d: &Drawing, p: &Value, out: &mut JsonMap<String, Val
         a.labels.extend(callouts);
         a
     } else {
-        annotate(m, view, level)
+        annotate_staged(m, view, level)
     };
     if parts.any() {
         let frame = framing_plan(m, &HouseFrame::make(m, None), level, parts.in_units_of(d));

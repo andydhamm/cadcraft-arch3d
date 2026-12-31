@@ -83,6 +83,9 @@ pub struct DocState {
     /// The per-document 3D scene cache. Kept on `DocState` (not `Drawing`) because undo
     /// snapshots share `Drawing` through `Arc`; a cache there would be cloned and go stale.
     pub(crate) scene_cache: Option<cadcraft_arch3d::SceneCache>,
+    /// The scene cache of the house as built, kept apart from `scene_cache` so the two
+    /// states never reuse each other's parts.
+    pub(crate) scene_cache_as_built: Option<cadcraft_arch3d::SceneCache>,
     /// The files the user linked with DATALINK since the drawing was opened, as the file system
     /// resolves them, each with when it was last chosen (a larger number is later):
     /// DATALINKUPDATE reads these also outside the drawing's folder ([`crate::doc_path`]). Kept
@@ -166,6 +169,7 @@ impl DocState {
             erased: Default::default(),
             fonts_noted: String::new(),
             scene_cache: None,
+            scene_cache_as_built: None,
             chosen_links: Default::default(),
             open_fit_refused: false,
             restored_layer_state: None,

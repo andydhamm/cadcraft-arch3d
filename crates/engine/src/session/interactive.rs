@@ -1102,6 +1102,7 @@ impl Session {
         let mut bare = Vec::new();
         if ok {
             cmd::arch::status::settle(self, before);
+            cmd::arch::as_built::settle(self, before);
             cmd::arch::furnish::settle(self, before);
             bare = cmd::arch::garage_floors::settle(self, before, uid);
             if !bare.is_empty() {

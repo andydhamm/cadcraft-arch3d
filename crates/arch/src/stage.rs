@@ -11,7 +11,7 @@
 //! `None` when nothing would be taken out — a drawing without marks, or marks that all keep their
 //! objects in this stage — so ordinary drawings pay nothing and come out as before.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, ObjectStatus, RoomType};
+use cadcraft_doc::arch::{ArchId, ArchModel, ObjectStatus, PlanViewStage, RoomType};
 
 /// One stage of a remodel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +74,8 @@ pub fn at_stage(model: &ArchModel, stage: Stage) -> Option<ArchModel> {
     if !walls.is_empty() {
         out.remove_walls(&walls);
     }
+    // The kept part belongs to the house as built, not to either stage of the live model.
+    out.as_built = None;
     for id in openings {
         out.remove_opening(id);
     }
@@ -114,6 +116,38 @@ pub fn at_stage(model: &ArchModel, stage: Stage) -> Option<ArchModel> {
         out.remove_room(id);
     }
     Some(out)
+}
+
+/// `model` as the stage a plan view shows. As Built and Demolition both draw the house as it
+/// stood (the look is the renderer's, not the model's); New Work draws the After house.
+/// Objects with no stage of their own (furnishings, lights, trays and dormers) stay as they
+/// are in the drawing, as in [`as_built_model`].
+pub fn view_model(model: &ArchModel, stage: PlanViewStage) -> ArchModel {
+    match stage {
+        PlanViewStage::AsBuilt | PlanViewStage::Demolition => as_built_model(model),
+        PlanViewStage::NewWork => at_stage(model, Stage::After).unwrap_or_else(|| model.clone()),
+    }
+}
+
+/// `model` as the house as built: existing and demolished objects, with the kept rooms and roofs
+/// (names, finishes and hand edits) substituted for the live ones. When nothing is new, the walls
+/// are the drawing's own and only the kept rooms and roofs differ; when there is no kept part, it
+/// is the drawing as it stands. The result carries no marks, so a builder that stages `After` on it
+/// leaves it alone.
+pub fn as_built_model(model: &ArchModel) -> ArchModel {
+    let mut out = at_stage(model, Stage::AsBuilt).unwrap_or_else(|| model.clone());
+    if let Some(kept) = &model.as_built {
+        out.rooms = kept.rooms.clone();
+        out.roofs = kept.roofs.clone();
+        out.covered_roofs = kept.covered_roofs.clone();
+        // The kept rooms and roofs take their paints with them, not the live ones: the
+        // same `room/` and `roof/` keys name the After rooms and roofs in `out`.
+        out.paints.retain(|key, _| !key.starts_with("room/") && !key.starts_with("roof/"));
+        out.paints.extend(kept.paints.iter().map(|(key, paint)| (key.clone(), paint.clone())));
+    }
+    out.statuses.clear();
+    out.as_built = None;
+    out
 }
 
 #[cfg(test)]
@@ -177,6 +211,72 @@ mod tests {
         assert_eq!(after.openings.len(), 1, "the opening on the demolished wall goes with it");
         assert_eq!(after.openings[0].host, ArchId(0));
         assert_eq!(m.openings.len(), 2, "the drawing keeps both openings");
+    }
+
+    #[test]
+    fn as_built_keeps_the_kept_rooms_and_roofs_and_drops_new_walls() {
+        use cadcraft_doc::arch::{Finish, Room};
+        let mut m = house();
+        let mut room = Room { name: "A".into(), interior_area: 45.24, ..Room::default() };
+        room.floor_finish = Some(Finish::Wood);
+        m.rooms.push(room.clone());
+        m.set_status("wall", ArchId(2), Some(ObjectStatus::Demolish));
+        m.snapshot_as_built();
+        // The remodel: a new wall, and the live room replaced by an After one.
+        m.push_wall(Wall::new(Vec2::new(3.0, 0.0), Vec2::new(3.0, 8.0), 0.2));
+        m.set_status("wall", ArchId(3), Some(ObjectStatus::New));
+        m.rooms[0].name = "New".into();
+        m.rooms[0].interior_area = 21.84;
+        let built = as_built_model(&m);
+        assert_eq!(built.walls.len(), 3, "the new wall is not there yet");
+        assert_eq!(built.rooms.len(), 1);
+        assert_eq!(
+            (built.rooms[0].name.as_str(), built.rooms[0].interior_area, built.rooms[0].floor_finish),
+            ("A", 45.24, Some(Finish::Wood)),
+            "the kept room, not the live one"
+        );
+        assert!(built.statuses.is_empty(), "a staged model carries no marks");
+        assert!(built.as_built.is_none());
+    }
+
+    #[test]
+    fn as_built_model_takes_the_kept_paints_not_the_live_ones() {
+        use cadcraft_doc::arch::{Finish, MaterialRef, Paint, Room};
+        let mut m = house();
+        m.rooms.push(Room { id: ArchId(0), name: "A".into(), ..Room::default() });
+        let red = Paint { material: Some(MaterialRef::Colour([255, 0, 0])), ..Paint::default() };
+        m.paints.insert("room/r0/floor".into(), red.clone());
+        m.paints.insert("wall/w0/left".into(), Paint { material: Some(MaterialRef::Finish(Finish::Wood)), ..Paint::default() });
+        m.set_status("wall", ArchId(2), Some(ObjectStatus::Demolish));
+        m.snapshot_as_built();
+        // The live room is repainted green after the mark.
+        m.paints.insert("room/r0/floor".into(), Paint { material: Some(MaterialRef::Colour([0, 255, 0])), ..Paint::default() });
+        let built = as_built_model(&m);
+        assert_eq!(built.paints.get("room/r0/floor"), Some(&red), "the kept paint, not the live one");
+        assert_eq!(built.paints.get("wall/w0/left"), m.paints.get("wall/w0/left"), "other paints stay live");
+    }
+
+    #[test]
+    fn as_built_without_a_kept_part_is_the_drawing_as_it_stands() {
+        let mut m = house();
+        m.set_status("wall", ArchId(2), Some(ObjectStatus::New));
+        let built = as_built_model(&m);
+        assert_eq!(built.walls.len(), 2, "the new wall is out");
+        assert_eq!(built.rooms, m.rooms);
+    }
+
+    #[test]
+    fn view_model_stages_as_built_demolition_and_new_work() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let mut m = house();
+        m.push_wall(Wall::new(Vec2::new(3.0, 0.0), Vec2::new(3.0, 8.0), 0.2));
+        m.set_status("wall", ArchId(2), Some(ObjectStatus::Demolish));
+        m.set_status("wall", ArchId(3), Some(ObjectStatus::New));
+        assert_eq!(view_model(&m, PlanViewStage::AsBuilt).walls.len(), 3, "demolished stays, new goes");
+        assert_eq!(view_model(&m, PlanViewStage::Demolition).walls.len(), 3);
+        assert_eq!(view_model(&m, PlanViewStage::NewWork).walls.len(), 3, "new stays, demolished goes");
+        assert!(view_model(&m, PlanViewStage::AsBuilt).wall(ArchId(2)).is_some());
+        assert!(view_model(&m, PlanViewStage::NewWork).wall(ArchId(3)).is_some());
     }
 
     #[test]
