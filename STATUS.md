@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 01:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 3 of 18 segments merged · 1 of 11 acceptance checks**
 
@@ -43,8 +43,8 @@ Updated 2026-12-31 00:45 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 13.9 h so far · expected done Jan 02 04:11–Jan 15 12:53 UTC |
-| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 13.9 h so far · expected done Dec 31 02:12–Feb 05 23:09 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 14.2 h so far · expected done Jan 02 04:25–Jan 15 13:07 UTC |
+| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 14.1 h so far · expected done Dec 31 02:27–Feb 05 23:23 UTC |
 | 35 | The edit toolbar | planning | — | — |
 | 36 | The project browser and your own toolbars | planned | — | — |
 | 37 | The materials list, with costs | planned | — | — |
@@ -104,4 +104,4 @@ Updated 2026-12-31 00:45 UTC. This page and the card in the README are regenerat
 | qwen4-ws1 | qwen4 | gate | 662 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | gate | 292 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1809 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1810 |
