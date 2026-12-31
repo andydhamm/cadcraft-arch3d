@@ -49,9 +49,9 @@ existing, demolished = got
 if existing.get('ink') != [128, 128, 128] or existing.get('fill') is not None or not existing.get('symbol') \
         or len(existing['symbol']) != 1 or len(existing['symbol'][0]) != 2:
     fail(f"the Existing sample is one grey solid line, hollow: {existing}")
-if demolished.get('ink') != [0, 0, 0] or demolished.get('fill') is not None or not demolished.get('symbol') \
+if demolished.get('ink') is not None or demolished.get('fill') is not None or demolished.get('filled') or not demolished.get('symbol') \
         or len(demolished['symbol']) < 2:
-    fail(f"the To be demolished sample is dashed (several pieces), hollow: {demolished}")
+    fail(f"the To be demolished sample is dashed (several pieces), hollow, in the table's own ink, not fixed black: {demolished}")
 if demolished['cells'][1] == existing['cells'][1]:
     fail("the two status rows have codes of their own")
 
@@ -63,8 +63,8 @@ if [r['cells'][2] for r in got] != ['Existing', 'New']:
 existing, fresh = got
 if existing.get('ink') != [128, 128, 128] or existing.get('fill') is not None:
     fail(f"the Existing sample in New Work is grey and hollow: {existing}")
-if fresh.get('ink') != [0, 0, 0] or fresh.get('fill') != [0, 0, 0] or not fresh.get('symbol'):
-    fail(f"the New sample is filled: {fresh}")
+if fresh.get('ink') is not None or fresh.get('fill') is not None or fresh.get('filled') is not True or not fresh.get('symbol'):
+    fail(f"the New sample is filled in the table's own ink, not a black block: {fresh}")
 
 # 3. A view without a stage gets no such row; a stage with nothing of the second status gets only Existing.
 plain = legend_of(ST_HOUSE + [cmd('door', {"wall": "w0", "offset": 2.0, "width": 0.9})], "Floor Plan", "legend of Floor Plan")
@@ -119,9 +119,9 @@ def win_rows(setup, what):
 
 rows = win_rows(WIN_HOUSE, "windows, no filter")
 # Numbers over what will stand, as the New Work plan numbers them: no gap for the demolished one.
-if [(r['cells'][0], r['cells'][1], r['cells'][2]) for r in rows] != [('W01', '1', 'new'), ('W02', '1', 'existing')]:
-    fail(f"no filter lists what will stand, with the status column: {[r['cells'] for r in rows]}")
-for word, want in [('new', [('W01', '1', 'new')]), ('demolish', [('W01', '1', 'demolish')]), ('existing', [('W02', '1', 'existing')])]:
+if [(r['cells'][0], r['cells'][1], r['cells'][2]) for r in rows] != [('W01', '1', 'New'), ('W02', '1', 'Existing')]:
+    fail(f"no filter lists what will stand, with the status column in the legend's words: {[r['cells'] for r in rows]}")
+for word, want in [('new', [('W01', '1', 'New')]), ('demolish', [('W01', '1', 'To be demolished')]), ('existing', [('W02', '1', 'Existing')])]:
     rows = only(st_go(WIN_HOUSE + [win_sched(status=word), LOOK], f"windows, status {word}"), 'window')['rows']
     if [(r['cells'][0], r['cells'][1], r['cells'][2]) for r in rows] != want:
         fail(f"status {word} lists exactly one: {[r['cells'] for r in rows]}")
@@ -136,7 +136,7 @@ DOOR_HOUSE = ST_HOUSE + [
 ]
 for word, want in [('demolish', 1), ('new', 1), ('existing', 0)]:
     rows = only(st_go(DOOR_HOUSE + [cmd('schedule', {"kind": "door", "columns": ["number", "status"], "status": word}), LOOK], f"doors, status {word}"), 'door')['rows']
-    if len(rows) != want or any(r['cells'][1] != word for r in rows):
+    if len(rows) != want or any(r['cells'][1] not in ('New', 'To be demolished', 'Existing') or r['cells'][1].lower() != word.replace('demolish', 'to be demolished') for r in rows):
         fail(f"doors status {word}: {want} row(s) of {word}: {[r['cells'] for r in rows]}")
 CAB_HOUSE = ST_HOUSE + [
     cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 3.0, "width": 0.9}),  # cb0
@@ -145,10 +145,10 @@ CAB_HOUSE = ST_HOUSE + [
 ]
 for word, want in [('demolish', 1), ('new', 1), ('existing', 0)]:
     rows = only(st_go(CAB_HOUSE + [cmd('schedule', {"kind": "cabinet", "columns": ["number", "status"], "status": word}), LOOK], f"cabinets, status {word}"), 'cabinet')['rows']
-    if len(rows) != want or any(r['cells'][1] != word for r in rows):
+    if len(rows) != want or any(r['cells'][1].lower() != word.replace('demolish', 'to be demolished') for r in rows):
         fail(f"cabinets status {word}: {want} row(s) of {word}: {[r['cells'] for r in rows]}")
 rows = only(st_go(CAB_HOUSE + [cmd('schedule', {"kind": "cabinet", "columns": ["number", "status"]}), LOOK], "cabinets, no filter"), 'cabinet')['rows']
-if len(rows) != 1 or rows[0]['cells'][1] != 'new':
+if len(rows) != 1 or rows[0]['cells'][1] != 'New':
     fail(f"cabinets, no filter: only the new one stands: {[r['cells'] for r in rows]}")
 FX_HOUSE = ST_HOUSE + [
     cmd('fixture', {"kind": "toilet", "at": [2, 2]}),   # fx0
@@ -157,7 +157,7 @@ FX_HOUSE = ST_HOUSE + [
 ]
 for word, want in [('demolish', 1), ('new', 1), ('existing', 0)]:
     rows = only(st_go(FX_HOUSE + [cmd('schedule', {"kind": "fixture", "columns": ["number", "status"], "status": word}), LOOK], f"fixtures, status {word}"), 'fixture')['rows']
-    if len(rows) != want or any(r['cells'][1] != word for r in rows):
+    if len(rows) != want or any(r['cells'][1].lower() != word.replace('demolish', 'to be demolished') for r in rows):
         fail(f"fixtures status {word}: {want} row(s) of {word}: {[r['cells'] for r in rows]}")
 print("ok: doors, cabinets and fixtures take the status column and the status filter")
 
@@ -165,7 +165,7 @@ print("ok: doors, cabinets and fixtures take the status column and the status fi
 #    plan's number in the demolition view. A new window leaves no gap on the new sheet.
 FOLLOW = ST_HOUSE + [cmd('window', {"wall": "w4", "offset": 2.0, "width": 1.0, "height": 1.2, "sill": 0.9}), MARK_W4]
 rows = only(st_go(FOLLOW + [win_sched(status='demolish'), LOOK], "a window in the demolished wall"), 'window')['rows']
-if len(rows) != 1 or rows[0]['cells'][2] != 'demolish':
+if len(rows) != 1 or rows[0]['cells'][2] != 'To be demolished':
     fail(f"the window follows its demolished wall: {[r['cells'] for r in rows]}")
 rr = st_go(FOLLOW + [STAGES, cmd('arch.inspect', {"plan": "Demolition"})], "the demolition plan's numbers")
 labels = [l['text'] for l in reply_with(rr, 'plan')['plan']['labels'] if l.get('kind') == 'scheduleNumber']
@@ -198,6 +198,8 @@ walls = demol[0]['walls']
 if len(walls) != 1 or walls[0].get('id') != 'w4' or abs(walls[0]['length'] - 7.8) > 1e-6 \
         or abs(walls[0]['area'] - 7.8 * height) > 1e-6:
     fail(f"the demolished W: 7.8 m and 7.8 x {height}: {walls}")
+if abs(demol[0]['walls'][0].get('netArea', -1) - demol[0]['walls'][0]['area']) > 1e-6:
+    fail(f"no opening in the wall: netArea is the gross area: {demol[0]['walls']}")
 if (demol[0].get('openings'), demol[0].get('cabinets'), demol[0].get('fixtures')) != (0, 0, 0):
     fail(f"nothing else is demolished: {demol[0]}")
 
@@ -241,14 +243,14 @@ print("ok: the demolition list gives 7.8 m and its face area, and counts every k
 rr = st_go(WIN_HOUSE + [win_sched(status='demolish')], "a demolished window schedule")
 handle = reply_with(rr, 'rows')['table']
 csv_reply = reply_with(st_go(WIN_HOUSE + [win_sched(status='demolish'), cmd('tableexport', {"handle": handle})], "tableexport csv"), 'csv')
-if 'Status' not in csv_reply['csv'] or 'demolish' not in csv_reply['csv']:
+if 'Status' not in csv_reply['csv'] or 'To be demolished' not in csv_reply['csv']:
     fail(f"the CSV carries the status word: {csv_reply['csv'][:300]}")
 html_reply = reply_with(st_go(WIN_HOUSE + [win_sched(status='demolish'), cmd('tableexport', {"handle": handle, "format": "html"})], "tableexport html"), 'html')
-if '<table' not in html_reply['html'] or 'Status' not in html_reply['html'] or 'demolish' not in html_reply['html']:
+if '<table' not in html_reply['html'] or 'Status' not in html_reply['html'] or 'To be demolished' not in html_reply['html']:
     fail(f"the HTML carries the status word: {html_reply['html'][:300]}")
 html_path = os.path.join(TMP, 'windows.html')
 st_go(WIN_HOUSE + [win_sched(status='demolish'), cmd('tableexport', {"handle": handle, "path": html_path})], "tableexport by .html path")
-if 'demolish' not in open(html_path).read():
+if 'To be demolished' not in open(html_path).read():
     fail("a tableexport to a .html path writes HTML with the status word")
 print("ok: CSV and HTML exports carry the status word")
 
@@ -315,4 +317,73 @@ rc, rr, so, se = run(ST_HOUSE + [MARK_W4, STAGES, cmd('planview.delete', {"name"
 if not errors(se) or 'Demolition' not in errors(se)[0]:
     fail(f"a legend for a view that was deleted is refused, naming it: {errors(se) or se[-300:]}")
 print("ok: hostile status filters and a legend of a deleted view are refused or empty, never a panic")
+
+# 12. The demolition list is a schedule of its own: one row per demolished wall with its
+#     solved length, height, area and level, one per number or kind for the rest, and it
+#     follows every edit. Refused, in plain words, when nothing is marked.
+DEMOL = cmd('schedule', {"kind": "demolition", "columns": ["number", "count", "kind", "length", "height", "area", "netArea", "level", "status"]})
+rr = st_go(ST_HOUSE + [MARK_W4, cmd('door', {"wall": "w1", "offset": 2.0, "width": 0.9}),
+                       cmd('arch.status', {"ids": ["o0"], "status": "demolish"}), DEMOL, LOOK], "a demolition schedule")
+demol_sched = only(rr, 'demolition')
+if [(r['cells'][0], r['cells'][2]) for r in demol_sched['rows']] != [('w4', 'wall'), ('D01', 'door')]:
+    fail(f"one row per demolished wall and per door number: {[r['cells'] for r in demol_sched['rows']]}")
+wall_row = demol_sched['rows'][0]
+if wall_row['cells'] != ['w4', '1', 'wall', '7.800', '2.700', '21.06', '21.06', 'Level 1', 'To be demolished']:
+    fail(f"the wall row: solved length, height, gross and net area, level: {wall_row['cells']}")
+if demol_sched['rows'][1]['cells'][1] != '1':
+    fail(f"the door row counts its members: {demol_sched['rows'][1]['cells']}")
+rc, rr, so, se = run(ST_HOUSE + [DEMOL], expect_ok=False)
+if not errors(se) or 'demolished' not in errors(se)[0].lower():
+    fail(f"a demolition schedule with nothing marked is refused in plain words: {errors(se) or se[-300:]}")
+# It follows edits: marking w0 adds a row, undo takes it away.
+rr = st_go(ST_HOUSE + [MARK_W4, DEMOL, LOOK, cmd('arch.status', {"ids": ["w0"], "status": "demolish"}), LOOK, 'undo {}', LOOK], "the demolition schedule follows")
+looks = [r for r in rr if isinstance(r, dict) and isinstance(r.get('schedules'), list)]
+if len(looks) != 3:
+    fail(f"three schedules looks: {len(looks)}")
+def demol_rows(look):
+    found = [x for x in look['schedules'] if x.get('kind') == 'demolition']
+    return [r['cells'][0] for r in found[0]['rows']] if found else []
+if demol_rows(looks[0]) != ['w4'] or demol_rows(looks[1]) != ['w0', 'w4'] or demol_rows(looks[2]) != ['w4']:
+    fail(f"marking and undoing changes the demolition schedule: {[demol_rows(x) for x in looks]}")
+print("ok: a demolition schedule lists walls and numbers, refuses when empty, follows edits")
+
+# 13. The wall length is the solved face in the as-built house: a 0.1 wall between two
+#     0.4 walls, centre lines 8 m apart, tears down 7.6 m; a free wall keeps its 5.0 m.
+THIN = [cmd('wall', {"points": [[0, 0], [0, 8]], "thickness": 0.4}),
+        cmd('wall', {"points": [[8, 0], [8, 8]], "thickness": 0.4}),
+        cmd('wall', {"points": [[0, 0], [8, 0]], "thickness": 0.1}),
+        cmd('arch.status', {"ids": ["w2"], "status": "demolish"})]
+thin_rows = only(st_go(THIN + [DEMOL, LOOK], "a thin wall between thick ones"), 'demolition')['rows']
+if len(thin_rows) != 1 or thin_rows[0]['cells'][3] != '7.600':
+    fail(f"the inner face, not 8.0 less 0.1: {[r['cells'] for r in thin_rows]}")
+FREE = [cmd('wall', {"points": [[0, 0], [5, 0]], "thickness": 0.2}),
+        cmd('arch.status', {"ids": ["w0"], "status": "demolish"})]
+free_rows = only(st_go(FREE + [DEMOL, LOOK], "a wall that stands free"), 'demolition')['rows']
+if len(free_rows) != 1 or free_rows[0]['cells'][3] != '5.000':
+    fail(f"a free wall keeps its centre-line length: {[r['cells'] for r in free_rows]}")
+# Every other kind gets its row: numbers for openings, cabinets and fixtures, a kind row for the rest.
+rr = st_go(KIND_HOUSE + marks + [DEMOL, LOOK], "every kind in the demolition schedule")
+rows = only(rr, 'demolition')['rows']
+by_kind = {r['cells'][2]: r for r in rows}
+for kind in ('stair', 'cabinet', 'fixture', 'post', 'roof', 'deck'):
+    if by_kind.get(kind, {}).get('cells', [''] * 2)[1] != '1':
+        fail(f"one {kind} row counting one: {[r['cells'] for r in rows]}")
+# "all" is not a status filter: null is the no-filter spelling.
+rc, rr, so, se = run(ST_HOUSE + [cmd('schedule', {"kind": "window", "status": "all"})], expect_ok=False)
+if not errors(se) or 'all' not in errors(se)[0].lower():
+    fail(f"status all is refused, naming the word: {errors(se) or se[-300:]}")
+print("ok: demolition lengths come from the join, every kind is listed, all is refused")
+
+# 14. A demolition schedule on a sheet follows the same edits as in the drawing.
+rr = st_go(ST_HOUSE + [MARK_W4, cmd('schedule', {"kind": "demolition"}),
+                       cmd('sheet', {"name": "Demo", "views": [{"view": "sc0", "scale": 50}]})], "a demolition schedule on a sheet")
+if not any(isinstance(r, dict) and r.get('sheet') == 'Demo' for r in rr):
+    fail(f"the sheet with the demolition schedule: {json.dumps(rr)[:400]}")
+rr = st_go(ST_HOUSE + [MARK_W4, cmd('schedule', {"kind": "demolition"}),
+                       cmd('sheet', {"name": "Demo", "views": [{"view": "sc0", "scale": 50}]}),
+                       cmd('arch.status', {"ids": ["w0"], "status": "demolish"}), LOOK], "the sheet's table follows")
+rows = only(rr, 'demolition')['rows']
+if [r['cells'][0] for r in rows] != ['w0', 'w4']:
+    fail(f"the sheet's demolition table follows the edit: {[r['cells'] for r in rows]}")
+print("ok: a demolition schedule stands on a sheet and follows edits")
 print("PASS 05")

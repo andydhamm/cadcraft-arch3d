@@ -93,6 +93,8 @@ pub enum ScheduleKind {
     Legend,
     /// The materials a room or the house shows, each with its picture.
     Material,
+    /// What is to be demolished: one row per demolished wall, one per number or kind of the rest.
+    Demolition,
 }
 
 impl ScheduleKind {
@@ -108,6 +110,7 @@ impl ScheduleKind {
             ScheduleKind::Sheet => "sheet",
             ScheduleKind::Legend => "legend",
             ScheduleKind::Material => "material",
+            ScheduleKind::Demolition => "demolition",
         }
     }
 
@@ -123,6 +126,7 @@ impl ScheduleKind {
             "sheet" => Some(ScheduleKind::Sheet),
             "legend" => Some(ScheduleKind::Legend),
             "material" => Some(ScheduleKind::Material),
+            "demolition" => Some(ScheduleKind::Demolition),
             _ => None,
         }
     }

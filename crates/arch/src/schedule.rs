@@ -5,11 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_doc::arch::opening_type::{self, OpeningType};
-use cadcraft_doc::arch::room_label;
 use cadcraft_doc::arch::{
     ArchId, ArchKind, ArchModel, Cabinet, CabinetKind, DoorHandle, DoorHardware, ElectricalDevice, Finish, Fixture, Fronts, Level, MaterialRef,
-    ObjectStatus, Opening, OpeningKind, Paint, Room, Schedule, ScheduleGroup, ScheduleKind, Side, Surface, Swing, Wall,
+    ObjectStatus, Opening, OpeningKind, Paint, Room, RoomType, Schedule, ScheduleGroup, ScheduleKind, Side, Surface, Swing, Wall,
 };
+use cadcraft_doc::arch::{cabinet_label, fixture_label, post_label, roof_label, room_label, stair_label, wall_label};
 
 /// One row of a schedule TABLE.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -237,7 +237,7 @@ fn status_matches(model: &ArchModel, kind: &str, id: ArchId, filter: Option<&Obj
 fn shared_status(model: &ArchModel, kind: &str, members: &[ArchId]) -> String {
     let first = members.first().map(|id| read_status(model, kind, *id));
     let Some(first) = first else { return String::new() };
-    if members.iter().all(|id| read_status(model, kind, *id) == first) { first.name().to_string() } else { "varies".to_string() }
+    if members.iter().all(|id| read_status(model, kind, *id) == first) { first.display().to_string() } else { "varies".to_string() }
 }
 
 /// The schedule number for each member, keyed by (kind, id).
@@ -278,6 +278,10 @@ pub fn numbers(model: &ArchModel) -> BTreeMap<(ArchKind, ArchId), String> {
 
 /// The rows of schedule `s`.
 pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
+    // A demolition list is one table of every kind that goes, not a grouping of one kind.
+    if s.kind == ScheduleKind::Demolition {
+        return demolition_rows(model, s);
+    }
     let mut rows = if s.group == ScheduleGroup::Type {
         type_rows(model, s)
     } else {
@@ -291,8 +295,215 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             ScheduleKind::Sheet => sheet_rows(model, s),
             // `crate::legend::rows_in` makes the rows with pictures: what a view shows is a matter of the drawing's layers.
             ScheduleKind::Legend | ScheduleKind::Material => Vec::new(),
+            // Handled above; this arm only keeps the match exhaustive.
+            ScheduleKind::Demolition => Vec::new(),
         }
     };
+    rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
+    rows
+}
+
+/// One demolition row's values; a `None` dimension reads empty in its column.
+struct DemoRow {
+    number: String,
+    kind: &'static str,
+    members: Vec<String>,
+    length: Option<f64>,
+    height: Option<f64>,
+    area: Option<f64>,
+    net_area: Option<f64>,
+    level: Option<u32>,
+}
+
+fn demo_cells(model: &ArchModel, s: &Schedule, r: &DemoRow) -> Vec<String> {
+    s.columns
+        .iter()
+        .map(|col| match col.as_str() {
+            "number" => r.number.clone(),
+            "count" => r.members.len().to_string(),
+            "kind" => r.kind.to_string(),
+            "length" => r.length.map_or_else(String::new, |v| format!("{v:.3}")),
+            "height" => r.height.map_or_else(String::new, |v| format!("{v:.3}")),
+            "area" => r.area.map_or_else(String::new, |v| format!("{v:.2}")),
+            "netArea" => r.net_area.map_or_else(String::new, |v| format!("{v:.2}")),
+            "level" => r.level.map_or_else(String::new, |l| level_name(model, l)),
+            "status" => ObjectStatus::Demolish.display().to_string(),
+            _ => String::new(),
+        })
+        .collect()
+}
+
+fn demo_row(model: &ArchModel, s: &Schedule, r: DemoRow) -> ScheduleRow {
+    let count = r.members.len();
+    let cells = demo_cells(model, s, &r);
+    ScheduleRow { number: r.number, count, members: r.members, cells }
+}
+
+/// The rows of a demolition schedule: one per demolished wall, with its solved length,
+/// height, face area (openings still in it) and net area; then one per plan number of the
+/// demolished doors, windows, cabinets and fixtures, and one per kind of the demolished
+/// stairs, posts, roofs and decks. Numbers come from the house as built, as the demolition
+/// plan numbers them.
+fn demolition_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
+    let on_level = |level: u32| s.level.is_none_or(|want| want == level);
+    let mut rows = Vec::new();
+    for wall in crate::status_list::by_status(model, ObjectStatus::Demolish).walls {
+        let Some(w) = model.wall(wall.id) else { continue };
+        if !on_level(w.base_level) {
+            continue;
+        }
+        rows.push(demo_row(
+            model,
+            s,
+            DemoRow {
+                number: wall_label(wall.id),
+                kind: "wall",
+                members: vec![wall_label(wall.id)],
+                length: Some(wall.length),
+                height: Some(w.height),
+                area: Some(wall.area),
+                net_area: Some(wall.net_area),
+                level: Some(w.base_level),
+            },
+        ));
+    }
+    let built = crate::stage::as_built_model(model);
+    let numbers = numbers(&built);
+    let opening_number = |kinds: &[OpeningKind], kind: &'static str| -> Vec<ScheduleRow> {
+        let listed = model.openings.iter().filter(|o| {
+            kinds.contains(&o.kind)
+                && read_status(model, "opening", o.id) == ObjectStatus::Demolish
+                && model.wall(o.host).is_some_and(|w| on_level(w.base_level))
+        });
+        by_number(&numbers, ArchKind::Opening, listed.map(|o| o.id))
+            .into_iter()
+            .filter_map(|(number, members)| {
+                let first = members.first().and_then(|id| model.openings.iter().find(|o| &o.id == id))?;
+                Some(demo_row(
+                    model,
+                    s,
+                    DemoRow {
+                        number,
+                        kind,
+                        members: members.iter().map(|id| format!("o{}", id.0)).collect(),
+                        length: None,
+                        height: Some(first.height),
+                        area: None,
+                        net_area: None,
+                        level: model.wall(first.host).map(|w| w.base_level),
+                    },
+                ))
+            })
+            .collect()
+    };
+    rows.extend(opening_number(&[OpeningKind::Door, OpeningKind::GarageDoor, OpeningKind::CasedOpening], "door"));
+    rows.extend(opening_number(&[OpeningKind::Window], "window"));
+    let listed = model.cabinets.iter().filter(|c| read_status(model, "cabinet", c.id) == ObjectStatus::Demolish && on_level(c.level));
+    for (number, members) in by_number(&numbers, ArchKind::Cabinet, listed.map(|c| c.id)) {
+        let Some(first) = members.first().and_then(|id| model.cabinets.iter().find(|c| &c.id == id)) else { continue };
+        rows.push(demo_row(
+            model,
+            s,
+            DemoRow {
+                number,
+                kind: "cabinet",
+                members: members.iter().map(|id| cabinet_label(*id)).collect(),
+                length: None,
+                height: Some(first.height),
+                area: None,
+                net_area: None,
+                level: Some(first.level),
+            },
+        ));
+    }
+    for (number, ids) in fixture_groups(&built) {
+        let members: Vec<ArchId> = ids
+            .into_iter()
+            .filter(|id| {
+                model
+                    .fixtures
+                    .iter()
+                    .find(|f| &f.id == id)
+                    .is_some_and(|f| read_status(model, "fixture", *id) == ObjectStatus::Demolish && on_level(f.level))
+            })
+            .collect();
+        let Some(first) = members.first().and_then(|id| model.fixtures.iter().find(|f| &f.id == id)) else { continue };
+        rows.push(demo_row(
+            model,
+            s,
+            DemoRow {
+                number,
+                kind: "fixture",
+                members: members.iter().map(|id| fixture_label(*id)).collect(),
+                length: None,
+                height: Some(first.height),
+                area: None,
+                net_area: None,
+                level: Some(first.level),
+            },
+        ));
+    }
+    let kind_row =
+        |kind: &'static str, ids: Vec<ArchId>, label: fn(ArchId) -> String, height: Option<f64>, level: Option<u32>| -> Option<ScheduleRow> {
+            if ids.is_empty() {
+                return None;
+            }
+            Some(demo_row(
+                model,
+                s,
+                DemoRow {
+                    number: kind.to_string(),
+                    kind,
+                    members: ids.iter().map(|id| label(*id)).collect(),
+                    length: None,
+                    height,
+                    area: None,
+                    net_area: None,
+                    level,
+                },
+            ))
+        };
+    let stairs: Vec<ArchId> =
+        model.stairs.iter().filter(|x| read_status(model, "stair", x.id) == ObjectStatus::Demolish && on_level(x.from_level)).map(|x| x.id).collect();
+    if let Some(row) = kind_row(
+        "stair",
+        stairs.clone(),
+        stair_label,
+        model.stairs.iter().find(|x| x.id == stairs.first().copied().unwrap_or_default()).map(|x| x.rise),
+        model.stairs.iter().find(|x| x.id == stairs.first().copied().unwrap_or_default()).map(|x| x.from_level),
+    ) {
+        rows.push(row);
+    }
+    let posts: Vec<ArchId> =
+        model.posts.iter().filter(|x| read_status(model, "post", x.id) == ObjectStatus::Demolish && on_level(x.level)).map(|x| x.id).collect();
+    if let Some(row) = kind_row(
+        "post",
+        posts.clone(),
+        post_label,
+        model.posts.iter().find(|x| x.id == posts.first().copied().unwrap_or_default()).map(|x| x.height),
+        model.posts.iter().find(|x| x.id == posts.first().copied().unwrap_or_default()).map(|x| x.level),
+    ) {
+        rows.push(row);
+    }
+    let roofs: Vec<ArchId> = model
+        .roofs
+        .iter()
+        .chain(model.covered_roofs.iter())
+        .filter(|x| read_status(model, "roof", x.id) == ObjectStatus::Demolish && on_level(x.level))
+        .map(|x| x.id)
+        .collect();
+    if let Some(row) = kind_row("roof", roofs, roof_label, None, None) {
+        rows.push(row);
+    }
+    let decks: Vec<ArchId> = model
+        .rooms
+        .iter()
+        .filter(|x| x.room_type == RoomType::Deck && read_status(model, "room", x.id) == ObjectStatus::Demolish && on_level(x.level))
+        .map(|x| x.id)
+        .collect();
+    if let Some(row) = kind_row("deck", decks, room_label, None, None) {
+        rows.push(row);
+    }
     rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
     rows
 }
@@ -356,7 +567,7 @@ fn door_cell(model: &ArchModel, o: &Opening, key: &str) -> String {
         "hardware" => hardware_text(o.hardware.as_ref()),
         "type" => door_mark(model, o),
         "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
-        "status" => read_status(model, "opening", o.id).name().to_string(),
+        "status" => read_status(model, "opening", o.id).display().to_string(),
         _ => String::new(),
     }
 }
@@ -370,7 +581,7 @@ fn window_cell(model: &ArchModel, o: &Opening, key: &str) -> String {
         "type" => window_mark(model, o),
         "style" => o.style.clone(),
         "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
-        "status" => read_status(model, "opening", o.id).name().to_string(),
+        "status" => read_status(model, "opening", o.id).display().to_string(),
         _ => String::new(),
     }
 }
@@ -411,7 +622,7 @@ fn cabinet_cell(model: &ArchModel, c: &Cabinet, key: &str) -> String {
         "drawers" => c.drawers.to_string(),
         "type" => cabinet_mark(model, c),
         "level" => level_name(model, c.level),
-        "status" => read_status(model, "cabinet", c.id).name().to_string(),
+        "status" => read_status(model, "cabinet", c.id).display().to_string(),
         _ => String::new(),
     }
 }
@@ -563,7 +774,7 @@ fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(Str
                     }
                 }
                 "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
-                "status" => read_status(model, "opening", o.id).name().to_string(),
+                "status" => read_status(model, "opening", o.id).display().to_string(),
                 _ => return None,
             };
             Some((col.clone(), cell))
@@ -586,7 +797,7 @@ fn cabinet_cells(model: &ArchModel, c: &Cabinet, columns: &[String]) -> Vec<(Str
                 "drawers" => c.drawers.to_string(),
                 "type" => cabinet_mark(model, c),
                 "level" => level_name(model, c.level),
-                "status" => read_status(model, "cabinet", c.id).name().to_string(),
+                "status" => read_status(model, "cabinet", c.id).display().to_string(),
                 _ => return None,
             };
             Some((col.clone(), cell))
@@ -694,13 +905,14 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
         ScheduleKind::Door => door_list(model, s),
         ScheduleKind::Window => window_list(model, s),
         ScheduleKind::Cabinet => cabinet_list(model, s),
-        // Rooms, devices, fixtures, sheets, symbols and materials have no type mark to group by.
+        // Rooms, devices, fixtures, sheets, symbols, materials and demolition have no type mark to group by.
         ScheduleKind::Room
         | ScheduleKind::Electrical
         | ScheduleKind::Fixture
         | ScheduleKind::Sheet
         | ScheduleKind::Legend
-        | ScheduleKind::Material => return Vec::new(),
+        | ScheduleKind::Material
+        | ScheduleKind::Demolition => return Vec::new(),
     };
     rows_from_items(items, &s.columns)
 }
@@ -717,6 +929,7 @@ pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Sheet => &["number", "title", "size", "count"],
         ScheduleKind::Legend => &["symbol", "code", "name", "count"],
         ScheduleKind::Material => &["swatch", "name", "where"],
+        ScheduleKind::Demolition => &["number", "count", "kind", "length", "height", "area", "netArea", "level", "status"],
     }
 }
 
@@ -732,6 +945,7 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Sheet => &["number", "title"],
         ScheduleKind::Legend => &["symbol", "name"],
         ScheduleKind::Material => &["swatch", "name"],
+        ScheduleKind::Demolition => &["number", "count", "kind", "length", "height", "area", "level"],
     }
 }
 
@@ -754,6 +968,7 @@ pub fn column_title(key: &str) -> &'static str {
         "number" => "No.",
         "count" => "Count",
         "width" => "Width",
+        "length" => "Length",
         "height" => "Height",
         "sill" => "Sill",
         "style" => "Style",
@@ -769,6 +984,7 @@ pub fn column_title(key: &str) -> &'static str {
         "walls" => "Walls",
         "ceiling" => "Ceiling",
         "area" => "Area",
+        "netArea" => "Net Area",
         "ceilingHeight" => "Ceiling Height",
         "hardware" => "Hardware",
         "type" => "Type",
@@ -881,16 +1097,106 @@ mod tests {
         let got = crate::legend::rows_in(&d, &sched(None));
         assert_eq!(
             got.iter().map(|r| (r.row.cells[0].clone(), r.row.cells[1].clone())).collect::<Vec<_>>(),
-            vec![("W01".into(), "new".into()), ("W02".into(), "existing".into())]
+            vec![("W01".into(), "New".into()), ("W02".into(), "Existing".into())]
         );
         // The demolition list numbers over the house as built, as the demolition plan does.
         let got = rows(&model, &sched(Some(ObjectStatus::Demolish)));
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].cells, vec!["W01".to_string(), "demolish".to_string()]);
+        assert_eq!(got[0].cells, vec!["W01".to_string(), "To be demolished".to_string()]);
         // `rows` alone numbers over the model given; `rows_in` stages to what will stand
         // first, which is what renumbers this to W01 in the check above.
         let got = rows(&model, &sched(Some(ObjectStatus::New)));
         assert_eq!(got.iter().map(|r| r.cells[0].as_str()).collect::<Vec<_>>(), vec!["W02"]);
+    }
+
+    #[test]
+    fn a_demolition_schedule_lists_walls_detailed_and_the_rest_by_number_or_kind() {
+        use cadcraft_doc::arch::{FixtureKind, Post};
+        use cadcraft_geom::Vec2;
+        let mut model = ArchModel::default();
+        model.levels[0].name = "Ground".into();
+        model.walls.push(Wall {
+            id: ArchId(0),
+            start: Vec2::new(0.0, 0.0),
+            end: Vec2::new(10.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        model.walls.push(Wall {
+            id: ArchId(1),
+            start: Vec2::new(10.0, 0.0),
+            end: Vec2::new(10.0, 8.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        model.walls.push(Wall {
+            id: ArchId(2),
+            start: Vec2::new(10.0, 8.0),
+            end: Vec2::new(0.0, 8.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        model.walls.push(Wall {
+            id: ArchId(3),
+            start: Vec2::new(0.0, 8.0),
+            end: Vec2::new(0.0, 0.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        model.walls.push(Wall {
+            id: ArchId(4),
+            start: Vec2::new(6.0, 0.0),
+            end: Vec2::new(6.0, 8.0),
+            thickness: 0.2,
+            height: 2.7,
+            ..Wall::default()
+        });
+        opening_with_id(&mut model, 0, 0, 0.9, 2.1, 0.0, OpeningKind::Door, "hinged");
+        model.fixtures.push(Fixture { id: ArchId(0), kind: FixtureKind::Toilet, width: 0.4, depth: 0.5, height: 0.8, ..Fixture::default() });
+        model.posts.push(Post { id: ArchId(0), ..Post::default() });
+        model.set_status("wall", ArchId(4), Some(ObjectStatus::Demolish));
+        model.set_status("opening", ArchId(0), Some(ObjectStatus::Demolish));
+        model.set_status("fixture", ArchId(0), Some(ObjectStatus::Demolish));
+        model.set_status("post", ArchId(0), Some(ObjectStatus::Demolish));
+        let sched = Schedule {
+            kind: ScheduleKind::Demolition,
+            columns: vec![
+                "number".into(),
+                "count".into(),
+                "kind".into(),
+                "length".into(),
+                "height".into(),
+                "area".into(),
+                "netArea".into(),
+                "level".into(),
+                "status".into(),
+            ],
+            ..Schedule::default()
+        };
+        let got = rows(&model, &sched);
+        assert_eq!(got.iter().map(|r| r.number.as_str()).collect::<Vec<_>>(), ["w4", "D01", "F01", "post"]);
+        let wall = &got[0];
+        assert_eq!(wall.cells[3], "7.800", "the solved inner face, as in House H");
+        assert_eq!(wall.cells[5], "21.06", "7.8 x 2.7, openings still in it");
+        assert_eq!(wall.cells[6], "21.06", "no opening in the wall");
+        assert_eq!(wall.cells[7], "Ground");
+        assert_eq!(wall.cells[8], "To be demolished");
+        assert_eq!(got[1].cells[1], "1", "the door is found by its plan number");
+        assert_eq!(got[2].cells[2], "fixture");
+        assert_eq!(got[3].cells[1], "1", "posts aggregate by kind");
+        assert!(got[3].members.contains(&"pt0".to_string()));
+    }
+
+    #[test]
+    fn a_demolition_schedule_has_no_rows_when_nothing_is_marked() {
+        let mut model = model_with_one_door(0.9, 2.1, "hinged");
+        model.set_status("opening", ArchId(0), Some(ObjectStatus::New));
+        let sched = Schedule { kind: ScheduleKind::Demolition, columns: vec!["number".into()], ..Schedule::default() };
+        assert!(rows(&model, &sched).is_empty());
     }
 
     #[test]
@@ -907,7 +1213,7 @@ mod tests {
         };
         let got = rows(&model, &sched);
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].cells[1], "demolish", "no mark of its own: it follows its wall");
+        assert_eq!(got[0].cells[1], "To be demolished", "no mark of its own: it follows its wall");
     }
 
     #[test]
