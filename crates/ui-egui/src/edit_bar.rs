@@ -287,12 +287,14 @@ mod tests {
         app
     }
 
-    /// One pass that draws the bar of `pane` over `over`.
+    /// One pass that draws the bar of `pane` over `over`. The pass's texture deltas are cleared, as
+    /// in every other test of this crate: an unapplied delta panics when it is dropped.
     fn draw(app: &mut CadApp, pane: &'static str, over: Rect, events: Vec<egui::Event>) {
         let ctx = egui::Context::default();
         crate::framework::install_headless(&ctx);
         let raw = egui::RawInput { screen_rect: Some(window()), events, ..Default::default() };
-        ctx.run_ui(raw, |ui| super::show(app, ui, pane, over));
+        let mut out = ctx.run_ui(raw, |ui| super::show(app, ui, pane, over));
+        out.textures_delta.clear();
     }
 
     /// Nothing is selected: the pane draws no bar at all.

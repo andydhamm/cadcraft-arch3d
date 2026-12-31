@@ -388,14 +388,10 @@
 	File	Файл
 	File Tab	Вкладка файлу
 	Edit Toolbar	Панель редагування
-	Selection	Вибір
 	{n} selected	Вибрано: {n}
 	More buttons	Інші кнопки
-	Copy the selected objects	Копіювати вибрані об'єкти
-	Move the selected objects	Перемістити вибрані об'єкти
 	Rotate the selection	Повернути вибране
 	Mirror the selection	Відобразити вибране
-	Delete the selected objects	Видалити вибрані об'єкти
 	Fillet	Спряження
 	Filter	Фільтр
 	Filters	Фільтри
