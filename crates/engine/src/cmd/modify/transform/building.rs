@@ -167,13 +167,19 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
 
 /// Remove automatic roofs that no longer have all their walls.
 fn drop_spare_roofs(model: &mut ArchModel) {
-    model.roofs.retain(|r| {
-        if r.manual || r.hand_edited {
-            return true;
-        }
-        let outline = under_roof(model, r.level, false);
-        outline.iter().all(|w| model.wall(*w).is_some())
-    });
+    let to_drop: Vec<ArchId> = model
+        .roofs
+        .iter()
+        .filter(|r| {
+            if r.manual || r.hand_edited {
+                return false;
+            }
+            let outline = under_roof(model, r.level, false);
+            !outline.iter().all(|w| model.wall(*w).is_some())
+        })
+        .map(|r| r.id)
+        .collect();
+    model.roofs.retain(|r| !to_drop.contains(&r.id));
 }
 
 /// Transform (or copy) the objects of `plan` by `m`, as one change of the model; what each became.
