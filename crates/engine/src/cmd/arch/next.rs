@@ -146,13 +146,16 @@ fn run_next(s: &mut Session, p: &Value) -> Result<Value> {
         candidates[0]
     };
 
+    let (id, kind_name) = {
+        let model = &doc.arch;
+        (label(model, chosen), kind(model, chosen))
+    };
+    let of = [id.clone()];
     s.set_selection(vec![chosen]);
-    let model = &doc.arch;
-    let id = label(model, chosen);
     Ok(json!({
-        "id": if kind(model, chosen) == "entity" { key(chosen) } else { id },
-        "kind": kind(model, chosen),
-        "of": [id],
+        "id": if kind_name == "entity" { key(chosen) } else { id },
+        "kind": kind_name,
+        "of": of,
         "handle": key(chosen),
     }))
 }
