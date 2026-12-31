@@ -3,10 +3,10 @@
 use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room, Wall};
 use cadcraft_geom::Vec2;
 
-use super::roof::Slope;
-use super::wall::WallAt;
+use super::roof::{Slope, beside, in_the_way};
 use crate::ceiling;
-use crate::roof;
+use crate::frame::WallAt;
+use crate::poly;
 
 /// The kind of truss to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub(super) fn plan(
     // 2. Hip check
     // A hip roof has slopes that are not all rising towards a single ridge from parallel eaves.
     // We check if the roof style is explicitly Hip, or if the geometry implies it (more than 2 slopes, or non-parallel eaves).
-    if roof.style == RoofStyle::Hip {
+    if roof.shape.style == RoofStyle::Hip {
         return Some(Err("a hip is not framed with trusses".into()));
     }
     // Check for hips by looking at slope orientations. Gable roofs have 2 slopes rising towards each other.
@@ -81,7 +81,7 @@ pub(super) fn plan(
         // This is a simplified check: if the ridge is not parallel to both eaves, it's likely a hip or irregular.
         // For now, rely on style and basic geometry. If style is Gable, we assume it's valid for now unless other checks fail.
         // If style is not Gable and not Shed, it might be a hip or irregular.
-        if roof.style != RoofStyle::Gable && roof.style != RoofStyle::Shed {
+        if roof.shape.style != RoofStyle::Gable && roof.shape.style != RoofStyle::Shed {
             return Some(Err("a hip is not framed with trusses".into()));
         }
     }
@@ -89,11 +89,11 @@ pub(super) fn plan(
     // 3. Outline check
     // Must be one rectangle.
     // Check for other roofs beside it.
-    let beside = roof::beside(&model.roofs);
-    if beside(roof).iter().any(|r| r.id != roof.id) {
+    let beside_roofs = beside(&model.roofs);
+    if beside_roofs(roof).iter().any(|r| r.id != roof.id) {
         return Some(Err("it runs into another roof".into()));
     }
-    let in_way = roof::in_the_way(&model.roofs, roof);
+    let in_way = in_the_way(&model.roofs, roof);
     if !in_way.is_empty() {
         return Some(Err("it runs into another roof".into()));
     }
@@ -152,10 +152,9 @@ pub(super) fn plan(
     // Check for floors of higher levels inside the roof outline
     let higher_levels: Vec<u32> =
         model.levels.iter().filter(|l| l.elevation > model.level(roof.level).map_or(0.0, |l| l.elevation)).map(|l| l.index).collect();
-    let roof_center = crate::poly::centre(&slopes[0].outline); // Approximate center
     for level in higher_levels {
         let has_floor = model.rooms.iter().any(|r| {
-            r.level == level && r.room_type.has_floor() && crate::poly::point_in_polygon(&slopes[0].outline, crate::poly::centre(&r.polygon))
+            r.level == level && r.room_type.has_floor() && cadcraft_geom::point_in_polygon(&slopes[0].outline, crate::poly::centre(&r.polygon))
         });
         if has_floor {
             return Some(Err("a floor lies in it".into()));
@@ -266,12 +265,14 @@ pub(super) fn plan(
     let asked = roof.framing.as_ref().and_then(|f| f.truss_kind);
     let kind = if let Some(k) = asked {
         // Validate asked kind
-        match k {
-            TrussKind::Mono if slopes.len() != 1 => return Some(Err("a mono truss needs a shed roof".into())),
-            TrussKind::Mono => TrussKind::Mono,
+        // Map doc kind to local kind
+        let doc_kind = k;
+        match doc_kind {
+            cadcraft_doc::arch::TrussKind::Mono if slopes.len() != 1 => return Some(Err("a mono truss needs a shed roof".into())),
+            cadcraft_doc::arch::TrussKind::Mono => TrussKind::Mono,
             _ if slopes.len() == 1 => return Some(Err("a shed roof takes mono trusses".into())),
-            TrussKind::Scissor if !is_vaulted => return Some(Err("a scissor truss needs a vaulted ceiling".into())),
-            TrussKind::Scissor => TrussKind::Scissor,
+            cadcraft_doc::arch::TrussKind::Scissor if !is_vaulted => return Some(Err("a scissor truss needs a vaulted ceiling".into())),
+            cadcraft_doc::arch::TrussKind::Scissor => TrussKind::Scissor,
             _ if is_vaulted => return Some(Err("over a vaulted ceiling only a scissor truss fits".into())),
             _ => {
                 if span_len <= 5.0 {
