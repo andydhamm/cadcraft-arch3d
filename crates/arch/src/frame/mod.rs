@@ -332,7 +332,7 @@ impl HouseFrame {
             timber,
             edited: BTreeMap::new(),
         };
-        let edited = edits::overlays(&frame, model, prev.edits);
+        let edited = edits::overlays(&frame, model, prev.edited);
         HouseFrame { edited, ..frame }
     }
 

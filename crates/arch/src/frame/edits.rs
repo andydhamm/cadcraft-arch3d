@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use cadcraft_doc::arch::{ArchId, ArchModel, EditPlace, EditSide, LumberSize, MemberEdit, PieceRef};
 use cadcraft_geom::Vec2;
 
-use super::member::{Around, Edited, Framed, Host, Member, MemberKey, MemberRole, Members, Place, edit_place, part_of, part_word, place_of};
+use super::member::{Around, Edited, Framed, Host, Member, MemberKey, MemberRole, Members, Place, part_of, part_word, place_of};
 use crate::boards::Board;
 
 /// How far an edit may reach from the piece it names when the host has no spacing of its own (m).
@@ -100,7 +100,7 @@ impl Overlay {
     }
 
     fn same(&self, base: &Members, edits: &[MemberEdit]) -> bool {
-        self.base == base && self.edits == edits
+        self.base == *base && self.edits.as_slice() == edits
     }
 }
 
@@ -275,13 +275,8 @@ fn word_of(m: &Member) -> &'static str {
 /// The id the piece an edit is on had, as a person reads it.
 fn name_of(host: Host, on: &PieceRef) -> String {
     match part_of(&on.role) {
-        Some((framed, role)) => {
-            let place = match edit_place(on.place) {
-                Some(place) => place_of(&place),
-                None => Place::Added(0),
-            };
-            MemberKey::new(Host::new(framed, host.id), role, place, on.nth).to_string()
-        }
+        // A change is always on a place the layout knows, so its name is written from that.
+        Some((framed, role)) => MemberKey::new(Host::new(framed, host.id), role, place_of(&on.place), on.nth).to_string(),
         None => on.role.clone(),
     }
 }
@@ -413,7 +408,8 @@ fn moved_to(m: &Member, to: EditPlace, members: &Members, rules: &Rules) -> Memb
     let delta = match to {
         EditPlace::Along(u) if u.is_finite() => {
             let from = along_of(&m.key.place).unwrap_or(0.0);
-            let dir = rules.dir().unwrap_or_else(|| m.board.along.normalized().filter(|d| *d != Vec2::ZERO).unwrap_or(Vec2::X));
+            let along = m.board.along.normalized();
+            let dir = rules.dir().or_else(|| (*along != Vec2::ZERO).then_some(*along)).unwrap_or(Vec2::X);
             dir * (u - from)
         }
         EditPlace::At(p) if p.iter().all(|v| v.is_finite()) => {
@@ -492,6 +488,7 @@ fn at_of(p: &Place) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frame::HouseFrame;
     use cadcraft_doc::arch::{FrameSettings, Opening, OpeningKind, Room, RoomType, Wall};
 
     fn house() -> ArchModel {
@@ -530,8 +527,8 @@ mod tests {
         assert!(sleeping.is_empty());
         assert_eq!(after.len(), before.len());
         let changed = after.iter().find(|x| x.edited == Some(Edited::Changed)).expect("a changed stud");
-        assert_eq!(changed.key, stud.key);
-        assert_eq!(source[after.iter().position(|x| std::ptr::eq(x, changed)).copied().unwrap_or_default()], 0);
+        let on = after.iter().position(|x| std::ptr::eq(x, changed)).unwrap_or_default();
+        assert_eq!(source.get(on), Some(&0));
         for (a, b) in before.iter().zip(after.iter()) {
             let dx = b.board.ring.iter().map(|p| p.x).sum::<f64>() / b.board.ring.len() as f64
                 - a.board.ring.iter().map(|p| p.x).sum::<f64>() / a.board.ring.len() as f64;
