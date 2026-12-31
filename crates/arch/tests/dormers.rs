@@ -121,7 +121,7 @@ fn the_two_roofs_never_overlap_and_leave_no_gap() {
                 let p = v(4.0317 + 0.0571 * f64::from(i), 0.7123 + 0.0533 * f64::from(j));
                 let l = b.frame.local(p);
                 let (under, top) = (b.main_at_local(l), b.main_at_local(l) + b.lift_at(l.y));
-                let over: Vec<f64> = b.facets.iter().filter(|f| holds(&f.under_ring, l)).map(|f| f.under.at(l)).collect();
+                let over: Vec<f64> = b.facets.iter().filter(|f| holds(&f.ring, l)).map(|f| f.under.at(l)).collect();
                 assert!(over.len() <= 1, "{kind:?}: two facets over {l:?}");
                 let rest: Vec<(f64, f64)> = b.rest.iter().filter(|q| holds(&q.ring, l)).map(|q| (q.under.at(l), q.top.at(l))).collect();
                 if !holds(&b.hole, p) {
@@ -183,10 +183,8 @@ fn a_gable_dormer_bends_with_the_roof() {
     assert!(b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x < 5.0) && b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x > 5.0));
 }
 
-/// One slope of a dormer's roof is one slab of one height on every roof: one facet
-/// per slope, all at the same lift, its top never below the main roof's top and its
-/// underside never below the main roof's underside. On a bent or curved roof the
-/// two outlines differ, each ending on its own line of the main roof.
+/// One slope of a dormer's roof is one slab on every roof, as high as the others measured upright, and it closes on the main
+/// roof: over the whole hole the dormer's top is nowhere lower than the main roof's was.
 #[test]
 fn every_slope_of_a_dormer_is_one_slab_of_one_height() {
     use cadcraft_doc::arch::DormerKind as K;
@@ -228,30 +226,36 @@ fn every_slope_of_a_dormer_is_one_slab_of_one_height() {
         };
         let b = build(&m, &d).unwrap_or_else(|e| panic!("{style:?} {kind:?}: {e}"));
         assert_eq!(b.facets.len(), want, "{style:?} {kind:?}: one facet per slope");
-        // One thickness, measured square to each slope: every facet of one
-        // slope has the same lift, and it is the main roof's thickness times
-        // the length of that slope.
-        let thickness = b.main[0].lift / (1.0 + b.main[0].under.b * b.main[0].under.b).sqrt();
+        assert!(near(b.lift, b.lift_at(0.0)), "{style:?} {kind:?}: as high as the main roof under its front");
         for f in &b.facets {
-            let want_lift = thickness * (1.0 + f.under.a * f.under.a + f.under.b * f.under.b).sqrt();
-            assert!((f.lift - want_lift).abs() < 1e-9, "{style:?} {kind:?}: lift {} of one thickness, want {want_lift}", f.lift);
-        }
-        for f in &b.facets {
-            for p in &f.under_ring {
-                assert!(f.under.at(*p) >= b.main_at_local(*p) - 0.002, "{style:?} {kind:?}: underside below the main roof at {p:?}");
-            }
-            let top = cadcraft_arch::dormer::Linear { c: f.under.c + f.lift, ..f.under };
-            for p in &f.top_ring {
-                assert!((top.at(*p) - (f.under.at(*p) + f.lift)).abs() < 0.0001, "{style:?} {kind:?}: a top point off its one plane at {p:?}");
-                assert!(top.at(*p) >= b.main_top_at(*p) - 0.002, "{style:?} {kind:?}: top below the main roof at {p:?}");
+            for p in &f.ring {
+                assert!(f.under.at(*p) >= b.main_at_local(*p) - 0.002, "{style:?} {kind:?}: its underside is below that of the main roof at {p:?}");
+                assert!(f.under.at(*p) + b.lift >= b.main_top_at(*p) - 0.002, "{style:?} {kind:?}: its top is below that of the main roof at {p:?}");
             }
         }
-        if kind != K::Hip && matches!(style, RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::Arched | RoofStyle::Curved) {
-            // A gable or shed standing over a bend of the main roof has its two
-            // outlines part where the lifts of the pieces differ. (A hip on the
-            // upper slope stands over one piece, where they agree.)
-            assert!(b.facets.iter().any(|f| f.under_ring != f.top_ring), "{style:?} {kind:?}: the outlines part where the lifts differ");
+        let straight = !matches!(style, RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::Arched | RoofStyle::Curved);
+        assert!(b.tips.is_empty() || !straight, "{style:?} {kind:?}: on a straight roof the facets close by themselves");
+        let holds = |ring: &[Vec2], p: Vec2| cadcraft_geom::point_in_polygon(ring, p);
+        let hole: Vec<Vec2> = b.hole.iter().map(|p| b.frame.local(*p)).collect();
+        let mut seen = 0;
+        for p in (0..240).flat_map(|i| (0..400).map(move |j| v(-1.2 + 0.0101 * f64::from(i), 0.003 + 0.0097 * f64::from(j)))) {
+            if !holds(&hole, p) {
+                continue;
+            }
+            seen += 1;
+            let facets = b.facets.iter().filter(|f| holds(&f.ring, p)).map(|f| f.under.at(p) + b.lift);
+            let top = facets.chain(b.tips.iter().filter(|t| holds(&t.ring, p)).map(|t| t.top.at(p))).fold(f64::NEG_INFINITY, f64::max);
+            // On a border neither side may hold a point.
+            let border =
+                |ring: &[Vec2]| ring.iter().zip(ring.iter().cycle().skip(1)).any(|(a, c)| cadcraft_arch::poly::point_segment_dist(p, *a, *c) < 1e-6);
+            let on_border = b.facets.iter().any(|f| border(&f.ring)) || b.tips.iter().any(|t| border(&t.ring));
+            assert!(
+                top >= b.main_top_at(p) - 0.002 || on_border,
+                "{style:?} {kind:?}: {top} at {p:?}, where the main roof was at {}",
+                b.main_top_at(p)
+            );
         }
+        assert!(seen > 1000, "{style:?} {kind:?}: {seen} points");
     }
 }
 

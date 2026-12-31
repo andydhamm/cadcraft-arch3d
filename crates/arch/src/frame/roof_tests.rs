@@ -467,16 +467,13 @@ fn a_gable_dormer_has_three_rafters_a_side_and_a_ridge() {
     // top inside the dormer's roof.
     for r in &rafters {
         let mid = crate::poly::centre(&r.board.ring);
-        let facet = built[0]
-            .facets
-            .iter()
-            .find(|f| cadcraft_geom::point_in_polygon(&f.under_ring, built[0].frame.local(mid)))
-            .expect("a facet over the rafter");
+        let facet =
+            built[0].facets.iter().find(|f| cadcraft_geom::point_in_polygon(&f.ring, built[0].frame.local(mid))).expect("a facet over the rafter");
         let local = built[0].frame.local(mid);
         let foot = r.board.tilt.map_or(r.board.z.0, |[f, _]| plane(f, mid));
         assert!((foot - facet.under.at(local)).abs() < 2e-3, "{} foot {foot} vs facet {}", r.key, facet.under.at(local));
         let top = r.board.tilt.map_or(r.board.z.1, |[_, t]| plane(t, mid));
-        assert!(top <= facet.under.at(local) + facet.lift + 1e-3 && top > foot, "{} top {top} above its facet", r.key);
+        assert!(top <= facet.under.at(local) + built[0].lift + 1e-3 && top > foot, "{} top {top} above its facet", r.key);
         assert!(h.roof_notes().any(|n| n.of.framed == Framed::Dormer && n.text.contains("walls")));
     }
     // No dormer member stands in another one.

@@ -121,22 +121,15 @@ impl MainPiece {
     }
 }
 
-/// One slope of a dormer's roof: one slab of one height, from its eave to its ridge.
-///
-/// The underside ends where it meets the main roof's underside and the top ends
-/// where it meets the main roof's top. Those are two different lines in plan, so
-/// the slab has two outlines and its end closes slanting between them.
+/// One slope of a dormer's roof, from its eave to its ridge. All slopes of a dormer are as high as each other, measured
+/// upright ([`Built::lift`]), so that on a straight roof their undersides and their tops meet the main roof in one line.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facet {
-    /// The underside outline, in the dormer's frame.
-    pub under_ring: Vec<Vec2>,
-    /// The top outline, in the dormer's frame: the same front and side lines as
-    /// the underside, a different back line.
-    pub top_ring: Vec<Vec2>,
-    /// The underside plane; the top is this raised by `lift`.
+    /// Its outline in the dormer's frame. At the back it ends where its underside meets that of the main roof, or its top
+    /// that of the main roof, whichever comes first.
+    pub ring: Vec<Vec2>,
+    /// The plane of its underside.
     pub under: Linear,
-    /// The vertical height of the slab, the one height of this slope.
-    pub lift: f64,
 }
 
 /// A dormer or skylight worked out over its roof plane.
@@ -154,8 +147,11 @@ pub struct Built {
     pub main: Vec<MainPiece>,
     /// Vertical height of the dormer's roof slab, from the main piece under its front.
     pub lift: f64,
-    /// The dormer's roof in facets, one per slope of its own.
+    /// The dormer's roof, one facet for each slope of its own.
     pub facets: Vec<Facet>,
+    /// What closes the roof behind the facets where the main roof falls away over the join: thin at the back, where its top
+    /// meets that of the main roof.
+    pub tips: Vec<Piece>,
     /// The hole in the main roof, in plan (world).
     pub hole: Vec<Vec2>,
     /// What stays of the main roof inside the hole: under the dormer's eaves where its roof dips into the
@@ -315,9 +311,9 @@ fn shape_of(d: &Dormer, eave: f64) -> Result<Shape, String> {
     }
 }
 
-/// Where the plane `plane` meets the surface `segs` over `u`: the `v` of the join line, from the
-/// stretch whose range holds it, or the first stretch when none does.
-fn meets_plane(plane: Linear, segs: &[(f64, f64, Linear)], u: f64, floor: f64) -> f64 {
+/// Where the plane `plane` meets the surface `segs` over `u`: the `v` of the join line, from the first stretch that holds
+/// it. `None` where they do not meet.
+fn meets_plane(plane: Linear, segs: &[(f64, f64, Linear)], u: f64, floor: f64) -> Option<f64> {
     for (lo, hi, of) in segs {
         if *hi < floor - 1e-9 {
             continue;
@@ -328,11 +324,10 @@ fn meets_plane(plane: Linear, segs: &[(f64, f64, Linear)], u: f64, floor: f64) -
         }
         let v = (plane.at(Vec2::new(u, 0.0)) - of.c) / den;
         if v >= (*lo).max(floor) - 1e-9 && v <= *hi + 1e-9 {
-            return v;
+            return Some(v);
         }
     }
-    let of = segs[0].2;
-    (plane.at(Vec2::new(u, 0.0)) - of.c) / (of.b - plane.b)
+    None
 }
 
 /// The `u` where the join of `plane` crosses a bend of the main roof, between `u_lo` and `u_hi`:
@@ -363,34 +358,47 @@ fn kinks_for(plane: Linear, pieces: &[MainPiece], slab: bool, u_lo: f64, u_hi: f
     out
 }
 
-/// `ring` cut to where `plane` stands on or above the surface `segs`: the front and side lines
-/// kept as far as the join line, and the join line itself between them, sampled at its kinks.
-/// `None` when the cut leaves nothing, or leaves the ring in two pieces.
-fn cut_meet(ring: &[Vec2], plane: Linear, segs: &[(f64, f64, Linear)], kinks: &[f64], floor: f64) -> Option<Vec<Vec2>> {
+/// Two join lines nearer than this are one (m).
+const SAME_LINE: f64 = 1e-7;
+
+/// Where a slope ends whose underside meets the main roof at `under` and whose top meets it at `top`; the first where the
+/// two are one line.
+fn first_of(under: f64, top: f64) -> f64 {
+    if top < under - SAME_LINE { top } else { under }
+}
+
+/// The triangle over the points `at`, each with its height on the underside, under the plane `top`.
+fn tip(at: [(Vec2, f64); 3], top: Linear) -> Option<Piece> {
+    let [(p, h), (q, i), (r, j)] = at;
+    let (e, f) = (q - p, r - p);
+    let twice = e.cross(f);
+    if twice.abs() < 1e-9 {
+        return None;
+    }
+    let (a, b) = (((i - h) * f.y - (j - h) * e.y) / twice, ((j - h) * e.x - (i - h) * f.x) / twice);
+    Some(Piece { ring: crate::poly::ensure_ccw(&[p, q, r]), under: Linear { a, b, c: h - a * p.x - b * p.y }, top })
+}
+
+/// Whether `plane` stands above the surface `segs` all round `ring`.
+fn stands_clear(ring: &[Vec2], plane: Linear, segs: &[(f64, f64, Linear)]) -> bool {
+    // One that runs to `FAR` ends on the roof; a hip's front slope may end in its peak before.
+    let surface = |p: Vec2| {
+        segs.iter()
+            .find(|(lo, hi, _)| *lo - 1e-9 <= p.y && p.y <= *hi + 1e-9)
+            .map_or_else(|| if p.y < segs[0].0 { segs[0].2.at(p) } else { segs[segs.len() - 1].2.at(p) }, |(_, _, of)| of.at(p))
+    };
+    let along = |a: &Vec2, c: &Vec2| [0.25, 0.5, 0.75].into_iter().all(|t| plane.at(a.lerp(*c, t)) >= surface(a.lerp(*c, t)) - 1e-9);
+    ring.iter().all(|p| p.y < FAR / 2.0) && ring.iter().zip(ring.iter().cycle().skip(1)).all(|(a, c)| along(a, c))
+}
+
+/// `ring` as far back as the line `back`, which is straight between two of `kinks`. `None` when nothing is left, or two
+/// pieces are.
+fn cut_back(ring: &[Vec2], back: impl Fn(f64) -> f64, kinks: &[f64]) -> Option<Vec<Vec2>> {
     if ring.len() < 3 {
         return None;
     }
-    // A ring that does not run to `FAR` (a hip's front slope) and stands above
-    // the surface all round needs no cut: it ends in its peak, not on the roof.
-    if ring.iter().all(|p| p.y < FAR / 2.0) {
-        let surface = |p: Vec2| {
-            segs.iter().find(|(lo, hi, _)| *lo - 1e-9 <= p.y && p.y <= *hi + 1e-9).map_or_else(
-                || {
-                    if p.y < segs[0].0 { segs[0].2.at(p) } else { segs[segs.len() - 1].2.at(p) }
-                },
-                |(_, _, of)| of.at(p),
-            )
-        };
-        let above = ring
-            .iter()
-            .zip(ring.iter().cycle().skip(1))
-            .all(|(a, c)| [0.25, 0.5, 0.75].into_iter().all(|t| plane.at(a.lerp(*c, t)) >= surface(a.lerp(*c, t)) - 1e-9));
-        if above {
-            return Some(ring.to_vec());
-        }
-    }
     // Start at the vertex most inside the join, so the kept edges run one way round the ring.
-    let d = |p: Vec2| p.y - meets_plane(plane, segs, p.x, floor);
+    let d = |p: Vec2| p.y - back(p.x);
     let start = ring.iter().enumerate().min_by(|(_, a), (_, b)| d(**a).total_cmp(&d(**b))).map_or(0, |(i, _)| i);
     let ring: Vec<Vec2> = ring.iter().copied().cycle().skip(start).take(ring.len()).collect();
     // Split every edge at the kinks it crosses, so the join is straight in `u` on each piece.
@@ -463,12 +471,11 @@ fn cut_meet(ring: &[Vec2], plane: Linear, segs: &[(f64, f64, Linear)], kinks: &[
     // The join line from the chain's end back to its start, at its kinks between them.
     let (first, last) = (*chain.first()?, *chain.last()?);
     let (lo, hi) = (first.x.min(last.x), first.x.max(last.x));
-    let mut back: Vec<Vec2> =
-        kinks.iter().copied().filter(|k| *k > lo + 1e-9 && *k < hi - 1e-9).map(|k| Vec2::new(k, meets_plane(plane, segs, k, floor))).collect();
+    let mut line: Vec<Vec2> = kinks.iter().copied().filter(|k| *k > lo + 1e-9 && *k < hi - 1e-9).map(|k| Vec2::new(k, back(k))).collect();
     if last.x > first.x {
-        back.reverse();
+        line.reverse();
     }
-    chain.extend(back);
+    chain.extend(line);
     Some(chain)
 }
 
@@ -532,6 +539,7 @@ pub fn build(model: &ArchModel, d: &Dormer) -> Result<Built, String> {
             main,
             lift,
             facets: Vec::new(),
+            tips: Vec::new(),
             hole: Vec::new(),
             rest: Vec::new(),
             cheeks: Vec::new(),
@@ -558,6 +566,7 @@ pub fn build(model: &ArchModel, d: &Dormer) -> Result<Built, String> {
         main,
         lift,
         facets: Vec::new(),
+        tips: Vec::new(),
         hole: Vec::new(),
         rest: Vec::new(),
         cheeks: Vec::new(),
@@ -686,32 +695,61 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
     if !waves && edges.iter().any(|u| meets(*u, true) < -1e-9) {
         return Err("the dormer's eaves would cut into the roof in front of it: make its walls higher or its overhang smaller".to_string());
     }
-    // One facet per slope of the dormer's own roof, at the one thickness of its
-    // slab, measured square to the slope: the vertical height of a slope is
-    // that thickness times the length of its slope, whatever lies under it.
-    // The underside is cut where it meets the main roof's underside and the
-    // top where the raised slope meets the main roof's top; each cut is
-    // straight in `u` between its kinks, so neither chords a bend.
-    let slab_thickness = pieces[0].lift / (1.0 + pieces[0].under.b * pieces[0].under.b).sqrt();
-    let mut facets: Vec<Facet> = Vec::new();
+    // Each slope ends on the first of two lines: its underside on that of the main roof, its top on that. They are one line
+    // on a straight roof; over a bend the main roof is thicker or thinner, measured upright, than under the dormer's front.
+    let far = || "the dormer's roof does not come back to the main roof: make it narrower, lower or flatter".to_string();
+    let (mut facets, mut tips): (Vec<Facet>, Vec<Piece>) = Default::default();
+    let mut join_kinks: Vec<f64> = Vec::new();
     for (ring, z) in &shape.facets {
-        let lift = slab_thickness * (1.0 + z.a * z.a + z.b * z.b).sqrt();
+        let top = z.raised(base.lift);
         let (u_lo, u_hi) = span(ring, |p| p.x);
-        let under = cut_meet(ring, *z, &unders, &kinks_for(*z, &pieces, false, u_lo, u_hi), -d.overhang);
-        let top_plane = z.raised(lift);
-        let top = cut_meet(ring, top_plane, &tops, &kinks_for(top_plane, &pieces, true, u_lo, u_hi), -d.overhang);
-        let (Some(under_ring), Some(top_ring)) = (under, top) else {
-            return Err("the dormer's roof does not come back to the main roof: make it narrower, lower or flatter".to_string());
+        let lines = [(*z, &unders, false), (top, &tops, true)].map(|(plane, segs, slab)| {
+            let own = kinks_for(plane, &pieces, slab, u_lo, u_hi);
+            (plane, segs, own, stands_clear(ring, plane, segs))
+        });
+        let back = |k: usize, u: f64| {
+            let (plane, segs, _, clear) = &lines[k];
+            meets_plane(*plane, segs, u, -d.overhang).filter(|_| !clear).unwrap_or(f64::INFINITY)
         };
-        if under_ring.iter().chain(&top_ring).any(|p| p.y > FAR / 2.0) {
-            return Err("the dormer's roof does not come back to the main roof: make it narrower, lower or flatter".to_string());
+        let own = [&[u_lo, u_hi][..], &lines[0].2, &lines[1].2].concat();
+        let mut bent = with_ends(&[u_lo, u_hi], &own);
+        if !lines[0].3 && !lines[1].3 {
+            let apart = |u: f64| back(0, u) - back(1, u);
+            let cross =
+                |w: &[f64]| if apart(w[0]).abs().max(apart(w[1]).abs()) < SAME_LINE { Vec::new() } else { crossings(w[0], w[1], apart, &[0.0]) };
+            let crossed: Vec<f64> = bent.windows(2).flat_map(cross).filter(|u| u.is_finite()).collect();
+            bent = with_ends(&bent, &crossed);
         }
-        facets.push(Facet { under_ring, top_ring, under: *z, lift });
+        let first = |u: f64| first_of(back(0, u), back(1, u));
+        let ring = if lines[0].3 && lines[1].3 { ring.clone() } else { cut_back(ring, first, &bent).ok_or_else(far)? };
+        if ring.iter().any(|p| p.y > FAR / 2.0) {
+            return Err(far());
+        }
+        if !lines[0].3 && !lines[1].3 {
+            join_kinks.extend(&bent);
+            for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                // Where the tops never meet, the end stays upright.
+                let on = |p: &Vec2| (p.y - back(0, p.x)).abs() < 1e-7 && back(1, p.x) > p.y - 1e-7 && back(1, p.x) < FAR / 2.0;
+                if (p.x - q.x).abs() > 1e-9 && on(p) && on(q) && on(&p.lerp(*q, 0.5)) {
+                    let [r, s] = [q, p].map(|c| Vec2::new(c.x, back(1, c.x).max(c.y)));
+                    let low = |c: Vec2| (c, z.at(c));
+                    let high = |c: Vec2| (c, top.at(c));
+                    tips.extend([[low(*p), low(*q), high(r)], [low(*p), high(r), high(s)]].into_iter().filter_map(|t| tip(t, top)));
+                }
+            }
+        }
+        facets.push(Facet { ring, under: *z });
     }
+    let join_kinks = with_ends(&shape.bends, &join_kinks);
+    // Where the hole ends: at the first of the two lines.
+    let back = |u: f64| {
+        let top = meets_plane(shape.over(u).raised(base.lift), &tops, u, -d.overhang);
+        first_of(meets(u, false), top.unwrap_or(f64::INFINITY))
+    };
     // The front slope of a hip ends in its peak before the main roof reaches it.
     let blunt = d.kind == DormerKind::Hip && meets(0.0, true) < half;
     if facets.is_empty() || blunt {
-        return Err("the dormer's roof does not come back to the main roof: make it narrower, lower or flatter".to_string());
+        return Err(far());
     }
 
     // The hole: between the walls' outer faces up to the join line, and past them where the roofs run
@@ -730,17 +768,16 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
         hole.extend([Vec2::new(-half, 0.0), Vec2::new(half, 0.0)]);
         hole.extend(front_us.iter().filter(|u| **u >= half - 1e-9).map(|u| Vec2::new(*u, low(*u))));
     }
-    let back_us = with_ends(&bends, &kinks(false));
-    hole.extend(back_us.iter().rev().map(|u| Vec2::new(*u, meets(*u, false))));
+    let back_us = with_ends(&bends, &join_kinks);
+    hole.extend(back_us.iter().rev().map(|u| Vec2::new(*u, back(*u))));
 
     // Under the eaves the main roof goes on, cut off where the dormer's roof passes through it.
-    // The underside ring already ends on the main roof's underside; each piece of the
-    // main roof takes its part of it, cut off at that piece's top.
+    // Each piece of the main roof takes its part of a facet, cut off at that piece's top.
     let mut rest = Vec::new();
     let mut cheeks = Vec::new();
     for facet in &facets {
         for piece in &pieces {
-            let mut r = facet.under_ring.clone();
+            let mut r = facet.ring.clone();
             if piece.lo.is_finite() {
                 r = clip(&r, |p| p.y - piece.lo);
             }
@@ -774,23 +811,23 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
 
     // The clear inside ends where the ceilings meet.
     let room: Vec<f64> = if waves {
-        let bent = with_ends(&bends, &kinks(false));
-        let ends = bent.windows(2).flat_map(|w| crossings(w[0], w[1], |u| meets(u, false), &[wall]));
+        let bent = with_ends(&bends, &join_kinks);
+        let ends = bent.windows(2).flat_map(|w| crossings(w[0], w[1], &back, &[wall]));
         let ends: Vec<f64> = ends.collect();
-        with_ends(&bent, &ends).into_iter().filter(|u| meets(*u, false) >= wall - 1e-9).collect()
+        with_ends(&bent, &ends).into_iter().filter(|u| back(*u) >= wall - 1e-9).collect()
     } else {
-        let room_us = with_ends(&with_ends(&bends, &kinks(false)), &[wall - half, half - wall]);
+        let room_us = with_ends(&with_ends(&bends, &join_kinks), &[wall - half, half - wall]);
         room_us.into_iter().filter(|u| u.abs() <= half - wall + 1e-9).collect()
     };
     let (Some(first), Some(last)) = (room.first(), room.last()) else {
         return Err("the dormer is too low to open into the room".to_string());
     };
     let mut inside = vec![Vec2::new(*first, wall), Vec2::new(*last, wall)];
-    inside.extend(room.iter().rev().map(|u| Vec2::new(*u, meets(*u, false))));
+    inside.extend(room.iter().rev().map(|u| Vec2::new(*u, back(*u))));
 
     let front = front_wall_at(d, &shape, (main_z(wall), main_z(0.0), slab_z(0.0)), (wall, 0.0), (*first, *last), true, false)?;
     let frame = base.frame;
-    Ok(Built { facets, hole: frame.ring(&clean(hole)), rest, cheeks, front: Some(front), inside: frame.ring(&clean(inside)), ..base })
+    Ok(Built { facets, tips, hole: frame.ring(&clean(hole)), rest, cheeks, front: Some(front), inside: frame.ring(&clean(inside)), ..base })
 }
 
 /// A dormer on a flat deck: a small house of its own, with four walls and a roof
@@ -806,15 +843,13 @@ fn flat_dormer(d: &Dormer, base: Built, ring: &[Vec2]) -> Result<Built, String> 
     let depth = d.width;
     let eave = deck_top(0.0) + d.wall_height;
     let shape = shape_of(d, eave)?;
-    let slab_thickness = piece.lift / (1.0 + piece.under.b * piece.under.b).sqrt();
     let facets: Vec<Facet> = shape
         .facets
         .iter()
         .filter_map(|(r, z)| {
             let r = clip(r, |p| p.y + d.overhang);
             let r = clip(&r, |p| depth + d.overhang - p.y);
-            let lift = slab_thickness * (1.0 + z.a * z.a + z.b * z.b).sqrt();
-            (!r.is_empty()).then_some(Facet { under_ring: r.clone(), top_ring: r, under: *z, lift })
+            (!r.is_empty()).then_some(Facet { ring: r, under: *z })
         })
         .collect();
     if facets.is_empty() {
@@ -826,7 +861,7 @@ fn flat_dormer(d: &Dormer, base: Built, ring: &[Vec2]) -> Result<Built, String> 
     let mut cheeks = Vec::new();
     for sign in [-1.0, 1.0] {
         let mid = sign * (half - wall / 2.0);
-        let Some(top) = facets.iter().find(|f| point_in_polygon(&f.under_ring, Vec2::new(mid, depth))).map(|f| f.under) else {
+        let Some(top) = facets.iter().find(|f| point_in_polygon(&f.ring, Vec2::new(mid, depth))).map(|f| f.under) else {
             return Err("the dormer's roof does not fit on the flat roof".to_string());
         };
         // Between the inner faces of the end walls: the end walls' own faces
@@ -1029,7 +1064,7 @@ impl Built {
 
     /// The dormer's roof as straight roof planes.
     pub fn planes(&self) -> Vec<RoofPlane> {
-        self.facets.iter().map(|f| self.plane(&f.under_ring, f.under, f.lift)).collect()
+        self.facets.iter().map(|f| self.plane(&f.ring, f.under, self.lift)).collect()
     }
 
     /// What a ceiling under the main roof follows inside the dormer.
@@ -1041,7 +1076,7 @@ impl Built {
         let (left, right) = span(&inside, |p| p.x);
         let front = span(&inside, |p| p.y).0;
         let cut = |ring: &[Vec2]| clip(&clip(&clip(ring, |p| p.x - left), |p| right - p.x), |p| p.y - front);
-        let rings = self.facets.iter().map(|f| (cut(&f.under_ring), f.under, f.lift)).filter(|(r, _, _)| !r.is_empty());
+        let rings = self.facets.iter().map(|f| (cut(&f.ring), f.under, self.lift)).filter(|(r, _, _)| !r.is_empty());
         rings.map(|(ring, z, lift)| self.plane(&ring, z, lift)).collect()
     }
 
@@ -1248,7 +1283,7 @@ mod tests {
         let b = build(&m, &Dormer { wall_height: 1.0, window_height: 0.68, ..gable(Vec2::new(5.0, 0.6)) }).expect("a dormer on a curved roof stands");
         for f in &b.facets {
             // A facet never dips below the main underside.
-            for (a, c) in f.under_ring.iter().zip(f.under_ring.iter().cycle().skip(1)) {
+            for (a, c) in f.ring.iter().zip(f.ring.iter().cycle().skip(1)) {
                 for t in [0.25, 0.5, 0.75] {
                     let p = a.lerp(*c, t);
                     let under = b.main_piece_at(p.y).under.at(p);
@@ -1263,7 +1298,7 @@ mod tests {
         let dist = |p: Vec2| {
             b.facets
                 .iter()
-                .flat_map(|f| f.under_ring.iter().zip(f.under_ring.iter().cycle().skip(1)))
+                .flat_map(|f| f.ring.iter().zip(f.ring.iter().cycle().skip(1)))
                 .map(|(a, c)| crate::poly::point_segment_dist(p, *a, *c))
                 .fold(f64::INFINITY, f64::min)
         };
@@ -1275,7 +1310,7 @@ mod tests {
                     let p = a.lerp(*c, t);
                     // Inside a facet (the facets tile the dormer's roof piece
                     // by piece) or on its edge, never in a sliver beside one.
-                    let covered = b.facets.iter().any(|f| cadcraft_geom::point_in_polygon(&f.under_ring, p)) || dist(p) < 0.002;
+                    let covered = b.facets.iter().any(|f| cadcraft_geom::point_in_polygon(&f.ring, p)) || dist(p) < 0.002;
                     assert!(covered, "hole point {p:?} is {} from every facet", dist(p));
                 }
             }
