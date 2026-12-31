@@ -177,7 +177,8 @@ mod tests {
         m.push_dormer(Dormer { at: Vec2::new(8.0, 1.0), ..Dormer::of(DormerKind::Skylight) });
         let scene = Scene3d::build(&m);
         let text = write_model(&m, &scene, &IfcOptions::default());
-        assert_eq!((text.matches("=IFCROOF(").count(), text.matches("=IFCWALL(").count(), text.matches("=IFCWINDOW(").count()), (2, 1, 2), "{text}");
+        // dm0's walls are three pieces (two cheeks and the front); the skylight has none.
+        assert_eq!((text.matches("=IFCROOF(").count(), text.matches("=IFCWALL(").count(), text.matches("=IFCWINDOW(").count()), (2, 3, 2), "{text}");
         assert!(text.contains(",.SKYLIGHT.,.NOTDEFINED.,$);") && text.contains(",.WINDOW.,.NOTDEFINED.,$);"), "{text}");
         let names = crate::glb::node_names(&scene);
         for name in ["dormer-dm0", "dormer-dm0-wall-0", "dormer-dm0-glass", "dormer-dm1-frame"] {
