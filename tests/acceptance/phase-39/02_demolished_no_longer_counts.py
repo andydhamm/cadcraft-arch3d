@@ -312,4 +312,115 @@ if st_wall_status(rr).get('w4') != 'demolish' or not objects_named(insp, 'cabine
     fail(f"the drawing keeps the wall, its cabinet, its backsplash and the roof: "
          f"{st_wall_status(rr)} {insp.get('cabinets')} {insp.get('backsplashes')}")
 print("ok: all demolished, and a busy demolished wall, do not crash and keep their marks")
+
+ROOM_INSPECT = cmd('arch.inspect', {"rooms": True, "walls": True})
+
+# 12. Rooms follow the walls that stay. A marked house, once roomdetect has merged the rooms,
+#     gives the same stored areas after a wall move or a thickness edit as a house where W
+#     was never drawn; the demolished wall must not pin the room to its old faces.
+def room_areas(rows, nth=-1):
+    """(interiorArea, standardArea) of every room of the nth arch.inspect reply."""
+    return sorted((round(r['interiorArea'], 4), round(r['standardArea'], 4))
+                  for r in objects_named(inspected(rows, nth), 'rooms', 'rooms'))
+
+
+rr = st_go(ST_HOUSE + [MARK_W4, 'roomdetect {}', cmd('arch.wall.move', {"id": "w1", "distance": 1}), ROOM_INSPECT],
+           "marked, move w1 by 1")
+if room_areas(rr) != [(68.64, 75.44)]:
+    fail(f"marked, move w1 by 1: one room 8.8 x 7.8, standard against the walls that stay: {room_areas(rr)}")
+rr = st_go(outer_only + ['roomdetect {}', cmd('arch.wall.move', {"id": "w1", "distance": 1}), ROOM_INSPECT],
+           "W never drawn, move w1 by 1")
+if room_areas(rr) != [(68.64, 75.44)]:
+    fail(f"control, move w1 by 1: {room_areas(rr)}")
+rr = st_go(ST_HOUSE + [MARK_W4, 'roomdetect {}', cmd('wall.edit', {"id": "w0", "thickness": 0.3}), ROOM_INSPECT],
+           "marked, w0 thicker")
+if room_areas(rr) != [(75.95, 84.15)]:
+    fail(f"marked, w0 thicker: the room takes 0.05 off the inside and 0.05 off the outside: {room_areas(rr)}")
+rr = st_go(outer_only + ['roomdetect {}', cmd('wall.edit', {"id": "w0", "thickness": 0.3}), ROOM_INSPECT],
+           "W never drawn, w0 thicker")
+if room_areas(rr) != [(75.95, 84.15)]:
+    fail(f"control, w0 thicker: {room_areas(rr)}")
+# A demolished outer wall replaced by a new one further out: the rooms follow the new wall,
+# not the demolished one, when a wall changes.
+wide = [cmd('wall', {"points": [[0, 0], [11, 0], [11, 8], [0, 8]], "closed": True, "thickness": 0.2}),
+        cmd('wall', {"points": [[6, 0], [6, 8]], "thickness": 0.2}), 'roomdetect {}']
+rr = st_go(ST_HOUSE + [cmd('arch.status', {"ids": ["w1"], "status": "demolish"}), 'roomdetect {}',
+                       cmd('wall', {"points": [[10, 0], [11, 0], [11, 8], [10, 8]], "thickness": 0.2}), 'roomdetect {}',
+                       cmd('wall.edit', {"id": "w6", "thickness": 0.3}), ROOM_INSPECT],
+           "w1 demolished, new east wall at x = 11, then thicker")
+marked_wide = room_areas(rr)
+rr = st_go(wide + [cmd('wall.edit', {"id": "w1", "thickness": 0.3}), ROOM_INSPECT],
+           "control, east wall at x = 11, then thicker")
+if marked_wide != room_areas(rr):
+    fail(f"a new outer wall further out divides as the control, the demolished one does not: {marked_wide} != {room_areas(rr)}")
+print("ok: rooms follow the walls that stay, inner and outer")
+
+# 13. dimauto measures to the walls that stay. Marking W takes its dimension points away,
+#     unmarking brings them back, through both the command and the after-command regenerate.
+AUTODIMS = cmd('arch.inspect', {"autoDims": True})
+
+
+def dim_values(rows, nth=-1):
+    """(side, row, values) of every auto-dimension row of the nth arch.inspect reply."""
+    insp = inspected(rows, nth)
+    return sorted((r['side'], r['row'], tuple(round(v, 4) for v in r['values'])) for r in insp['autoDims'])
+
+
+def dimauto_count(rows, nth=-1):
+    hits = [r for r in rows if isinstance(r, dict) and 'dimensions' in r and 'rows' in r]
+    if not hits:
+        fail(f"no dimauto reply; replies: {json.dumps(rows)[:600]}")
+    return hits[nth]['dimensions']
+
+
+marked_dims = st_go(ST_HOUSE + ['dimauto {}', AUTODIMS, MARK_W4, AUTODIMS,
+                                cmd('arch.status', {"ids": ["w4"], "status": "existing"}), AUTODIMS],
+                   "dimauto, mark W, unmark W")
+before, after_mark, back = dim_values(marked_dims, 0), dim_values(marked_dims, 1), dim_values(marked_dims, 2)
+if before == after_mark:
+    fail(f"marking W demolish takes dimension points away: {after_mark}")
+if back != before:
+    fail(f"unmarking W brings the dimension points back: {back} != {before}")
+control_dims = st_go(outer_only + ['dimauto {}', AUTODIMS], "dimauto, W never drawn")
+if after_mark != dim_values(control_dims):
+    fail(f"dimauto after the mark is the dimauto of a house without W: {after_mark} != {dim_values(control_dims)}")
+rr = st_go(ST_HOUSE + [MARK_W4, 'dimauto {}'], "marked, dimauto")
+if dimauto_count(rr) != dimauto_count(st_go(outer_only + ['dimauto {}'], "control, dimauto")):
+    fail(f"the dimauto command itself counts the walls that stay: {dimauto_count(rr)}")
+print("ok: dimauto, and its regenerate, measure to the walls that stay")
+
+# 14. A roof just asked for stands, even over the demolish mark of the roof it replaces.
+RH_MARKED = st_go(outer_only + ['roofauto {}', cmd('arch.status', {"ids": ["roof/r0"], "status": "demolish"}), 'roofauto {}',
+                                DIGEST, cmd('arch.inspect', {"roofs": True})],
+                  "roof, mark r0 demolish, roofauto again")
+if not reply_with(RH_MARKED, 'rebuilt')['rebuilt']:
+    fail(f"roofauto over a demolished roof says rebuilt: {reply_with(RH_MARKED, 'rebuilt')}")
+roofs = objects_named(inspected(RH_MARKED), 'roofs', 'roofs')
+if len(roofs) != 1 or not roofs[0].get('planes'):
+    fail(f"the drawing keeps the rebuilt roof: {roofs}")
+d_marked = reply_with(RH_MARKED, 'digest')['digest']
+d_control = digest_of(outer_only + ['roofauto {}'], "roof, no mark")
+if d_marked != d_control:
+    fail(f"the rebuilt roof stands in the 3D view, as the unmarked house's does: {d_marked} != {d_control}")
+print("ok: a rebuilt roof does not inherit the mark of the one it replaces")
+
+# 15. Sweep, the same comparison: a section through a demolished wall and the above-grade
+#     area read the house as it will be, as a house where W was never drawn.
+rr = st_go(ST_HOUSE + [MARK_W4, 'roomdetect {}', cmd('section', {"from": [6, -2], "to": [6, 10]}),
+                       cmd('arch.inspect', {"views": True})], "section through demolished w4")
+marked_view = objects_named(inspected(rr), 'views', 'views')[0]
+marked_view.pop('revision', None)  # the number of arch edits, not the picture
+rr = st_go(outer_only + ['roomdetect {}', cmd('section', {"from": [6, -2], "to": [6, 10]}),
+                         cmd('arch.inspect', {"views": True})], "section, W never drawn")
+control_view = objects_named(inspected(rr), 'views', 'views')[0]
+control_view.pop('revision', None)
+if marked_view != control_view:
+    fail(f"the section through a demolished wall is the section of a house without W: "
+         f"{json.dumps(marked_view)[:400]} != {json.dumps(control_view)[:400]}")
+rr = st_go(ST_HOUSE + [MARK_W4, 'roomdetect {}', cmd('arch.inspect', {"levels": True})], "above-grade area, W marked")
+marked_grade = inspected(rr).get('aboveGradeArea')
+rr = st_go(outer_only + ['roomdetect {}', cmd('arch.inspect', {"levels": True})], "above-grade area, W never drawn")
+if marked_grade != inspected(rr).get('aboveGradeArea'):
+    fail(f"the above-grade area of a marked house is the control's: {marked_grade} != {inspected(rr).get('aboveGradeArea')}")
+print("ok: sections and the above-grade area agree with a house where W was never drawn")
 print("PASS 02")
