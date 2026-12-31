@@ -140,6 +140,8 @@ pub(crate) struct Ctx<'a> {
     /// The shape representation of every different piece geometry, by [`geometry::shape_key`]: equal pieces hold
     /// one shape between them.
     pub(crate) shapes: BTreeMap<String, Ref>,
+    /// Framing-member products by their written length, for one quantity set per distinct length.
+    pub(crate) member_lengths: BTreeMap<String, Vec<Ref>>,
     /// The one `IfcPropertyEnumeration` named `PEnum_ElementStatus`, written at the first
     /// `Status` and reused by every one after it; `None` until a marked drawing asks for it.
     status_enumeration: Option<Ref>,
@@ -277,6 +279,7 @@ impl<'a> Ctx<'a> {
             walls: BTreeMap::new(),
             frame: cadcraft_arch::frame::HouseFrame::make(model, None),
             shapes: BTreeMap::new(),
+            member_lengths: BTreeMap::new(),
             status_enumeration: None,
             contained: BTreeMap::new(),
             site_contained: Vec::new(),
@@ -320,8 +323,18 @@ impl<'a> Ctx<'a> {
         self.w.add("IfcLocalPlacement", vec![P::Ref(parent), P::Ref(axes)])
     }
 
-    /// The body of a piece of geometry in its own frame: the shape representation of that geometry is written once,
-    /// so every piece that holds the same shape refers to it. `None` where the mesh holds no triangle.
+    /// The transformation that places a piece's locally laid-out geometry back in its storey's coordinates.
+    fn piece_transform(&mut self, local: &geometry::Local) -> Ref {
+        let [a1, a2] = local.axes;
+        let origin = self.w.add("IfcCartesianPoint", vec![P::reals(&local.origin)]);
+        let first = self.w.add("IfcDirection", vec![P::reals(&a1)]);
+        let second = self.w.add("IfcDirection", vec![P::reals(&a2)]);
+        self.w.add("IfcCartesianTransformationOperator3D", vec![P::Null, P::Ref(first), P::Ref(second), P::Ref(origin), P::Real(1.0)])
+    }
+
+    /// The body of a piece of geometry in its own frame. Equal geometry shares one representation map; each piece
+    /// refers to that map through an `IfcMappedItem` and places it with its own transformation.
+    /// `None` where the mesh holds no triangle.
     pub(crate) fn piece_body(&mut self, local: &geometry::Local) -> Option<Ref> {
         let key = geometry::shape_key(&local.mesh);
         if let Some(r) = self.shapes.get(&key) {
@@ -449,7 +462,19 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Write one `Qto_MemberBaseQuantities` for each distinct framing-member length, related to every product of
+    /// that length.
+    fn write_member_quantities(&mut self) {
+        for (length, members) in std::mem::take(&mut self.member_lengths) {
+            let value = self.w.add("IfcQuantityLength", vec![P::str("Length"), P::Null, P::Null, P::Real(length.parse().unwrap_or(0.0))]);
+            let set =
+                self.w.add("IfcElementQuantity", vec![P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::Null, P::Null, P::refs(&[value])]);
+            self.rel("IfcRelDefinesByProperties", &format!("rel/props/qto-member-length/{length}"), vec![P::refs(&members), P::Ref(set)]);
+        }
+    }
+
     fn finish(mut self, opts: &IfcOptions) -> String {
+        self.write_member_quantities();
         for (slot, spaces) in std::mem::take(&mut self.spaces) {
             if let Some(s) = self.storeys.get(slot) {
                 let (level, storey) = (s.level, s.entity);

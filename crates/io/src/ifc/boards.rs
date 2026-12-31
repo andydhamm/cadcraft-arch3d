@@ -84,19 +84,18 @@ fn frame(ctx: &mut Ctx) {
 pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, object: ArchId, slot: usize, members: &[Member]) -> Vec<Ref> {
     let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
     let mut out: Vec<Ref> = Vec::with_capacity(members.len());
-    let mut lengths: BTreeMap<String, Vec<Ref>> = BTreeMap::new();
     for m in members {
         let mesh = cadcraft_arch3d::boards::member_mesh(z0, m);
         if mesh.indices.is_empty() {
             continue;
         }
         let Some(local) = geometry::local(&mesh, z0, cadcraft_arch3d::boards::member_run(m)) else { continue };
-        let Some(body) = ctx.piece_body(&local) else { continue };
+        let Some(body) = ctx.mapped_piece_body(&local) else { continue };
         let name = crate::glb::board_name(&mesh.material, object).unwrap_or_default();
         let tag = m.key.to_string();
         let key = format!("{kind}/{}/{tag}", object.0);
         let ty = m.key.role.ifc_type(framed);
-        let placement = ctx.piece_placement(slot, &local);
+        let placement = ctx.placement_in_storey(slot);
         let product = ctx.w.add(
             "IfcMember",
             vec![
@@ -112,21 +111,10 @@ pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, o
             ],
         );
         ctx.contain(slot, product);
-        lengths.entry(format!("{:.3}", m.length)).or_default().push(product);
+        ctx.member_lengths.entry(format!("{:.3}", m.length)).or_default().push(product);
         out.push(product);
     }
-    quantities(ctx, &lengths);
     out
-}
-
-/// One `Qto_MemberBaseQuantities` per different length, holding `Length`, related to every piece that is as long.
-fn quantities(ctx: &mut Ctx, lengths: &BTreeMap<String, Vec<Ref>>) {
-    for (length, members) in lengths {
-        let value = ctx.w.add("IfcQuantityLength", vec![P::str("Length"), P::Null, P::Null, P::Real(length.parse().unwrap_or(0.0))]);
-        let set =
-            ctx.w.add("IfcElementQuantity", vec![P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::Null, P::Null, P::Null, P::refs(&[value])]);
-        ctx.rel("IfcRelDefinesByProperties", &format!("rel/props/qto-member-length/{length}"), vec![P::refs(members), P::Ref(set)]);
-    }
 }
 
 /// The predefined type of the framing members in `material`.
@@ -309,7 +297,12 @@ mod tests {
         let shape = |inst: &BTreeMap<u32, (String, Vec<String>)>, p: &Vec<String>| {
             let body = refs(&p[6]).first().copied().expect("a piece has a body");
             assert_eq!(inst[&body].0, "IFCPRODUCTDEFINITIONSHAPE");
-            refs(&inst[&body].1[2]).first().copied().expect("a body has a representation")
+            let mapped = refs(&inst[&body].1[2]).first().copied().expect("a body has a mapped item");
+            assert_eq!(inst[&mapped].0, "IFCMAPPEDITEM");
+            let map = refs(&inst[&mapped].1[0]).first().copied().expect("a mapped item has a representation map");
+            assert_eq!(inst[&map].0, "IFCREPRESENTATIONMAP");
+            assert!(refs(&inst[&mapped].1[1]).contains(&map), "the mapped item places the map");
+            refs(&inst[&map].1[1]).first().copied().expect("a representation map has a representation")
         };
         let studs: Vec<&Vec<String>> = members(&inst).into_iter().filter(|(_, p)| p[2] == "'wall-w0-frame-stud'").map(|(_, p)| p).collect();
         assert!(studs.len() > 1, "a wall has more than one stud: {studs:?}");
@@ -325,7 +318,7 @@ mod tests {
             inst.iter().filter(|(_, (e, p))| e == "IFCELEMENTQUANTITY" && p[0] == "'Qto_MemberBaseQuantities'").map(|(n, (_, p))| (*n, p)).collect();
         assert!(!quantities.is_empty(), "{text}");
         for (_, p) in &quantities {
-            let values = refs(&p[6]);
+            let values = refs(&p[5]);
             assert!(!values.is_empty(), "a quantity set holds its values: {p:?}");
             for v in values {
                 assert_eq!(inst[&v].0, "IFCQUANTITYLENGTH");
