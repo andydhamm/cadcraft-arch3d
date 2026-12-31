@@ -1149,9 +1149,8 @@ impl Sections {
                 let paints = paints_under(model, &Surface::Casing(o.id).object_key());
                 let framed = host.is_some_and(|w| house.shows(model, w));
                 let place = host.and_then(|w| {
-                    (o.shutters.is_some() || o.window_box.is_some()).then(|| crate::shutters::Place {
-                        outer: cadcraft_arch::outer_side::outer_side(model, w),
-                        face: cadcraft_arch::shutters::outer_face(model, w, o),
+                    (o.shutters.is_some() || o.window_box.is_some()).then(|| {
+                        crate::shutters::Place::new(cadcraft_arch::outer_side::outer_side(model, w), cadcraft_arch::shutters::outer_face(model, w, o))
                     })
                 });
                 let plant_symbol =

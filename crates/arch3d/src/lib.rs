@@ -745,9 +745,11 @@ impl DirtyParts<'_> {
             let span = wall_map.get(&opening.host).and_then(|w| opening_span(self.model, w, opening));
             if self.dirty.contains(&opening.id) {
                 let place = wall_map.get(&opening.host).and_then(|w| {
-                    (opening.shutters.is_some() || opening.window_box.is_some()).then(|| crate::shutters::Place {
-                        outer: cadcraft_arch::outer_side::outer_side(self.model, w),
-                        face: cadcraft_arch::shutters::outer_face(self.model, w, opening),
+                    (opening.shutters.is_some() || opening.window_box.is_some()).then(|| {
+                        crate::shutters::Place::new(
+                            cadcraft_arch::outer_side::outer_side(self.model, w),
+                            cadcraft_arch::shutters::outer_face(self.model, w, opening),
+                        )
                     })
                 });
                 let mut o_meshes: Vec<Mesh> = openings::opening_meshes_with_place(&wall_map, opening, span, None, place.as_ref())

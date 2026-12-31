@@ -18,6 +18,12 @@ pub(crate) struct Place {
     pub face: f64,
 }
 
+impl Place {
+    pub(crate) fn new(outer: Side, face: f64) -> Self {
+        Self { outer, face }
+    }
+}
+
 /// The meshes of `o`'s shutters, one per leaf part. Empty when the opening has none or the
 /// numbers do not make a leaf.
 pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), place: &Place) -> Vec<Mesh> {
@@ -173,7 +179,7 @@ mod tests {
     #[test]
     fn leaves_stand_outside_the_face_with_five_mm_of_air() {
         let (m, o) = model();
-        let out = meshes(&o, &m.walls[0], (0.0, 2.7), &Place { outer: Side::Right, face: 0.1 });
+        let out = meshes(&o, &m.walls[0], (0.0, 2.7), &Place::new(Side::Right, 0.1));
         let leaves: Vec<&Mesh> = out
             .iter()
             .filter(|x| x.material.starts_with("window-shutter-louvred-left") || x.material.starts_with("window-shutter-louvred-right"))
@@ -192,7 +198,7 @@ mod tests {
     #[test]
     fn a_pair_without_a_material_is_painted_the_dark_default_and_a_set_material_wins() {
         let (m, o) = model();
-        let place = &Place { outer: Side::Right, face: 0.1 };
+        let place = &Place::new(Side::Right, 0.1);
         let out = meshes(&o, &m.walls[0], (0.0, 2.7), place);
         assert!(
             out.iter().any(|x| x.material == "window-shutter-louvred-left:colour:#2e4f42"),
@@ -217,7 +223,7 @@ mod tests {
                 &Opening { shutters: Some(Shutters { kind, hardware: true, ..Default::default() }), ..o.clone() },
                 &m.walls[0],
                 (0.0, 2.7),
-                &Place { outer: Side::Right, face: 0.1 },
+                &Place::new(Side::Right, 0.1),
             );
             let names: Vec<&str> = out.iter().map(|x| x.material.as_str()).collect();
             assert!(names.iter().any(|n| n.starts_with(&format!("window-shutter-{}-left", kind.key()))), "{kind:?}: {names:?}");
