@@ -272,7 +272,8 @@ impl Shape {
         let bu = self.panel(bt);
         let tu = if tt.is_nan() { self.mono_top_panel() } else { self.panel(tt) };
         let bottom = self.bottom_top(bu);
-        let top = self.under_at(tu);
+        // A flat-topped web lies under the top chord's underside at both ends of its run.
+        let top = if self.kind == TrussKind::Scissor { self.under_at(bu).min(self.under_at(tu)) } else { self.under_at(tu) };
         if top <= bottom + 1e-3 {
             return None;
         }
@@ -282,15 +283,9 @@ impl Shape {
         board.bevel = 0.0;
         board.material = None;
         // A web stands on a level bottom chord, so its foot is cut level with a seat. A scissor truss's chords rise to
-        // the middle, and a seat cannot slope: the foot plane is set along the chord's top line instead, which is where
-        // the web's foot meets it.
-        if self.kind == TrussKind::Scissor {
-            let (a, b) = self.under_line(u0)?;
-            let slope = 0.5 * b;
-            let upright = slope_depth(f64::from(self.size.depth), slope);
-            let rise = slope * (u1 - u0);
-            board.trims.push(Trim::new((u0, u1), under_plane(bottom - rise, upright - rise * slope, d)));
-        } else {
+        // the middle and a seat cannot slope, so its web keeps its flat foot: it lies on the chord's top at the lower
+        // end of the run and above it at the other.
+        if self.kind != TrussKind::Scissor {
             board.seats.push(Seat::new((u0, u1), bottom));
         }
         board.trims.extend(self.trim_intervals(d, 0.0, top, u0, u1));
@@ -453,15 +448,16 @@ mod tests {
         b.ring.iter().map(|p| p.x).sum::<f64>() / b.ring.len() as f64
     }
 
-    /// A board's foot and top over the stretch of its own `along` that `u` lies in.
-    fn foot_z(b: &Board, u: f64) -> f64 {
-        let plain = b.tilt.map_or(b.z.0, |t| t[0][0] * u + t[0][2]);
+    /// A board's foot over the point `p`, at its own `along` coordinate `u`, cut level by its seats.
+    fn foot_z(b: &Board, p: Vec2, u: f64) -> f64 {
+        let plain = b.tilt.map_or(b.z.0, |t| t[0][0] * p.x + t[0][1] * p.y + t[0][2]);
         b.seats.iter().filter(|s| u >= s.from && u <= s.to).map(|s| plain.max(s.z)).fold(plain, f64::max)
     }
 
-    fn top_z(b: &Board, u: f64) -> f64 {
-        let plain = b.tilt.map_or(b.z.1, |t| t[1][0] * u + t[1][2]);
-        b.trims.iter().filter(|t| u >= t.from && u <= t.to).map(|t| plain.min(t.plane[0] * u + t.plane[2])).fold(plain, f64::min)
+    /// A board's top over the point `p`, at its own `along` coordinate `u`, cut by its trims.
+    fn top_z(b: &Board, p: Vec2, u: f64) -> f64 {
+        let plain = b.tilt.map_or(b.z.1, |t| t[1][0] * p.x + t[1][1] * p.y + t[1][2]);
+        b.trims.iter().filter(|t| u >= t.from && u <= t.to).map(|t| plain.min(t.plane[0] * p.x + t.plane[1] * p.y + t.plane[2])).fold(plain, f64::min)
     }
 
     #[test]
@@ -494,9 +490,9 @@ mod tests {
                                     Piece::BottomChord => s.foot,
                                     _ => s.bottom_top(at),
                                 };
-                                assert!(foot_z(&bar.board, at) >= bottom - 1e-3, "{kind:?} {bar:?}");
-                                assert!(top_z(&bar.board, at) <= under + 1e-3, "{kind:?} {bar:?} {under}");
-                                assert!(foot_z(&bar.board, at) <= top_z(&bar.board, at) + 1e-3, "{kind:?} {bar:?}");
+                                assert!(foot_z(&bar.board, p, at) >= bottom - 1e-3, "{kind:?} {bar:?}");
+                                assert!(top_z(&bar.board, p, at) <= under + 1e-3, "{kind:?} {bar:?} {under}");
+                                assert!(foot_z(&bar.board, p, at) <= top_z(&bar.board, p, at) + 1e-3, "{kind:?} {bar:?}");
                             }
                         }
                     }
