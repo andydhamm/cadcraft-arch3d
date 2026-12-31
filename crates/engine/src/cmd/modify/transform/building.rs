@@ -194,6 +194,7 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         let beamed: Vec<ArchId> =
             if copy { Vec::new() } else { model.rooms.iter().filter(|r| fills_a_face(model, r) && whole(r)).map(|r| r.id).collect() };
         let mut done = model.transform_objects(&objs, &by, copy);
+        model.drop_spare_roofs();
         let turned = |d: f64| m.apply_vec(Vec2::from_angle(d.to_radians())).angle().to_degrees().rem_euclid(180.0);
         for r in model.rooms.iter_mut().filter(|r| beamed.contains(&r.id)) {
             if let Some(c) = r.ceiling_beams.as_mut() {
