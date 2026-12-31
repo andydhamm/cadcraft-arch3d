@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn the_default_box_stands_under_the_sill_on_the_face() {
         let (m, o) = model();
-        let out = meshes(&m, &o, &m.walls[0], (0.0, 2.7), &Place { outer: Side::Right, face: 0.1 });
+        let out = meshes(&m, &o, &m.walls[0], (0.0, 2.7), &Place::new(Side::Right, 0.1));
         assert_eq!(out.len(), 2, "the box and its brackets: {:?}", out.iter().map(|x| x.material.as_str()).collect::<Vec<_>>());
         let b = out[0].bounds();
         assert!((b.min[0] - 4.37).abs() < 1e-5 && (b.max[0] - 5.63).abs() < 1e-5, "{b:?}");
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn a_box_without_a_material_is_wood_and_a_set_material_wins() {
         let (m, o) = model();
-        let place = &Place { outer: Side::Right, face: 0.1 };
+        let place = &Place::new(Side::Right, 0.1);
         let out = meshes(&m, &o, &m.walls[0], (0.0, 2.7), place);
         assert_eq!(out[0].material, "window-box:finish:wood", "{:?}", out.iter().map(|x| x.material.as_str()).collect::<Vec<_>>());
         assert_eq!(out[1].material, "window-box-bracket:finish:wood");
