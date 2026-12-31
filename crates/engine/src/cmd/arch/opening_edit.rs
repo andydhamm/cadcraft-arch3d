@@ -430,7 +430,7 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         ));
     }
 
-    let mut edited = {
+    let (mut edited, partner_edited) = {
         let d = s.doc()?;
         let idx = d.arch.opening_index(id).ok_or_else(|| bad(CMD, format!("unknown opening `{id_value}`")))?;
         let base = d.arch.openings.get(idx).cloned().ok_or_else(|| bad(CMD, format!("unknown opening `{id_value}`")))?;
@@ -521,8 +521,13 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         if edited.hardware.is_some() {
             cadcraft_arch::door_hardware::fits(&edited).map_err(|e| bad(CMD, format!("`hardware`: {e}")))?;
         }
+        let dress_given = shutters.is_some() || window_box.is_some();
         if let Some(given) = shutters {
             edited.shutters = given;
+        }
+        // A corner window takes no shutters: say so, before the fit check speaks of wall ends.
+        if edited.corner.is_some() && edited.shutters.is_some() {
+            return Err(bad(CMD, format!("opening {} has shutters: take them off before joining at a corner", opening_label(id))));
         }
         // A pair that does not fit (wall end, neighbour, inside door, bay) refuses the whole
         // edit, however the pair got there: set, widened into, or moved by another param.
@@ -531,6 +536,9 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         }
         if let Some(given) = &window_box {
             edited.window_box = given.as_ref().map(|(b, _)| b.clone());
+        }
+        if edited.corner.is_some() && edited.window_box.is_some() {
+            return Err(bad(CMD, format!("opening {} has a window box: take it off before joining at a corner", opening_label(id))));
         }
         if edited.window_box.is_some() {
             cadcraft_arch::window_box::check(&d.arch, &edited).map_err(|e| bad(CMD, e))?;
@@ -562,7 +570,40 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         }
         super::room::guard_door(&d.arch, &edited, CMD)?;
 
-        edited
+        // A corner window's height and sill are the pair's: both change, or neither
+        // does. Its width stays its own, but every size or type change is checked
+        // against the pair, so a width runs into the next opening or a style the
+        // corner does not allow is refused whole.
+        let partner_edited = if edited.corner.is_some() {
+            let Some(corner) = edited.corner.as_ref().cloned() else { return Err(bad(CMD, "a corner window has no link")) };
+            let Some(partner) = d.arch.opening(corner.other).cloned() else {
+                return Err(bad(CMD, format!("corner partner {} is not there", opening_label(corner.other))));
+            };
+            let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
+            let type_given = ["style", "mark", "operation", "leaves", "leaf", "styleNumber", "projection", "sashes", "projectionDepth", "sideAngle"]
+                .iter()
+                .any(|k| given(k));
+            if !(given("height") || given("sill") || given("width") || type_given || dress_given) {
+                None
+            } else {
+                let partner_height_before = partner.height;
+                let mut partner = partner;
+                if given("height") {
+                    partner.height = edited.height;
+                }
+                if given("sill") {
+                    partner.sill = edited.sill;
+                }
+                if (partner.height - partner_height_before).abs() > 1e-9 {
+                    partner.rough_height = partner.height + 0.12;
+                }
+                cadcraft_arch::corner::validate_corner(&d.arch, &edited, &partner, corner.post).map_err(|e| bad(CMD, e.0))?;
+                Some(partner)
+            }
+        } else {
+            None
+        };
+        (edited, partner_edited)
     };
 
     let ty = edited.opening_type();
@@ -621,12 +662,20 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             OpeningType::Window(w) => json!(w.projection.name()),
             _ => Value::Null,
         },
+        "partner": edited.corner.as_ref().map_or(Value::Null, |c| Value::String(opening_label(c.other))),
     });
 
     let mut d = s.doc_mut()?;
     let idx = d.arch.opening_index(id).ok_or_else(|| bad(CMD, format!("unknown opening `{id_value}`")))?;
     if let Some(opening) = d.arch.openings.get_mut(idx) {
         *opening = edited;
+    }
+    if let Some(partner) = partner_edited {
+        if let Some(idx) = d.arch.opening_index(partner.id) {
+            if let Some(opening) = d.arch.openings.get_mut(idx) {
+                *opening = partner;
+            }
+        }
     }
     // A widened corner window grows away from the corner.
     cadcraft_arch::corner::settle_corners(&mut d.arch);
@@ -2313,6 +2362,64 @@ mod tests {
             assert!(matches!(e, EngineError::BadParams { .. }), "`{key}` = {value} must be refused, got {e:?}");
             assert_eq!(s.doc().unwrap().arch.openings[0], before, "`{key}` = {value} must change nothing");
         }
+    }
+
+    fn corner_house() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "height": 2.7})).unwrap();
+        s.execute("window", &json!({"wall": "w0", "offset": 9.0, "width": 1.2, "height": 1.2, "sill": 0.9, "casingSides": "none"})).unwrap();
+        s.execute("window", &json!({"wall": "w1", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "casingSides": "none"})).unwrap();
+        s.execute("opening.corner", &json!({"ids": ["o0", "o1"]})).unwrap();
+        s
+    }
+
+    #[test]
+    fn editing_a_corner_height_changes_both_in_one_undo_step() {
+        let mut s = corner_house();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "height": 1.4})).unwrap();
+        assert_eq!(r["partner"], json!("o1"));
+        assert_eq!(r["height"], json!(1.4));
+        let arch = &s.doc().unwrap().arch;
+        assert_eq!(arch.opening(ArchId(0)).unwrap().height, 1.4);
+        assert_eq!(arch.opening(ArchId(1)).unwrap().height, 1.4);
+        s.undo().unwrap();
+        let arch = &s.doc().unwrap().arch;
+        assert_eq!(arch.opening(ArchId(0)).unwrap().height, 1.2);
+        assert_eq!(arch.opening(ArchId(1)).unwrap().height, 1.2);
+    }
+
+    #[test]
+    fn editing_a_corner_sill_that_does_not_fit_changes_neither() {
+        let mut s = corner_house();
+        // Sill 1.6 with height 1.2 puts the head over the 2.7 wall top for both.
+        assert!(s.execute("opening.edit", &json!({"id": "o1", "sill": 1.6})).is_err());
+        let arch = &s.doc().unwrap().arch;
+        assert_eq!(arch.opening(ArchId(0)).unwrap().sill, 0.9);
+        assert_eq!(arch.opening(ArchId(1)).unwrap().sill, 0.9);
+    }
+
+    #[test]
+    fn editing_a_corner_width_stays_its_own_but_is_checked() {
+        let mut s = corner_house();
+        let r = s.execute("opening.edit", &json!({"id": "o0", "width": 1.5})).unwrap();
+        assert_eq!(r["width"], json!(1.5));
+        let arch = &s.doc().unwrap().arch;
+        assert_eq!(arch.opening(ArchId(0)).unwrap().width, 1.5);
+        assert_eq!(arch.opening(ArchId(1)).unwrap().width, 1.2);
+        // Too long for the wall: the far segment is gone.
+        assert!(s.execute("opening.edit", &json!({"id": "o1", "width": 8.0})).is_err());
+    }
+
+    #[test]
+    fn a_corner_window_cannot_become_a_bay_or_take_shutters_or_a_window_box() {
+        let mut s = corner_house();
+        assert!(s.execute("opening.edit", &json!({"id": "o0", "projection": "bay"})).unwrap_err().to_string().contains("bay"));
+        let e = s.execute("opening.edit", &json!({"id": "o0", "shutters": {"kind": "louvred"}})).unwrap_err(); assert!(e.to_string().contains("shutters"), "shutters error: {e}");
+        assert!(s.execute("opening.edit", &json!({"id": "o0", "windowBox": {"width": 1.0}})).unwrap_err().to_string().contains("window box"));
+        let arch = &s.doc().unwrap().arch;
+        assert!(arch.opening(ArchId(0)).unwrap().corner.is_some());
+        assert!(arch.opening(ArchId(0)).unwrap().shutters.is_none());
+        assert!(arch.opening(ArchId(0)).unwrap().window_box.is_none());
     }
 
     /// A label is free text and is trimmed; a label and a type field together are one edit and one
