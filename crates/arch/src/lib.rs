@@ -118,6 +118,7 @@ pub mod wall_layers;
 pub mod wall_shift;
 pub mod wall_top;
 pub mod wall_trim;
+pub mod window_box;
 
 #[cfg(test)]
 mod tests {

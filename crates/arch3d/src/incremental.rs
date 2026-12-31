@@ -311,6 +311,14 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
             for c in prev.cabinets.iter().chain(&next.cabinets).filter(|c| c.pull_symbol.as_deref() == Some(key.as_str())) {
                 changes.insert(ObjectKey { kind: ObjectKind::Cabinet, id: c.id });
             }
+            for o in prev
+                .openings
+                .iter()
+                .chain(&next.openings)
+                .filter(|o| o.window_box.as_ref().and_then(|b| b.plants.as_ref()).is_some_and(|p| p.symbol == *key))
+            {
+                changes.insert(ObjectKey { kind: ObjectKind::Opening, id: o.id });
+            }
         }
     }
     // A changed status changes the object, its wall's openings and the walls it met (their
@@ -706,6 +714,9 @@ struct OpeningIn {
     framed: bool,
     /// Where its shutters stand, when it has them: the wall's outside side and its outer surface.
     place: Option<crate::shutters::Place>,
+    /// The plant symbol of its window box, when it has one, and whether the model has it:
+    /// a symbol arriving or going rebuilds the box without the opening itself changing.
+    plant_symbol: Option<(String, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1138,12 +1149,14 @@ impl Sections {
                 let paints = paints_under(model, &Surface::Casing(o.id).object_key());
                 let framed = host.is_some_and(|w| house.shows(model, w));
                 let place = host.and_then(|w| {
-                    o.shutters.as_ref().map(|_| crate::shutters::Place {
+                    (o.shutters.is_some() || o.window_box.is_some()).then(|| crate::shutters::Place {
                         outer: cadcraft_arch::outer_side::outer_side(model, w),
                         face: cadcraft_arch::shutters::outer_face(model, w, o),
                     })
                 });
-                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed, place };
+                let plant_symbol =
+                    o.window_box.as_ref().and_then(|b| b.plants.as_ref()).map(|p| (p.symbol.clone(), model.symbols.contains_key(&p.symbol)));
+                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed, place, plant_symbol };
                 (o.id, input)
             })
             .collect();
@@ -1151,6 +1164,11 @@ impl Sections {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
             let mut made = openings::opening_meshes_with_place(&map, &i.opening, i.span, i.roof_top.as_deref(), i.place.as_ref());
+            if i.opening.window_box.is_some()
+                && let (Some(w), Some(span), Some(place)) = (i.host.as_ref(), i.span, i.place.as_ref())
+            {
+                made.extend(crate::window_box::meshes(model, &i.opening, w, span, place));
+            }
             if i.framed {
                 made.retain(|m| !m.material.ends_with("-header"));
             }

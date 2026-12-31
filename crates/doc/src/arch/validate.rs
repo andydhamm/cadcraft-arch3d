@@ -106,6 +106,13 @@ impl ArchModel {
                 o.shutters = None;
                 drop(super::opening_label(o.id), "shutters", "shutters belong to a window or an outside door".to_string());
             }
+            if let Some(Err(e)) = o.window_box.as_ref().map(super::WindowBox::check) {
+                o.window_box = None;
+                drop(super::opening_label(o.id), "windowBox", e);
+            } else if o.window_box.is_some() && o.kind != super::OpeningKind::Window {
+                o.window_box = None;
+                drop(super::opening_label(o.id), "windowBox", "a window box belongs to a window".to_string());
+            }
             if let Some(Err(e)) = o.framing.as_ref().map(|f| f.check()) {
                 o.framing = None;
                 drop(super::opening_label(o.id), "framing", e);

@@ -57,6 +57,11 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 material, and hinges with a holdback). A pair that would overlap a neighbour, run past the
 wall's end, or stand on an inside door, a garage door or a bay window is refused.
 
+`opening.edit` also takes `windowBox`: a box under a window's sill, on the wall's outside
+face, as wide as the frame or a size of its own, 0.2 deep and 0.2 high, with two brackets
+under 1.5 m (three over) and plants from the library (default `plant-small`, five). A box on
+a door, a bay window, a sill too low for it, or wider than the frame with shutters is refused.
+
 ## Architecture › Rooms and Levels
 
 | Command | Name | Aliases |

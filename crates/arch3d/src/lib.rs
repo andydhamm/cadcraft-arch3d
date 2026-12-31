@@ -96,6 +96,7 @@ pub mod wall_faces;
 pub(crate) mod wall_rise;
 mod wall_wedge;
 pub mod walls;
+pub(crate) mod window_box;
 
 pub use crate::electrical::PlateBox;
 pub use crate::furnishing::FurnishingBox;
@@ -744,15 +745,20 @@ impl DirtyParts<'_> {
             let span = wall_map.get(&opening.host).and_then(|w| opening_span(self.model, w, opening));
             if self.dirty.contains(&opening.id) {
                 let place = wall_map.get(&opening.host).and_then(|w| {
-                    opening.shutters.as_ref().map(|_| crate::shutters::Place {
+                    (opening.shutters.is_some() || opening.window_box.is_some()).then(|| crate::shutters::Place {
                         outer: cadcraft_arch::outer_side::outer_side(self.model, w),
                         face: cadcraft_arch::shutters::outer_face(self.model, w, opening),
                     })
                 });
-                let o_meshes: Vec<Mesh> = openings::opening_meshes_with_place(&wall_map, opening, span, None, place.as_ref())
+                let mut o_meshes: Vec<Mesh> = openings::opening_meshes_with_place(&wall_map, opening, span, None, place.as_ref())
                     .into_iter()
                     .filter(|m| !m.positions.is_empty())
                     .collect();
+                if opening.window_box.is_some()
+                    && let (Some(w), Some((base, _top)), Some(place)) = (wall_map.get(&opening.host), span, place.as_ref())
+                {
+                    o_meshes.extend(crate::window_box::meshes(self.model, opening, w, (base, _top), place));
+                }
                 if !o_meshes.is_empty() {
                     built += 1;
                     meshes.extend(o_meshes);

@@ -116,6 +116,9 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
     for o in arch.openings.iter().filter(|o| o.shutters.is_some()) {
         cadcraft_arch::shutters::check(arch, o).map_err(|e| bad(cmd, e))?;
     }
+    for o in arch.openings.iter().filter(|o| o.window_box.is_some()) {
+        cadcraft_arch::window_box::check(arch, o).map_err(|e| bad(cmd, e))?;
+    }
     Ok(())
 }
 

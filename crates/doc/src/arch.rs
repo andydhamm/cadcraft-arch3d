@@ -51,6 +51,7 @@ pub mod transform;
 pub mod trim;
 mod validate;
 pub mod wall_type;
+pub mod window_box;
 pub use as_built::*;
 pub use autodim::*;
 pub use backdrop::*;
@@ -92,6 +93,7 @@ pub use status::*;
 pub use timber::*;
 pub use trim::*;
 pub use wall_type::*;
+pub use window_box::*;
 
 /// A stable identifier for an architectural object.
 ///
@@ -1023,6 +1025,9 @@ pub struct Opening {
     /// A pair of shutters beside the frame, on the wall's outside face; `None` for most openings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutters: Option<Shutters>,
+    /// The box under the sill, on the wall's outside face; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_box: Option<WindowBox>,
 }
 
 impl Default for Opening {
@@ -1069,6 +1074,7 @@ impl Default for Opening {
             framing: None,
             joined: None,
             shutters: None,
+            window_box: None,
         }
     }
 }
@@ -1132,6 +1138,7 @@ impl Opening {
             framing: None,
             joined: None,
             shutters: None,
+            window_box: None,
         }
     }
 }

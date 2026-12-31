@@ -27,6 +27,16 @@ pub(super) const ROWS: &[Action] = &[
         command: "opening.edit",
         does: shutters,
     },
+    Action {
+        id: "openings.windowBox",
+        label: "Window box",
+        tip: "A box under the sill, on the outside face",
+        icon: Icon::ArchWindow,
+        kinds: &["window"],
+        several: false,
+        command: "opening.edit",
+        does: window_box,
+    },
 ];
 
 /// The sets a door can be fitted with: (label, the `hardware` value that fits it).
@@ -72,6 +82,22 @@ fn shutters(subject: &Subject) -> Does {
         (label.to_string(), None, Does::Run { command: "opening.edit", params: json!({ "id": id, "shutters": value }), checked: None })
     })
     .collect();
+    Does::Choose { command: "opening.edit", choices }
+}
+
+/// The window box of a window, as a submenu of `opening.edit`: the default box, or none.
+fn window_box(subject: &Subject) -> Does {
+    let Some(id) = subject.one() else { return Does::No("Select one object") };
+    let choices = [("No window box", None), ("Window box", Some(()))]
+        .into_iter()
+        .map(|(label, present)| {
+            let value: Value = match present {
+                Some(()) => json!({}),
+                None => Value::Null,
+            };
+            (label.to_string(), None, Does::Run { command: "opening.edit", params: json!({ "id": id, "windowBox": value }), checked: None })
+        })
+        .collect();
     Does::Choose { command: "opening.edit", choices }
 }
 

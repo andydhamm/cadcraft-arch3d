@@ -202,6 +202,32 @@ pub(super) fn emit(ctx: &mut Ctx) {
                 );
             }
         }
+        // One element for a window box: IFC4 has no class for a planter under a
+        // sill, so a proxy carries it, with our own set for its sizes and plants.
+        if let Some(b) = &o.window_box {
+            let parts: Vec<&Mesh> = ctx
+                .pieces
+                .get("opening", o.id)
+                .iter()
+                .copied()
+                .filter(|m| m.material.split(':').next().unwrap_or("").starts_with("window-box"))
+                .collect();
+            if !parts.is_empty() {
+                let element =
+                    ctx.element("IfcBuildingElementProxy", &format!("window-box/{n}"), &format!("window-box-o{n}"), slot, &parts, vec![P::Null]);
+                let mut props = vec![
+                    ("Width", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_width(o.width, o.frame_width)))),
+                    ("Depth", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_depth()))),
+                    ("Height", P::typed("IFCLENGTHMEASURE", P::Real(b.effective_height()))),
+                    ("Opening", P::typed("IFCIDENTIFIER", P::str(format!("o{n}")))),
+                ];
+                if let Some(p) = &b.plants {
+                    props.push(("Plants", P::typed("IFCLABEL", P::str(p.item.clone()))));
+                    props.push(("PlantCount", P::typed("IFCCOUNTMEASURE", P::Int(i64::try_from(p.count).unwrap_or(0)))));
+                }
+                ctx.pset("CADCraft_WindowBox", &format!("window-box/{n}"), props, &[element]);
+            }
+        }
     }
 }
 
@@ -616,6 +642,22 @@ mod tests {
         // Without shutters the export has no shading devices and no proxies at all.
         let plain = export(&model(&[OpeningKind::Window]));
         assert!(!plain.contains("IFCSHADINGDEVICE(") && !plain.contains("IFCBUILDINGELEMENTPROXY("));
+    }
+
+    #[test]
+    fn a_window_box_writes_one_proxy_element_with_its_plants() {
+        let mut m = model(&[OpeningKind::Window]);
+        m.openings[0].window_box = Some(cadcraft_doc::arch::WindowBox {
+            plants: Some(cadcraft_doc::arch::BoxPlants { item: "local:Plants/herb".into(), symbol: "k".into(), count: 5 }),
+            ..Default::default()
+        });
+        let text = export(&m);
+        assert_eq!(text.matches("=IFCBUILDINGELEMENTPROXY(").count(), 1, "{text}");
+        assert!(text.contains("'window-box-o0'"), "{text}");
+        assert!(text.contains("'CADCraft_WindowBox'") && text.contains("IFCLABEL('local:Plants/herb')"), "{text}");
+        assert!(text.contains("IFCCOUNTMEASURE(5)"), "{text}");
+        let plain = export(&model(&[OpeningKind::Window]));
+        assert!(!plain.contains("IFCBUILDINGELEMENTPROXY("));
     }
 
     #[test]

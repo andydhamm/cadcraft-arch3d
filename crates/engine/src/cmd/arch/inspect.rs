@@ -489,6 +489,22 @@ fn opening_row(
             })
         }),
     );
+    obj.insert(
+        "windowBox".to_string(),
+        o.window_box.as_ref().map_or(Value::Null, |b| {
+            json!({
+                "width": b.width,
+                "depth": b.depth,
+                "height": b.height,
+                "material": b.material,
+                "plants": b.plants.as_ref().map(|p| json!({
+                    "item": p.item,
+                    "symbol": p.symbol,
+                    "count": p.count,
+                })),
+            })
+        }),
+    );
     if let Some(status) = arch.effective_status("opening", o.id) {
         obj.insert("status".to_string(), json!(status.name()));
     }

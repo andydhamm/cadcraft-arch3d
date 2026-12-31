@@ -233,6 +233,20 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
         }
     }
 
+    // A window box shows as its footprint on the wall's outside face, from the
+    // outer surface out by its depth.
+    if o.window_box.is_some() && o.kind == OpeningKind::Window && !frame.path.is_curved() {
+        let wall = model.wall(o.host)?;
+        let outer = crate::outer_side::outer_side(model, wall);
+        let sign = if outer == cadcraft_doc::arch::Side::Left { 1.0 } else { -1.0 };
+        let face = crate::shutters::outer_face(model, wall, o);
+        let depth = o.window_box.as_ref().map_or(0.2, |b| b.effective_depth());
+        let (back, front) = (sign * face, sign * (face + depth));
+        if let Some((a, b)) = crate::window_box::span(o) {
+            polys.push(vec![frame.point(a, back)?, frame.point(b, back)?, frame.point(b, front)?, frame.point(a, front)?, frame.point(a, back)?]);
+        }
+    }
+
     if polys.len() > MAX_POLYLINES {
         return None;
     }

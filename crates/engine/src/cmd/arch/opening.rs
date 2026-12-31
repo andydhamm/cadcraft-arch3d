@@ -1152,6 +1152,9 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     } else {
         cadcraft_arch::shutters::check_frame_room(&d.arch, &clone, Some(id)).map_err(|e| crate::cmd::bad(cmd, e))?;
     }
+    if clone.window_box.is_some() {
+        cadcraft_arch::window_box::check(&d.arch, &clone).map_err(|e| crate::cmd::bad(cmd, e))?;
+    }
     cadcraft_arch::opening::validate_placement(
         &d.arch,
         host,

@@ -234,7 +234,9 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
         }
     }
     for wall_id in [id, second_id] {
-        if let Err(e) = cadcraft_arch::shutters::check_shutters_on_wall(model, wall_id) {
+        if let Err(e) = cadcraft_arch::shutters::check_shutters_on_wall(model, wall_id)
+            .and_then(|()| cadcraft_arch::window_box::check_boxes_on_wall(model, wall_id))
+        {
             *model = backup;
             return Err(bad("wall.split", e));
         }
