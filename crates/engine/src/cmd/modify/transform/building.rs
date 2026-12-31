@@ -86,7 +86,26 @@ enum Go {
 
 fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) -> Go {
     let has = |kind: &'static str, id: ArchId| objs.contains(&(kind, id));
-    let label = |kind: &str, id: ArchId| object_handle(kind, id).map_or_else(|| format!("{kind}{id}"), |h| h.hex());
+    let label = |kind: &str, id: ArchId| {
+        let prefix = match kind {
+            "stair" => 's',
+            "room" => 'r',
+            "wall" => 'w',
+            "opening" => 'o',
+            "roof" => 'rf',
+            "cabinet" => 'cb',
+            "fixture" => 'fx',
+            "tray" => 'tr',
+            "soffit" => 'sf',
+            "railing" => 'rl',
+            "plant" => 'pl',
+            "lightfixture" => 'lf',
+            "moldingline" => 'ml',
+            "electrical" => 'el',
+            _ => '?',
+        };
+        format!("{prefix}{}", id.0)
+    };
     let with = |kind, id| if has(kind, id) { Go::Along } else { Go::Stay(format!("it belongs to {}", label(kind, id))) };
     match kind {
         "opening" | "electrical" => {
@@ -109,10 +128,18 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
             // An automatic roof goes with the walls it stands on.
             let outline = if roof.manual || roof.hand_edited { HashSet::new() } else { under_roof(m, roof.level, copy) };
             let going = outline.iter().filter(|w| has("wall", **w)).count();
-            if going == 0 || (copy && going == outline.len()) {
-                Go::Whole
-            } else if copy || !roof.manual {
+            if roof.manual || roof.hand_edited {
+                // A manual or hand-edited roof is copied when it or all its walls are selected.
+                if going == 0 || (copy && going == outline.len()) {
+                    Go::Whole
+                } else {
+                    Go::Along
+                }
+            } else if copy {
+                // An automatic roof is never copied: it will automatically cover the new house.
                 Go::Stay("it follows the walls under it: copy them with it".into())
+            } else if going == 0 {
+                Go::Whole
             } else {
                 Go::Along
             }
