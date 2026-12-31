@@ -821,7 +821,7 @@ mod tests {
 
         let mut focus = app.edit_bar.focus.clone();
         let mut press = None;
-        let step = |focus: &mut Option<(String, String)>, by: isize| {
+        let mut step = |focus: &mut Option<(String, String)>, by: isize| {
             super::step_focus(focus, "canvas", &rows, by, &mut press);
             focus.as_ref().map(|(_, id)| id.clone())
         };
