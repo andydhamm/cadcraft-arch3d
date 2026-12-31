@@ -100,6 +100,7 @@ pub mod room_finish;
 pub mod room_follow;
 pub mod room_sets;
 pub mod schedule;
+pub mod shutters;
 pub mod site;
 pub mod stage;
 pub mod stair;
@@ -117,6 +118,7 @@ pub mod wall_layers;
 pub mod wall_shift;
 pub mod wall_top;
 pub mod wall_trim;
+pub mod window_box;
 
 #[cfg(test)]
 mod tests {

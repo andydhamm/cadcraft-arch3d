@@ -92,6 +92,31 @@ pub struct Front {
     pub window: Option<[f64; 4]>,
 }
 
+/// One straight stretch of the main roof under the dormer, in frame coordinates: the
+/// underside `under` over `lo <= v <= hi`, open-ended at the profile's ends. A straight
+/// plane is one piece over all `v`; a gambrel or mansard plane is one piece per stretch
+/// of its profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MainPiece {
+    pub lo: f64,
+    pub hi: f64,
+    pub under: Linear,
+    /// Vertical height of the main roof's slab over this stretch.
+    pub lift: f64,
+}
+
+impl MainPiece {
+    /// The underside of this stretch at `p`.
+    pub fn at(&self, p: Vec2) -> f64 {
+        self.under.at(p)
+    }
+
+    /// The top of the main roof's slab over this stretch.
+    pub fn slab(&self) -> Linear {
+        self.under.raised(self.lift)
+    }
+}
+
 /// A dormer or skylight worked out over its roof plane.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Built {
@@ -103,9 +128,9 @@ pub struct Built {
     /// The wall under the plane's eave.
     pub eave_wall: Option<ArchId>,
     pub frame: Frame,
-    /// The main roof's underside.
-    pub main: Linear,
-    /// Vertical height of the roof slabs, the main one's and the dormer's.
+    /// The main roof's underside, one straight piece per stretch of its profile.
+    pub main: Vec<MainPiece>,
+    /// Vertical height of the dormer's roof slab, from the main piece under its front.
     pub lift: f64,
     /// The dormer's roof in facets, their undersides.
     pub facets: Vec<(Vec<Vec2>, Linear)>,
@@ -130,6 +155,49 @@ fn plane_over(model: &ArchModel, level: u32, p: Vec2) -> Option<(&Roof, usize, &
     roofs
         .flat_map(|r| r.planes.iter().enumerate().map(move |(i, q)| (r, i, q)))
         .find(|(_, _, q)| q.is_covering() && crate::ceiling::ring_holds(&q.ring, p))
+}
+
+/// The main roof under `d.at` as straight pieces in `frame` coordinates. A straight
+/// plane is one piece over all `v`; a plane with a profile is one piece per stretch
+/// of its profile, the first and last stretches running on in the same direction.
+/// The run of a profile is measured from the eave line, which is the plane's
+/// `eave_offset` inside its base edge, so a piece's `v` is the profile's distance
+/// less the distance of the frame's origin from the eave line.
+fn main_pieces(host: &RoofPlane, frame: &Frame) -> Result<Vec<MainPiece>, String> {
+    let thickness = host.thickness.max(1e-3);
+    let Some(profile) = &host.profile else {
+        let foot = crate::ceiling::underside_z_of(host, frame.origin).ok_or("the roof plane there has no height")?;
+        return Ok(vec![MainPiece {
+            lo: f64::NEG_INFINITY,
+            hi: f64::INFINITY,
+            under: Linear { a: 0.0, b: host.slope, c: foot },
+            lift: thickness * host.slope.hypot(1.0),
+        }]);
+    };
+    if !profile.is_valid() || !host.eave_z.is_finite() {
+        return Err("the roof plane there has no height".to_string());
+    }
+    let Some(d0) = host.distance(frame.origin).map(|d| d - host.eave_offset()) else {
+        return Err("the roof plane there has no height".to_string());
+    };
+    let mut pieces = Vec::with_capacity(profile.points.len().saturating_sub(1));
+    for w in profile.points.windows(2) {
+        let (x0, h0) = (w[0][0], w[0][1]);
+        let slope = (w[1][1] - h0) / (w[1][0] - x0);
+        pieces.push(MainPiece {
+            lo: if pieces.is_empty() { f64::NEG_INFINITY } else { x0 - d0 },
+            hi: w[1][0] - d0,
+            under: Linear { a: 0.0, b: slope, c: host.eave_z + h0 - slope * (x0 - d0) },
+            lift: thickness * slope.hypot(1.0),
+        });
+    }
+    if let Some(last) = pieces.last_mut() {
+        last.hi = f64::INFINITY;
+    }
+    if pieces.is_empty() {
+        return Err("the roof plane there has no height".to_string());
+    }
+    Ok(pieces)
 }
 
 /// The dormer's roof before it is cut to the main one.
@@ -247,18 +315,22 @@ pub fn has_place(model: &ArchModel, d: &Dormer) -> bool {
 pub fn build(model: &ArchModel, d: &Dormer) -> Result<Built, String> {
     d.check()?;
     let (roof, plane, host) = plane_over(model, d.level, d.at).ok_or("there is no roof plane there")?;
-    if host.profile.is_some() {
-        return Err("a dormer or skylight needs a straight roof plane".to_string());
-    }
-    if host.part == PlanePart::Deck || !(host.slope > MIN_SLOPE) {
-        return Err("the roof there is too flat for a dormer or skylight".to_string());
+    if let Some(profile) = &host.profile {
+        if profile.smooth {
+            return Err("a dormer or skylight needs a straight roof plane".to_string());
+        }
+        if d.kind == DormerKind::Skylight {
+            return Err("a skylight needs a straight roof plane".to_string());
+        }
     }
     let [x0, y0, x1, y1] = host.base_edge;
     let along = Vec2::new(x1 - x0, y1 - y0).normalized();
     let frame = Frame { origin: d.at, along, up: along.perp() };
-    let foot = crate::ceiling::underside_z_of(host, d.at).ok_or("the roof plane there has no height")?;
-    let lift = host.thickness.max(1e-3) * host.slope.hypot(1.0);
-    let main = Linear { a: 0.0, b: host.slope, c: foot };
+    let main = main_pieces(host, &frame)?;
+    if host.part == PlanePart::Deck || main.iter().all(|p| !(p.under.b > MIN_SLOPE)) {
+        return Err("the roof there is too flat for a dormer or skylight".to_string());
+    }
+    let lift = main.iter().find(|p| p.lo <= 0.0 && 0.0 <= p.hi).map_or(main[0].lift, |p| p.lift);
     let base = Built {
         id: d.id,
         kind: d.kind,
@@ -283,9 +355,10 @@ pub fn build(model: &ArchModel, d: &Dormer) -> Result<Built, String> {
     Ok(built)
 }
 
-/// A framed pane in the slope.
+/// A framed pane in the slope. A skylight stands only on a straight plane, so the
+/// main roof is one piece here.
 fn skylight(d: &Dormer, base: Built) -> Built {
-    let main = base.main;
+    let main = base.main.first().map_or_default(|p| p.under);
     let (half, length) = (d.width / 2.0, d.window_height);
     let rect =
         |by: f64| vec![Vec2::new(by - half, by), Vec2::new(half - by, by), Vec2::new(half - by, length - by), Vec2::new(by - half, length - by)];
@@ -300,31 +373,89 @@ fn skylight(d: &Dormer, base: Built) -> Built {
     Built { hole: base.frame.ring(&outer), inside: base.frame.ring(&inner), curb: (0..4).map(bar).collect(), pane: Some(pane), ..base }
 }
 
-/// A dormer with walls and a roof.
+/// A dormer with walls and a roof. The main roof is met piece by piece: each facet,
+/// remnant and cheek is cut to the one piece of the main roof over its `v`, and the
+/// hole and the inside follow the piece whose stretch the join line falls in. One
+/// piece is today's straight roof, unchanged.
 fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
-    let main = base.main;
+    let pieces = base.main.clone();
     let (half, wall) = (d.width / 2.0, d.wall_thickness);
-    let slab = main.raised(base.lift);
+    let piece_at = |v: f64| -> &MainPiece {
+        pieces.iter().find(|p| p.lo <= v && v <= p.hi).unwrap_or_else(|| if v < pieces[0].lo { &pieces[0] } else { &pieces[pieces.len() - 1] })
+    };
+    let main_z = |v: f64| piece_at(v).under.at(Vec2::new(0.0, v));
+    let slab_z = |v: f64| piece_at(v).slab().at(Vec2::new(0.0, v));
     let waves = d.kind == DormerKind::Eyebrow;
-    let eave = if waves { main.c } else { slab.c + d.wall_height };
-    if d.kind == DormerKind::Shed && d.pitch / 12.0 > main.b - 0.02 {
+    let eave = if waves { main_z(0.0) } else { slab_z(0.0) + d.wall_height };
+    if d.kind == DormerKind::Shed && d.pitch / 12.0 > piece_at(0.0).under.b - 0.02 {
         return Err("a shed dormer's roof must be flatter than the roof it stands in".to_string());
     }
     let shape = shape_of(d, eave)?;
-    // How far up the slope the underside at `u` meets the height `of`.
-    let meets = |u: f64, of: Linear| {
+    // How far up the slope the underside at `u` meets the main roof (or its slab, when
+    // `slab`): the piece whose stretch the join falls in gives the `v`.
+    let meets = |u: f64, slab: bool| -> f64 {
         let z = shape.over(u);
+        for piece in &pieces {
+            let of = if slab { piece.slab() } else { piece.under };
+            let den = of.b - z.b;
+            if den.abs() < 1e-12 {
+                continue;
+            }
+            let v = (z.at(Vec2::new(u, 0.0)) - of.c) / den;
+            if v >= piece.lo - 1e-9 && v <= piece.hi + 1e-9 {
+                return v;
+            }
+        }
+        let of = if slab { pieces[0].slab() } else { pieces[0].under };
         (z.at(Vec2::new(u, 0.0)) - of.c) / (of.b - z.b)
     };
+    // The `u` where the join line crosses a bend of the main roof, between two bends
+    // of the dormer's roof: there the join stops being straight in `u`.
+    let kinks = |slab: bool| -> Vec<f64> {
+        let mut out = Vec::new();
+        for w in shape.bends.windows(2) {
+            let facet = shape.over((w[0] + w[1]) / 2.0);
+            if facet.a.abs() < 1e-12 {
+                continue;
+            }
+            for pair in pieces.windows(2) {
+                let vb = pair[0].hi;
+                if !vb.is_finite() {
+                    continue;
+                }
+                let of = if slab { pair[0].slab() } else { pair[0].under };
+                let u = (of.c + of.b * vb - facet.b * vb - facet.c) / facet.a;
+                if u >= w[0] - 1e-9 && u <= w[1] + 1e-9 {
+                    out.push(u);
+                }
+            }
+        }
+        out
+    };
     let edges = [-shape.reach, shape.reach];
-    if !waves && edges.iter().any(|u| meets(*u, slab) < -1e-9) {
+    if !waves && edges.iter().any(|u| meets(*u, true) < -1e-9) {
         return Err("the dormer's eaves would cut into the roof in front of it: make its walls higher or its overhang smaller".to_string());
     }
-    let facets: Vec<(Vec<Vec2>, Linear)> =
-        shape.facets.iter().map(|(ring, z)| (clip(ring, |p| z.at(p) - main.at(p)), *z)).filter(|(ring, _)| !ring.is_empty()).collect();
+    let mut facets_idx: Vec<(Vec<Vec2>, Linear, usize)> = Vec::new();
+    for (ring, z) in &shape.facets {
+        for (idx, piece) in pieces.iter().enumerate() {
+            let mut r = ring.clone();
+            if piece.lo.is_finite() {
+                r = clip(&r, |p| p.y - piece.lo);
+            }
+            if piece.hi.is_finite() {
+                r = clip(&r, |p| piece.hi - p.y);
+            }
+            r = clip(&r, |p| z.at(p) - piece.under.at(p));
+            if !r.is_empty() {
+                facets_idx.push((r, *z, idx));
+            }
+        }
+    }
+    let facets: Vec<(Vec<Vec2>, Linear)> = facets_idx.iter().map(|(r, z, _)| (r.clone(), *z)).collect();
     let endless = facets.iter().any(|(ring, _)| ring.iter().any(|p| p.y > FAR / 2.0));
     // The front slope of a hip ends in its peak before the main roof reaches it.
-    let blunt = d.kind == DormerKind::Hip && meets(0.0, slab) < half;
+    let blunt = d.kind == DormerKind::Hip && meets(0.0, true) < half;
     if facets.is_empty() || endless || blunt {
         return Err("the dormer's roof does not come back to the main roof: make it narrower, lower or flatter".to_string());
     }
@@ -332,27 +463,32 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
     // The hole: between the walls' outer faces up to the join line, and past them where the roofs run
     // into each other.
     let bends = with_ends(&shape.bends, &[-half, half]);
-    let low = |u: f64| if waves { meets(u, slab).clamp(-d.overhang, 0.0) } else { meets(u, slab) };
+    let low = |u: f64| if waves { meets(u, true).clamp(-d.overhang, 0.0) } else { meets(u, true) };
     let mut hole: Vec<Vec2> = Vec::new();
     if waves {
-        let kinks = bends.windows(2).flat_map(|w| crossings(w[0], w[1], |u| meets(u, slab), &[-d.overhang, 0.0]));
+        let bent = with_ends(&bends, &kinks(true));
+        let kinks = bent.windows(2).flat_map(|w| crossings(w[0], w[1], |u| meets(u, true), &[-d.overhang, 0.0]));
         let kinks: Vec<f64> = kinks.collect();
-        hole.extend(with_ends(&bends, &kinks).into_iter().map(|u| Vec2::new(u, low(u))));
+        hole.extend(with_ends(&bent, &kinks).into_iter().map(|u| Vec2::new(u, low(u))));
     } else {
-        hole.extend(bends.iter().filter(|u| **u <= -half + 1e-9).map(|u| Vec2::new(*u, low(*u))));
+        let front_us = with_ends(&bends, &kinks(true));
+        hole.extend(front_us.iter().filter(|u| **u <= -half + 1e-9).map(|u| Vec2::new(*u, low(*u))));
         hole.extend([Vec2::new(-half, 0.0), Vec2::new(half, 0.0)]);
-        hole.extend(bends.iter().filter(|u| **u >= half - 1e-9).map(|u| Vec2::new(*u, low(*u))));
+        hole.extend(front_us.iter().filter(|u| **u >= half - 1e-9).map(|u| Vec2::new(*u, low(*u))));
     }
-    hole.extend(bends.iter().rev().map(|u| Vec2::new(*u, meets(*u, main))));
+    let back_us = with_ends(&bends, &kinks(false));
+    hole.extend(back_us.iter().rev().map(|u| Vec2::new(*u, meets(*u, false))));
 
     // Under the eaves the main roof goes on, cut off where the dormer's roof passes through it.
     let mut rest = Vec::new();
     let mut cheeks = Vec::new();
-    for (ring, z) in &facets {
+    for (ring, z, idx) in &facets_idx {
+        let piece = &pieces[*idx];
+        let slab = piece.slab();
         let mut keep = |ring: Vec<Vec2>| {
             let ring = clip(&ring, |p| slab.at(p) - z.at(p));
             if !ring.is_empty() {
-                rest.push(Piece { ring, under: main, top: *z });
+                rest.push(Piece { ring, under: piece.under, top: *z });
             }
         };
         if waves {
@@ -364,26 +500,28 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
             let band = clip(&clip(ring, |p| half - sign * p.x), |p| sign * p.x - (half - wall));
             let ring = clip(&band, |p| p.y - wall);
             if !ring.is_empty() {
-                cheeks.push(Piece { ring, under: main, top: *z });
+                cheeks.push(Piece { ring, under: piece.under, top: *z });
             }
         }
     }
 
     // The clear inside ends where the ceilings meet.
     let room: Vec<f64> = if waves {
-        let ends = bends.windows(2).flat_map(|w| crossings(w[0], w[1], |u| meets(u, main), &[wall]));
+        let bent = with_ends(&bends, &kinks(false));
+        let ends = bent.windows(2).flat_map(|w| crossings(w[0], w[1], |u| meets(u, false), &[wall]));
         let ends: Vec<f64> = ends.collect();
-        with_ends(&bends, &ends).into_iter().filter(|u| meets(*u, main) >= wall - 1e-9).collect()
+        with_ends(&bent, &ends).into_iter().filter(|u| meets(*u, false) >= wall - 1e-9).collect()
     } else {
-        with_ends(&bends, &[wall - half, half - wall]).into_iter().filter(|u| u.abs() <= half - wall + 1e-9).collect()
+        let room_us = with_ends(&with_ends(&bends, &kinks(false)), &[wall - half, half - wall]);
+        room_us.into_iter().filter(|u| u.abs() <= half - wall + 1e-9).collect()
     };
     let (Some(first), Some(last)) = (room.first(), room.last()) else {
         return Err("the dormer is too low to open into the room".to_string());
     };
     let mut inside = vec![Vec2::new(*first, wall), Vec2::new(*last, wall)];
-    inside.extend(room.iter().rev().map(|u| Vec2::new(*u, meets(*u, main))));
+    inside.extend(room.iter().rev().map(|u| Vec2::new(*u, meets(*u, false))));
 
-    let front = front_wall(d, &shape, (main, slab), (*first, *last))?;
+    let front = front_wall(d, &shape, (main_z(0.0), main_z(wall), slab_z(0.0)), (*first, *last))?;
     let frame = base.frame;
     Ok(Built { facets, hole: frame.ring(&clean(hole)), rest, cheeks, front: Some(front), inside: frame.ring(&clean(inside)), ..base })
 }
@@ -403,8 +541,11 @@ fn crossings(a: f64, b: f64, f: impl Fn(f64) -> f64, values: &[f64]) -> Vec<f64>
     values.iter().filter(|v| (p < **v) != (q < **v) && (q - p).abs() > 1e-12).map(|v| a + (b - a) * (v - p) / (q - p)).collect()
 }
 
-/// The front wall between the main roof's underside and the dormer's.
-fn front_wall(d: &Dormer, shape: &Shape, (main, slab): (Linear, Linear), clear: (f64, f64)) -> Result<Front, String> {
+/// The front wall between the main roof's underside and the dormer's. `heights` are
+/// the main roof's underside at `v = 0` and `v = wall`, and its slab's at `v = 0`:
+/// the front wall stands at those two `v` only, so a bend of the profile behind it
+/// does not reach it.
+fn front_wall(d: &Dormer, shape: &Shape, heights: (f64, f64, f64), clear: (f64, f64)) -> Result<Front, String> {
     let (half, wall) = (d.width / 2.0, d.wall_thickness);
     // The lowest facet over a point is the roof there, except that a wave has one facet over each.
     let roof = |p: Vec2| {
@@ -414,7 +555,15 @@ fn front_wall(d: &Dormer, shape: &Shape, (main, slab): (Linear, Linear), clear: 
         });
         on.map(|(_, z)| z.at(p)).fold(f64::INFINITY, f64::min)
     };
-    let z = |v: f64| main.at(Vec2::new(0.0, v));
+    let z = |v: f64| {
+        if v <= 0.0 {
+            heights.0
+        } else if v >= wall {
+            heights.1
+        } else {
+            heights.0 + (heights.1 - heights.0) * (v / wall)
+        }
+    };
     let mut tops: Vec<f64> = with_ends(&shape.bends, &[-half, half]).into_iter().filter(|u| u.abs() <= half + 1e-9).collect();
     let mut outer = vec![Vec2::new(-half, z(0.0)), Vec2::new(half, z(0.0))];
     // An eyebrow's roof has met the main one before the inner face near its two ends.
@@ -438,24 +587,25 @@ fn front_wall(d: &Dormer, shape: &Shape, (main, slab): (Linear, Linear), clear: 
         let n = inner.len();
         inner.swap(n - 1, n - 2);
     }
-    let window = window_of(d, slab, z(wall), &|u| roof(Vec2::new(u, 0.0)).min(roof(Vec2::new(u, wall))))?;
+    let window = window_of(d, heights.2, z(wall), &|u| roof(Vec2::new(u, 0.0)).min(roof(Vec2::new(u, wall))))?;
     Ok(Front { outer, inner, window })
 }
 
 /// The window's opening in the middle of the front wall, as high up as it goes.
-fn window_of(d: &Dormer, slab: Linear, inside: f64, top: &dyn Fn(f64) -> f64) -> Result<Option<[f64; 4]>, String> {
+/// `slab` is the main roof's slab height at `v = 0`.
+fn window_of(d: &Dormer, slab: f64, inside: f64, top: &dyn Fn(f64) -> f64) -> Result<Option<[f64; 4]>, String> {
     let (w, h) = (d.window_width / 2.0, d.window_height);
     if w <= 0.0 || h <= 0.0 {
         return Ok(None);
     }
     let across = (0..=16).map(|i| top(w * (f64::from(i) / 8.0 - 1.0)));
     let head = across.fold(f64::INFINITY, f64::min) - WINDOW_MARGIN;
-    let least = slab.c.max(inside) + WINDOW_MARGIN;
+    let least = slab.max(inside) + WINDOW_MARGIN;
     if w + WINDOW_MARGIN > d.width / 2.0 || head - h < least - 1e-9 {
         return Err("the window does not fit in the dormer's front wall: make it smaller or the wall higher".to_string());
     }
     // Under a gable there is room above the eaves: keep the head level with them.
-    let eaves = slab.c + d.wall_height - WINDOW_MARGIN;
+    let eaves = slab + d.wall_height - WINDOW_MARGIN;
     let head = if d.kind == DormerKind::Eyebrow { head } else { head.min(eaves).max(least + h) };
     Ok(Some([-w, head - h, w, head]))
 }
@@ -580,9 +730,28 @@ impl Built {
         out
     }
 
+    /// The piece of the main roof over `v` in frame coordinates, the first or last
+    /// piece when `v` lies past the ends.
+    pub fn main_piece_at(&self, v: f64) -> &MainPiece {
+        self.main
+            .iter()
+            .find(|p| p.lo <= v && v <= p.hi)
+            .unwrap_or_else(|| if v < self.main[0].lo { &self.main[0] } else { &self.main[self.main.len() - 1] })
+    }
+
+    /// The main roof's underside over `p` in frame coordinates.
+    pub fn main_at_local(&self, p: Vec2) -> f64 {
+        self.main_piece_at(p.y).under.at(p)
+    }
+
+    /// The vertical height of the main roof's slab over `v` in frame coordinates.
+    pub fn lift_at(&self, v: f64) -> f64 {
+        self.main_piece_at(v).lift
+    }
+
     /// The main roof's underside over `p` (world).
     pub fn main_at(&self, p: Vec2) -> f64 {
-        self.main.at(self.frame.local(p))
+        self.main_at_local(self.frame.local(p))
     }
 }
 

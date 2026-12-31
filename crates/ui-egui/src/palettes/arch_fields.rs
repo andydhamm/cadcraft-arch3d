@@ -230,6 +230,137 @@ fn door_hardware_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
     ]
 }
 
+/// The shutter rows of a window or an outside door: always the row that adds or takes the pair
+/// away, and its sizes only while it has one.
+fn shutter_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
+    let mut rows = vec![ArchField {
+        key: "shutters",
+        label: "Shutters",
+        value: json!(o.shutters.as_ref().map_or("none", |s| s.kind.key())),
+        input: Choice(&["none", "louvred", "panelled", "boardAndBatten"]),
+        command: Some("opening.edit"),
+    }];
+    if let Some(s) = &o.shutters {
+        rows.push(ArchField { key: "shutterWidth", label: "Shutter width", value: json!(s.width), input: Length, command: Some("opening.edit") });
+        rows.push(ArchField {
+            key: "shutterMaterial",
+            label: "Shutter material",
+            value: json!(s.material),
+            input: Text,
+            command: Some("opening.edit"),
+        });
+        rows.push(ArchField {
+            key: "shutterHardware",
+            label: "Shutter hardware",
+            value: json!(s.hardware),
+            input: Bool,
+            command: Some("opening.edit"),
+        });
+    }
+    rows
+}
+
+/// The window box rows of a window: always the row that adds or takes the box
+/// away, and its sizes only while it has one.
+fn window_box_rows(o: &cadcraft_doc::arch::Opening) -> Vec<ArchField> {
+    let mut rows = vec![ArchField {
+        key: "windowBox",
+        label: "Window box",
+        value: json!(o.window_box.as_ref().map_or("none", |_| "default")),
+        input: Choice(&["none", "default"]),
+        command: Some("opening.edit"),
+    }];
+    if let Some(b) = &o.window_box {
+        rows.push(ArchField {
+            key: "windowBoxWidth",
+            label: "Window box width",
+            value: json!(b.width),
+            input: Length,
+            command: Some("opening.edit"),
+        });
+        rows.push(ArchField {
+            key: "windowBoxDepth",
+            label: "Window box depth",
+            value: json!(b.depth),
+            input: Length,
+            command: Some("opening.edit"),
+        });
+        rows.push(ArchField {
+            key: "windowBoxHeight",
+            label: "Window box height",
+            value: json!(b.height),
+            input: Length,
+            command: Some("opening.edit"),
+        });
+        rows.push(ArchField {
+            key: "windowBoxMaterial",
+            label: "Window box material",
+            value: json!(b.material),
+            input: Text,
+            command: Some("opening.edit"),
+        });
+        rows.push(ArchField {
+            key: "windowBoxPlants",
+            label: "Window box plants",
+            value: json!(b.plants.as_ref().map(|p| p.item.clone())),
+            input: Text,
+            command: Some("opening.edit"),
+        });
+    }
+    rows
+}
+
+fn window_box_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    for field in &obj.fields {
+        match field.key {
+            "windowBoxWidth" => {
+                out.insert("width".into(), whole_number(field.value.clone()));
+            }
+            "windowBoxDepth" => {
+                out.insert("depth".into(), whole_number(field.value.clone()));
+            }
+            "windowBoxHeight" => {
+                out.insert("height".into(), whole_number(field.value.clone()));
+            }
+            "windowBoxMaterial" => {
+                out.insert("material".into(), field.value.clone());
+            }
+            "windowBoxPlants" => {
+                if let Some(item) = field.value.as_str() {
+                    out.insert("plants".into(), json!({ "item": item }));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn shutter_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    for field in &obj.fields {
+        match field.key {
+            "shutters" => {
+                if let Some(s) = field.value.as_str() {
+                    out.insert("kind".into(), Value::String(s.to_string()));
+                }
+            }
+            "shutterWidth" => {
+                out.insert("width".into(), whole_number(field.value.clone()));
+            }
+            "shutterMaterial" => {
+                out.insert("material".into(), field.value.clone());
+            }
+            "shutterHardware" => {
+                out.insert("hardware".into(), Value::Bool(field.value.as_bool().unwrap_or(false)));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn hardware_payload_from_fields(obj: &ArchObject) -> serde_json::Map<String, Value> {
     let mut out = serde_json::Map::new();
     let mut handle = DoorHandle::default();
@@ -424,6 +555,12 @@ fn describe_inner(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         if o.kind == OpeningKind::Door && o.door_type().is_some_and(|d| d.operation == DoorOperation::Swing) {
             f.extend(door_hardware_rows(o));
         }
+        if matches!(o.kind, OpeningKind::Window | OpeningKind::Door) {
+            f.extend(shutter_rows(o));
+        }
+        if o.kind == OpeningKind::Window {
+            f.extend(window_box_rows(o));
+        }
         f.extend(super::timber_fields::opening_rows(o));
         f.extend(super::framing_fields::opening_rows(model, o));
         return make(title, opening_label(o.id), f);
@@ -613,6 +750,60 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     if cmd == "material" && key == "floorFinish" {
         // `material` takes the target as its key (`rooms`: the ids) and the finish name.
         return Some((cmd, json!({ "rooms": [obj.id], "finish": value })));
+    }
+    if cmd == "opening.edit" && matches!(key, "shutters" | "shutterWidth" | "shutterMaterial" | "shutterHardware") {
+        if key == "shutters" && value == Value::String("none".to_string()) {
+            return Some((cmd, json!({ "id": obj.id, "shutters": Value::Null })));
+        }
+        let mut payload = shutter_payload_from_fields(obj);
+        match key {
+            "shutters" => {
+                payload.insert("kind".to_string(), value);
+            }
+            "shutterWidth" => {
+                payload.insert("width".to_string(), whole_number(value));
+            }
+            "shutterMaterial" => {
+                payload.insert("material".to_string(), value);
+            }
+            "shutterHardware" => {
+                payload.insert("hardware".to_string(), value);
+            }
+            _ => {}
+        }
+        return Some((cmd, json!({ "id": obj.id, "shutters": Value::Object(payload) })));
+    }
+    if cmd == "opening.edit"
+        && matches!(key, "windowBox" | "windowBoxWidth" | "windowBoxDepth" | "windowBoxHeight" | "windowBoxMaterial" | "windowBoxPlants")
+    {
+        if key == "windowBox" && value == Value::String("none".to_string()) {
+            return Some((cmd, json!({ "id": obj.id, "windowBox": Value::Null })));
+        }
+        let mut payload = window_box_payload_from_fields(obj);
+        match key {
+            "windowBoxWidth" => {
+                payload.insert("width".to_string(), whole_number(value));
+            }
+            "windowBoxDepth" => {
+                payload.insert("depth".to_string(), whole_number(value));
+            }
+            "windowBoxHeight" => {
+                payload.insert("height".to_string(), whole_number(value));
+            }
+            "windowBoxMaterial" => {
+                payload.insert("material".to_string(), value);
+            }
+            "windowBoxPlants" => match value.as_str() {
+                Some(item) if !item.trim().is_empty() => {
+                    payload.insert("plants".to_string(), json!({ "item": item }));
+                }
+                _ => {
+                    payload.insert("plants".to_string(), Value::Null);
+                }
+            },
+            _ => {}
+        }
+        return Some((cmd, json!({ "id": obj.id, "windowBox": Value::Object(payload) })));
     }
     if cmd == "opening.edit" && matches!(key, "handle" | "function" | "deadbolt" | "hinges" | "finish") {
         let clear = key == "handle" && value == Value::String("none".to_string());
@@ -1033,6 +1224,54 @@ mod tests {
         let function = after.fields.iter().find(|f| f.key == "function").expect("a Function row");
         assert_eq!(function.value, json!("privacy"));
         assert_eq!(display(&function, 2, 3), "privacy", "the row shows the new value");
+    }
+
+    /// A window's Shutters row adds a pair of louvred shutters, and its size row edits the pair
+    /// with one `opening.edit` carrying the whole set; `none` takes the pair away.
+    #[test]
+    fn window_shutters_rows_add_and_edit_a_pair() {
+        let mut app = house();
+        let handle = cadcraft_doc::arch::opening_handle(ArchId(1));
+        let obj = object(&app, handle);
+        let row = obj.fields.iter().find(|f| f.key == "shutters").expect("a Shutters row");
+        assert_eq!(row.value, json!("none"));
+        let (cmd, params) = edit_call(&obj, "shutters", json!("panelled")).expect("an edit");
+        assert_eq!(cmd, "opening.edit");
+        assert_eq!(params, json!({ "id": obj.id, "shutters": { "kind": "panelled" } }));
+        app.run(cmd, params).expect("opening.edit");
+        let after = object(&app, handle);
+        assert_eq!(after.fields.iter().find(|f| f.key == "shutters").unwrap().value, json!("panelled"));
+        assert!(after.fields.iter().any(|f| f.key == "shutterWidth"));
+        let (cmd, params) = edit_call(&after, "shutterWidth", json!(0.4)).expect("an edit");
+        assert_eq!(params, json!({ "id": after.id, "shutters": { "kind": "panelled", "width": 0.4, "material": Value::Null, "hardware": false } }));
+        app.run(cmd, params).expect("opening.edit");
+        let (cmd, params) = edit_call(&object(&app, handle), "shutters", json!("none")).expect("an edit");
+        assert_eq!(params, json!({ "id": obj.id, "shutters": Value::Null }));
+    }
+
+    /// A window's Window box row adds a default box, and its width row edits it.
+    #[test]
+    fn window_window_box_rows_add_and_edit_a_box() {
+        let mut app = house();
+        let handle = cadcraft_doc::arch::opening_handle(ArchId(1));
+        let obj = object(&app, handle);
+        let row = obj.fields.iter().find(|f| f.key == "windowBox").expect("a Window box row");
+        assert_eq!(row.value, json!("none"));
+        let (cmd, params) = edit_call(&obj, "windowBox", json!("default")).expect("an edit");
+        assert_eq!(cmd, "opening.edit");
+        assert_eq!(params, json!({ "id": obj.id, "windowBox": {} }));
+        app.run(cmd, params).expect("opening.edit");
+        let after = object(&app, handle);
+        assert_eq!(after.fields.iter().find(|f| f.key == "windowBox").unwrap().value, json!("default"));
+        assert!(after.fields.iter().any(|f| f.key == "windowBoxWidth"));
+        let (cmd, params) = edit_call(&after, "windowBoxWidth", json!(1.6)).expect("an edit");
+        assert_eq!(
+            params,
+            json!({ "id": after.id, "windowBox": { "width": 1.6, "depth": Value::Null, "height": Value::Null, "material": Value::Null } })
+        );
+        app.run(cmd, params).expect("opening.edit");
+        let (cmd, params) = edit_call(&object(&app, handle), "windowBox", json!("none")).expect("an edit");
+        assert_eq!(params, json!({ "id": obj.id, "windowBox": Value::Null }));
     }
 
     /// Decision 50: hardware is asked for, never invented. Choosing a hardware row on a door that

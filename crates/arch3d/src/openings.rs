@@ -547,6 +547,18 @@ fn open_passage(o: &Opening) -> bool {
 /// [`opening_meshes`] that also knows the host wall's roof top polyline (`(w, z)` points along the
 /// wall), for an opening whose top follows the roof. `roof_top` is not read yet.
 pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: Option<(f64, f64)>, roof_top: Option<&[Vec2]>) -> Vec<Mesh> {
+    opening_meshes_with_place(walls, o, span, roof_top, None)
+}
+
+/// [`opening_meshes_with`] with the place of `o`'s shutters, when the caller knows the model:
+/// the wall's outside side and how far its outer surface lies out of the centre line.
+pub fn opening_meshes_with_place(
+    walls: &BTreeMap<ArchId, &Wall>,
+    o: &Opening,
+    span: Option<(f64, f64)>,
+    roof_top: Option<&[Vec2]>,
+    place: Option<&crate::shutters::Place>,
+) -> Vec<Mesh> {
     if let Some(m) = crate::niche::special_opening_meshes(walls, o, span) {
         return m;
     }
@@ -643,6 +655,9 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         ordered.extend(meshes);
     }
     ordered.extend(crate::opening_dress::meshes(o, wall, (base, top), roof_top, kind_prefix));
+    if let Some(place) = place {
+        ordered.extend(crate::shutters::meshes(o, wall, (base, top), place));
+    }
     // Door hardware comes last, one closed mesh per box: every box has the same material, and the
     // boxes overlap, so merging them would break the probe's crossing parity.
     ordered.extend(crate::door_hardware::hardware_meshes(wall, o, base));

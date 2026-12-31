@@ -1574,3 +1574,49 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   (`*VARIES*` when they do not read alike), and the edit table's Status submenu runs the same
   one `arch.status` call. The row shows what the object reads as, so an opening follows its
   wall until No mark takes its own mark away again.
+
+## Phase 40: house details (B1: shutters)
+
+- **One optional part of an opening** (`Opening::shutters`, `crates/doc/src/arch/shutters.rs`):
+  kind (louvred, panelled, board and batten), width (`None` is half the opening's width), material
+  and hardware, left out of the file when not set, so a house without shutters saves the same bytes.
+  `validate` drops an unusable pair on load with a message, and drops one on a kind that is not a
+  window or a door.
+- **Where they stand** (`crates/arch/src/shutters.rs`): beside the frame's outer edge (or the
+  casing's, or the dressed boards' on the outside face), 5 mm off the outer surface of the covering
+  — the wall type's outer face for the part covering the sill, plus any wall trim — and 0.04 m deep.
+  Which side is outside comes from the building (`outer_side`), never from the wall's direction.
+  `opening.edit` refuses a pair that runs into a neighbour's frame or shutters (naming the neighbour
+  and the missing metres), past the wall's end, or on an inside door, a garage door, a projecting
+  or shaped-top window, or a curved wall; a new frame beside shutters is refused the same way.
+- **Built once, seen everywhere**: `crates/arch3d/src/shutters.rs` makes the leaves (slats, recessed
+  panels, boards with battens, hinges and a holdback), the plan symbol draws their footprints, the
+  elevation draws them from the 3D, the window schedule has a `shutters` column, and IFC writes one
+  `IfcShadingDevice` (`.SHUTTER.`) per leaf with `Pset_ShadingDeviceCommon` (Status, `IsExternal`)
+  and a `CADCraft_Shutter` set for kind, material, width and hardware. The status of phase 39
+  follows the opening, so shutters on a demolished wall leave with it. Placing or moving an opening
+  into a shutter, and a `wall.split` or `arch.wall.stretch` that would leave a shutter without
+  wall, is refused naming the shutter and the missing metres.
+
+## Phase 40: house details (B2: window boxes)
+
+- **One optional part of an opening** (`Opening::window_box`, `crates/doc/src/arch/window_box.rs`):
+  width (`None` is as wide as the frame), depth and height (0.2 each when not given), material and
+  plants (a library item, its symbol key and a count, default 5), left out of the file when not
+  set. `validate` drops an unusable box on load with a message, and drops one that is not on a
+  window.
+- **Where it stands** (`crates/arch/src/window_box.rs`): under the sill on the wall's outside
+  face, its back on the outer surface of the covering, its top at the sill's underside (0.02 under
+  the sill, or the dressed sill board's bottom). Two brackets under 1.5 m, three over. With
+  shutters the box ends where they begin: no wider than the frame. `opening.edit` refuses a box on
+  a door, a projecting window, a sill too low for its height, past the wall's end or into a
+  neighbour's frame; a `wall.split` or `arch.wall.stretch` that would leave a box without wall is
+  refused the same way.
+- **Plants belong to the box** (`crates/arch3d/src/window_box.rs`): copies of one library model,
+  placed as furnishings would be (same symbol placement, scaled to 0.13 × 0.13 × 0.26, feet 3 cm
+  under the rim, inside the box's depth) but owned by the window — not furnishings and not ground
+  plants, so they move and go with it. The symbol is shared through the drawing's symbols and
+  kept by `drop_unused_symbols` and `leave_out_models` while a box uses it. IFC4 has no class for
+  a planter, so IFC writes one `IfcBuildingElementProxy` per box with a `CADCraft_WindowBox` set.
+  The plan symbol draws the box's footprint, the elevation draws it from the 3D, and the window
+  schedule has a `windowBox` column (`5 × <item>`, or `box`).
