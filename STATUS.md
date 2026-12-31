@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 06:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 3 of 18 segments merged · 1 of 11 acceptance checks**
 
@@ -43,9 +43,9 @@ Updated 2026-12-31 06:00 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 19.1 h so far · expected done Jan 03 06:00–Feb 13 13:13 UTC |
-| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 19.1 h so far · expected done Dec 31 07:27–Feb 06 04:23 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 5.9 h so far · expected done Dec 31 07:44–Feb 09 07:25 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 19.4 h so far · expected done Jan 03 06:15–Feb 13 13:28 UTC |
+| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 19.4 h so far · expected done Dec 31 07:42–Feb 06 04:38 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 6.1 h so far · expected done Dec 31 07:59–Feb 09 07:40 UTC |
 | 36 | The project browser and your own toolbars | planning | — | — |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
@@ -59,11 +59,10 @@ Updated 2026-12-31 06:00 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-10 queued, 5 merging, 3 merged, 1 replaced, 1 abandoned
+11 queued, 4 merging, 3 merged, 1 replaced, 1 abandoned
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p33-piece-names` | A piece found by its name | merging | qwen4-ws5 |
 | `p33-edits-follow` | Changes go with their wall, room or roof | merging | qwen4-ws1 |
 | `p33-room-labels` | Room labels keep off each other | merging | qwen4-ws1 |
 | `p33-count-arch` | The count of the frame (arch crate) | merging | qwen4-ws1 |
@@ -73,6 +72,7 @@ Updated 2026-12-31 06:00 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 31 06:04 | `p33-piece-names` | refused | 25,167 pass | qwen4-ws5 |
 | Dec 31 03:29 | `harden-p31-projecting-3d` | refused | 25,201 pass | qwen4-ws5 |
 | Dec 31 00:03 | `p33-piece-names` | refused | 25,122 pass | qwen4-ws1 |
 | Dec 30 20:57 | `upstream-sync-00352159f` | merged | 25,120 pass | qwen4-ws1 |
@@ -84,7 +84,6 @@ Updated 2026-12-31 06:00 UTC. This page and the card in the README are regenerat
 | Dec 30 12:26 | `harden-p23v-view3d-panel-core` | merged | 25,045 pass | qwen4-ws5 |
 | Dec 30 10:51 | `upstream-sync-8de467a90` | merged | 25,024 pass | darwin-ws3 |
 | Dec 30 09:45 | `harden-p31-fix-tool-type-section` | merged | 24,991 pass | qwen4-ws5 |
-| Dec 30 08:04 | `harden-p31-sink-base` | refused | 24,919 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -100,7 +99,7 @@ Updated 2026-12-31 06:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
 | qwen4-mac2 | qwen4 | idle | 10 |
-| qwen4-ws1 | qwen4 | gate | 676 |
+| qwen4-ws1 | qwen4 | gate | 677 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | gate | 307 |
-| tturbo-mac | tturbo-ultraheretic | gate | 1816 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1817 |
