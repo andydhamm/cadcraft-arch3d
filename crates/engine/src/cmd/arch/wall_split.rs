@@ -227,6 +227,37 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
             o.offset -= along;
         }
     }
+    // Drop framing edits that reference openings no longer hosted by the wall.
+    if let Some(f) = model.walls.get_mut(index).and_then(|w| w.framing.as_mut()) {
+        f.edits.retain(|edit| {
+            let mut keep = true;
+            cadcraft_doc::arch::frame_edits::each_place(edit, |p| {
+                if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                    if let Some(o) = model.openings.iter().find(|o| o.id == opening) {
+                        if o.host != id {
+                            keep = false;
+                        }
+                    }
+                }
+            });
+            keep
+        });
+    }
+    if let Some(f) = model.walls.iter_mut().find(|w| w.id == second_id).and_then(|w| w.framing.as_mut()) {
+        f.edits.retain(|edit| {
+            let mut keep = true;
+            cadcraft_doc::arch::frame_edits::each_place(edit, |p| {
+                if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                    if let Some(o) = model.openings.iter().find(|o| o.id == opening) {
+                        if o.host != second_id {
+                            keep = false;
+                        }
+                    }
+                }
+            });
+            keep
+        });
+    }
     Ok(json!({
         "wall": id.to_string(),
         "newWall": second_id.to_string(),
@@ -940,17 +971,44 @@ mod tests {
     }
 
     /// Splitting a wall divides its framing edits: each half gets the edits that belong to it,
-    /// and the second half's edits are shifted by the split point.
+    /// and the second half's edits are shifted by the split point. Edits referencing openings
+    /// are kept only by the wall that hosts the opening.
     #[test]
     fn a_split_wall_gives_each_half_its_changes() {
         let mut s = new_session_with_level();
         interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        // Add openings to test filtering
+        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "width": 1.0, "height": 1.0, "sill": 0.5})).expect("window 1");
+        s.execute("window", &json!({"wall": "w0", "offset": 8.0, "width": 1.0, "height": 1.0, "sill": 0.5})).expect("window 2");
+
         {
             let d = s.doc_mut().expect("doc");
             let wall = d.arch.walls.get_mut(0).expect("w0");
             if wall.framing.is_none() {
-                wall.framing = Some(cadcraft_doc::arch::WallFraming::default());
+                wall.framing = Some(Box::new(cadcraft_doc::arch::WallFraming::default()));
             }
+            // Edit on opening 0 (hosted by w0 initially, stays with first half if offset < 5)
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Remove {
+                on: cadcraft_doc::arch::frame_edits::PieceRef {
+                    role: "stud".into(),
+                    place: cadcraft_doc::arch::frame_edits::EditPlace::Opening {
+                        opening: ArchId(0),
+                        side: cadcraft_doc::arch::frame_edits::EditSide::Left,
+                    },
+                    nth: 0,
+                },
+            });
+            // Edit on opening 1 (hosted by w0 initially, moves to second half if offset > 5)
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Add {
+                id: 1,
+                role: "stud".into(),
+                at: cadcraft_doc::arch::frame_edits::EditPlace::Opening {
+                    opening: ArchId(1),
+                    side: cadcraft_doc::arch::frame_edits::EditSide::Right,
+                },
+                size: None,
+            });
+            // Edit along wall (first half)
             wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Remove {
                 on: cadcraft_doc::arch::frame_edits::PieceRef {
                     role: "stud".into(),
@@ -958,8 +1016,9 @@ mod tests {
                     nth: 0,
                 },
             });
+            // Edit along wall (second half)
             wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Add {
-                id: 1,
+                id: 2,
                 role: "stud".into(),
                 at: cadcraft_doc::arch::frame_edits::EditPlace::Along(7.0),
                 size: None,
@@ -970,13 +1029,24 @@ mod tests {
         assert_eq!(d.arch.walls.len(), 2);
         let first = d.arch.walls.get(0).expect("w0");
         let second = d.arch.walls.get(1).expect("w1");
-        assert_eq!(first.framing.as_ref().expect("framing").edits.len(), 1);
-        assert_eq!(second.framing.as_ref().expect("framing").edits.len(), 1);
-        if let cadcraft_doc::arch::frame_edits::MemberEdit::Add { at, .. } = &second.framing.as_ref().expect("framing").edits[0] {
-            assert_eq!(*at, cadcraft_doc::arch::frame_edits::EditPlace::Along(2.0));
-        } else {
-            panic!("expected Add edit on second wall");
-        }
+
+        // First half should keep: Edit on Opening 0 (hosted by w0), Edit Along 2.0.
+        // It should drop: Edit on Opening 1 (hosted by w1 now), Edit Along 7.0.
+        assert_eq!(first.framing.as_ref().expect("framing").edits.len(), 2);
+
+        // Second half should keep: Edit on Opening 1 (hosted by w1), Edit Along 7.0 (shifted).
+        // It should drop: Edit on Opening 0 (hosted by w0), Edit Along 2.0.
+        assert_eq!(second.framing.as_ref().expect("framing").edits.len(), 2);
+
+        // Verify the second half's along edit is shifted
+        let has_shifted_add = second.framing.as_ref().expect("framing").edits.iter().any(|e| {
+            if let cadcraft_doc::arch::frame_edits::MemberEdit::Add { at, .. } = e {
+                *at == cadcraft_doc::arch::frame_edits::EditPlace::Along(2.0) // 7.0 - 5.0
+            } else {
+                false
+            }
+        });
+        assert!(has_shifted_add, "second wall should have shifted along edit");
     }
 
     /// Pressing Escape from the start of the tool (no clicks, no changes) leaves the drawing

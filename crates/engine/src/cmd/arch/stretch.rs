@@ -961,7 +961,7 @@ mod tests {
             let d = s.doc_mut().expect("doc");
             let wall = d.arch.walls.get_mut(0).expect("w0");
             if wall.framing.is_none() {
-                wall.framing = Some(cadcraft_doc::arch::WallFraming::default());
+                wall.framing = Some(Box::new(cadcraft_doc::arch::WallFraming::default()));
             }
             wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Change {
                 on: cadcraft_doc::arch::frame_edits::PieceRef {
