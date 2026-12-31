@@ -240,6 +240,8 @@ fn target(members: &Members, rules: &Rules, on: &PieceRef, taken: &[bool], loose
                 })
                 .map(|(k, _)| k);
         }
+        // One of those two is above, with its own guard; nothing else lands anywhere.
+        EditPlace::Along(_) | EditPlace::At(_) => {}
     }
     best.map(|(_, _, k)| k)
 }
@@ -409,7 +411,7 @@ fn moved_to(m: &Member, to: EditPlace, members: &Members, rules: &Rules) -> Memb
         EditPlace::Along(u) if u.is_finite() => {
             let from = along_of(&m.key.place).unwrap_or(0.0);
             let along = m.board.along.normalized();
-            let dir = rules.dir().or_else(|| (*along != Vec2::ZERO).then_some(*along)).unwrap_or(Vec2::X);
+            let dir = rules.dir().or_else(|| (along != Vec2::ZERO).then_some(along)).unwrap_or(Vec2::X);
             dir * (u - from)
         }
         EditPlace::At(p) if p.iter().all(|v| v.is_finite()) => {
@@ -468,7 +470,8 @@ fn cut_again(moved: &Member, old: &Member, members: &Members, rules: &Rules) -> 
     let t = t.clamp(0.0, 1.0);
     let (z0, z1) = (left.board.z.0 + (right.board.z.0 - left.board.z.0) * t, left.board.z.1 + (right.board.z.1 - left.board.z.1) * t);
     let board = Board { z: (z0, z1), ..moved.board.clone() };
-    Member { board, length: super::member::length_of(&board), ..moved.clone() }
+    let length = super::member::length_of(&board);
+    Member { board, length, ..moved.clone() }
 }
 
 fn along_of(p: &Place) -> Option<f64> {
@@ -489,7 +492,7 @@ fn at_of(p: &Place) -> Option<Vec2> {
 mod tests {
     use super::*;
     use crate::frame::HouseFrame;
-    use cadcraft_doc::arch::{FrameSettings, Opening, OpeningKind, Room, RoomType, Wall};
+    use cadcraft_doc::arch::{FrameSettings, Opening, Room, RoomType, Wall};
 
     fn house() -> ArchModel {
         let mut m = ArchModel::default();
@@ -551,7 +554,7 @@ mod tests {
         let (after, source, sleeping) = apply(Host::new(Framed::Wall, id), before, &edits, &rules);
         assert_eq!(sleeping.len(), 1);
         assert_eq!(sleeping[0].change, "changed");
-        assert_eq!(after, before);
+        assert_eq!(after, before.clone());
         assert_eq!(source, (0..before.len()).collect::<Vec<_>>());
     }
 
@@ -593,7 +596,7 @@ mod tests {
         assert!(sleeping.is_empty());
         let moved = after.iter().find(|x| x.edited == Some(Edited::Changed)).expect("a moved stud");
         assert_eq!(moved.key, stud.key);
-        assert!(moved.board.z.is_finite() && moved.length.is_finite());
+        assert!(moved.board.z.0.is_finite() && moved.board.z.1.is_finite() && moved.length.is_finite());
         assert!(moved.board.z != stud.board.z || moved.board.ring != stud.board.ring);
     }
 
@@ -601,8 +604,10 @@ mod tests {
     fn a_cached_frame_with_changes_equals_a_fresh_one() {
         let mut m = house();
         let id = m.walls[0].id;
-        m.walls[0].framing =
-            Some(cadcraft_doc::arch::WallFraming { edits: vec![change("stud", EditPlace::Along(1.0), EditPlace::Along(1.4))], ..Default::default() });
+        m.walls[0].framing = Some(Box::new(cadcraft_doc::arch::WallFraming {
+            edits: vec![change("stud", EditPlace::Along(1.0), EditPlace::Along(1.4))],
+            ..Default::default()
+        }));
         let fresh = HouseFrame::make(&m, None);
         let once = HouseFrame::make(&m, Some(fresh.clone()));
         let twice = HouseFrame::make(&m, Some(once));
