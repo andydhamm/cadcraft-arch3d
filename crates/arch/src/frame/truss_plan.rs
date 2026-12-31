@@ -9,11 +9,6 @@ use crate::ceiling;
 use crate::frame::WallAt;
 use crate::poly;
 
-// Assuming FramingSystem is in cadcraft_doc::arch or similar.
-// If it's not exported, we might need to use a string or check the actual struct.
-// Based on errors, let's try importing from cadcraft_doc::arch directly.
-use cadcraft_doc::arch::FramingSystem;
-
 /// The kind of truss to use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrussKind {
@@ -55,8 +50,8 @@ pub(super) fn plan(
     dormers: &[crate::dormer::Built],
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
-    let system = roof.framing.as_ref().and_then(|f| f.system.as_ref())?;
-    if !matches!(system, FramingSystem::Trusses) {
+    let framing = roof.framing.as_ref()?;
+    if framing.system.as_ref().is_none_or(|s| !matches!(s, cadcraft_doc::arch::FramingSystem::Trusses)) {
         return None;
     }
 
@@ -66,7 +61,6 @@ pub(super) fn plan(
     }
 
     // Check for curved slopes.
-    // Slope struct doesn't have profile. Check roof style for curved types.
     let is_curved = matches!(roof.shape.style, RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::Arched | RoofStyle::Curved);
     if is_curved {
         return Some(Err("a curved roof is not framed with trusses".into()));
@@ -332,8 +326,8 @@ pub(super) fn plan(
 mod tests {
     use super::*;
     use crate::frame::HouseFrame;
-    use crate::frame::roof::slopes;
-    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, Roof, RoofStyle, Room, RoomType, Wall};
+    use crate::frame::roof::slopes as get_slopes;
+    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, RoofStyle, Room, RoomType, Wall};
     use cadcraft_geom::Vec2;
 
     fn house() -> ArchModel {
@@ -376,7 +370,7 @@ mod tests {
             .collect();
 
         let dormers = vec![];
-        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
 
         let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
         assert!(result.is_some());
@@ -398,7 +392,7 @@ mod tests {
         m.roofs[0] = roof;
         m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
-        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
             .walls
             .iter()
@@ -428,10 +422,10 @@ mod tests {
 
         // Hip roof
         m.roofs.push(crate::roof::build_roof(&m, 0, &Default::default()).expect("a roof"));
-        m.roofs[0].style = RoofStyle::Hip;
+        m.roofs[0].shape.style = RoofStyle::Hip;
         m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
-        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
             .walls
             .iter()
@@ -459,7 +453,7 @@ mod tests {
         let built = crate::dormer::resolve(&m2);
         let dormers: Vec<_> = built.iter().filter_map(|(_, r)| r.as_ref().ok().cloned()).collect();
 
-        let slopes = slopes(&m2.roofs[0], &Default::default()).0;
+        let slopes = get_slopes(&m2.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m2
             .walls
             .iter()
@@ -484,9 +478,9 @@ mod tests {
         m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
         // Set ceiling very high
-        m.rooms[0].ceiling_height = 3.0; // Higher than eaves (2.4)
+        m.rooms[0].ceiling_height = Some(3.0); // Higher than eaves (2.4)
 
-        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
             .walls
             .iter()
@@ -510,7 +504,7 @@ mod tests {
         add_gable_roof(&mut m);
         m.roofs[0].framing = Some(Box::new(cadcraft_doc::arch::RoofFraming { system: Some(FramingSystem::Trusses), ..Default::default() }));
 
-        let slopes = slopes(&m.roofs[0], &Default::default()).0;
+        let slopes = get_slopes(&m.roofs[0], &Default::default()).0;
         let walls_at: Vec<WallAt> = m
             .walls
             .iter()
