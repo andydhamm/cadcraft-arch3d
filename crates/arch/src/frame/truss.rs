@@ -200,6 +200,7 @@ impl Shape {
 
     fn trim_intervals(&self, d: Vec2, slope: f64, z0: f64, u0: f64, u1: f64) -> Vec<Trim> {
         let c = z0 - slope * u0;
+        let (u_lo, u_hi) = if u0 <= u1 { (u0, u1) } else { (u1, u0) };
         let mut out = Vec::new();
         for k in 0..self.under.len() {
             let (lo, hi) = self.under_range(k);
@@ -215,7 +216,9 @@ impl Shape {
             } else {
                 continue;
             };
-            if let Some((from, to)) = clip(from, to, lo.max(u0), hi.min(u1)) {
+            // A corner can measure a hair inside the intended stretch after the plan rotation; trim a little past
+            // both ends so no corner is left above the top chord's underside.
+            if let Some((from, to)) = clip(from, to, lo.max(u_lo) - EPS, hi.min(u_hi) + EPS) {
                 out.push(Trim::new((from, to), under_plane(a, b, d)));
             }
         }
