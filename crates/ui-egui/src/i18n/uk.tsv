@@ -369,6 +369,8 @@
 	Explode	Розчленувати
 	Explode Attributes to Text	Розчленувати атрибути в текст
 	Export	Експортувати
+	Export IFC	Експортувати IFC
+	Include demolished objects	Включати об’єкти, що підлягають демонтажу
 	Export Table	Експортувати таблицю
 	Export to PDF...	Експортувати в PDF...
 	Image Frame	Рамка зображення

@@ -266,6 +266,8 @@
 	Exclude from new selection set	从新选择集中排除
 	Explode	分解
 	Export	导出
+	Export IFC	导出 IFC
+	Include demolished objects	包括待拆除对象
 	Export to PDF...	导出为 PDF...
 	Expression	表达式
 	Extend	延伸
