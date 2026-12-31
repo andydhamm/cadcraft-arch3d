@@ -144,6 +144,9 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("archdetect", json!({"accept": "all"})),
         ("arch.sample", json!({"walls": 4})),
         ("arch.sample", json!({"walls": 8, "openings": 2})),
+        ("arch.status", json!({"ids": ["w0"], "status": "demolish"})),
+        ("arch.status", json!({"ids": "all", "status": "new"})),
+        ("arch.status", json!({"ids": ["w0"], "status": "none"})),
         // Openings.
         ("door", json!({"wall": "w1", "at": [8, 2]})),
         ("window", json!({"wall": "w1", "at": [8, 2]})),

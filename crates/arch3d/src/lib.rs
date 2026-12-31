@@ -519,6 +519,9 @@ impl Scene3d {
     /// so [`SceneCache`] can rebuild only the objects an edit changed and still match this build
     /// exactly. It ends by filling the materials, textures and backdrop from the model.
     pub fn build(model: &ArchModel) -> Scene3d {
+        // The scene is of the house as it will be: existing and new objects only.
+        let staged = cadcraft_arch::stage::at_stage(model, cadcraft_arch::stage::Stage::After);
+        let model = staged.as_ref().unwrap_or(model);
         let mut scene = incremental::Sections::make(model, None).into_scene(model);
         scene.horizon = site::horizon_mesh(model);
         fill_materials(model, &mut scene);
@@ -530,6 +533,8 @@ impl Scene3d {
     /// Kept for compatibility: ids are not kind-tagged here (`w3` and `o3` are both `ArchId(3)`).
     /// [`SceneCache`] is the exact incremental rebuild.
     pub fn build_dirty(model: &ArchModel, dirty: &BTreeSet<ArchId>, prev: &Scene3d) -> Scene3d {
+        let staged = cadcraft_arch::stage::at_stage(model, cadcraft_arch::stage::Stage::After);
+        let model = staged.as_ref().unwrap_or(model);
         let mut meshes = dirty_wall_meshes(model, dirty, prev);
         // Site meshes (terrain, paths, plants) and fixture housings are rebuilt every time, never
         // reused: their ids number apart from the building's, so grouping them by id would mix them in.

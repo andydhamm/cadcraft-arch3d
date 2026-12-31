@@ -210,6 +210,12 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
         second.split = Some(WallSplit { height: h, upper: "Glass".to_string(), upper_thickness, ..Default::default() });
     }
     let second_id = model.push_wall(second);
+    // The second half keeps the status the wall reads as, before the new-object rule looks at
+    // it: a marked drawing gives an unmarked wall's half `existing`, not `new`, and an
+    // unmarked drawing stays unmarked (effective_status is None there).
+    if let Some(status) = model.effective_status("wall", id) {
+        model.set_status("wall", second_id, Some(status));
+    }
     if let Some(first) = model.walls.get_mut(index) {
         first.end = split_pt;
         first.join_end = cadcraft_doc::arch::JoinKind::Butt;
