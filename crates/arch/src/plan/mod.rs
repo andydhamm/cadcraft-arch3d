@@ -188,11 +188,14 @@ pub struct PlanFill {
     pub role: MemberRole,
     pub ring: Vec<Vec2>,
     pub handle: Handle,
+    /// The status of the wall the piece belongs to, when the drawing has marks; `None` for a
+    /// drawing without marks and for pieces of a host that carries no status.
+    pub status: Option<cadcraft_doc::arch::ObjectStatus>,
 }
 
 impl PlanFill {
     pub fn new(layer: &str, role: MemberRole, ring: Vec<Vec2>, handle: Handle) -> PlanFill {
-        PlanFill { layer: layer.to_string(), role, ring, handle }
+        PlanFill { layer: layer.to_string(), role, ring, handle, status: None }
     }
 }
 

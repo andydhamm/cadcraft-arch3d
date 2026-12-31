@@ -30,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{handle?, at: [x,y] | row+col, text (=… for a formula)}")
             .interactive(|_| Ok(Box::new(TableEditM::default()))),
         CommandSpec::new("tableexport", "Export Table", run_export)
-            .params("{handle, path? (.csv), separator?: \",\" | \"\\t\"} → {csv, rows, cols, path?}")
+            .params("{handle, path? (.csv or .html), format?: csv | html, separator?: \",\" | \"\\t\"} → {csv | html, rows, cols, path?}")
             .interactive(|_| Ok(Box::new(ExportM::default()))),
     ]
 }
@@ -566,7 +566,7 @@ pub(crate) fn table_csv(t: &Table, sep: char) -> String {
 }
 
 /// Write `text` to `path`: natively the file, on the web a download through the host.
-fn write_text(path: &str, text: &str) -> Result<()> {
+fn write_text(path: &str, text: &str, content_type: &str) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         crate::file_access::check_write(path).map_err(|e| bad("tableexport", e))?;
@@ -575,9 +575,48 @@ fn write_text(path: &str, text: &str) -> Result<()> {
     #[cfg(target_arch = "wasm32")]
     {
         let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
-        let deliver = crate::cmd::file::deliver().ok_or_else(|| bad("tableexport", "files can't be written in this build; use the returned csv"))?;
-        deliver(&name, "text/csv", text.as_bytes(), crate::cmd::file::Delivery::Export).map_err(|e| bad("tableexport", format!("{name}: {e}")))
+        let deliver = crate::cmd::file::deliver().ok_or_else(|| {
+            bad(
+                "tableexport",
+                format!("files can't be written in this build; use the returned {}", if content_type == "text/html" { "html" } else { "csv" }),
+            )
+        })?;
+        deliver(&name, content_type, text.as_bytes(), crate::cmd::file::Delivery::Export).map_err(|e| bad("tableexport", format!("{name}: {e}")))
     }
+}
+
+/// The table's cells as an HTML `<table>`: the title row as a caption, the header row as
+/// `<th>` cells, the rest as `<td>` cells. Text is escaped; a cell covered by a merge is empty.
+pub(crate) fn table_html(t: &Table) -> String {
+    let cov = cadcraft_render::table_covered(t);
+    let rows = t.row_heights.len().min(t.cells.len()).min(MAX_ROWS);
+    let cols = t.col_widths.len().min(MAX_COLS);
+    let text = |r: usize, c: usize| -> String {
+        if cov.get(r).and_then(|v| v.get(c)).copied().unwrap_or(false) {
+            return String::new();
+        }
+        t.cells.get(r).and_then(|row| row.get(c)).map(|x| html_escape(&x.text)).unwrap_or_default()
+    };
+    let mut out = String::from("<table>\n");
+    let mut start = 0;
+    if t.title && rows > 0 {
+        out.push_str(&format!("<caption>{}</caption>\n", text(0, 0)));
+        start = 1;
+    }
+    for r in start..rows {
+        let cell = if t.header && r == start { "th" } else { "td" };
+        out.push_str("<tr>");
+        for c in 0..cols {
+            out.push_str(&format!("<{cell}>{}</{cell}>", text(r, c)));
+        }
+        out.push_str("</tr>\n");
+    }
+    out.push_str("</table>\n");
+    out
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
 }
 
 fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
@@ -587,16 +626,33 @@ fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
         Some(EntityKind::Table(t)) => t.clone(),
         _ => return Err(bad(id, "object is not a table")),
     };
-    let sep = match str_param(p, "separator") {
-        Some("\t") | Some("tab") => '\t',
-        Some(";") => ';',
-        Some(",") | None => ',',
-        Some(other) => return Err(bad(id, format!("unsupported separator {other:?} (\",\", \";\" or tab)"))),
+    let path = str_param(p, "path").map(str::trim).filter(|x| !x.is_empty());
+    let html = match str_param(p, "format").map(|f| f.trim().to_ascii_lowercase()) {
+        Some(f) if f == "html" => true,
+        Some(f) if f == "csv" => false,
+        Some(other) => return Err(bad(id, format!("unsupported format {other:?} (csv or html)"))),
+        None => path.is_some_and(|path| {
+            let ext = std::path::Path::new(path).extension().and_then(|e| e.to_str()).unwrap_or_default();
+            ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
+        }),
     };
-    let csv = table_csv(&t, sep);
-    let mut r = json!({ "handle": h.hex(), "rows": t.cells.len(), "cols": t.col_widths.len(), "csv": csv });
-    if let Some(path) = str_param(p, "path").map(str::trim).filter(|x| !x.is_empty()) {
-        write_text(path, &csv)?;
+    let mut r = if html {
+        if p.get("separator").is_some_and(|v| !v.is_null()) {
+            return Err(bad(id, "`separator` applies to CSV only"));
+        }
+        json!({ "handle": h.hex(), "rows": t.cells.len(), "cols": t.col_widths.len(), "html": table_html(&t) })
+    } else {
+        let sep = match str_param(p, "separator") {
+            Some("\t") | Some("tab") => '\t',
+            Some(";") => ';',
+            Some(",") | None => ',',
+            Some(other) => return Err(bad(id, format!("unsupported separator {other:?} (\",\", \";\" or tab)"))),
+        };
+        json!({ "handle": h.hex(), "rows": t.cells.len(), "cols": t.col_widths.len(), "csv": table_csv(&t, sep) })
+    };
+    if let Some(path) = path {
+        let body = r.get(if html { "html" } else { "csv" }).and_then(Value::as_str).unwrap_or_default().to_string();
+        write_text(path, &body, if html { "text/html" } else { "text/csv" })?;
         r["path"] = json!(path);
         r["message"] = json!(format!("Table exported to {path}."));
     }

@@ -286,14 +286,14 @@ impl<'a> StepParser<'a> {
                     Ok(Token::Int(v))
                 }
             }
-            Some(c) if c.is_ascii_uppercase() => {
+            Some(c) if c.is_ascii_alphabetic() => {
                 let start = self.pos;
                 while self.pos < self.text.len() {
                     let c = self.text.as_bytes()[self.pos];
                     if c == b'(' || c.is_ascii_whitespace() {
                         break;
                     }
-                    if !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_') {
+                    if !(c.is_ascii_alphanumeric() || c == b'_') {
                         return Err(format!("unexpected char in typed value: {}", c as char));
                     }
                     self.pos += 1;
@@ -355,6 +355,31 @@ fn parse_data(text: &str) -> Result<BTreeMap<u32, (String, Vec<Token>)>, String>
     Ok(instances)
 }
 
+/// FNV-1a (64-bit) over the export's bytes: a pinned hash needs no old program
+/// and no checksum crate, and any moved instance number changes it.
+fn fnv1a(text: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+#[test]
+fn an_unmarked_demo_house_export_is_the_bytes_it_wrote_before_phase_39() {
+    // `SOURCE_DATE_EPOCH=1793556000` (2026-11-01T18:00:00) and a fixed file
+    // name, so the header is fixed too. A drawing without marks must export
+    // exactly as before phase 39: property sets where they are asked for, in
+    // the same order, so every instance number is the old one.
+    let mut session = build_demo_house();
+    let drawing = session.doc().expect("a drawing");
+    let opts = cadcraft_io::ifc::IfcOptions { timestamp: 1_793_556_000, file_name: "demo.ifc".into(), ..Default::default() };
+    let text = cadcraft_io::ifc::write_drawing(drawing, &opts);
+    assert!(!text.contains("Status"), "the demo house has no marks");
+    assert_eq!(format!("{:#018x}", fnv1a(&text)), "0x94830869065e7785", "actual hash: {:#018x}", fnv1a(&text));
+}
+
 #[test]
 fn every_instance_of_the_demo_house_ifc_parses() {
     let mut session = build_demo_house();
@@ -363,6 +388,7 @@ fn every_instance_of_the_demo_house_ifc_parses() {
     assert!(text.contains("FILE_SCHEMA(('IFC4'));"), "Missing IFC4 schema");
 
     let instances = parse_data(&text).expect("Failed to parse DATA section");
+    check_typed_and_enumerated(&instances).expect("typed and enumerated values follow the standard");
 
     let defined: BTreeSet<u32> = instances.keys().copied().collect();
     let mut max_n = 0;
@@ -518,6 +544,7 @@ fn entities_have_ifc4_attribute_counts() {
     expected_counts.insert("IFCRELDEFINESBYPROPERTIES", 6);
     expected_counts.insert("IFCPROPERTYSET", 5);
     expected_counts.insert("IFCPROPERTYSINGLEVALUE", 4);
+    expected_counts.insert("IFCPROPERTYENUMERATEDVALUE", 4);
     expected_counts.insert("IFCELEMENTQUANTITY", 6);
     expected_counts.insert("IFCQUANTITYAREA", 5);
     expected_counts.insert("IFCFURNITURE", 9);
@@ -716,6 +743,130 @@ fn step_parser_exponent_and_signs() {
             assert_eq!(v[3], Token::Int(4), "{v:?}");
         }
         Err(e) => panic!("parser rejected a valid signed/exponent list: {e}"),
+    }
+}
+
+/// Every typed value names an IFC defined type (its name starts with `IFC`, in capitals as STEP
+/// writes it), and every `IfcPropertyEnumeratedValue` names the `IfcPropertyEnumeration` its
+/// values come from and stays inside that enumeration's values. `PEnum_ElementStatus` is the
+/// enumeration's *name*, not a type: `PEnum_ElementStatus(.EXISTING.)` is no IFC value.
+#[test]
+fn a_marked_demo_house_export_carries_status_in_the_standard_form() {
+    use cadcraft_doc::arch::{ArchId, ObjectStatus};
+    let mut session = build_demo_house();
+    session.doc_mut().expect("a drawing").arch.set_status("wall", ArchId(0), Some(ObjectStatus::New));
+    let text = export_ifc(&mut session);
+    assert!(text.contains("=IFCPROPERTYENUMERATION("), "a marked export writes the Status enumeration: {text}");
+    let instances = parse_data(&text).expect("the marked export parses");
+    check_typed_and_enumerated(&instances).expect("a marked export's Status follows the standard");
+}
+
+fn check_typed_and_enumerated(instances: &BTreeMap<u32, (String, Vec<Token>)>) -> Result<(), String> {
+    fn walk(tokens: &[Token]) -> Result<(), String> {
+        for t in tokens {
+            match t {
+                Token::Typed(name, inner) => {
+                    if !name.starts_with("IFC") {
+                        return Err(format!("typed value {name} does not name an IFC type"));
+                    }
+                    walk(&[*inner.clone()])?;
+                }
+                Token::List(items) => walk(items)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    for (n, (_name, params)) in instances {
+        walk(params).map_err(|e| format!("#{n}: {e}"))?;
+    }
+    let mut enumerations: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for (n, (name, params)) in instances {
+        if name != "IFCPROPERTYENUMERATION" {
+            continue;
+        }
+        if params.len() != 3 {
+            return Err(format!("#{n} IFCPROPERTYENUMERATION has {} params, expected 3", params.len()));
+        }
+        let Token::List(values) = &params[1] else {
+            return Err(format!("#{n} IFCPROPERTYENUMERATION values are not a list"));
+        };
+        let mut words = Vec::new();
+        for v in values {
+            let Token::Typed(tname, inner) = v else {
+                return Err(format!("#{n} enumeration value {v:?} is not a typed value"));
+            };
+            if tname != "IFCLABEL" {
+                return Err(format!("#{n} enumeration value is {tname}, not IFCLABEL"));
+            }
+            let Token::String(word) = inner.as_ref() else {
+                return Err(format!("#{n} enumeration value is not a string"));
+            };
+            words.push(word.clone());
+        }
+        enumerations.insert(*n, words);
+    }
+    for (n, (name, params)) in instances {
+        if name != "IFCPROPERTYENUMERATEDVALUE" {
+            continue;
+        }
+        if params.len() != 4 {
+            return Err(format!("#{n} IFCPROPERTYENUMERATEDVALUE has {} params, expected 4", params.len()));
+        }
+        let Token::Ref(enumeration) = params[3] else {
+            return Err(format!("#{n} IFCPROPERTYENUMERATEDVALUE has no enumeration reference"));
+        };
+        let Some(words) = enumerations.get(&enumeration) else {
+            return Err(format!("#{n} IFCPROPERTYENUMERATEDVALUE refers to #{enumeration}, which is no enumeration"));
+        };
+        let Token::List(values) = &params[2] else {
+            return Err(format!("#{n} IFCPROPERTYENUMERATEDVALUE value is not a list"));
+        };
+        if values.is_empty() {
+            return Err(format!("#{n} IFCPROPERTYENUMERATEDVALUE has no value"));
+        }
+        for v in values {
+            let Token::Typed(tname, inner) = v else {
+                return Err(format!("#{n} enumerated value {v:?} is not a typed value"));
+            };
+            if tname != "IFCLABEL" {
+                return Err(format!("#{n} enumerated value is {tname}, not IFCLABEL"));
+            }
+            let Token::String(word) = inner.as_ref() else {
+                return Err(format!("#{n} enumerated value is not a string"));
+            };
+            if !words.contains(word) {
+                return Err(format!("#{n} enumerated value {word} is not in enumeration #{enumeration}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn enumerated_status_names_its_enumeration_and_stays_inside_it() {
+    let good = "DATA;\n#1=IFCPROPERTYENUMERATION('PEnum_ElementStatus',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'),IFCLABEL('TEMPORARY'),IFCLABEL('OTHER'),IFCLABEL('NOTKNOWN'),IFCLABEL('UNSET')),$);\n#2=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#1);\nENDSEC;\n";
+    let instances = parse_data(good).expect("the standard's Status form parses");
+    assert!(check_typed_and_enumerated(&instances).is_ok(), "the standard's Status form is valid");
+
+    let bad = [
+        (
+            "the enumeration's name as a type, with no reference",
+            "DATA;\n#1=IFCPROPERTYENUMERATEDVALUE('Status',$,(PEnum_ElementStatus(.EXISTING.)),$);\nENDSEC;\n",
+        ),
+        (
+            "a value with no enumeration reference",
+            "DATA;\n#1=IFCPROPERTYENUMERATION('PEnum_ElementStatus',(IFCLABEL('EXISTING')),$);\n#2=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),$);\nENDSEC;\n",
+        ),
+        (
+            "a value not in its enumeration",
+            "DATA;\n#1=IFCPROPERTYENUMERATION('PEnum_ElementStatus',(IFCLABEL('EXISTING')),$);\n#2=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#1);\nENDSEC;\n",
+        ),
+        ("a reference to something that is no enumeration", "DATA;\n#1=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#9);\nENDSEC;\n"),
+    ];
+    for (what, text) in bad {
+        let instances = parse_data(text).unwrap_or_else(|e| panic!("{what}: the bad form should still parse: {e}"));
+        assert!(check_typed_and_enumerated(&instances).is_err(), "{what}: refused");
     }
 }
 

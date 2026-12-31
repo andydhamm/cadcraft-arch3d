@@ -737,7 +737,10 @@ fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
 /// another stage, or when the drawing would go past its plan-view limit.
 fn run_stages(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.stages";
-    params_object(CMD, p)?;
+    // Started from the menu it arrives with no parameters at all.
+    if !p.is_null() {
+        params_object(CMD, p)?;
+    }
     let d = s.doc()?;
     let wanted: [(&str, PlanViewStage); 3] =
         [("As Built", PlanViewStage::AsBuilt), ("Demolition", PlanViewStage::Demolition), ("New Work", PlanViewStage::NewWork)];
@@ -1391,6 +1394,14 @@ mod tests {
         assert!(s.execute("planview", &json!({ "name": "Bad", "stage": "demolished" })).unwrap_err().to_string().contains("demolished"));
         assert!(s.execute("planview", &json!({ "name": "Bad", "stage": 3 })).unwrap_err().to_string().contains("stage"));
         assert!(!s.doc().unwrap().arch.plan_views.iter().any(|v| v.name == "Roof" || v.name == "Bad"));
+    }
+
+    #[test]
+    fn planview_stages_started_from_the_menu_takes_no_parameters() {
+        let mut s = session_with_house();
+        // Menu activation starts the command with no parameters at all.
+        assert_eq!(s.execute("planview.stages", &Value::Null).unwrap()["planViews"], json!(["As Built", "Demolition", "New Work"]));
+        assert!(s.execute("planview.stages", &json!("three")).is_err(), "a parameter that is not an object is still refused");
     }
 
     #[test]

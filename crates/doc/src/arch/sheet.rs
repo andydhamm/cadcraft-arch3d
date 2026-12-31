@@ -2,7 +2,7 @@
 //!
 //! Data only: the commands that fill these live in the engine, the row maths in `cadcraft_arch`.
 
-use super::{ArchId, ArchKind, ArchModel};
+use super::{ArchId, ArchKind, ArchModel, ObjectStatus};
 use crate::RawTag;
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -93,6 +93,8 @@ pub enum ScheduleKind {
     Legend,
     /// The materials a room or the house shows, each with its picture.
     Material,
+    /// What is to be demolished: one row per demolished wall, one per number or kind of the rest.
+    Demolition,
 }
 
 impl ScheduleKind {
@@ -108,6 +110,7 @@ impl ScheduleKind {
             ScheduleKind::Sheet => "sheet",
             ScheduleKind::Legend => "legend",
             ScheduleKind::Material => "material",
+            ScheduleKind::Demolition => "demolition",
         }
     }
 
@@ -123,6 +126,7 @@ impl ScheduleKind {
             "sheet" => Some(ScheduleKind::Sheet),
             "legend" => Some(ScheduleKind::Legend),
             "material" => Some(ScheduleKind::Material),
+            "demolition" => Some(ScheduleKind::Demolition),
             _ => None,
         }
     }
@@ -192,6 +196,11 @@ pub struct Schedule {
     /// The room whose materials are listed; `None` is all of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<ArchId>,
+    /// List only the objects that read as this status (doors, windows, cabinets and fixtures);
+    /// `None` lists what will stand: existing and new. Left out of the file when unset, so a
+    /// schedule made before remodel statuses were listed saves the same bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ObjectStatus>,
     /// Insertion point of the TABLE in model space.
     pub at: [f64; 2],
 }
