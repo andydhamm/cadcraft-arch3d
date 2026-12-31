@@ -215,12 +215,14 @@ fn elevations_and_sections_show_a_dormer() {
     let m = with(DormerKind::Gable);
     let scene = Scene3d::build(&m);
     let lift = 0.25 * 2f64.sqrt();
+    // The dormer's own slab is the same thickness, measured square to its slope.
+    let dormer_lift = 0.25 * (1.0 + 0.25f64).sqrt();
     let (eave, ridge) = (3.5 + lift + 0.8, 3.5 + lift + 0.8 + 0.5);
     let front = visible_lines(&scene, &OrthoView::elevation([0.0, 1.0]).unwrap());
     let own: Vec<_> = front.iter().filter(|l| l.kind == ArchKind::Dormer).collect();
     let points = || own.iter().flat_map(|l| [l.a, l.b]);
     let top = points().map(|p| p[1]).fold(f64::MIN, f64::max);
-    assert!((top - (ridge + lift)).abs() < 2e-3, "{top} for the ridge at {ridge}");
+    assert!((top - (ridge + dormer_lift)).abs() < 2e-3, "{top} for the ridge at {ridge}");
     assert!(points().all(|p| (4.0..8.0).contains(&p[0]) && p[1] > 3.4), "it stays over its place on the roof");
     // The glass sits in the front wall, under the eave.
     assert!(points().any(|p| (p[0] - 6.0).abs() < 1.0 && p[1] < eave - 0.05), "the window shows");

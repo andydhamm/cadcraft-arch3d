@@ -121,7 +121,7 @@ fn the_two_roofs_never_overlap_and_leave_no_gap() {
                 let p = v(4.0317 + 0.0571 * f64::from(i), 0.7123 + 0.0533 * f64::from(j));
                 let l = b.frame.local(p);
                 let (under, top) = (b.main_at_local(l), b.main_at_local(l) + b.lift_at(l.y));
-                let over: Vec<f64> = b.facets.iter().filter(|(r, _, _)| holds(r, l)).map(|(_, z, _)| z.at(l)).collect();
+                let over: Vec<f64> = b.facets.iter().filter(|f| holds(&f.under_ring, l)).map(|f| f.under.at(l)).collect();
                 assert!(over.len() <= 1, "{kind:?}: two facets over {l:?}");
                 let rest: Vec<(f64, f64)> = b.rest.iter().filter(|q| holds(&q.ring, l)).map(|q| (q.under.at(l), q.top.at(l))).collect();
                 if !holds(&b.hole, p) {
@@ -165,7 +165,7 @@ fn a_gable_dormer_bends_with_the_roof() {
     assert_eq!(b.main.len(), 2, "one piece per stretch of the profile");
     assert!(near(b.main[0].hi, 1.2666666666666666 - 0.6), "the bend in frame coordinates");
     assert!(near(b.main_at_local(v(0.0, 0.0)), 3.8666666666666667));
-    assert!(b.facets.len() >= 4, "each side of the dormer is cut at the bend: {}", b.facets.len());
+    assert_eq!(b.facets.len(), 2, "one facet per slope, cut at the bend: {}", b.facets.len());
     let at_bend: Vec<_> = b.hole.iter().filter(|p| (p.y - 1.2666666666666666).abs() < 1e-6).collect();
     assert!(at_bend.iter().any(|p| p.x < 5.0) && at_bend.iter().any(|p| p.x > 5.0), "a corner pair at the bend: {at_bend:?}");
     let back = b.hole.iter().find(|p| (p.x - 5.0).abs() < 1e-6).unwrap();
@@ -181,6 +181,78 @@ fn a_gable_dormer_bends_with_the_roof() {
     assert_eq!(b.main.len(), 2);
     assert!(near(b.main_at_local(v(0.0, 0.0)), 3.7));
     assert!(b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x < 5.0) && b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x > 5.0));
+}
+
+/// One slope of a dormer's roof is one slab of one height on every roof: one facet
+/// per slope, all at the same lift, its top never below the main roof's top and its
+/// underside never below the main roof's underside. On a bent or curved roof the
+/// two outlines differ, each ending on its own line of the main roof.
+#[test]
+fn every_slope_of_a_dormer_is_one_slab_of_one_height() {
+    use cadcraft_doc::arch::DormerKind as K;
+    // (style, rise, kind, at, pitch, wall height, facets)
+    let cases: &[(RoofStyle, f64, K, Vec2, f64, f64, usize)] = &[
+        (RoofStyle::Gable, 6.0, K::Gable, v(5.0, 1.2), 6.0, 0.6, 2),
+        (RoofStyle::Gable, 6.0, K::Hip, v(5.0, 1.2), 6.0, 0.6, 3),
+        (RoofStyle::Gable, 6.0, K::Shed, v(5.0, 1.2), 2.0, 0.6, 1),
+        (RoofStyle::Hip, 6.0, K::Gable, v(5.0, 1.2), 6.0, 0.6, 2),
+        (RoofStyle::Hip, 6.0, K::Hip, v(5.0, 1.2), 6.0, 0.6, 3),
+        (RoofStyle::Hip, 6.0, K::Shed, v(5.0, 1.2), 2.0, 0.6, 1),
+        (RoofStyle::Gambrel, 20.0, K::Gable, v(5.0, 0.6), 6.0, 0.6, 2),
+        (RoofStyle::Gambrel, 20.0, K::Shed, v(5.0, 0.6), 6.0, 0.6, 1),
+        (RoofStyle::Gambrel, 20.0, K::Hip, v(5.0, 2.0), 1.5, 0.6, 3),
+        (RoofStyle::Mansard, 30.0, K::Gable, v(5.0, 0.3), 6.0, 0.6, 2),
+        (RoofStyle::Mansard, 30.0, K::Shed, v(5.0, 0.3), 2.0, 0.6, 1),
+        (RoofStyle::Mansard, 30.0, K::Hip, v(5.0, 1.5), 0.5, 0.24, 3),
+        (RoofStyle::Arched, 6.0, K::Gable, v(5.0, 0.3), 6.0, 0.6, 2),
+        (RoofStyle::Arched, 6.0, K::Hip, v(5.0, 0.3), 6.0, 0.6, 3),
+        (RoofStyle::Arched, 6.0, K::Shed, v(5.0, 0.3), 3.6, 0.6, 1),
+        (RoofStyle::Curved, 6.0, K::Gable, v(5.0, 1.2), 6.0, 0.6, 2),
+        (RoofStyle::Curved, 6.0, K::Hip, v(5.0, 1.2), 6.0, 0.6, 3),
+        (RoofStyle::Curved, 6.0, K::Shed, v(5.0, 1.2), 1.0, 0.6, 1),
+        (RoofStyle::Flat, 6.0, K::Gable, v(5.0, 2.0), 6.0, 1.2, 2),
+        (RoofStyle::Flat, 6.0, K::Hip, v(5.0, 2.0), 6.0, 1.2, 3),
+        (RoofStyle::Flat, 6.0, K::Shed, v(5.0, 2.0), 2.0, 1.2, 1),
+    ];
+    for &(style, rise, kind, at, pitch, wall_height, want) in cases {
+        let m = styled(style, rise);
+        let d = Dormer {
+            at,
+            width: 1.6,
+            pitch,
+            wall_height,
+            window_width: if kind == K::Hip { 0.0 } else { 0.9 },
+            window_height: 0.48,
+            rise: 0.5,
+            ..Dormer::of(kind)
+        };
+        let b = build(&m, &d).unwrap_or_else(|e| panic!("{style:?} {kind:?}: {e}"));
+        assert_eq!(b.facets.len(), want, "{style:?} {kind:?}: one facet per slope");
+        // One thickness, measured square to each slope: every facet of one
+        // slope has the same lift, and it is the main roof's thickness times
+        // the length of that slope.
+        let thickness = b.main[0].lift / (1.0 + b.main[0].under.b * b.main[0].under.b).sqrt();
+        for f in &b.facets {
+            let want_lift = thickness * (1.0 + f.under.a * f.under.a + f.under.b * f.under.b).sqrt();
+            assert!((f.lift - want_lift).abs() < 1e-9, "{style:?} {kind:?}: lift {} of one thickness, want {want_lift}", f.lift);
+        }
+        for f in &b.facets {
+            for p in &f.under_ring {
+                assert!(f.under.at(*p) >= b.main_at_local(*p) - 0.002, "{style:?} {kind:?}: underside below the main roof at {p:?}");
+            }
+            let top = cadcraft_arch::dormer::Linear { c: f.under.c + f.lift, ..f.under };
+            for p in &f.top_ring {
+                assert!((top.at(*p) - (f.under.at(*p) + f.lift)).abs() < 0.0001, "{style:?} {kind:?}: a top point off its one plane at {p:?}");
+                assert!(top.at(*p) >= b.main_top_at(*p) - 0.002, "{style:?} {kind:?}: top below the main roof at {p:?}");
+            }
+        }
+        if kind != K::Hip && matches!(style, RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::Arched | RoofStyle::Curved) {
+            // A gable or shed standing over a bend of the main roof has its two
+            // outlines part where the lifts of the pieces differ. (A hip on the
+            // upper slope stands over one piece, where they agree.)
+            assert!(b.facets.iter().any(|f| f.under_ring != f.top_ring), "{style:?} {kind:?}: the outlines part where the lifts differ");
+        }
+    }
 }
 
 #[test]

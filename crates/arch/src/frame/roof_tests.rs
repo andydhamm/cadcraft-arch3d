@@ -470,13 +470,13 @@ fn a_gable_dormer_has_three_rafters_a_side_and_a_ridge() {
         let facet = built[0]
             .facets
             .iter()
-            .find(|(ring, _, _)| cadcraft_geom::point_in_polygon(ring, built[0].frame.local(mid)))
+            .find(|f| cadcraft_geom::point_in_polygon(&f.under_ring, built[0].frame.local(mid)))
             .expect("a facet over the rafter");
         let local = built[0].frame.local(mid);
         let foot = r.board.tilt.map_or(r.board.z.0, |[f, _]| plane(f, mid));
-        assert!((foot - facet.1.at(local)).abs() < 2e-3, "{} foot {foot} vs facet {}", r.key, facet.1.at(local));
+        assert!((foot - facet.under.at(local)).abs() < 2e-3, "{} foot {foot} vs facet {}", r.key, facet.under.at(local));
         let top = r.board.tilt.map_or(r.board.z.1, |[_, t]| plane(t, mid));
-        assert!(top <= facet.1.at(local) + built[0].lift + 1e-3 && top > foot, "{} top {top} above its facet", r.key);
+        assert!(top <= facet.under.at(local) + facet.lift + 1e-3 && top > foot, "{} top {top} above its facet", r.key);
         assert!(h.roof_notes().any(|n| n.of.framed == Framed::Dormer && n.text.contains("walls")));
     }
     // No dormer member stands in another one.
@@ -532,6 +532,27 @@ fn dormer_roofs_are_framed_on_every_straight_bent_and_flat_main_roof() {
                 assert!(dormer_members(&h, Ridge).is_empty() && dormer_members(&h, Hip).is_empty(), "{style:?} shed: no ridge or hips");
             }
         }
+    }
+}
+
+/// On a bent main roof a shed dormer's rafters run from its eave to the main roof
+/// in one piece each: one length for every rafter, never two short pieces split
+/// at the bend of the roof under it. (A gable's rafters differ by place along
+/// its valleys; a shed's single slope meets the main roof on one line.)
+#[test]
+fn dormer_rafters_on_a_bent_roof_run_eave_to_roof_in_one_piece() {
+    for style in [RoofStyle::Gambrel, RoofStyle::Mansard] {
+        let m = with_dormer(
+            over(&SQUARE, House { style, pitch: 12.0, ..PLAIN }),
+            DormerKind::Shed,
+            &[Vec2::new(4.0, 0.3), Vec2::new(4.0, 1.0), Vec2::new(5.0, 0.3)],
+        );
+        let h = frame(&m);
+        let rafters = dormer_members(&h, Rafter);
+        assert!(rafters.len() >= 3, "{style:?}: {rafters:?}");
+        let lengths: Vec<f64> = rafters.iter().map(|r| r.length).collect();
+        assert!(lengths.iter().all(|l| (l - lengths[0]).abs() < 0.002), "{style:?}: rafters of one size: {lengths:?}");
+        assert!(lengths[0] > 0.3, "{style:?}: a rafter of one piece, not a sliver at the bend, {lengths:?}");
     }
 }
 
