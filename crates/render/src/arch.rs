@@ -10,7 +10,7 @@ use crate::{DPrim, DisplayList, Kind, NO_LAYER, Options};
 
 use cadcraft_doc::arch::curve::WallPath;
 pub use cadcraft_doc::arch::roof_handle;
-use cadcraft_doc::arch::{Opening, OpeningKind, railing_handle, stair_handle};
+use cadcraft_doc::arch::{ObjectStatus, Opening, OpeningKind, PlanViewStage, railing_handle, stair_handle};
 pub use cadcraft_doc::{is_arch_handle, opening_handle, room_handle};
 
 /// Stable proxy handle for an architectural object: arch objects have no entity handle, so
@@ -109,15 +109,52 @@ pub fn build_arch(d: &Drawing, opts: &Options, plotting: bool) -> DisplayList {
     build_arch_with(d, plotting, &crate::arch_plan::plan_annotation(d), Scale::of_model(opts))
 }
 
+/// How a staged plan view draws a wall or opening by its remodel status. `Normal` is the
+/// drawing as it always has been; the other two only choose inks and fills, never geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StageLook {
+    Normal,
+    /// Existing walls grey and hollow, demolished walls dashed and hollow.
+    Demolition,
+    /// Existing walls grey and hollow, new walls filled as usual.
+    NewWork,
+}
+
+/// The stage look of the view being drawn, with the drawing as stored for status lookups:
+/// the staged copy has taken the other side's objects out, so it cannot say what they were.
+struct StageDraw<'a> {
+    look: StageLook,
+    status: Option<&'a cadcraft_doc::arch::ArchModel>,
+}
+
+impl StageDraw<'_> {
+    fn status(&self, kind: &str, id: cadcraft_doc::ArchId) -> Option<ObjectStatus> {
+        self.status.and_then(|m| m.effective_status(kind, id))
+    }
+}
+
+/// Grey for an existing object in a stage view: a true colour, so it stays grey on any layer.
+fn grey_ink() -> crate::Ink {
+    crate::ink(Color::True(Rgb(128, 128, 128)), Color::Index(7), Color::Index(7))
+}
+
 /// [`build_arch`] with the plan annotation given (the active view's, made at `plan_level`) and the scale it is drawn
 /// at.
 pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::plan::PlanAnnotation, scale: Scale) -> DisplayList {
-    // The plan is of the house as it will be: existing and new objects only. Take the copy
-    // once here and draw the staged drawing throughout, so the walls join without the
-    // demolished ones and their openings go with them.
+    // The stage comes from the view being drawn, never from the session: a sheet viewport
+    // sets `active_plan_view` to its own view before calling, so each viewport stages
+    // itself. With no stage the plan is the After house, as before.
+    let stage = cadcraft_arch::plan::active_view(&d.arch).and_then(|v| v.stage);
+    let (staged, look) = match stage {
+        Some(PlanViewStage::AsBuilt) => (Some(cadcraft_arch::stage::as_built_model(&d.arch)), StageLook::Normal),
+        Some(PlanViewStage::Demolition) => (Some(cadcraft_arch::stage::as_built_model(&d.arch)), StageLook::Demolition),
+        Some(PlanViewStage::NewWork) => (cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After), StageLook::NewWork),
+        None => (cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After), StageLook::Normal),
+    };
+    // Statuses are read from the drawing as stored; keep it only for a look that uses them.
+    let status_model = if look == StageLook::Normal { None } else { Some(d.arch.clone()) };
     let mut owned: Option<Drawing> = None;
     let mut owned_ann: Option<cadcraft_arch::plan::PlanAnnotation> = None;
-    let staged = cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After);
     let d = match &staged {
         Some(arch) => {
             let mut staged_drawing = d.clone();
@@ -134,12 +171,13 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
         }
         None => ann,
     };
+    let draw = StageDraw { look, status: status_model.as_ref() };
     let mut list = DisplayList::default();
     // Reference lines sit beneath the wall poché.
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, true);
     let house = crate::arch_framing::shown_frame(d, plotting);
-    push_walls(d, &mut list, plotting, house.as_ref(), scale);
-    push_opening_symbols(d, &mut list, plotting);
+    push_walls(d, &mut list, plotting, house.as_ref(), scale, &draw);
+    push_opening_symbols(d, &mut list, plotting, &draw);
 
     // Plan annotation: labels (room names and the view's extras), then the lines (roof linework
     // and the view's overlays), as `cadcraft_arch::plan::annotate` made them.
@@ -167,7 +205,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
 ///
 /// Poché gaps from openings are only meaningful while the wall poché is drawn, so nothing is drawn
 /// when the wall's layer is off or frozen (or no-plot while plotting).
-fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option<&HouseFrame>, scale: Scale) {
+fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option<&HouseFrame>, scale: Scale, draw: &StageDraw) {
     if arch_layer_skipped(d, "A-WALL", plotting) {
         return;
     }
@@ -185,6 +223,22 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option
         }
         if let Some(plan) = WallPlan::of(wall) {
             let shape = solved.get(&wall.id).copied();
+            if draw.look != StageLook::Normal {
+                // A stage view draws its own look: grey and hollow for what stays, dashed
+                // and hollow for what is demolished, filled as usual for what is new.
+                let (wall_ink, fill, dashed) = match draw.look {
+                    StageLook::Demolition if draw.status("wall", wall.id) == Some(ObjectStatus::Demolish) => (ink, None, true),
+                    StageLook::Demolition | StageLook::NewWork if draw.status("wall", wall.id) != Some(ObjectStatus::New) => {
+                        (grey_ink(), None, false)
+                    }
+                    _ => {
+                        let fill = if thin { crate::arch_framing::shade(d, house, wall, plotting) } else { Some(ink) };
+                        (ink, fill, false)
+                    }
+                };
+                push_wall(d, list, &plan, shape.map(|s| &s.polygon), (&wall_ink, fill.as_ref()), transparency, dashed);
+                continue;
+            }
             if let Some(l) = layers.get(&wall.id)
                 && crate::arch_layers::push_plan_layers(list, arch_handle(wall.id), &ink, l, transparency, scale)
             {
@@ -193,7 +247,7 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option
                 continue;
             }
             let fill = if thin { crate::arch_framing::shade(d, house, wall, plotting) } else { Some(ink) };
-            push_wall(d, list, &plan, shape.map(|s| &s.polygon), (&ink, fill.as_ref()), transparency);
+            push_wall(d, list, &plan, shape.map(|s| &s.polygon), (&ink, fill.as_ref()), transparency, false);
         }
     }
     on_layer(d, list, plotting, "A-WALL");
@@ -273,6 +327,7 @@ fn push_wall(
     solved: Option<&Vec<Vec2>>,
     (ink, fill): (&crate::Ink, Option<&crate::Ink>),
     transparency: u8,
+    dashed: bool,
 ) {
     let wall = plan.wall;
     let handle = arch_handle(wall.id);
@@ -301,13 +356,51 @@ fn push_wall(
     if !closed.is_empty() {
         closed.push(closed[0]);
     }
-    push_polyline_with_transparency(list, handle, ink, &closed, transparency);
+    if dashed {
+        push_dashed_polyline(list, handle, ink, &closed, transparency);
+    } else {
+        push_polyline_with_transparency(list, handle, ink, &closed, transparency);
+    }
 
     // Gap edge outlines: one polyline per side of each cut.
     for u in gaps.iter().flat_map(|&(gs, ge)| [gs, ge]) {
         let edge = [plan.place(u, -plan.half), plan.place(u, plan.half)];
         if edge.iter().all(|p| p.is_finite()) {
-            push_polyline_with_transparency(list, handle, ink, &edge, transparency);
+            if dashed {
+                push_dashed_polyline(list, handle, ink, &edge, transparency);
+            } else {
+                push_polyline_with_transparency(list, handle, ink, &edge, transparency);
+            }
+        }
+    }
+}
+
+/// Dash length and gap of a demolished wall's outline, metres.
+const DASH: f64 = 0.15;
+const GAP: f64 = 0.1;
+/// A line needing more dashes than this is drawn solid.
+const MAX_DASHES: f64 = 10_000.0;
+
+/// `pts` as dash pieces of [`DASH`] metres, each its own prim on `handle` so picking still
+/// resolves to the object. Each straight run dashes from its own start.
+fn push_dashed_polyline(list: &mut DisplayList, handle: Handle, ink: &crate::Ink, pts: &[Vec2], transparency: u8) {
+    let total: f64 = pts.windows(2).map(|w| w[1].dist(w[0])).sum();
+    if !total.is_finite() || total / (DASH + GAP) > MAX_DASHES {
+        push_polyline_with_transparency(list, handle, ink, pts, transparency);
+        return;
+    }
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let len = a.dist(b);
+        if !(len >= 1e-12) || !len.is_finite() {
+            continue;
+        }
+        let dir = (b - a) * (1.0 / len);
+        let mut s = 0.0;
+        while s < len - 1e-12 {
+            let e = (s + DASH).min(len);
+            push_polyline_with_transparency(list, handle, ink, &[a + dir * s, a + dir * e], transparency);
+            s += DASH + GAP;
         }
     }
 }
@@ -336,7 +429,7 @@ pub(crate) fn push_tris(list: &mut DisplayList, handle: Handle, ink: &crate::Ink
 
 /// Opening symbols: each opening emits its generated 2D plan symbol,
 /// tagged with the opening's proxy handle so picking and selection work.
-fn push_opening_symbols(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+fn push_opening_symbols(d: &Drawing, list: &mut DisplayList, plotting: bool, draw: &StageDraw) {
     for o in &d.arch.openings {
         // An opening sits on its host wall's base level.
         let host_level = d.arch.wall(o.host).map_or(0, |w| w.base_level);
@@ -350,8 +443,18 @@ fn push_opening_symbols(d: &Drawing, list: &mut DisplayList, plotting: bool) {
         let sym_layer = d.layer(&sym.layer).map(|l| l.color).unwrap_or(Color::Index(7));
         let sym_ink = crate::ink(Color::ByLayer, sym_layer, Color::Index(7));
         let sym_t = layer_transparency(d, &sym.layer);
+        // A stage view greys what stays and dashes what is demolished, as for walls.
+        let (open_ink, dashed) = match draw.look {
+            StageLook::Demolition if draw.status("opening", o.id) == Some(ObjectStatus::Demolish) => (sym_ink, true),
+            StageLook::Demolition | StageLook::NewWork if draw.status("opening", o.id) != Some(ObjectStatus::New) => (grey_ink(), false),
+            _ => (sym_ink, false),
+        };
         for poly in sym.polylines.iter().filter(|p| p.len() >= 2) {
-            push_polyline_with_transparency(list, opening_handle(o.id), &sym_ink, poly, sym_t);
+            if dashed {
+                push_dashed_polyline(list, opening_handle(o.id), &open_ink, poly, sym_t);
+            } else {
+                push_polyline_with_transparency(list, opening_handle(o.id), &open_ink, poly, sym_t);
+            }
         }
         on_layer(d, list, plotting, &sym.layer);
     }
@@ -2859,5 +2962,85 @@ mod tests {
         d.touch_arch();
         let list = build_arch(&d, &Options::default(), false);
         assert!(list.prims.is_empty(), "NaN thickness wall should be skipped");
+    }
+
+    /// House H with W (w4) demolished and a new wall (w5) at x = 3, and one stage view open.
+    fn staged_house(stage: cadcraft_doc::arch::PlanViewStage) -> Drawing {
+        let mut d = Drawing::new_metric();
+        for (a, b) in [((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 8.0)), ((10.0, 8.0), (0.0, 8.0)), ((0.0, 8.0), (0.0, 0.0))] {
+            d.arch.add_wall(wall(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), 0.2));
+        }
+        d.arch.add_wall(wall(Vec2::new(6.0, 0.0), Vec2::new(6.0, 8.0), 0.2));
+        d.arch.add_wall(wall(Vec2::new(3.0, 0.0), Vec2::new(3.0, 8.0), 0.2));
+        d.arch.set_status("wall", ArchId(4), Some(ObjectStatus::Demolish));
+        d.arch.set_status("wall", ArchId(5), Some(ObjectStatus::New));
+        d.arch.plan_views.push(cadcraft_doc::arch::PlanView { name: "Stage".into(), stage: Some(stage), ..Default::default() });
+        d.arch.active_plan_view = Some("Stage".into());
+        d.touch_arch();
+        d
+    }
+
+    fn prims_for<'a>(list: &'a DisplayList, id: ArchId) -> Vec<&'a DPrim> {
+        list.prims.iter().filter(|p| p.handle == arch_handle(id)).collect()
+    }
+
+    #[test]
+    fn demolition_dashes_the_demolished_wall_and_greys_the_rest() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let d = staged_house(PlanViewStage::Demolition);
+        let list = build_arch(&d, &Options::default(), false);
+        let w4 = prims_for(&list, ArchId(4));
+        assert!(w4.len() > 20, "the demolished wall is dash pieces, each pickable: {}", w4.len());
+        assert!(w4.iter().all(|p| p.kind == Kind::Polyline && p.len == 2), "demolished outline is dashes, not a solid ring");
+        let w0 = prims_for(&list, ArchId(0));
+        assert!(w0.iter().any(|p| p.kind == Kind::Polyline && p.color == Rgb(128, 128, 128)), "existing walls are grey");
+        assert!(w0.iter().all(|p| p.kind != Kind::Tris) && w4.iter().all(|p| p.kind != Kind::Tris), "stage walls are hollow");
+        assert!(prims_for(&list, ArchId(5)).is_empty(), "the new wall is not in the demolition view");
+    }
+
+    #[test]
+    fn new_work_fills_the_new_wall_and_greys_the_rest() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let d = staged_house(PlanViewStage::NewWork);
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(prims_for(&list, ArchId(5)).iter().any(|p| p.kind == Kind::Tris), "the new wall is filled");
+        let w0 = prims_for(&list, ArchId(0));
+        assert!(w0.iter().any(|p| p.kind == Kind::Polyline && p.color == Rgb(128, 128, 128)) && w0.iter().all(|p| p.kind != Kind::Tris));
+        assert!(prims_for(&list, ArchId(4)).is_empty(), "the demolished wall is not in the new view");
+    }
+
+    #[test]
+    fn as_built_draws_the_demolished_wall_solid_and_no_new_wall() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let d = staged_house(PlanViewStage::AsBuilt);
+        let list = build_arch(&d, &Options::default(), false);
+        let w4 = prims_for(&list, ArchId(4));
+        assert!(w4.iter().any(|p| p.kind == Kind::Tris) && w4.iter().any(|p| p.kind == Kind::Polyline && p.len > 2), "as built is the normal look");
+        assert!(prims_for(&list, ArchId(5)).is_empty());
+    }
+
+    #[test]
+    fn a_demolished_door_is_dashed_in_demolition_and_gone_in_new_work() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let mut d = Drawing::new_metric();
+        for (a, b) in [((0.0, 0.0), (10.0, 0.0)), ((10.0, 0.0), (10.0, 8.0)), ((10.0, 8.0), (0.0, 8.0)), ((0.0, 8.0), (0.0, 0.0))] {
+            d.arch.add_wall(wall(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), 0.2));
+        }
+        d.arch.push_opening(Opening::new(ArchId(0), 2.0, 1.0, 2.1, OpeningKind::Door));
+        d.arch.set_status("opening", ArchId(0), Some(ObjectStatus::Demolish));
+        let open = |d: &mut Drawing, stage: PlanViewStage| {
+            d.arch.plan_views.push(cadcraft_doc::arch::PlanView { name: "Stage".into(), stage: Some(stage), ..Default::default() });
+            d.arch.active_plan_view = Some("Stage".into());
+        };
+        open(&mut d, PlanViewStage::Demolition);
+        let list = build_arch(&d, &Options::default(), false);
+        let door: Vec<&DPrim> = list.prims.iter().filter(|p| p.handle == opening_handle(ArchId(0))).collect();
+        assert!(door.len() >= 4 && door.iter().all(|p| p.len == 2), "the demolished door is dashes on its own handle: {}", door.len());
+        d.arch.plan_view_mut("Stage").unwrap().stage = Some(PlanViewStage::NewWork);
+        let list = build_arch(&d, &Options::default(), false);
+        assert!(list.prims.iter().all(|p| p.handle != opening_handle(ArchId(0))), "the demolished door is gone in the new view");
+        // The host wall's outline runs straight across the door's place: one polyline, no gap edges.
+        let w0: Vec<&DPrim> = prims_for(&list, ArchId(0)).into_iter().filter(|p| p.kind == Kind::Polyline).collect();
+        assert_eq!(w0.len(), 1, "a closed wall has only its outline: {}", w0.len());
     }
 }

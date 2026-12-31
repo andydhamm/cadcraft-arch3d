@@ -258,6 +258,18 @@ pub fn opened_level(model: &ArchModel, view: Option<&PlanView>) -> Option<u32> {
     view.and_then(|v| v.level).filter(|l| usize::try_from(*l).is_ok_and(|i| i < model.levels.len())).or(model.plan_level)
 }
 
+/// Everything `view` adds at plan level `level`, from the staged copy of `model` when the
+/// view carries a remodel stage, so its labels are those of the stage, not of the live model.
+pub fn annotate_staged(model: &ArchModel, view: Option<&PlanView>, level: Option<u32>) -> PlanAnnotation {
+    match view.and_then(|v| v.stage) {
+        Some(stage) => {
+            let staged = crate::stage::view_model(model, stage);
+            annotate(&staged, view, level)
+        }
+        None => annotate(model, view, level),
+    }
+}
+
 /// Everything `view` (the plan with no view when `None`) adds at plan level `level`.
 pub fn annotate(model: &ArchModel, view: Option<&PlanView>, level: Option<u32>) -> PlanAnnotation {
     let mut out = PlanAnnotation::default();

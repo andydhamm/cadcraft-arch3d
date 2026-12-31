@@ -11,7 +11,7 @@
 //! `None` when nothing would be taken out — a drawing without marks, or marks that all keep their
 //! objects in this stage — so ordinary drawings pay nothing and come out as before.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, ObjectStatus, RoomType};
+use cadcraft_doc::arch::{ArchId, ArchModel, ObjectStatus, PlanViewStage, RoomType};
 
 /// One stage of a remodel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +116,17 @@ pub fn at_stage(model: &ArchModel, stage: Stage) -> Option<ArchModel> {
         out.remove_room(id);
     }
     Some(out)
+}
+
+/// `model` as the stage a plan view shows. As Built and Demolition both draw the house as it
+/// stood (the look is the renderer's, not the model's); New Work draws the After house.
+/// Objects with no stage of their own (furnishings, lights, trays and dormers) stay as they
+/// are in the drawing, as in [`as_built_model`].
+pub fn view_model(model: &ArchModel, stage: PlanViewStage) -> ArchModel {
+    match stage {
+        PlanViewStage::AsBuilt | PlanViewStage::Demolition => as_built_model(model),
+        PlanViewStage::NewWork => at_stage(model, Stage::After).unwrap_or_else(|| model.clone()),
+    }
 }
 
 /// `model` as the house as built: existing and demolished objects, with the kept rooms and roofs
@@ -252,6 +263,20 @@ mod tests {
         let built = as_built_model(&m);
         assert_eq!(built.walls.len(), 2, "the new wall is out");
         assert_eq!(built.rooms, m.rooms);
+    }
+
+    #[test]
+    fn view_model_stages_as_built_demolition_and_new_work() {
+        use cadcraft_doc::arch::PlanViewStage;
+        let mut m = house();
+        m.push_wall(Wall::new(Vec2::new(3.0, 0.0), Vec2::new(3.0, 8.0), 0.2));
+        m.set_status("wall", ArchId(2), Some(ObjectStatus::Demolish));
+        m.set_status("wall", ArchId(3), Some(ObjectStatus::New));
+        assert_eq!(view_model(&m, PlanViewStage::AsBuilt).walls.len(), 3, "demolished stays, new goes");
+        assert_eq!(view_model(&m, PlanViewStage::Demolition).walls.len(), 3);
+        assert_eq!(view_model(&m, PlanViewStage::NewWork).walls.len(), 3, "new stays, demolished goes");
+        assert!(view_model(&m, PlanViewStage::AsBuilt).wall(ArchId(2)).is_some());
+        assert!(view_model(&m, PlanViewStage::NewWork).wall(ArchId(3)).is_some());
     }
 
     #[test]

@@ -13,8 +13,8 @@
 
 use super::level_ref::level_named;
 use cadcraft_doc::arch::{
-    AnnotationSet, FRAMING_PLAN, LAYER_TITLE, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom,
-    is_frame_layer, template_plan_views, validate_plan_view,
+    AnnotationSet, FRAMING_PLAN, LAYER_TITLE, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, PlanViewStage, ReferenceDisplay,
+    RoomLabelShow, ViewZoom, is_frame_layer, template_plan_views, validate_plan_view,
 };
 use cadcraft_doc::{Drawing, Entity, EntityKind, Layer, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
 use serde_json::{Map, Value, json};
@@ -34,6 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("planview.open", "Open Plan View", run_open).menu(&["Architecture", "Views and Sheets", MENU, "Open Plan View"]),
         CommandSpec::new("planview.close", "Close Plan View", run_close).menu(&["Architecture", "Views and Sheets", MENU, "Close Plan View"]),
         CommandSpec::new("planview.list", "List Plan Views", run_list).menu(&["Architecture", "Views and Sheets", MENU, "List Plan Views"]).noundo(),
+        CommandSpec::new("planview.stages", "Remodel Plan Views", run_stages).menu(&["Architecture", "Views and Sheets", MENU, "Remodel Plan Views"]),
     ]
 }
 
@@ -264,6 +265,7 @@ pub(crate) fn open_plan_view(s: &mut Session, name: &str) -> Result<Value> {
         "planView": v.name,
         "level": d.arch.plan_level,
         "kind": v.kind.key(),
+        "stage": v.stage.map(PlanViewStage::key),
         "layers": { "on": report.on, "off": report.off, "dimmed": report.dimmed },
         "clayer": d.header.str("CLAYER", "0"),
         "open": d.arch.open_plan_views,
@@ -423,6 +425,18 @@ fn parse_fields(cmd: &str, p: &Map<String, Value>, view: &mut PlanView, d: &Draw
                 })
             }
             _ => return Err(bad(cmd, "`zoom` must be \"current\", {center, width, height} or null")),
+        };
+    }
+    if let Some(v) = p.get("stage") {
+        view.stage = match v {
+            Value::Null => None,
+            Value::String(s) => Some(match s.trim().to_ascii_lowercase().as_str() {
+                "asbuilt" => PlanViewStage::AsBuilt,
+                "demolition" => PlanViewStage::Demolition,
+                "new" => PlanViewStage::NewWork,
+                _ => return Err(bad(cmd, format!("`stage` must be asBuilt, demolition or new, not `{s}`"))),
+            }),
+            _ => return Err(bad(cmd, "`stage` must be \"asBuilt\", \"demolition\" or \"new\"")),
         };
     }
     Ok(())
@@ -705,9 +719,53 @@ fn run_close(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
     params_object("planview.list", p)?;
     let d = s.doc()?;
-    let views: Vec<Value> = d.arch.plan_views.iter().map(|v| json!({ "name": v.name, "level": v.level, "kind": v.kind.key() })).collect();
+    let views: Vec<Value> = d
+        .arch
+        .plan_views
+        .iter()
+        .map(|v| json!({ "name": v.name, "level": v.level, "kind": v.kind.key(), "stage": v.stage.map(PlanViewStage::key) }))
+        .collect();
     let mut out = tabs(d);
     out["planViews"] = Value::Array(views);
+    Ok(out)
+}
+
+/// Make the three remodel plan views at once: As Built, Demolition and New Work, each a floor
+/// plan of the same base as Floor Plan, opened with the last one active. Refused whole when a
+/// name is taken or the drawing is full, so a second call never leaves a partial set.
+fn run_stages(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "planview.stages";
+    params_object(CMD, p)?;
+    let d = s.doc()?;
+    let wanted: [(&str, PlanViewStage); 3] =
+        [("As Built", PlanViewStage::AsBuilt), ("Demolition", PlanViewStage::Demolition), ("New Work", PlanViewStage::NewWork)];
+    for (name, _) in &wanted {
+        if d.arch.plan_views.iter().any(|v| same_name(&v.name, name)) {
+            return Err(bad(CMD, format!("`name`: plan view `{name}` already exists")));
+        }
+    }
+    if d.arch.plan_views.len() + wanted.len() > MAX_PLAN_VIEWS {
+        return Err(bad(CMD, format!("a drawing holds at most {MAX_PLAN_VIEWS} plan views")));
+    }
+    let base = d.arch.plan_view("Floor Plan").cloned().unwrap_or_default();
+    let mut views = Vec::with_capacity(wanted.len());
+    for (name, stage) in wanted {
+        let mut view = base.clone();
+        view.name = name.to_string();
+        view.kind = PlanKind::Floor;
+        view.stage = Some(stage);
+        check(CMD, &view, d)?;
+        views.push(view);
+    }
+    let d = s.doc_mut()?;
+    for view in &views {
+        d.arch.plan_views.push(view.clone());
+    }
+    for view in &views {
+        apply_plan_view(d, view);
+    }
+    let mut out = tabs(d);
+    out["planViews"] = json!(views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>());
     Ok(out)
 }
 
@@ -1306,6 +1364,52 @@ mod tests {
     }
 
     #[test]
+    fn planview_stage_round_trips_and_from_keeps_it() {
+        let mut s = session_with_house();
+        s.execute("planview", &json!({ "name": "Demo", "stage": "demolition", "open": false })).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plan_view("Demo").unwrap().stage, Some(PlanViewStage::Demolition));
+        s.execute("planview", &json!({ "name": "Copy", "from": "Demo", "open": false })).unwrap();
+        assert_eq!(s.doc().unwrap().arch.plan_view("Copy").unwrap().stage, Some(PlanViewStage::Demolition));
+        let v = s.execute("planview.list", &json!({})).unwrap();
+        let demo = v["planViews"].as_array().unwrap().iter().find(|v| v["name"] == "Demo").unwrap();
+        assert_eq!(demo["stage"], "demolition");
+        let plain = v["planViews"].as_array().unwrap().iter().find(|v| v["name"] == "Working").unwrap();
+        assert!(plain["stage"].is_null());
+        // A stage on a non-floor plan is refused, and an unknown word too.
+        assert!(s.execute("planview", &json!({ "name": "Roof", "kind": "roof", "stage": "new" })).unwrap_err().to_string().contains("stage"));
+        assert!(s.execute("planview", &json!({ "name": "Bad", "stage": "demolished" })).unwrap_err().to_string().contains("demolished"));
+        assert!(s.execute("planview", &json!({ "name": "Bad", "stage": 3 })).unwrap_err().to_string().contains("stage"));
+        assert!(!s.doc().unwrap().arch.plan_views.iter().any(|v| v.name == "Roof" || v.name == "Bad"));
+    }
+
+    #[test]
+    fn planview_stages_makes_and_opens_all_three() {
+        let mut s = session_with_house();
+        let v = s.execute("planview.stages", &json!({})).unwrap();
+        assert_eq!(v["planViews"], json!(["As Built", "Demolition", "New Work"]));
+        let d = s.doc().unwrap();
+        let stages: Vec<_> = d
+            .arch
+            .plan_views
+            .iter()
+            .filter(|v| ["As Built", "Demolition", "New Work"].contains(&v.name.as_str()))
+            .map(|v| (v.name.as_str(), v.stage))
+            .collect();
+        assert_eq!(
+            stages,
+            vec![
+                ("As Built", Some(PlanViewStage::AsBuilt)),
+                ("Demolition", Some(PlanViewStage::Demolition)),
+                ("New Work", Some(PlanViewStage::NewWork)),
+            ]
+        );
+        assert!(d.arch.open_plan_views.iter().all(|n| ["As Built", "Demolition", "New Work"].contains(&n.as_str())));
+        // A second call refuses whole.
+        assert!(s.execute("planview.stages", &json!({})).unwrap_err().to_string().contains("already exists"));
+        assert_eq!(s.doc().unwrap().arch.plan_views.iter().filter(|v| v.name == "As Built").count(), 1);
+    }
+
+    #[test]
     fn planview_labels_marks_refuses_non_boolean() {
         let mut s = session_with_house();
         let err = s.execute("planview", &json!({ "name": "Marks", "labels": { "marks": "yes" } })).unwrap_err();
@@ -1346,6 +1450,7 @@ mod menu_group_tests {
             ("planview.open", vec!["Architecture", VS, "Plan Views", "Open Plan View"]),
             ("planview.close", vec!["Architecture", VS, "Plan Views", "Close Plan View"]),
             ("planview.list", vec!["Architecture", VS, "Plan Views", "List Plan Views"]),
+            ("planview.stages", vec!["Architecture", VS, "Plan Views", "Remodel Plan Views"]),
             ("framing.plan", vec!["Architecture", VS, "Plan Views", "Framing Plan"]),
         ];
         let specs = crate::cmd::command_specs();
@@ -1372,8 +1477,8 @@ mod menu_group_tests {
                 .iter()
                 .filter(|c| { c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets" && c.menu[2] == "Plan Views" })
                 .count(),
-            7,
-            "the Plan Views submenu should hold 7 commands"
+            8,
+            "the Plan Views submenu should hold 8 commands"
         );
         let immediate_children = direct.len() + submenus.len();
         assert!(immediate_children <= 16, "Views and Sheets must stay within its 16-child limit");
