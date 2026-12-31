@@ -853,7 +853,7 @@ mod tests {
         let last = block.at(Vec2::new(0.0, 0.3));
         assert!(last.overlaps(&block));
 
-        let moved = block.at(under_last(&block, &[last]));
+        let moved = block.at(under_last(&block, &[last.clone()]));
         assert!((moved.anchor.y + 0.11).abs() < 1e-12, "{:?}", moved.anchor);
         assert!(!moved.overlaps(&last));
     }
