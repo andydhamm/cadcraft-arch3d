@@ -37,6 +37,7 @@ pub mod packs;
 pub mod paint;
 pub mod photo;
 pub mod planview;
+pub mod project;
 pub mod remove;
 pub mod roof_shape;
 pub mod roof_trim;
@@ -78,6 +79,7 @@ pub use packs::*;
 pub use paint::*;
 pub use photo::*;
 pub use planview::*;
+pub use project::*;
 pub use remove::*;
 pub use roof_shape::*;
 pub use roof_trim::*;
@@ -2531,6 +2533,9 @@ pub struct ArchModel {
     /// Sheet-set project data.
     #[serde(default, skip_serializing_if = "SheetSet::is_default")]
     pub sheet_set: SheetSet,
+    /// Item names the project browser pins, in the order they were pinned.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_pins: Vec<String>,
     /// The catalog packages the drawing's library items come from, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "packs::read_packs")]
     pub packs: Vec<PlanPack>,
@@ -2619,6 +2624,7 @@ impl Default for ArchModel {
             next_schedule_id: 0,
             sheets: Vec::new(),
             sheet_set: SheetSet::default(),
+            project_pins: Vec::new(),
             packs: Vec::new(),
             sky_luminance: std::collections::BTreeMap::new(),
             plant_species: Vec::new(),
