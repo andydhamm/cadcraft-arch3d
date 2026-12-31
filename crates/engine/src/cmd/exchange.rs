@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("export", "Export...", run_export)
             .menu(&["File", "Export..."])
             .alias(&["exp"])
-            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension), view?: \"v<n>\" (png/svg/pdf of that elevation or section only, framed with a 5 % margin), level?: name|index (the plan of that level; the shown level is restored), planView?: name (the plan as that saved plan view shows it; the session keeps its tabs and layers), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only), background?: white|transparent (SVG only; page background only, opaque entities such as WIPEOUT still paint as before; default white), trueSize?: false (SVG only; width and height in mm at the drawing's own size, no margin, only layers that plot, for laser cutters and other CAM; the units come from INSUNITS, and a unitless drawing counts as mm)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing, and what other programs leave out of the sheets}")
+            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf|glb|obj|ifc (default: the path's extension), view?: \"v<n>\" (png/svg/pdf of that elevation or section only, framed with a 5 % margin), level?: name|index (the plan of that level; the shown level is restored), planView?: name (the plan as that saved plan view shows it; the session keeps its tabs and layers), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only), background?: white|transparent (SVG only; page background only, opaque entities such as WIPEOUT still paint as before; default white), trueSize?: false (SVG only; width and height in mm at the drawing's own size, no margin, only layers that plot, for laser cutters and other CAM; the units come from INSUNITS, and a unitless drawing counts as mm), includeDemolished?: false (IFC only; keep demolished objects in the file, marked DEMOLISH, instead of exporting the house as it will be)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing, and what other programs leave out of the sheets}")
             .noundo(),
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
@@ -354,13 +354,20 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
     if true_size && format != "svg" {
         return Err(bad("export", "`trueSize` applies to SVG files only"));
     }
+    let include_demolished = match p.get("includeDemolished").filter(|v| !v.is_null()) {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad("export", "`includeDemolished` must be true or false"))?,
+    };
+    if include_demolished && format != "ifc" {
+        return Err(bad("export", "`includeDemolished` applies to IFC files only"));
+    }
     super::file::update_room_labels(s)?;
     let state = s.state()?;
     let mut d = state.shown_drawing();
     if drawing_format && let Some(name) = state.edited_key() {
         crate::blockedit::copies::for_export(&mut d, name);
     }
-    let image = ImageOptions { background, true_size: if true_size { Some(1.0 / units_per_mm(&d)) } else { None } };
+    let image = ImageOptions { background, true_size: if true_size { Some(1.0 / units_per_mm(&d)) } else { None }, include_demolished };
     let (bytes, mut notes) = if opts.version.is_some() || opts.binary {
         let w =
             super::file::write_as().ok_or_else(|| bad("export", "exporting at a chosen version or as binary DXF is not available in this build"))?;
@@ -2261,6 +2268,24 @@ mod tests {
         // Since we pass the file name, it returns "<filename>:2"
         let expected = format!("{}:2", path.file_name().unwrap().to_string_lossy());
         assert_eq!(std::fs::read(&path).unwrap(), expected.as_bytes());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn export_include_demolished_is_ifc_only() {
+        let ours = our_hooks();
+        let mut s = session();
+        if !ours {
+            return;
+        }
+        let path = temp("out.ifc");
+        let ps = path.to_string_lossy().to_string();
+        let r = s.execute("export", &json!({ "path": ps, "includeDemolished": true })).unwrap();
+        assert_eq!(r["format"], "ifc");
+        let e = s.execute("export", &json!({ "path": temp("out.dxf"), "includeDemolished": true })).unwrap_err().to_string();
+        assert!(e.contains("includeDemolished") && e.contains("IFC"), "{e}");
+        let e = s.execute("export", &json!({ "path": ps, "includeDemolished": "yes" })).unwrap_err().to_string();
+        assert!(e.contains("includeDemolished"), "{e}");
         let _ = std::fs::remove_file(&path);
     }
 

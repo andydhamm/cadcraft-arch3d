@@ -27,6 +27,7 @@ pub mod patterns;
 mod polyline3d;
 /// The QuickCalc palette.
 pub mod quickcalc;
+mod status_fields;
 mod timber_fields;
 
 pub(crate) type Tool = (Icon, &'static str, &'static str);
@@ -1683,8 +1684,14 @@ fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui, sel: &[cadcraft_engin
     }
     let Some(e) = first else {
         // One architectural object: its own fields, set through its edit command.
+        // Several: only what every one of them has in common, the Status row.
         if let [only] = sel[..] {
             arch_fields::section(ui, app, only, lu, lp);
+        } else if let Some(targets) = status_fields::targets(&d.arch, sel)
+            && let Some((cmd, params)) = status_fields::draw_many(ui, &d.arch, &targets)
+            && let Err(e) = app.run(cmd, params)
+        {
+            app.session.echo(e.to_string());
         }
         if let Some(key) = library_key
             && let Err(e) = crate::library_panel::narrow(app, &key)

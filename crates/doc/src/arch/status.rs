@@ -38,6 +38,17 @@ impl ObjectStatus {
         }
     }
 
+    /// The words a table, CSV or HTML export shows for it, as the legend names the statuses.
+    /// Parameters and JSON keep [`name`](Self::name); only what a person reads in a list uses this.
+    pub fn display(&self) -> &'static str {
+        match self {
+            ObjectStatus::Existing => "Existing",
+            ObjectStatus::Demolish => "To be demolished",
+            ObjectStatus::New => "New",
+            ObjectStatus::Unknown(_) => "unknown",
+        }
+    }
+
     /// Whether this is one of the three statuses this program knows.
     pub fn is_known(&self) -> bool {
         !matches!(self, ObjectStatus::Unknown(_))

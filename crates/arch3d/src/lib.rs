@@ -537,6 +537,12 @@ impl Scene3d {
         }
     }
 
+    /// Build a scene of the model as it stands, demolished objects included: no staging.
+    /// The IFC export with demolished walls asks for it; every other caller stages first.
+    pub fn build_unstaged(model: &ArchModel) -> Scene3d {
+        Self::build_staged(model)
+    }
+
     /// Build a scene from a model that is already the stage to show: no staging is done here.
     fn build_staged(model: &ArchModel) -> Scene3d {
         let mut scene = incremental::Sections::make(model, None).into_scene(model);
