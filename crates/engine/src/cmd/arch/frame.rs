@@ -191,6 +191,27 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
         row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(one).collect());
         row.insert("truncated".to_string(), json!(frame.members().count() > MAX_LISTED));
     }
+    if asked("count") {
+        let rows = cadcraft_arch::frame::count(model, &frame);
+        let list: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                json!({
+                    "key": r.key,
+                    "role": r.role.word(),
+                    "size": r.size.to_string(),
+                    "count": r.count,
+                    "cutLength": r.cut_length,
+                    "totalLength": r.total_length,
+                    "stockLength": r.stock_length,
+                    "tooLong": r.too_long,
+                    "level": r.level,
+                    "ids": r.ids,
+                })
+            })
+            .collect();
+        row.insert("count".to_string(), Value::Array(list));
+    }
     out.insert("framing".to_string(), Value::Object(row));
 }
 
@@ -459,5 +480,38 @@ mod tests {
         s.start("framing").unwrap();
         s.input(Input::Text("Off".into())).unwrap();
         assert!(s.doc().unwrap().arch.frame.is_none());
+    }
+
+    #[test]
+    fn the_count_is_in_the_reply_when_asked_for() {
+        let mut s = house();
+        // No frame yet: count is empty.
+        let r = s.execute("arch.inspect", &json!({ "framing": true, "count": true })).unwrap();
+        assert_eq!(r["framing"]["count"], json!([]));
+
+        // Enable framing.
+        s.execute("framing", &json!({ "enabled": true })).unwrap();
+
+        // Ask for framing and count.
+        let r = s.execute("arch.inspect", &json!({ "framing": true, "count": true })).unwrap();
+        let count = r["framing"]["count"].as_array().expect("count array missing");
+        assert!(!count.is_empty(), "count must have rows when framing is enabled");
+
+        // Check structure of first row.
+        let row = &count[0];
+        assert!(row["key"].is_string(), "key must be a string");
+        assert!(row["role"].is_string(), "role must be a string");
+        assert!(row["size"].is_string(), "size must be a string");
+        assert!(row["count"].is_number(), "count must be a number");
+        assert!(row["cutLength"].is_number() || row["cutLength"].is_null(), "cutLength must be number or null");
+        assert!(row["totalLength"].is_number() || row["totalLength"].is_null(), "totalLength must be number or null");
+        assert!(row["stockLength"].is_number() || row["stockLength"].is_null(), "stockLength must be number or null");
+        assert!(row["tooLong"].is_boolean(), "tooLong must be a boolean");
+        assert!(row["level"].is_number() || row["level"].is_null(), "level must be number or null");
+        assert!(row["ids"].is_array(), "ids must be an array");
+
+        // Count alone (without framing) does nothing.
+        let r = s.execute("arch.inspect", &json!({ "count": true })).unwrap();
+        assert!(r.get("framing").is_none(), "count without framing must not produce framing object");
     }
 }

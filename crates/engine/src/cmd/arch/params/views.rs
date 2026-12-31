@@ -287,6 +287,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("beams", "bool", ""),
             may("framing", "bool", ""),
             may("members", "bool", "with framing: each piece of it"),
+            may("count", "bool", "with framing: the count of the frame, one row for each size and board"),
             may("foundations", "bool", ""),
             may("soffits", "bool", ""),
             may("trays", "bool", ""),
