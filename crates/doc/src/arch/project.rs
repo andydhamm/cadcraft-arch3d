@@ -270,22 +270,6 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
         });
     }
 
-    for (index, layout) in d.layouts.iter().enumerate() {
-        if sheet_names.contains(&layout.name.to_ascii_lowercase()) {
-            continue;
-        }
-        let open = current_layout.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&layout.name));
-        items.push(ProjectItem {
-            item: ProjectRef { kind: ProjectKind::Layout, key: layout.name.clone() },
-            group: ProjectGroup::Sheets,
-            name: layout.name.clone(),
-            note: String::new(),
-            level: None,
-            open,
-            active: open,
-            pinned: false,
-        });
-    }
     for sheet in &d.arch.sheets {
         let open = current_layout.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&sheet.name));
         items.push(ProjectItem {
@@ -293,6 +277,22 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
             group: ProjectGroup::Sheets,
             name: sheet.name.clone(),
             note: sheet_note(sheet),
+            level: None,
+            open,
+            active: open,
+            pinned: false,
+        });
+    }
+    // The layouts that belong to no sheet come after them, in the order the tabs show them.
+    let mut layouts: Vec<&crate::Layout> = d.layouts.iter().filter(|l| !sheet_names.contains(&l.name.to_ascii_lowercase())).collect();
+    layouts.sort_by_key(|l| l.tab_order);
+    for layout in layouts {
+        let open = current_layout.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(&layout.name));
+        items.push(ProjectItem {
+            item: ProjectRef { kind: ProjectKind::Layout, key: layout.name.clone() },
+            group: ProjectGroup::Sheets,
+            name: layout.name.clone(),
+            note: String::new(),
             level: None,
             open,
             active: open,
@@ -398,7 +398,9 @@ fn apply_pins(d: &Drawing, items: Vec<ProjectItem>) -> Vec<ProjectItem> {
             Entry::Occupied(mut occupied) => occupied.get_mut().pinned = true,
             Entry::Vacant(slot) => {
                 if pins.contains(slot.key()) {
-                    slot.insert(item);
+                    let mut pinned = item;
+                    pinned.group = ProjectGroup::Pinned;
+                    slot.insert(pinned);
                 } else {
                     free.push(item);
                 }
@@ -551,6 +553,8 @@ mod tests {
     #[test]
     fn framing_drawings_are_not_among_the_plan_views() {
         let mut d = drawing();
+        // The templates are content of their own; this is about what stands where.
+        d.arch.plan_views.clear();
         plan(&mut d, "Framing", true);
         plan(&mut d, "Floor", false);
         let id = view(&mut d, "Framed view", true);
@@ -567,6 +571,7 @@ mod tests {
     #[test]
     fn a_layout_that_is_a_sheet_is_not_listed_again() {
         let mut d = drawing();
+        d.layouts.clear();
         d.arch.sheets.push(Sheet { name: "A101".into(), number: "1".into(), ..Default::default() });
         d.layouts.push(crate::Layout::new("a101", 0));
         d.layouts.push(crate::Layout::new("Other", 1));
@@ -578,6 +583,7 @@ mod tests {
     #[test]
     fn a_pinned_item_moves_up_and_is_not_in_its_group() {
         let mut d = drawing();
+        d.arch.plan_views.clear();
         plan(&mut d, "Floor", false);
         plan(&mut d, "Roof", false);
         d.arch.project_pins = vec!["plan:Roof".into()];
@@ -609,6 +615,7 @@ mod tests {
     #[test]
     fn hostile_pins_are_passed_over() {
         let mut d = drawing();
+        d.arch.plan_views.clear();
         plan(&mut d, "Floor", false);
         d.arch.levels.push(Level { index: 1, name: "Second".into(), elevation: 2.7, ..Default::default() });
         d.arch.project_pins = vec![
