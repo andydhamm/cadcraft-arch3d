@@ -43,6 +43,7 @@ pub mod roof_shape;
 pub mod roof_trim;
 pub mod shared_map;
 pub mod sheet;
+pub mod shutters;
 pub mod site;
 pub mod status;
 pub mod timber;
@@ -50,6 +51,7 @@ pub mod transform;
 pub mod trim;
 mod validate;
 pub mod wall_type;
+pub mod window_box;
 pub use as_built::*;
 pub use autodim::*;
 pub use backdrop::*;
@@ -85,11 +87,13 @@ pub use roof_shape::*;
 pub use roof_trim::*;
 pub use shared_map::SharedMap;
 pub use sheet::*;
+pub use shutters::*;
 pub use site::*;
 pub use status::*;
 pub use timber::*;
 pub use trim::*;
 pub use wall_type::*;
+pub use window_box::*;
 
 /// A stable identifier for an architectural object.
 ///
@@ -1018,6 +1022,12 @@ pub struct Opening {
     /// The two doors this double door was joined from; `None` for a single door.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<Box<JoinedDoors>>,
+    /// A pair of shutters beside the frame, on the wall's outside face; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shutters: Option<Shutters>,
+    /// The box under the sill, on the wall's outside face; `None` for most openings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_box: Option<WindowBox>,
 }
 
 impl Default for Opening {
@@ -1063,6 +1073,8 @@ impl Default for Opening {
             frame_material: None,
             framing: None,
             joined: None,
+            shutters: None,
+            window_box: None,
         }
     }
 }
@@ -1125,6 +1137,8 @@ impl Opening {
             frame_material: None,
             framing: None,
             joined: None,
+            shutters: None,
+            window_box: None,
         }
     }
 }

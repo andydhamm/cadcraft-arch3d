@@ -143,7 +143,7 @@ fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
         let line = [*p, *q];
         let others = b.facets.iter().enumerate().filter(|(j, _)| *j != k);
         let met: f64 = others.flat_map(|(_, (o, _))| shared(&line, o)).filter(|(r, s)| (*s - *r).dot(*q - *p) > 0.0).map(|(r, s)| r.dist(s)).sum();
-        let clear = [p, q].iter().any(|c| z.at(**c) > b.main.at(**c) + 1e-4);
+        let clear = [p, q].iter().any(|c| z.at(**c) > b.main_at_local(**c) + 1e-4);
         let (len, d) = (p.dist(*q), *q - *p);
         let edge = if met > len * 0.5 || !clear {
             Edge::Closed

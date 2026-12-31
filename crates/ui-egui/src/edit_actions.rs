@@ -322,6 +322,7 @@ mod tests {
                         | Icon::Rotate
                         | Icon::Gear
                         | Icon::Import
+                        | Icon::ArchWindow
                         | Icon::ArchRoof
                 ),
                 "{}: icon",
