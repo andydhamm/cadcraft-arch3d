@@ -120,7 +120,7 @@ fn the_two_roofs_never_overlap_and_leave_no_gap() {
             for j in 0..70 {
                 let p = v(4.0317 + 0.0571 * f64::from(i), 0.7123 + 0.0533 * f64::from(j));
                 let l = b.frame.local(p);
-                let (under, top) = (b.main.at(l), b.main.at(l) + b.lift);
+                let (under, top) = (b.main_at_local(l), b.main_at_local(l) + b.lift_at(l.y));
                 let over: Vec<f64> = b.facets.iter().filter(|(r, _)| holds(r, l)).map(|(_, z)| z.at(l)).collect();
                 assert!(over.len() <= 1, "{kind:?}: two facets over {l:?}");
                 let rest: Vec<(f64, f64)> = b.rest.iter().filter(|q| holds(&q.ring, l)).map(|q| (q.under.at(l), q.top.at(l))).collect();
