@@ -1418,6 +1418,27 @@ in a test, a render, an export and Render This Picture build and draw the comple
 - **Room labels** are placed in the order of the rooms; one that would lie over another moves as little as it can, one alone stays where it was.
 - Drawing aid: nothing is calculated, and the table, the plans and the exports say so.
 
+## Phase 34 plan
+
+## Phase 34: trusses for gable and shed roofs (planned by the operator, 12-30)
+
+- **Each pair of rafters becomes the top chords of a truss.** The rafters are laid out as before, so a truss stands where they stood and the drawn roof cannot move. What carries the roof past the gables, the fascia and the gable walls stay.
+- **Heights rule 27, tried on sections worked out by hand** (wall 0.2 thick, rafters 2x8): the plates and the underside of the bottom chord lie at the ceiling; the heel is the underside of the roof over the outer face of the studs, plus the rafter's upright depth, less the ceiling.
+
+  | Section | Span | Heel | Upright at the bearing | Chord's end |
+  |---|---:|---:|---:|---:|
+  | 7 m, 6/12, walls 2.7, ceiling 2.4 | 7.106 | 0.529 | 0.235 | whole |
+  | 7 m, 6/12, walls 2.4 | 7.106 | 0.229 | none | cut to 23.5 mm |
+  | 7 m, 3/12, walls 2.4 | 7.106 | 0.201 | none | cut to 11.8 mm |
+  | 4.4 m, 8/12, walls 2.7 | 4.506 | 0.553 | 0.242 | whole |
+  | 12 m, 4/12, walls 2.7 and 0.25 thick | 12.056 | 0.526 | 0.243 | whole |
+
+  The rule holds where the ceiling is no higher than the roof's underside at the studs. A ceiling over the eave (a storey and a half) keeps its rafters.
+- **All or nothing for one roof.** A roof with a hip, a valley, a dormer, another roof in its way, ceilings at different heights or a skylight wider than the distance between trusses keeps its rafters, and the note says why. Mixing both in one roof would need plates at two heights in one wall.
+- **A scissor truss stands on the plates the rafters had**, its bottom chord at half the slope. The drawn vault follows the roof, so the bottom chord hangs under it: the frame shows the truss, the finished room stays as drawn.
+- **A truss is one piece**: `Member.truss` names the whole; count, table, IFC and changes by hand go by it. Its webs have ids and cannot be changed alone.
+- Kinds by span: king post to 5 m, fink to 10 m, howe to 18 m. Layout rules, not a calculation; every drawing, table and export says so.
+
 ## Phase 45: sheets and ready-made rooms
 
 What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
