@@ -36,6 +36,8 @@ pub mod clipboard;
 pub mod closing;
 pub mod cmdline;
 pub mod context_menu;
+/// The one table of what can be done with what is selected (phase 35).
+pub(crate) mod edit_actions;
 pub mod control;
 pub mod credits;
 pub mod dialogs;

@@ -96,6 +96,21 @@
 	Roof Plane	Площина даху
 	Stretch Wall	Розтянути стіну
 	Move Wall	Перемістити стіну
+	Settings	Налаштування
+	Hardware	Фурнітура
+	The hardware this door is fitted with	Фурнітура, установлену на цих дверях
+	This door has no hardware	Ці двері не мають фурнітури
+	Whether this wall ends in a gable	Чи закінчується ця стіна фронтоном
+	Gable End works on one wall at a time	Фронтон діє лише на одну стіну за раз
+	Select one object	Вибрати один об'єкт
+	Open the Properties of the selection	Відкрити властивості вибраного
+	Copy the selected objects	Копіювати вибрані об'єкти
+	Move the selected objects	Перемістити вибрані об'єкти
+	Delete the selected objects	Видалити вибрані об'єкти
+	Save what is selected as the drawing's default of its kind	Зберегти вибране як типове значення цього типу в кресленні
+	Turn the furnishing	Повернути меблі
+	Replace from Library	Замінити з бібліотеки
+	Replace the furnishing with another item from the library	Замінити меблі іншим елементом із бібліотеки
 	Apply to:	Застосувати до:
 	Apply true color	Застосувати колір RGB
 	Arc	Дуга
