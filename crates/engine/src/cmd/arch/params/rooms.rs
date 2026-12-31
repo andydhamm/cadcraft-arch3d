@@ -22,6 +22,19 @@ pub(super) const TABLES: &[ParamTable] = &[
         "",
     ),
     table(
+        "room.furnish",
+        &[&[
+            must("room", "\"r0\"|name", ""),
+            must("set", "\"kitchen-l\"", "see room.furnish.list"),
+            may("level", "name|index", ""),
+            may("turn", "0|90|180|270", "back wall at the plan's lower, right, upper or left side; default: the best"),
+            may("mirrored", "bool", "default: the best"),
+            may("replace", "bool", "take the room's furniture away first"),
+        ]],
+        "",
+    ),
+    table("room.furnish.list", &[], ""),
+    table(
         "room.edit",
         &[&[
             must("id", "\"r0\"", ""),

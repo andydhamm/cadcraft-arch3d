@@ -1,4 +1,4 @@
-use cadcraft_geom::Mat3;
+use cadcraft_geom::{Bounds2, Mat3};
 
 use super::common::{Handle, RawTag};
 use super::{Color, Deserialize, Serialize, Vec2, Vec3, standard, yes};
@@ -224,6 +224,49 @@ pub struct TableCell {
     /// `None`: its cell style's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_height: Option<f64>,
+    /// Lines drawn in the cell in place of its text, which stays as what they mean.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing: Option<CellDrawing>,
+}
+
+/// What is drawn in a table cell, as large as the cell's margins let it be: lines, or a square of one colour with a
+/// picture over it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CellDrawing {
+    /// Polylines around the origin; the longer side of them all is 1.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<Vec<Vec2>>,
+    /// The square's colour, the average of its picture.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<[u8; 3]>,
+    /// The picture's name among the drawing's rasters. Where it isn't loaded the colour shows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+impl CellDrawing {
+    /// `lines` moved and scaled evenly to a longer side of 1. `None` when they have no size or a point is not finite.
+    pub fn fitted(lines: &[Vec<Vec2>]) -> Option<CellDrawing> {
+        if !lines.iter().flatten().all(|p| p.is_finite()) {
+            return None;
+        }
+        let mut b = Bounds2::EMPTY;
+        lines.iter().flatten().for_each(|p| b.add(*p));
+        let size = b.width().max(b.height());
+        if b.is_empty() || !size.is_finite() || size <= 1e-9 {
+            return None;
+        }
+        let c = b.center();
+        Some(CellDrawing { lines: lines.iter().map(|l| l.iter().map(|p| (*p - c) * (1.0 / size)).collect()).collect(), ..CellDrawing::default() })
+    }
+
+    /// The width and height of the lines.
+    pub fn size(&self) -> Vec2 {
+        let mut b = Bounds2::EMPTY;
+        self.lines.iter().flatten().for_each(|p| b.add(*p));
+        if b.is_empty() { Vec2::ZERO } else { Vec2::new(b.width(), b.height()) }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

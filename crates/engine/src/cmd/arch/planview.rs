@@ -616,6 +616,9 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
             *t = view.name.clone();
         }
     }
+    for name in d.arch.schedules.iter_mut().filter_map(|x| x.view.as_mut()).filter(|n| same_name(n, &old_name)) {
+        *name = view.name.clone();
+    }
     if was_active {
         d.arch.active_plan_view = Some(view.name.clone());
         apply_plan_view(d, &view);
@@ -651,6 +654,10 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
         .position(|v| same_name(&v.name, &name))
         .ok_or_else(|| bad(CMD, format!("`name`: no plan view `{}`", name.trim())))?;
     let deleted = d.arch.plan_views.get(index).map(|v| v.name.clone()).unwrap_or_default();
+    if let Some(legend) = d.arch.schedules.iter().find(|x| x.view.as_deref().is_some_and(|n| same_name(n, &deleted))) {
+        let (name, id) = (&legend.name, legend.id.0);
+        return Err(bad(CMD, format!("the legend `{name}` (sc{id}) shows the symbols of `{deleted}`: delete it or give it another view first")));
+    }
     let d = s.doc_mut()?;
     let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &deleted));
     d.arch.plan_views.remove(index);
@@ -1352,12 +1359,12 @@ mod menu_group_tests {
     }
 
     #[test]
-    fn views_and_sheets_level_holds_fourteen_commands_and_the_plan_views_submenu() {
+    fn views_and_sheets_level_holds_fifteen_commands_and_the_plan_views_submenu() {
         let specs = crate::cmd::command_specs();
         let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
         let submenus: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
-        assert_eq!(direct.len(), 14, "the Views and Sheets level should hold 14 commands");
+        assert_eq!(direct.len(), 15, "the Views and Sheets level should hold 15 commands");
         assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
         assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
         assert_eq!(
@@ -1391,6 +1398,7 @@ mod menu_group_tests {
             "Delete Sheet",
             "List Sheets",
             "Open Sheet",
+            "Remake Picture",
             "Project Information",
         ]
         .iter()

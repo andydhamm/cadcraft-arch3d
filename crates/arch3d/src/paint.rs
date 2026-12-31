@@ -565,6 +565,24 @@ pub(crate) fn add_images(model: &ArchModel, scene: &mut Scene3d, def: &MaterialD
     }
 }
 
+/// What `surface` shows: its paint with the tint in it, else its own material.
+pub(crate) fn surface_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) -> MaterialDef {
+    let paint = model.paints.get(&surface.key());
+    let mut def = match paint.and_then(|p| p.material.as_ref()) {
+        Some(m) => ref_def(model, m),
+        None => unpainted_def(model, scene, surface),
+    };
+    if let Some(t) = paint.and_then(|p| p.tint) {
+        let l = srgb_to_linear(t);
+        def.base_color = [def.base_color[0] * l[0], def.base_color[1] * l[1], def.base_color[2] * l[2], def.base_color[3]];
+        if def.texture.is_some() {
+            def.mean_color = [def.mean_color[0] * l[0], def.mean_color[1] * l[1], def.mean_color[2] * l[2], def.mean_color[3]];
+        }
+        def.tint = Some(t);
+    }
+    def
+}
+
 /// Add the [`MaterialDef`] (and images) of every `paint:` mesh in `scene`.
 pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
     let meshes = scene.meshes.iter().chain(&scene.horizon);
@@ -575,21 +593,10 @@ pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
         let Some(surface) = name.strip_prefix("paint:").and_then(Surface::parse) else {
             continue;
         };
-        let Some(paint) = model.paints.get(&surface.key()) else {
+        if !model.paints.contains_key(&surface.key()) {
             continue;
-        };
-        let mut def = match &paint.material {
-            Some(m) => ref_def(model, m),
-            None => unpainted_def(model, Some(scene), &surface),
-        };
-        if let Some(t) = paint.tint {
-            let l = srgb_to_linear(t);
-            def.base_color = [def.base_color[0] * l[0], def.base_color[1] * l[1], def.base_color[2] * l[2], def.base_color[3]];
-            if def.texture.is_some() {
-                def.mean_color = [def.mean_color[0] * l[0], def.mean_color[1] * l[1], def.mean_color[2] * l[2], def.mean_color[3]];
-            }
-            def.tint = Some(t);
         }
+        let def = surface_def(model, Some(scene), &surface);
         add_images(model, scene, &def);
         scene.materials.insert(name, def);
     }

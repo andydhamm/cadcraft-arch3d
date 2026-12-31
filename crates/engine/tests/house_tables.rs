@@ -193,6 +193,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("moldingline.edit", json!({"id": "ml0"})),
         ("moldingline.delete", json!({"id": "ml0"})),
         ("roomdetect", json!({})),
+        ("room.furnish", json!({"room": "r0", "set": "bath-shower", "level": 0, "turn": 90, "mirrored": true, "replace": true})),
+        ("room.furnish.list", json!({})),
         ("room.label", json!({"id": "r0", "labelArea": "standard"})),
         ("level", json!({"above": 1})),
         ("level", json!({"below": 0})),
@@ -455,6 +457,9 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("planview.close", json!({"name": "Floor Plan"})),
         ("planview.list", json!({})),
         ("viewsheet", json!({"views": ["v0"], "paper": "ISO A0"})),
+        ("view.note", json!({"sheet": "P1", "picture": 1, "text": "Note", "at": [0.5, 0.5]})),
+        ("view.note.delete", json!({"sheet": "P1", "picture": 1, "id": "n0"})),
+        ("sheet.picture", json!({"sheet": "P1", "picture": 1, "width": 100, "pixels": [64, 32]})),
         ("sheet", json!({"name": "A2", "views": [{"view": "Extra", "scale": 200}]})),
         ("sheet", json!({"name": "A2", "views": [{"camera": "Front"}]})),
         ("sheet", json!({"name": "A2", "view": "v0", "scale": 200})),
@@ -469,6 +474,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("schedule", json!({"kind": "door", "at": [20, 20]})),
         ("schedule.edit", json!({"id": "sc0"})),
         ("schedule.delete", json!({"id": "sc0"})),
+        ("schedule", json!({"kind": "legend", "view": "all", "at": [20, 20]})),
+        ("schedule", json!({"kind": "material", "room": "all", "at": [30, 20]})),
         ("project.info", json!({"name": "House"})),
         ("dimauto", json!({})),
         ("dimdrive", json!({"dimension": dimension(), "value": 2.5, "object": "o0"})),
@@ -647,12 +654,15 @@ fn session() -> Session {
         let mut hooks = RenderHooks::new(rendered, RenderStats::default);
         hooks.illuminance = Some(lit);
         set_render_hooks(hooks);
+        cadcraft_engine::cmd::file::set_image_decoder(|b| cadcraft_io::raster::decode(b).map_err(|e| e.to_string()));
     });
     let mut s = house();
     for (name, thickness) in [("Mine", 0.2), ("Low", 0.3)] {
         s.execute("walltype", &json!({"name": name, "layers": [{"material": "wood", "thickness": thickness, "function": "structure"}]})).unwrap();
     }
     fill_library(&mut s);
+    s.execute("sheet", &json!({"name": "P1", "views": [{"camera": "Front", "width": 90, "pixels": [48, 32]}]})).unwrap();
+    s.execute("view.note", &json!({"sheet": "P1", "text": "Old", "at": [0.2, 0.2]})).unwrap();
     s
 }
 

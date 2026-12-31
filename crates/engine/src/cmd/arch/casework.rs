@@ -27,7 +27,7 @@ use crate::{Result, Session};
 const MAX_RUN: usize = 32;
 
 const CABINET_KINDS: [(&str, CabinetKind); 3] = [("base", CabinetKind::Base), ("wall", CabinetKind::Wall), ("tall", CabinetKind::Tall)];
-const FIXTURE_KINDS: [(&str, FixtureKind); 23] = [
+pub(super) const FIXTURE_KINDS: [(&str, FixtureKind); 23] = [
     ("sink", FixtureKind::Sink),
     ("lavatory", FixtureKind::Lavatory),
     ("toilet", FixtureKind::Toilet),
@@ -280,6 +280,17 @@ fn set<T>(target: &mut T, value: Option<T>) {
     }
 }
 
+/// The plan point a fixture's centre occupies.
+///
+/// The stored position is the middle of the fixture's back edge; its centre is half a depth in
+/// front of that point along its own rotation. A sink-base decision reads this, so the formula is
+/// explicit and follows the same rotation convention as the cabinet helpers.
+fn fixture_plan_centre(f: &Fixture) -> [f64; 2] {
+    let (sin, cos) = f.rotation.to_radians().sin_cos();
+    let v = f.depth / 2.0;
+    [f.position.x - sin * v, f.position.y + cos * v]
+}
+
 // ---------- cabinet ----------
 
 fn run_cabinet(session: &mut Session, params: &Value) -> Result<Value> {
@@ -521,11 +532,7 @@ fn run_fixture(session: &mut Session, params: &Value) -> Result<Value> {
 
     // A sink or lavatory over exactly one base cabinet makes that cabinet a sink base.
     let sink_host = matches!(fx.kind, FixtureKind::Sink | FixtureKind::Lavatory)
-        .then(|| {
-            let (s, co) = fx.rotation.to_radians().sin_cos();
-            let v = fx.depth / 2.0;
-            base_cabinet_under(&doc.arch, fx.level, [fx.position.x - s * v, fx.position.y + co * v])
-        })
+        .then(|| base_cabinet_under(&doc.arch, fx.level, fixture_plan_centre(&fx)))
         .flatten();
     let mut d = session.doc_mut()?;
     d.ensure_layer(fixture_layer(fx.kind));
@@ -2085,5 +2092,399 @@ mod tests {
         assert_eq!(after["cabinets"][0]["hinges"], before["cabinets"][0]["hinges"]);
         assert_eq!(after["cabinets"][0]["latches"], before["cabinets"][0]["latches"]);
         assert!(before["cabinets"][0]["hinges"].as_u64().is_some_and(|n| n >= 2), "{before}");
+    }
+
+    #[test]
+    fn a_sink_on_a_rotated_base_marks_it() {
+        let mut s = Session::new();
+        let cab = Cabinet {
+            kind: CabinetKind::Base,
+            position: Vec2::new(1.0, 1.0),
+            rotation: 90.0,
+            width: 0.6,
+            depth: 0.6,
+            counter: true,
+            ..Cabinet::default()
+        };
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        // The fixture's own centre is depth/2 in front of its position. That point lies on the
+        // rotated cabinet's footprint, not on the cabinet origin.
+        let r = run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.7, 1.0], "rotation": 0.0, "width": 0.6, "depth": 0.6 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn a_sink_over_a_wall_cabinet_marks_nothing() {
+        let mut s = Session::new();
+        let cab = Cabinet { kind: CabinetKind::Wall, position: Vec2::new(1.0, 1.0), width: 0.6, depth: 0.6, ..Cabinet::default() };
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        let r = run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.0, 1.0], "rotation": 0.0, "width": 0.5, "depth": 0.6 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn a_sink_on_one_level_does_not_mark_a_base_on_another() {
+        let mut s = Session::new();
+        let mut cab =
+            Cabinet { kind: CabinetKind::Base, level: 1, position: Vec2::new(1.0, 1.0), width: 0.6, depth: 0.6, counter: true, ..Cabinet::default() };
+        cab.elevation = 0.0;
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        let r = run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "rotation": 0.0, "width": 0.6, "depth": 0.6, "level": 0 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn sink_base_edit_refuses_a_wall_cabinet_by_name() {
+        let mut s = Session::new();
+        let cab = Cabinet { kind: CabinetKind::Wall, position: Vec2::new(1.0, 1.0), width: 0.6, depth: 0.6, ..Cabinet::default() };
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(cab);
+            d.touch_arch();
+        }
+
+        let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb0", "sinkBase": true })).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(msg.contains("sinkBase"), "{msg}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn sink_base_field_refuses_wall_and_tall_cabinets_by_name() {
+        let mut s = session();
+        assert!(run(&mut s, "cabinet", json!({ "kind": "wall", "at": [1.0, 1.0] })).is_ok());
+        assert!(run(&mut s, "cabinet", json!({ "kind": "tall", "at": [2.0, 1.0] })).is_ok());
+        for id in ["cb0", "cb1"] {
+            let msg = run(&mut s, "cabinet.edit", json!({ "id": id, "sinkBase": true })).err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(msg.contains("sinkBase"), "{id}: {msg}");
+        }
+        assert!(cabinets(&s).iter().all(|c| !c.sink_base));
+    }
+
+    #[test]
+    fn a_cleared_sink_base_stays_cleared_through_an_unrelated_edit() {
+        let mut s = session();
+        assert!(run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "sinkBase": true })).is_ok());
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "sinkBase": false })).is_ok());
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "height": 0.9 })).is_ok());
+        assert!(run(&mut s, "cabinet.edit", json!({ "id": "cb0", "rotation": 15.0 })).is_ok());
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    #[test]
+    fn a_sink_marks_bases_only_on_its_own_level() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.levels.push(cadcraft_doc::arch::Level {
+                index: 1,
+                name: "Level 2".to_string(),
+                elevation: 2.7,
+                ..cadcraft_doc::arch::Level::default()
+            });
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                level: 1,
+                position: Vec2::new(1.0, 1.0),
+                width: 0.6,
+                depth: 0.6,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                level: 0,
+                position: Vec2::new(2.0, 1.0),
+                width: 0.6,
+                depth: 0.6,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+
+        assert!(run(&mut s, "fixture", json!({ "kind": "sink", "at": [2.0, 1.0], "level": 0 })).is_ok());
+        let rows = cabinets(&s);
+        assert!(!rows.first().is_some_and(|c| c.sink_base), "the level-1 base is not under the level-0 sink");
+        assert!(rows.get(1).is_some_and(|c| c.sink_base));
+
+        assert!(run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.0, 1.0], "level": 1 })).is_ok());
+        let rows = cabinets(&s);
+        assert!(rows.first().is_some_and(|c| c.sink_base));
+        assert!(rows.get(1).is_some_and(|c| c.sink_base));
+    }
+
+    /// A sink whose centre is at the very edge of a base cabinet marks it, and one whose centre is
+    /// just past that edge marks nothing; the mark is the cabinet the sink stands on.
+    #[test]
+    fn a_sink_at_the_edge_of_a_base_marks_it_and_just_past_does_not() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        // A second base at x = 3.0 leaves the first one's edge at x = 1.3 shared by nobody.
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [3.0, 1.0] })).unwrap();
+        // The base cabinet spans x 0.7..1.3 with its back edge at y = 1.0.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.7, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the sink is on the cabinet's own edge");
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [0.66, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    /// The far edge of a base cabinet marks it too, and a centre a little past that edge marks
+    /// nothing: the footprint is closed on both sides and the mark names the cabinet under it.
+    #[test]
+    fn a_sink_at_the_far_edge_of_a_base_marks_it_and_just_past_does_not() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        // The base spans x 0.7..1.3; its centre line is at y = 1.3.
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.3, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the sink is on the cabinet's far edge");
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.34, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true], "just past the edge marks nothing");
+    }
+
+    /// The sink base belongs to a base cabinet alone, so editing the cabinet into another kind
+    /// clears the mark and the row reports what is stored.
+    #[test]
+    fn a_kind_change_clears_the_sink_base_and_the_row_reports_it() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0] })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        // A wall cabinet has no counter, so the edit asks for one; the kind change clears the mark.
+        run(&mut s, "cabinet.edit", json!({ "id": "cb0", "kind": "wall", "counter": false })).unwrap();
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base), "a wall cabinet is no sink base");
+        let rows = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(rows["cabinets"][0]["sinkBase"], json!(false), "{rows}");
+    }
+
+    /// Moving a sink away from the base it marked leaves the mark: only a deletion or a kind change
+    /// of the cabinet could clear it, and neither happens here. The row still reports it.
+    #[test]
+    fn a_sink_edit_away_from_the_base_does_not_clear_it() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        run(&mut s, "fixture.edit", json!({ "id": "fx0", "at": [9.0, 9.0] })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the mark is stored, not derived");
+        let rows = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(rows["cabinets"][0]["sinkBase"], json!(true), "{rows}");
+    }
+
+    /// A sink centred on the middle cabinet of a three-cabinet run marks that cabinet alone: the
+    /// neighbours' footprints are on either side of it and the shared edges are not near it.
+    #[test]
+    fn a_sink_centred_in_the_middle_of_a_run_marks_that_cabinet_only() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "widths": [0.6, 0.6, 0.6] })).unwrap();
+        // The run spans x 0.7..2.5, sharing edges at 1.3 and 1.9; the middle one is 1.3..1.9.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.6, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![false, true, false]);
+    }
+
+    /// A sink base cabinet with no depth at all still takes the mark when the sink's centre lies on
+    /// its footprint's zero-thickness band, so a degenerate cabinet does not lose the mark.
+    #[test]
+    fn a_zero_depth_base_cabinet_takes_the_mark() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                position: Vec2::new(1.0, 1.0),
+                width: 0.6,
+                depth: 0.0,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+        // The fixture's centre is depth/2 in front of its position, so a 0.6 m deep sink clicked at
+        // (1.0, 0.7) has its centre on the zero-depth cabinet's own footprint line.
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 0.7], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+    }
+
+    /// A filler is a base cabinet like any other, so a sink whose centre lies on its footprint marks
+    /// it: the mark follows the stored kind, never the cabinet's role in a run.
+    #[test]
+    fn a_sink_over_a_filler_base_marks_it() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                position: Vec2::new(1.0, 1.0),
+                width: 0.09,
+                depth: 0.6,
+                filler: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "{:?}", cabinets(&s));
+    }
+
+    /// A sink placed against a wall marks the base whose footprint holds its centre: the wall
+    /// placement puts the fixture's back edge on the face, and its centre is half a depth in front.
+    #[test]
+    fn a_wall_placed_sink_marks_the_base_under_its_centre() {
+        let mut s = session();
+        run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w0", "offset": 1.0, "width": 0.6, "depth": 0.6 })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "wall": "w0", "offset": 1.0, "width": 0.6, "depth": 0.6 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "{:?}", cabinets(&s));
+    }
+
+    /// A base cabinet stored with a non-finite frame is never a sink base: the sink still places,
+    /// no cabinet is marked and the drawing is not disturbed.
+    #[test]
+    fn a_sink_over_a_cabinet_with_a_non_finite_position_marks_nothing() {
+        let mut s = Session::new();
+        if let Ok(mut d) = s.doc_mut() {
+            d.arch.push_cabinet(Cabinet {
+                kind: CabinetKind::Base,
+                position: Vec2::new(f64::NAN, 1.0),
+                width: 0.6,
+                depth: 0.6,
+                counter: true,
+                ..Cabinet::default()
+            });
+            d.touch_arch();
+        }
+        let r = run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 }));
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base), "a cabinet of no finite place is never a sink base");
+    }
+
+    /// Anything that is not `true` or `false` is refused for `sinkBase`, naming the field, and a
+    /// refusal places no cabinet at all.
+    #[test]
+    fn a_hostile_sink_base_value_is_refused_by_name() {
+        let mut s = Session::new();
+        for value in [json!("yes"), json!(1), json!([]), json!({})] {
+            let msg = run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "sinkBase": value.clone() }))
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            assert!(msg.contains("sinkBase"), "{value}: {msg}");
+        }
+        let msg = run(&mut s, "cabinet.edit", json!({ "id": "cb9", "sinkBase": "yes" })).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(msg.contains("sinkBase") || msg.contains("cb9"), "{msg}");
+        assert!(cabinets(&s).is_empty());
+    }
+
+    /// A sink base stays a sink base when the cabinet is resized: the mark is stored, never derived
+    /// from what stands over it, and the row's trade code follows the new width.
+    #[test]
+    fn a_sink_base_survives_a_resize_and_the_row_reports_the_new_code() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0] })).unwrap();
+        let before = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        let mark = before["cabinets"][0]["mark"].as_str().unwrap_or_default().to_string();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        run(&mut s, "cabinet.edit", json!({ "id": "cb0", "width": 0.9 })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the mark is stored, not derived");
+        let after = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(after["cabinets"][0]["sinkBase"], json!(true), "{after}");
+        let resized = after["cabinets"][0]["mark"].as_str().unwrap_or_default();
+        assert!(resized.starts_with("SB"), "a sink base keeps its code: {resized}");
+        assert_ne!(resized, mark, "the trade code follows the width: {mark} -> {resized}");
+    }
+
+    /// Two sinks on two bases each mark their own cabinet, and the marks stay when one of them is
+    /// deleted: removing a sink never clears the base it marked.
+    #[test]
+    fn two_sinks_mark_their_own_bases_and_deleting_one_keeps_both() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [3.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [3.0, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, true]);
+        run(&mut s, "fixture.delete", json!({ "id": "fx0" })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, true]);
+        run(&mut s, "fixture.delete", json!({ "id": "fx1" })).unwrap();
+        assert_eq!(cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>(), vec![true, true]);
+    }
+
+    /// A fixture carrying a hostile size is refused by name before anything is placed, so no
+    /// cabinet is marked and no fixture is stored.
+    #[test]
+    fn a_hostile_sink_size_marks_nothing() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        for p in [
+            json!({ "kind": "sink", "at": [1.0, 1.0], "depth": "deep" }),
+            json!({ "kind": "sink", "at": [1.0, 1.0], "rotation": [] }),
+            json!({ "kind": "sink", "at": [1.0, 1.0], "width": -1.0 }),
+            json!({ "kind": "sink", "at": [1.0, 1.0], "width": 1e300 }),
+        ] {
+            assert!(run(&mut s, "fixture", p.clone()).is_err(), "{p}");
+        }
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+        assert_eq!(fixtures(&s).len(), 0);
+    }
+
+    /// A sink centred exactly on the edge two cabinets of one run share marks neither, and the same
+    /// sink a hundredth of a metre to one side marks the cabinet on that side: the rule reads the
+    /// stored footprints, not the run's layout.
+    #[test]
+    fn a_sink_on_the_shared_edge_of_a_run_marks_neither() {
+        let marks = |x: f64| {
+            let mut s = Session::new();
+            run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0], "widths": [0.6, 0.6] })).unwrap();
+            // The run spans x 0.7..1.9 and shares its edge at x = 1.3. The fixture's centre is half
+            // a depth in front of the click, so the click's x is the centre's x.
+            run(&mut s, "fixture", json!({ "kind": "sink", "at": [x, 1.0], "width": 0.6, "depth": 0.6 })).unwrap();
+            cabinets(&s).iter().map(|c| c.sink_base).collect::<Vec<_>>()
+        };
+        assert_eq!(marks(1.3), vec![false, false], "a centre on the shared edge names neither");
+        assert_eq!(marks(1.29), vec![true, false], "a hundredth to one side names the first");
+        assert_eq!(marks(1.31), vec![false, true], "a hundredth to the other names the second");
+    }
+
+    /// Turning the fixture that made a cabinet a sink base into another kind leaves the mark on the
+    /// cabinet: only the cabinet's own deletion or a kind change clears it, never the fixture's. The
+    /// rows report the stored mark, and its trade code follows it.
+    #[test]
+    fn a_fixture_changed_away_from_a_sink_keeps_the_base_it_marked() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "lavatory", "at": [1.0, 1.0] })).unwrap();
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base));
+        assert!(run(&mut s, "fixture.edit", json!({ "id": "fx0", "kind": "range" })).is_ok());
+        assert_eq!(fixtures(&s).first().map(|f| f.kind), Some(FixtureKind::Range));
+        assert!(cabinets(&s).first().is_some_and(|c| c.sink_base), "the mark is the cabinet's, not the fixture's");
+        let rows = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(rows["cabinets"][0]["sinkBase"], json!(true), "{rows}");
+        assert!(rows["cabinets"][0]["mark"].as_str().is_some_and(|m| m.starts_with("SB")), "{rows}");
+    }
+
+    /// A sink whose centre lies on no base cabinet marks nothing, whether the floor is bare or holds
+    /// a cabinet of another kind, and every row still reports `sinkBase` and its own trade code.
+    #[test]
+    fn a_sink_with_no_base_under_it_marks_nothing_and_the_rows_say_so() {
+        let mut s = Session::new();
+        run(&mut s, "cabinet", json!({ "kind": "wall", "at": [1.0, 1.0] })).unwrap();
+        run(&mut s, "fixture", json!({ "kind": "sink", "at": [1.0, 1.0] })).unwrap();
+        assert!(!cabinets(&s).first().is_some_and(|c| c.sink_base));
+        assert_eq!(fixtures(&s).len(), 1, "the sink is placed whatever it stands on");
+        let rows = run(&mut s, "arch.inspect", json!({ "cabinets": true })).unwrap_or_default();
+        assert_eq!(rows["cabinets"][0]["sinkBase"], json!(false), "{rows}");
+        let mark = rows["cabinets"][0]["mark"].as_str().unwrap_or_default().to_string();
+        assert!(!mark.is_empty() && !mark.starts_with("SB"), "a wall cabinet is no sink base: {mark}");
     }
 }

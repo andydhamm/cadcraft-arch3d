@@ -117,6 +117,7 @@ mod fillet_parallel_lines;
 mod find_text_filters;
 mod fix_holds_grips;
 mod followups_626;
+mod frame_command;
 mod frame_of_samples;
 mod greek_keyboard;
 mod grip_dim_input;

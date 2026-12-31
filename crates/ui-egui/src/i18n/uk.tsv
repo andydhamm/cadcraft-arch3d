@@ -2586,3 +2586,48 @@
 	The 3D view did not get any further. What was missing was drawn at once.	3D-вигляд більше не завантажувався. Те, чого бракувало, намальовано за один раз.
 	Waiting for the 3D view	Очікування 3D-вигляду
 	A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.	Частину 3D-вигляду не вдалося підготувати у фоновому режимі. Відтепер вікно може іноді ненадовго зупинятися.
+	Legend	Умовні позначення
+	Symbols of	Позначення з
+	Whole plan	Увесь план
+	Materials of	Матеріали з
+	Whole house	Увесь будинок
+	Remake Picture	Оновити зображення
+	Furnish Room	Обставити кімнату
+	List Furnished Rooms	Список обставлених кімнат
+	Click the place of a note on the picture	Клацніть місце примітки на зображенні
+	Click the object of a note on the picture	Клацніть об'єкт примітки на зображенні
+	Enter the text of the note	Введіть текст примітки
+	Click a picture	Клацніть зображення
+	Press Enter to make the picture again	Натисніть Enter, щоб оновити зображення
+	Enter the width of the picture on the paper, mm	Введіть ширину зображення на папері, мм
+	Choose the kind of room	Виберіть тип кімнати
+	Choose a furnished room	Виберіть обстановку
+	Click the room to furnish	Клацніть кімнату, яку обставити
+	Click the room to furnish; its furniture goes	Клацніть кімнату, яку обставити; її меблі зникнуть
+	Bath	Ванна кімната
+	Bedroom	Спальня
+	Living	Вітальня
+	Office	Кабінет
+	Keep	Залишити
+	Place	Місце
+	Kitchen on one wall	Кухня вздовж однієї стіни
+	Kitchen around a corner	Кутова кухня
+	Kitchen on three walls	Кухня вздовж трьох стін
+	Kitchen on two sides	Дворядна кухня
+	Kitchen with an island	Кухня з островом
+	Toilet with a small basin	Туалет з малим умивальником
+	Bath with a shower	Ванна кімната з душем
+	Bath with a tub	Ванна кімната з ванною
+	Bath for a family	Сімейна ванна кімната
+	Bath with a tub, a shower and two basins	Ванна кімната з ванною, душем і двома умивальниками
+	Bedroom for two	Спальня для двох
+	Bedroom for one	Спальня для одного
+	Bedroom with two beds	Спальня з двома ліжками
+	Living room with a sofa	Вітальня з диваном
+	Living room with a dining table	Вітальня з обіднім столом
+	Reading room	Кімната для читання
+	Office with a desk in the room	Кабінет зі столом посередині
+	Office with a desk at the wall	Кабінет зі столом біля стіни
+	Office for two	Кабінет для двох
+	Open a sheet with a picture first	Спершу відкрийте аркуш із зображенням
+	Object Frames	Рамки об'єктів

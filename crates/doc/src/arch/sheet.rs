@@ -58,6 +58,17 @@ pub const LINK_VIEW_TITLE: &str = "view-title";
 pub const LINK_TITLE: &str = "title-block";
 /// Role: a sheet view's image.
 pub const LINK_SHEET_IMAGE: &str = "sheet-image";
+/// Link role of a number on a camera image; the link's number is [`picture_note_link`].
+pub const LINK_PICTURE_NOTE: &str = "picture-note";
+/// Link role of the list beside a camera image; the link's number is the view's.
+pub const LINK_PICTURE_LIST: &str = "picture-list";
+/// Highest view number and note id that can be told apart in a link.
+pub const MAX_LINKED: u32 = 0xffff;
+
+/// The number in the link of note `id` on view `view`.
+pub fn picture_note_link(view: u32, id: u32) -> u32 {
+    view.min(MAX_LINKED) << 16 | id.min(MAX_LINKED)
+}
 
 /// What a schedule lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +89,10 @@ pub enum ScheduleKind {
     Fixture,
     /// The sheets of the set: a sheet index.
     Sheet,
+    /// The symbols a plan view shows, each once.
+    Legend,
+    /// The materials a room or the house shows, each with its picture.
+    Material,
 }
 
 impl ScheduleKind {
@@ -91,6 +106,8 @@ impl ScheduleKind {
             ScheduleKind::Electrical => "electrical",
             ScheduleKind::Fixture => "fixture",
             ScheduleKind::Sheet => "sheet",
+            ScheduleKind::Legend => "legend",
+            ScheduleKind::Material => "material",
         }
     }
 
@@ -104,6 +121,8 @@ impl ScheduleKind {
             "electrical" => Some(ScheduleKind::Electrical),
             "fixture" => Some(ScheduleKind::Fixture),
             "sheet" => Some(ScheduleKind::Sheet),
+            "legend" => Some(ScheduleKind::Legend),
+            "material" => Some(ScheduleKind::Material),
             _ => None,
         }
     }
@@ -167,6 +186,12 @@ pub struct Schedule {
     /// How the rows are grouped.
     #[serde(default, skip_serializing_if = "is_none_group")]
     pub group: ScheduleGroup,
+    /// The plan view a legend explains; `None` is the whole plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    /// The room whose materials are listed; `None` is all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub room: Option<ArchId>,
     /// Insertion point of the TABLE in model space.
     pub at: [f64; 2],
 }
@@ -266,6 +291,20 @@ pub struct SheetView {
     pub at: [f64; 2],
     /// Viewport width and height on the paper, mm.
     pub size: [f64; 2],
+    /// The numbered notes on a camera image, in the order of their numbers. Their `at` is the place in the image, 0 to 1 from
+    /// its lower left corner; `offset` counts in the same measure and `height` is the number's height on the paper, mm.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<ViewNote>,
+    /// The id of the next note.
+    #[serde(skip_serializing_if = "is_zero_id")]
+    pub next_note_id: u32,
+    /// The camera a camera image was taken with, once the saved one is no longer that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taken: Option<Box<super::Camera3d>>,
+}
+
+fn is_zero_id(n: &u32) -> bool {
+    *n == 0
 }
 
 /// A sheet: one CADCraft layout with a title block and views.
@@ -606,6 +645,21 @@ pub fn validate_sheet(s: &Sheet, level_count: usize) -> Result<(), String> {
         }
         if !v.at.iter().chain(v.size.iter()).all(|x| x.is_finite() && x.abs() <= 1e5) {
             return Err(format!("view {}: at and size must be finite and within 1e5", v.number));
+        }
+        if !v.notes.is_empty() && !matches!(v.source, SheetSource::Camera { .. }) {
+            return Err(format!("view {}: only a camera image has numbered notes", v.number));
+        }
+        if v.notes.len() > MAX_VIEW_NOTES {
+            return Err(format!("view {}: at most {MAX_VIEW_NOTES} notes", v.number));
+        }
+        for (i, n) in v.notes.iter().enumerate() {
+            validate_note(n).map_err(|e| format!("view {}: {e}", v.number))?;
+            if !n.at.iter().all(|x| (0.0..=1.0).contains(x)) {
+                return Err(format!("view {}: {}: at must be inside the image, 0 to 1", v.number, note_label(n.id)));
+            }
+            if v.notes[..i].iter().any(|o| o.id == n.id) {
+                return Err(format!("view {}: {} is repeated", v.number, note_label(n.id)));
+            }
         }
         match &v.source {
             SheetSource::Camera { width, pixels, .. } => {
