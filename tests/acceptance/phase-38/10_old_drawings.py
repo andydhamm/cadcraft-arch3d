@@ -86,7 +86,9 @@ def one(name):
     out = {k: os.path.join(TMP, f'{name}.{k}') for k in ('glb', 'ifc', 'svg', 'dxf')}
     steps = [a for f in FILES.get(name, []) for a in ('--cmd-file', f)] + [a for c in (EVERY if name == 'every-wall' else []) for a in ('--cmd', c)]
     steps += [a for k in ('glb', 'ifc', 'svg') for a in ('--cmd', cmd('export', {"path": out[k]}))]
-    p = subprocess.run(cli_args('run') + ['--metric'] + steps + ['--save', out['dxf']], capture_output=True, text=True, timeout=600)
+    # The showcase holds a picture of its own sheet: another graphics card makes other pixels, the software renderer the same.
+    env = {**os.environ, 'CADCRAFT_RENDER_ADAPTER': 'fallback'}
+    p = subprocess.run(cli_args('run') + ['--metric'] + steps + ['--save', out['dxf']], capture_output=True, text=True, timeout=600, env=env)
     # The samples name a catalog that is not here: what they place of it, and what they say of that, is left out in both.
     odd = [l for l in p.stderr.splitlines() if l.startswith('error: ') and name == 'every-wall']
     if 'panicked' in p.stderr or odd or not all(os.path.exists(o) for o in out.values()):
