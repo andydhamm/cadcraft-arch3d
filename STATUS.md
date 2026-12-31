@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 05:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 06:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 3 of 18 segments merged · 1 of 11 acceptance checks**
 
@@ -43,9 +43,9 @@ Updated 2026-12-31 05:45 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 18.9 h so far · expected done Jan 02 09:11–Jan 15 17:53 UTC |
-| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 18.9 h so far · expected done Dec 31 07:12–Feb 06 04:09 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 5.6 h so far · expected done Dec 31 07:30–Feb 09 07:11 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 19.1 h so far · expected done Jan 03 06:00–Feb 13 13:13 UTC |
+| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 19.1 h so far · expected done Dec 31 07:27–Feb 06 04:23 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 5.9 h so far · expected done Dec 31 07:44–Feb 09 07:25 UTC |
 | 36 | The project browser and your own toolbars | planning | — | — |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
@@ -100,7 +100,7 @@ Updated 2026-12-31 05:45 UTC. This page and the card in the README are regenerat
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
 | qwen4-mac2 | qwen4 | idle | 10 |
-| qwen4-ws1 | qwen4 | gate | 675 |
+| qwen4-ws1 | qwen4 | gate | 676 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | agent | 306 |
+| qwen4-ws5 | qwen4 | gate | 307 |
 | tturbo-mac | tturbo-ultraheretic | gate | 1816 |
