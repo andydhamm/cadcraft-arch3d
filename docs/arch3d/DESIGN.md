@@ -1529,3 +1529,16 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
 - **Copy and mirror** already took walls, openings, rooms and cabinets. New is that they name what they leave out, and why.
 - `*VARIES*` is the word the program had for unlike values; Properties of several objects uses it too.
 
+## Phase 36 plan
+
+## Phase 36: the project browser and your own toolbars (planned by the operator, 12-31)
+
+- **One list** (`crates/doc/src/arch/project.rs`): floors, plan views, elevations and sections, cameras, sheets and other layouts, schedules, framing drawings, saved views, each once and with a name of its own ("plan:Level 1", "view:v0"). `project.list` gives it, the tree asks for it in every frame and keeps nothing, and the plan tabs, the camera picker, the layout tabs, the floor control and the old list commands read it too. So nothing has to be told of a change.
+- **One name for every kind**: `project.open`, `.rename`, `.delete`, `.order`, `.pin`, `.place` take any item and run the kind's own command inside one undo step. `camera.edit` got `rename`. A saved view cannot be renamed, floors stand in the order of their height.
+- **Pins and order are the drawing's** (`ArchModel.project_pins`, the order of the stored lists): they belong to the project, like the sheets. A pinned item stands on top and not again in its group.
+- **Pictures** are made by a worker when the pointer rests on an item, and kept until the drawing changes what they show: opening another view, a zoom or a selection changes the stored drawing or the window, not the picture (`same_to_see`). The tree never waits.
+- **Buttons**: the menu of an item is phase 35's table `edit_actions` with a file for the project's kinds. `zoom.object` does nothing for views, and `sheet.edit` wants a scale for every view, so Open and Send to Sheet go through `project.open` and `project.place`.
+- **Toolbars**: five places (Tool Bar, three Tool Sets tabs, edit toolbar), each with the program's bar and any number of own ones. Only what differs from the program is stored, in the settings file, so someone who changed nothing has no new line there and sees what they saw. Tools that a later version adds turn up on a changed program's bar, never on an own one.
+- **A toolbar file** is JSON with one setting to a line; every refusal names the line. A command this version does not have stays at its place, greyed, and is written back as it was.
+- The settings file may be 256 KiB (was 64) and is version 5 of the layout, so an older program keeps its own.
+
