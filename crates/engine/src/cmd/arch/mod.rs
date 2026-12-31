@@ -87,6 +87,7 @@ pub(crate) mod picture_notes;
 pub mod plan_inspect;
 pub mod plant;
 pub mod planview;
+pub mod project_seen;
 pub mod railing;
 pub mod render;
 pub(crate) mod render_photo;
