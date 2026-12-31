@@ -17,6 +17,7 @@ use crate::roof::{Footprint, outer_footprints, under_one_roof};
 
 mod ceiling;
 pub mod count;
+mod edits;
 #[cfg(test)]
 mod fit_tests;
 mod floor;
@@ -35,6 +36,7 @@ mod wall;
 mod wall_tests;
 
 pub use count::{CountRow, count};
+pub use edits::Sleeping;
 pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
 pub use member::{
     Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, edit_place, of_mesh, part_of, part_word, place_of,
@@ -229,6 +231,8 @@ pub struct HouseFrame {
     cut_notes: Vec<Note>,
     /// What there is to say about ceilings that are not framed.
     open_notes: Vec<RoofNote>,
+    /// Changes by hand laid on the members of one object.
+    edited: BTreeMap<(Framed, ArchId), edits::Overlay>,
 }
 
 /// The outer footprints of a level's buildings, for its walls: as the roof has them all as one, and for its floors each
@@ -316,12 +320,28 @@ impl HouseFrame {
             c
         };
         let ceilings = ceiling::made(ceilings.into_iter().map(over).collect(), prev.ceilings, &timber);
-        HouseFrame { walls, floors, roofs, ceilings, footprints: prints.now, cut_notes: too_high(model, &cuts), open_notes, cuts, timber }
+        let frame = HouseFrame {
+            walls,
+            floors,
+            roofs,
+            ceilings,
+            footprints: prints.now,
+            cut_notes: too_high(model, &cuts),
+            open_notes,
+            cuts,
+            timber,
+            edited: BTreeMap::new(),
+        };
+        let edited = edits::overlays(&frame, model, prev.edits);
+        HouseFrame { edited, ..frame }
     }
 
     /// The members of the wall `id`, when it has a frame.
     pub fn wall(&self, id: ArchId) -> Option<&Members> {
-        self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.made.members)
+        self.edited
+            .get(&(Framed::Wall, id))
+            .map(|o| o.members())
+            .or_else(|| self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.made.members))
     }
 
     /// Whether the wall `w` of `model` shows its frame in place of its finish: what is on the finish goes with it.
@@ -344,7 +364,10 @@ impl HouseFrame {
 
     /// The members under the floor of the room `id`.
     pub fn floor(&self, id: ArchId) -> Option<&Members> {
-        self.floors.values().find_map(|f| f.made.rooms.get(&id))
+        self.edited
+            .get(&(Framed::Floor, id))
+            .map(|o| o.members())
+            .or_else(|| self.floors.values().find_map(|f| f.made.rooms.get(&id)))
     }
 
     /// What shows in place of the floor of `room` when only some rooms are open: its own members, and those of rooms
@@ -425,7 +448,10 @@ impl HouseFrame {
 
     /// The members over the flat ceiling of the room `id`, one under a roof.
     pub fn ceiling(&self, id: ArchId) -> Option<&Members> {
-        self.ceilings.values().find_map(|c| c.made.rooms.get(&id))
+        self.edited
+            .get(&(Framed::Ceiling, id))
+            .map(|o| o.members())
+            .or_else(|| self.ceilings.values().find_map(|c| c.made.rooms.get(&id)))
     }
 
     /// How the ceiling of the room `id` is framed.
@@ -435,15 +461,34 @@ impl HouseFrame {
 
     /// The members of the roof `id`.
     pub fn roof(&self, id: ArchId) -> Option<&Members> {
-        self.roofs.get(&id).map(|p| &p.made.members)
+        self.roof_parts(id).map(|(members, _)| &members)
+    }
+
+    /// The members of the roof `id`, with one row of planes in step for each of them.
+    fn roof_parts(&self, id: ArchId) -> Option<(Members, Vec<Vec<usize>>)> {
+        let part = self.roofs.get(&id)?;
+        let Some(overlay) = self.edited.get(&(Framed::Roof, id)) else {
+            return Some((part.made.members.clone(), part.made.planes.clone()));
+        };
+        let planes = overlay
+            .source()
+            .iter()
+            .map(|&source| part.made.planes.get(source).cloned().unwrap_or_default())
+            .collect();
+        Some((overlay.members().clone(), planes))
+    }
+
+    /// Changes by hand that found no piece to land on.
+    pub fn sleeping(&self) -> impl Iterator<Item = &Sleeping> + '_ {
+        self.edited.values().flat_map(|o| o.sleeping().iter())
     }
 
     /// Which planes of `roof` show their framing in place of their finish, by index: those with rafters. One that is too
     /// thin for them, or bent, keeps its finish.
     pub fn planes_shown(&self, model: &ArchModel, roof: &Roof) -> Vec<usize> {
         let Some(f) = settings(model).filter(|f| f.roofs) else { return Vec::new() };
-        let Some(part) = self.roofs.get(&roof.id) else { return Vec::new() };
-        let rafters = part.made.members.iter().zip(&part.made.planes).filter(|(m, _)| m.key.role == MemberRole::Rafter);
+        let Some((members, planes)) = self.roof_parts(roof.id) else { return Vec::new() };
+        let rafters = members.iter().zip(&planes).filter(|(m, _)| m.key.role == MemberRole::Rafter);
         let framed: BTreeSet<usize> = rafters.flat_map(|(_, on)| on.iter().copied()).collect();
         let shown = |(k, p): &(usize, &cadcraft_doc::arch::RoofPlane)| framed.contains(k) && f.shows(roof.level, crate::poly::centre(&p.ring));
         roof.planes.iter().enumerate().filter(shown).map(|(k, _)| k).collect()
@@ -469,8 +514,8 @@ impl HouseFrame {
 
     /// The size of the rafters in the plane `k` of the roof `id`, where it has some.
     pub fn rafter_in(&self, id: ArchId, k: usize) -> Option<&LumberSize> {
-        let made = &self.roofs.get(&id)?.made;
-        let own = made.members.iter().zip(&made.planes).find(|(m, on)| m.key.role == MemberRole::Rafter && on.contains(&k));
+        let (members, planes) = self.roof_parts(id)?;
+        let own = members.iter().zip(&planes).find(|(m, on)| m.key.role == MemberRole::Rafter && on.contains(&k));
         own.map(|(m, _)| &m.size)
     }
 
@@ -483,20 +528,38 @@ impl HouseFrame {
 
     /// The members of the roof `id` in or along its `planes`.
     pub fn roof_in(&self, id: ArchId, planes: &[usize]) -> Members {
-        let Some(part) = self.roofs.get(&id) else { return Members::default() };
+        let Some((members, made_planes)) = self.roof_parts(id) else { return Members::default() };
         let within = |on: &Vec<usize>| on.iter().any(|k| planes.contains(k));
-        if part.made.planes.iter().all(within) {
-            return part.made.members.clone();
+        if made_planes.iter().all(within) {
+            return members;
         }
-        part.made.members.iter().zip(&part.made.planes).filter(|(_, on)| within(on)).map(|(m, _)| m.clone()).collect()
+        members.iter().zip(&made_planes).filter(|(_, on)| within(on)).map(|(m, _)| m.clone()).collect()
     }
 
     /// Every member: the walls', the floors', the ceilings', then the roofs'.
     pub fn members(&self) -> impl Iterator<Item = &Member> {
-        let walls = self.walls.values().flat_map(|p| p.made.members.iter());
-        let floors = self.floors.values().flat_map(|f| f.made.rooms.values().chain([&f.made.loose]).flat_map(|m| m.iter()));
-        let ceilings = self.ceilings.values().flat_map(|c| c.made.rooms.values().flat_map(|m| m.iter()));
-        walls.chain(floors).chain(ceilings).chain(self.roofs.values().flat_map(|p| p.made.members.iter()))
+        let walls = self.walls.iter().flat_map(|(id, p)| {
+            self.edited
+                .get(&(Framed::Wall, *id))
+                .map(|o| o.members())
+                .unwrap_or(&p.made.members)
+                .iter()
+        });
+        let floors = self.floors.values().flat_map(|f| {
+            f.made
+                .rooms
+                .iter()
+                .flat_map(move |(id, members)| self.floor(*id).unwrap_or(members).iter())
+                .chain(f.made.loose.iter())
+        });
+        let ceilings = self.ceilings.values().flat_map(|c| {
+            c.made
+                .rooms
+                .iter()
+                .flat_map(move |(id, members)| self.ceiling(*id).unwrap_or(members).iter())
+        });
+        let roofs = self.roofs.keys().flat_map(move |id| self.roof(*id).into_iter().flat_map(|members| members.iter()));
+        walls.chain(floors).chain(ceilings).chain(roofs)
     }
 
     /// What there is to say about the frames of the walls.

@@ -363,6 +363,11 @@ impl Place {
 }
 
 impl MemberKey {
+    /// A new piece key.
+    pub fn new(host: Host, role: MemberRole, place: Place, nth: u32) -> MemberKey {
+        MemberKey { host, role, place, nth }
+    }
+
     /// This piece as the object it belongs to stores it: the word its role has, where it is put and which of those that
     /// share a place it is. `None` for a piece laid by hand, which no layout has a place for.
     pub fn piece(&self) -> Option<PieceRef> {
