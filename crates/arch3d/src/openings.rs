@@ -997,10 +997,12 @@ impl OpeningBoxes<'_> {
             return;
         }
         let along = |p: Vec2| (p - geo.corner).dot(geo.mitre);
-        let (a, b) = (
-            ends.iter().copied().min_by(|x, y| along(*x).total_cmp(&along(*y))).unwrap(),
-            ends.iter().copied().max_by(|x, y| along(*x).total_cmp(&along(*y))).unwrap(),
-        );
+        let (Some(a), Some(b)) = (
+            ends.iter().copied().min_by(|x, y| along(*x).total_cmp(&along(*y))),
+            ends.iter().copied().max_by(|x, y| along(*x).total_cmp(&along(*y))),
+        ) else {
+            return;
+        };
         if cb.post > 0.0 {
             // The post stands in the mitre, centred on the pane's span, wide along the
             // mitre and deep enough to plug between the glass planes.
