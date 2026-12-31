@@ -362,7 +362,8 @@ impl<'a> Ctx<'a> {
         }
         let mesh = &local.mesh;
         let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&mesh), 0.0)?;
-        let map = self.w.add("IfcRepresentationMap", vec![P::Null, P::Null, P::Ref(rep)]);
+        // `IfcRepresentationMap(MappingOrigin, MappingTarget)`: the origin is left unknown.
+        let map = self.w.add("IfcRepresentationMap", vec![P::Null, P::Ref(rep)]);
         self.piece_maps.insert(key, map);
         let transform = self.piece_transform(&local);
         let mapped = self.w.add("IfcMappedItem", vec![P::Ref(map), P::Ref(transform)]);
@@ -490,8 +491,10 @@ impl<'a> Ctx<'a> {
     fn write_member_quantities(&mut self) {
         for (length, members) in std::mem::take(&mut self.member_lengths) {
             let value = self.w.add("IfcQuantityLength", vec![P::str("Length"), P::Null, P::Null, P::Real(length.parse().unwrap_or(0.0))]);
-            let set =
-                self.w.add("IfcElementQuantity", vec![P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::Null, P::Null, P::refs(&[value])]);
+            // `IfcElementQuantity(Name, Description, UsageType, LengthUnits, VolumeUnits, AreaUnits, Quantities)`.
+            let set = self
+                .w
+                .add("IfcElementQuantity", vec![P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::Null, P::Null, P::Null, P::refs(&[value])]);
             self.rel("IfcRelDefinesByProperties", &format!("rel/props/qto-member-length/{length}"), vec![P::refs(&members), P::Ref(set)]);
         }
     }

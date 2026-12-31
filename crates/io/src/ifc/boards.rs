@@ -230,16 +230,28 @@ mod tests {
         out
     }
 
-    /// (entity, parameters) by instance number, from the DATA section.
+    /// (entity, parameters) by instance number, from the DATA section. The writer breaks a long entity over more
+    /// than one line, so every line without its `#` belongs to the instance before it.
     fn instances(text: &str) -> BTreeMap<u32, (String, Vec<String>)> {
-        let mut out = BTreeMap::new();
-        for line in text.lines().filter(|l| l.starts_with('#')) {
-            let (n, rest) = line[1..].split_once('=').unwrap_or_default();
-            let (name, params) = rest.split_once('(').unwrap_or_default();
-            let params = params.trim_end_matches(");").to_string();
-            out.insert(n.parse().unwrap_or(0), (name.to_string(), split(&params)));
+        let mut raw: BTreeMap<u32, (String, String)> = BTreeMap::new();
+        let mut last: Option<u32> = None;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix('#') {
+                let (n, body) = rest.split_once('=').unwrap_or_default();
+                let (name, params) = body.split_once('(').unwrap_or_default();
+                let n = n.parse().unwrap_or(0);
+                raw.insert(n, (name.to_string(), params.to_string()));
+                last = Some(n);
+            } else if let Some((_, tail)) = last.and_then(|n| raw.get_mut(&n)) {
+                tail.push_str(line);
+            }
         }
-        out
+        raw.into_iter()
+            .map(|(n, (name, params))| {
+                let params = params.trim_end().strip_suffix(");").unwrap_or(params);
+                (n, (name, split(params)))
+            })
+            .collect()
     }
 
     /// The references in a parameter.
@@ -302,7 +314,7 @@ mod tests {
             let map = refs(&inst[&mapped].1[0]).first().copied().expect("a mapped item has a representation map");
             assert_eq!(inst[&map].0, "IFCREPRESENTATIONMAP");
             assert!(refs(&inst[&mapped].1[0]).contains(&map), "the mapped item places the map");
-            refs(&inst[&map].1[2]).first().copied().expect("a representation map has a representation")
+            refs(&inst[&map].1[1]).first().copied().expect("a representation map has a representation")
         };
         let studs: Vec<&Vec<String>> = members(&inst).into_iter().filter(|(_, p)| p[2] == "'wall-w0-frame-stud'").map(|(_, p)| p).collect();
         assert!(studs.len() > 1, "a wall has more than one stud: {studs:?}");
@@ -318,7 +330,8 @@ mod tests {
             inst.iter().filter(|(_, (e, p))| e == "IFCELEMENTQUANTITY" && p[0] == "'Qto_MemberBaseQuantities'").map(|(n, (_, p))| (*n, p)).collect();
         assert!(!quantities.is_empty(), "{text}");
         for (_, p) in &quantities {
-            let values = refs(&p[5]);
+            // `IfcElementQuantity`'s seventh attribute is its list of quantities.
+            let values = refs(&p[6]);
             assert!(!values.is_empty(), "a quantity set holds its values: {p:?}");
             for v in values {
                 assert_eq!(inst[&v].0, "IFCQUANTITYLENGTH");
@@ -330,6 +343,7 @@ mod tests {
         let related = |set: &u32| rels.iter().find(|p| refs(&p[5]).contains(set)).map(|p| p.to_vec());
         for (n, p) in &quantities {
             let set = refs(&p[6])[0];
+            assert!(refs(p).contains(&set), "the set names its quantity");
             let rel = related(&set).unwrap_or_default();
             assert!(!rel.is_empty(), "the set {n} is related by a relation");
             let held = refs(&rel[4]);
