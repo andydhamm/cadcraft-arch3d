@@ -489,7 +489,14 @@ fn build_table(arch: &ArchModel, rasters: &mut Rasters, schedule: &Schedule, row
     // A symbol or a swatch needs more room than a line of text.
     let pictures = picture_column(&schedule.columns);
     let tall = pictures.map(|_| 2.0 * (style.text_height * 5.0 / 3.0 + 2.0 * style.margin));
-    let mut table = make_table(&style, at, rows.len(), cols, None, None, Some(&schedule.name), Some(cells[0].clone()), &cells[1..]);
+    // The framing table carries its note on the face of its title, so it prints with it — in the
+    // CSV and in the DXF as much as on the screen.
+    let title = if schedule.kind == ScheduleKind::Framing {
+        format!("{}\n{}", schedule.name, cadcraft_arch::plan::framing::NOTICE)
+    } else {
+        schedule.name.clone()
+    };
+    let mut table = make_table(&style, at, rows.len(), cols, None, None, Some(&title), Some(cells[0].clone()), &cells[1..]);
 
     if let (Some(column), Some(tall)) = (pictures, tall) {
         if let Some(w) = col_widths.get_mut(column) {
@@ -607,6 +614,7 @@ fn default_name(kind: ScheduleKind) -> String {
         ScheduleKind::Legend => "Legend".to_string(),
         ScheduleKind::Material => "Materials".to_string(),
         ScheduleKind::Demolition => "Demolition List".to_string(),
+        ScheduleKind::Framing => "Framing Schedule".to_string(),
     }
 }
 
@@ -623,7 +631,7 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
 }
 
 /// The kind keywords of the interactive `schedule` prompt.
-const KINDS: [(&str, ScheduleKind); 10] = [
+const KINDS: [(&str, ScheduleKind); 11] = [
     ("Door", ScheduleKind::Door),
     ("Window", ScheduleKind::Window),
     ("Cabinet", ScheduleKind::Cabinet),
@@ -634,6 +642,7 @@ const KINDS: [(&str, ScheduleKind); 10] = [
     ("Legend", ScheduleKind::Legend),
     ("Material", ScheduleKind::Material),
     ("Demolition", ScheduleKind::Demolition),
+    ("FRaming", ScheduleKind::Framing),
 ];
 
 /// Interactive `schedule` machine: a keyword picks what is scheduled (default doors), a click
@@ -1414,7 +1423,6 @@ mod tests {
         assert!(s.doc().unwrap().arch.schedules.is_empty());
     }
 
-    #[test]
     #[test]
     fn schedule_tool_door_schedule_lists_hardware_when_a_door_has_some() {
         let mut s = Session::new();
