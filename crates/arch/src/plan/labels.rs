@@ -13,6 +13,8 @@ const NAME_HEIGHT: f64 = 0.24;
 const DETAIL_HEIGHT: f64 = 0.18;
 /// Line pitch as a multiple of the larger of two adjacent text heights.
 const LINE_PITCH: f64 = 1.5;
+/// A label box is not treated as lying over another by rounding error alone.
+const OVERLAP_EPS: f64 = 1e-9;
 
 /// A block of room labels with its anchor and bounding box.
 #[derive(Clone)]
@@ -38,17 +40,13 @@ impl LabelBlock {
     fn overlaps(&self, other: &LabelBlock) -> bool {
         let a = self.spot();
         let b = other.spot();
-        // Simple AABB overlap check since labels are axis-aligned
-        let ax = a.at.x;
-        let ay = a.at.y;
-        let aw = a.width / 2.0;
-        let ah = a.height / 2.0;
-        let bx = b.at.x;
-        let by = b.at.y;
-        let bw = b.width / 2.0;
-        let bh = b.height / 2.0;
+        // Simple AABB overlap check since labels are axis-aligned. The epsilon keeps a
+        // floating-point touch from being read as an overlap.
+        let (ax, ay, aw, ah) = (a.at.x, a.at.y, a.width / 2.0, a.height / 2.0);
+        let (bx, by, bw, bh) = (b.at.x, b.at.y, b.width / 2.0, b.height / 2.0);
+        let eps = OVERLAP_EPS;
 
-        (ax - aw < bx + bw) && (ax + aw > bx - bw) && (ay - ah < by + bh) && (ay + ah > by - bh)
+        (ax - aw < bx + bw - eps) && (ax + aw > bx - bw + eps) && (ay - ah < by + bh - eps) && (ay + ah > by - bh + eps)
     }
 
     fn is_inside_room(&self, pos: Vec2) -> bool {
@@ -109,10 +107,15 @@ impl LabelBlock {
     }
 }
 
-/// The place under the last of `placed` that `block` lies over, when none of its places is free.
+/// The place under the lowest bottom of `placed` that `block` lies over, when none of its places is free.
 fn under_last(block: &LabelBlock, placed: &[LabelBlock]) -> Vec2 {
-    match placed.iter().rev().find(|p| p.overlaps(block)) {
-        Some(last) => Vec2::new(block.anchor.x, last.anchor.y - last.box_h / 2.0 - block.box_h / 2.0 - 0.01),
+    let mut bottom: Option<f64> = None;
+    for p in placed.iter().filter(|p| p.overlaps(block)) {
+        let at = p.anchor.y - p.box_h / 2.0;
+        bottom = Some(bottom.map_or(at, |m| m.min(at)));
+    }
+    match bottom {
+        Some(bottom) => Vec2::new(block.anchor.x, bottom - block.box_h / 2.0 - 0.01),
         None => block.anchor,
     }
 }
@@ -757,8 +760,8 @@ mod tests {
         let last = block.at(Vec2::new(0.0, 0.6));
         assert!(first.overlaps(&block) && last.overlaps(&block));
         let moved = block.at(under_last(&block, &[first.clone(), last.clone()]));
-        // Under the last one it lies over by the two half heights and the gap (0.6 - 0.5 - 0.5 - 0.01), not under the first.
-        assert!((moved.anchor.y + 0.41).abs() < 1e-12, "{:?}", moved.anchor);
+        // Under the lowest bottom of the blocks it lies over by the two half heights and the gap.
+        assert!((moved.anchor.y + 0.61).abs() < 1e-12, "{:?}", moved.anchor);
         assert!(!moved.overlaps(&first) && !moved.overlaps(&last));
     }
 
