@@ -27,6 +27,7 @@ use cadcraft_engine::{Input, find_command};
 use serde_json::json;
 
 use crate::CadApp;
+use crate::edit_actions::{self, Action, Does, Subject};
 use crate::menus::{Entry, activate, entry_ui};
 
 /// Clipboard ▸ (AutoCAD's order).
@@ -108,142 +109,62 @@ fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
     }
 }
 
-/// The entries leading the menu of a selected arch object: Edit, Set as Default, Replace from
-/// Library and Delete, then Move and Rotate for a furnishing. A kind that does not support one
-/// leaves it out.
-pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
-    let Some((prefix, label)) = selected_arch(app) else { return Vec::new() };
-    let item = |text: &str, op: &str| Entry::Item {
-        label: text.into(),
-        id: format!("{ARCH}{op}:{prefix}:{label}"),
-        shortcut: None,
-        enabled: true,
-        checked: None,
-    };
-    let mut out = Vec::new();
-    if find_command(&format!("{prefix}.edit")).is_some() {
-        out.push(item("Edit", "edit"));
-    }
-    if prefix == "wall" && find_command("wall.gable").is_some() {
-        let gable = app
-            .session
-            .doc()
-            .ok()
-            .and_then(|d| d.arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == label))
-            .is_some_and(|w| matches!(w.roof_directive, cadcraft_doc::arch::RoofDirective::Gable));
-        out.push(Entry::Item {
-            label: crate::i18n::t("Gable End").to_string(),
-            id: format!("{ARCH}gable:{prefix}:{label}"),
-            shortcut: None,
-            enabled: true,
-            checked: Some(gable),
-        });
-    }
-    if prefix == "opening"
-        && app.session.doc().is_ok_and(|d| {
-            d.arch.openings.iter().any(|o| {
-                cadcraft_doc::arch::opening_label(o.id) == label
-                    && matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door)
-                    && o.door_type().is_some_and(|d| d.operation == cadcraft_doc::arch::opening_type::DoorOperation::Swing)
-            })
-        })
-    {
-        let hardware = [
-            ("No Hardware", "none"),
-            ("Passage knob set", "hardware:door-passage-knob"),
-            ("Privacy knob set", "hardware:door-privacy-knob"),
-            ("Entry knob set", "hardware:door-entry-knob"),
-            ("Passage lever set", "hardware:door-passage-lever"),
-            ("Privacy lever set", "hardware:door-privacy-lever"),
-            ("Entry lever set", "hardware:door-entry-lever"),
-            ("Handleset", "hardware:door-entry-handleset"),
-            ("Deadbolt", "hardware:door-deadbolt"),
-        ];
-        let children = hardware
-            .into_iter()
-            .map(|(text, set)| Entry::Item {
-                label: text.into(),
-                id: format!("{ARCH}hardware:{prefix}:{label}:{set}"),
-                shortcut: None,
-                enabled: true,
-                checked: None,
-            })
-            .collect();
-        out.push(Entry::Sub { label: "Hardware".into(), children });
-    }
-    let defaults = match prefix {
-        "cabinet" | "furnishing" => true,
-        "opening" => app.session.doc().is_ok_and(|d| {
-            d.arch.openings.iter().any(|o| {
-                cadcraft_doc::arch::opening_label(o.id) == label
-                    && matches!(o.kind, cadcraft_doc::arch::OpeningKind::Door | cadcraft_doc::arch::OpeningKind::Window)
-            })
-        }),
-        _ => false,
-    };
-    if defaults && find_command("arch.default").is_some() {
-        out.push(item("Set as Default", "default"));
-    }
-    if prefix == "furnishing" && find_command("library.place").is_some() {
-        out.push(item("Replace from Library", "replace"));
-    }
-    if find_command(&format!("{prefix}.delete")).is_some() {
-        out.push(item("Delete", "delete"));
-    }
-    if prefix == "furnishing" {
-        // Move and Rotate start the interactive tools, acting on the selection. A tool that is
-        // not registered leaves no entry behind: an entry is never shown disabled.
-        for (label, command) in [("Move", "move"), ("Rotate", "rotate")] {
-            if find_command(command).is_some() {
-                out.push(item(label, command));
-            }
+/// One entry of the table: a greyed row or one that asks for a value is left out, since an entry is
+/// never shown disabled.
+fn row_entry(action: &Action, does: &Does) -> Option<Entry> {
+    let label = edit_actions::menu_label(action).to_string();
+    match does {
+        Does::No(_) | Does::Ask { .. } => None,
+        Does::Run { checked, .. } => {
+            Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: *checked })
+        }
+        Does::Start(_) | Does::Here { .. } => {
+            Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: None })
+        }
+        Does::Choose { choices, .. } => {
+            let children: Vec<Entry> = choices
+                .iter()
+                .enumerate()
+                .map(|(n, (label, _, _))| Entry::Item {
+                    label: label.clone(),
+                    id: format!("{ARCH}{}:{n}", action.id),
+                    shortcut: None,
+                    enabled: true,
+                    checked: None,
+                })
+                .collect();
+            (!children.is_empty()).then(|| Entry::Sub { label, children })
         }
     }
-    out
 }
 
-/// Run a chosen arch object entry (`arch:<op>:<prefix>:<id>`, without the `arch:`).
+/// The entries leading the menu of a selection of arch objects: the rows of the edit table that are
+/// offered for it. Several objects get the rows every one of them has.
+pub fn arch_entries(app: &CadApp) -> Vec<Entry> {
+    let Some(subject) = Subject::of(app) else { return Vec::new() };
+    edit_actions::actions(&subject).into_iter().filter_map(|(action, does)| row_entry(action, &does)).collect()
+}
+
+/// Run a chosen arch object entry (`arch:<action id>`, or `arch:<action id>:<n>` for one of a
+/// submenu's choices). The row is found again in the table and pressed.
 fn choose_arch(app: &mut CadApp, rest: &str) {
-    let mut parts = rest.splitn(4, ':');
-    let (Some(op), Some(prefix), Some(label), tail) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return };
-    let params = json!({ "id": label });
-    match op {
-        // The interactive tools, as the palette starts them: they act on the selection.
-        "move" | "rotate" => app.start(op),
-        "edit" => {
-            // Properties shows the selected object; the kind's command takes the fields it is given.
-            let _ = app.run("ui.dock", json!({"operation": "open", "panel": "properties"}));
-            let _ = app.run(&format!("{prefix}.edit"), params);
+    let (id, choice) = match rest.rsplit_once(':') {
+        Some((id, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => (id, n.parse::<usize>().ok()),
+        _ => (rest, None),
+    };
+    // The subject is read before the press, so the borrow of `app` ends here.
+    let does = {
+        let Some(subject) = Subject::of(app) else { return };
+        let Some((_, first)) = edit_actions::actions(&subject).into_iter().find(|(action, _)| action.id == id) else { return };
+        match first {
+            Does::Choose { choices, .. } => match choice.and_then(|n| choices.get(n)) {
+                Some((_, _, choice)) => choice.clone(),
+                None => return,
+            },
+            other => other.clone(),
         }
-        "gable" => {
-            if let Some(wall) = app.session.doc().ok().and_then(|d| d.arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == label)) {
-                let gable = !matches!(wall.roof_directive, cadcraft_doc::arch::RoofDirective::Gable);
-                if let Err(e) = app.run("wall.gable", json!({ "id": label, "gable": gable })) {
-                    app.session.echo(e);
-                }
-            }
-        }
-        "default" => {
-            if let Err(e) = app.run("arch.default", params) {
-                app.session.echo(e);
-            }
-        }
-        "hardware" => {
-            let set = tail.unwrap_or("none");
-            use serde_json::Value;
-            let hardware = if set == "none" { Value::Null } else { Value::String(set.to_string()) };
-            if let Err(e) = app.run("opening.edit", json!({ "id": label, "hardware": hardware })) {
-                app.session.echo(e);
-            }
-        }
-        "replace" => crate::pane3d::begin_replace(app, label),
-        // A drawing has one terrain, so its command takes no id.
-        "delete" => match app.run(&format!("{prefix}.delete"), if prefix == "terrain" { json!({}) } else { params }) {
-            Ok(_) => app.session.set_selection(Vec::new()),
-            Err(e) => app.session.echo(e),
-        },
-        _ => {}
-    }
+    };
+    edit_actions::press(app, &does);
 }
 
 /// The idle menu's groups of entries (separated by lines). A selected arch object's own entries
@@ -834,9 +755,13 @@ mod arch_tests {
             })
             .collect();
         assert_eq!(ids.len(), 9, "No Hardware and the eight door sets: {ids:?}");
-        let none = ids.iter().find(|id| id.ends_with(":none")).expect("No Hardware");
-        assert!(none.starts_with(&format!("{ARCH}hardware:opening:o0:")), "the clear entry is the door's own: {none}");
-        for set in [
+        // A choice is `arch:<action id>:<n>`, the number of the choice in the row's list.
+        let row = format!("{ARCH}openings.hardware");
+        assert_eq!(ids.len(), 9, "the row's choices are numbered after it");
+        for (n, id) in ids.iter().enumerate() {
+            assert_eq!(id.as_str(), format!("{row}:{n}").as_str(), "choice {n} of the hardware row: {id}");
+        }
+        for (n, set) in [
             "hardware:door-passage-knob",
             "hardware:door-privacy-knob",
             "hardware:door-entry-knob",
@@ -845,8 +770,27 @@ mod arch_tests {
             "hardware:door-entry-lever",
             "hardware:door-entry-handleset",
             "hardware:door-deadbolt",
-        ] {
-            assert!(ids.iter().any(|id| id.ends_with(&format!(":{set}"))), "the menu names the set {set}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // "No Hardware" is choice 0, so the named sets start at 1.
+            let choice = n + 1;
+            let id = find_entry(
+                &[vec![Entry::Sub { label: "Hardware".into(), children: children.clone() }]],
+                [
+                    "Passage knob set",
+                    "Privacy knob set",
+                    "Entry knob set",
+                    "Passage lever set",
+                    "Privacy lever set",
+                    "Entry lever set",
+                    "Handleset",
+                    "Deadbolt",
+                ][n],
+            )
+            .expect("the menu names the set");
+            assert!(id.ends_with(&format!(":{choice}")), "the set {set} is choice {choice}: {id}");
         }
     }
 
@@ -876,11 +820,11 @@ mod arch_tests {
     fn arch_context_menu_leads_with_edit_default_replace_delete() {
         let mut app = app_with_cabinet();
         app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
-        // A cabinet is not placed from the library, so there is no Replace; the rest keep their order.
-        assert_eq!(labels(&app), ["Edit", "Set as Default", "Delete"]);
+        // The rows of the table, in its own order: a cabinet has no Rotate and no Replace.
+        assert_eq!(labels(&app), ["Edit", "Copy", "Move", "Delete", "Set as Default"]);
         let groups = entries(&app);
         assert!(groups.len() > 1, "the drafting entries follow after a separator");
-        assert_eq!(groups[0].len(), 3, "the arch entries are their own first group");
+        assert_eq!(groups[0].len(), 5, "the arch entries are their own first group");
         assert!(groups[1..].iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries are still there");
     }
 
@@ -1002,54 +946,76 @@ mod arch_tests {
         assert!(!labels.iter().any(|label| label == "Gable End"), "door: no Gable End entry: {labels:?}");
     }
 
-    /// A wall's own entries: the `arch:` id shape, the order (Gable End between Edit and Delete)
-    /// and the kinds a wall does not support (Set as Default, Replace from Library, Hardware).
+    /// A wall's own entries: the `arch:<action id>` shape and the kinds a wall does not support (Set
+    /// as Default, Replace from Library, Hardware).
     #[test]
     fn wall_arch_entries_carry_the_id_shape_and_leave_unsupported_kinds_out() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
         app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
 
-        let ids: Vec<String> = arch_entries(&app)
-            .into_iter()
-            .filter_map(|e| match e {
-                Entry::Item { id, .. } => Some(id),
-                _ => None,
-            })
-            .collect();
+        let mut ids: Vec<String> = Vec::new();
+        for entry in arch_entries(&app) {
+            match entry {
+                Entry::Item { id, .. } => ids.push(id),
+                Entry::Sub { children, .. } => ids.extend(children.iter().filter_map(|e| match e {
+                    Entry::Item { id, .. } => Some(id.clone()),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
         assert!(!ids.is_empty(), "a wall has entries: {ids:?}");
-        assert!(ids.iter().all(|id| id.starts_with(ARCH)), "every one is the menu's own: {ids:?}");
-        // An id is `<ARCH><op>:<prefix>:<arch id>`, so an entry is found by its operation's lead.
-        let op = |id: &str, op: &str| id.starts_with(&format!("{ARCH}{op}:wall:"));
-        // A wall's Gable End is its own entry, and it names the wall.
-        let gable: Vec<String> = ids.iter().filter(|id| op(id, "gable")).cloned().collect();
-        assert_eq!(gable, vec![format!("{ARCH}gable:wall:w0")], "the wall's gable entry names it: {ids:?}");
-        assert!(ids.contains(&format!("{ARCH}delete:wall:w0")), "the wall can be deleted: {ids:?}");
-        assert!(ids.contains(&format!("{ARCH}edit:wall:w0")), "the wall can be edited: {ids:?}");
+        // An id is `<ARCH><action id>`, the row's own id in the table.
+        for id in &ids {
+            let rest = id.strip_prefix(ARCH).expect("the menu's own");
+            assert!(!rest.contains(':'), "an entry names a row, not an object: {id}");
+        }
+        assert!(ids.contains(&format!("{ARCH}walls.gable")), "the wall's gable entry: {ids:?}");
+        assert!(ids.contains(&format!("{ARCH}all.delete")), "the wall can be deleted: {ids:?}");
+        assert!(ids.contains(&format!("{ARCH}all.settings")), "the wall can be edited: {ids:?}");
         // A wall is neither saved as the drawing's default nor placed from the library: an entry
         // whose kind does not support it is left out, never shown disabled (the spec).
-        for absent in ["default", "replace", "hardware"] {
-            assert!(!ids.iter().any(|id| op(id, absent)), "the wall has no {absent} entry: {ids:?}");
+        for absent in ["all.default", "all.replace", "openings.hardware"] {
+            assert!(!ids.iter().any(|id| id == &format!("{ARCH}{absent}")), "the wall has no {absent} entry: {ids:?}");
         }
     }
 
-    /// The menu is the drawing's own whenever the selection is not exactly one arch object: two
-    /// arch objects, an arch object and a drawing entity, or a drawing entity alone.
+    /// Several objects get the rows every one of them has, and no others; a drawing entity among
+    /// them leaves the table out and the menu is the drafting one.
     #[test]
-    fn more_than_one_selected_object_leaves_no_arch_entries() {
+    fn several_objects_get_the_rows_every_one_has() {
         let mut app = app_with_cabinet();
         let wall = cadcraft_doc::arch::arch_handle(ArchId(0));
         let cabinet = cadcraft_doc::arch::cabinet_handle(ArchId(0));
         let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied());
         assert!(line.is_some(), "the segment's line exists");
-        for selection in [vec![wall, cabinet], vec![cabinet, wall], vec![cabinet, line.expect("a line")]] {
-            let selection = selection.clone();
+        for selection in [vec![wall, cabinet], vec![cabinet, wall]] {
+            let want: Vec<String> = {
+                app.session.set_selection(selection.clone());
+                crate::edit_actions::actions(&crate::edit_actions::Subject::of(&app).expect("two arch objects"))
+                    .into_iter()
+                    .map(|(action, _)| format!("{ARCH}{}", action.id))
+                    .collect()
+            };
             app.session.set_selection(selection.clone());
-            assert!(arch_entries(&app).is_empty(), "not one object: {selection:?}");
+            let ids: Vec<String> = arch_entries(&app)
+                .into_iter()
+                .filter_map(|e| match e {
+                    Entry::Item { id, .. } => Some(id),
+                    Entry::Sub { .. } => None,
+                })
+                .collect();
+            assert_eq!(ids, want, "the mixture gets what every one has: {selection:?}");
+            assert!(!ids.iter().any(|id| id == &format!("{ARCH}walls.gable")), "a row of one kind is not offered: {selection:?}");
             let groups = entries(&app);
-            assert!(!groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
             assert!(groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries remain");
         }
+        // An arch object and a drawing entity are not a subject: the menu is the drafting one.
+        app.session.set_selection(vec![cabinet, line.expect("a line")]);
+        assert!(arch_entries(&app).is_empty(), "an entity among them leaves the table out");
+        let groups = entries(&app);
+        assert!(!groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
     }
 
     /// Hostile handles: one below the base, one past every kind's offset range, the maximum value
@@ -1082,8 +1048,14 @@ mod arch_tests {
                 _ => None,
             })
             .collect();
-        // The base handle is wall w0, whose entries are Edit, its Gable End toggle and Delete.
-        let want = ["edit", "gable", "delete"].map(|op| format!("{ARCH}{op}:wall:w0"));
+        // The base handle is wall w0: the rows the table offers for it, in the table's order.
+        let want = [
+            format!("{ARCH}walls.gable"),
+            format!("{ARCH}all.settings"),
+            format!("{ARCH}all.copy"),
+            format!("{ARCH}all.move"),
+            format!("{ARCH}all.delete"),
+        ];
         assert_eq!(ids, want, "the base handle's entries: {ids:?}");
     }
 
@@ -1234,12 +1206,51 @@ mod arch_tests {
         app.session.set_selection(vec![cadcraft_doc::arch::opening_handle(ArchId(0))]);
         let before = app.session.doc().unwrap().arch.openings[0].clone();
 
-        choose(&mut app, &format!("{ARCH}hardware:opening:o0:hardware:door-passage-lever"));
+        // Hostile: the row a window is not offered, and a choice number the row does not have.
+        choose(&mut app, &format!("{ARCH}openings.hardware:4"));
+        choose(&mut app, &format!("{ARCH}openings.hardware:99"));
 
         let after = app.session.doc().unwrap();
         assert_eq!(after.arch.openings.len(), 1, "the window is still there");
         assert_eq!(after.arch.openings[0].kind, cadcraft_doc::arch::OpeningKind::Window);
         assert_eq!(after.arch.openings[0].width, before.width, "the refused hardware left the size alone");
         assert!(app.session.selection().len() == 1, "the selection is untouched");
+    }
+
+    /// Several objects get the rows every one of them has, and no others; an arch object and a
+    /// drawing entity are not a subject, so the menu is the drafting one and has no arch entry.
+    #[test]
+    fn more_than_one_selected_object_leaves_no_arch_entries() {
+        let mut app = app_with_cabinet();
+        let wall = cadcraft_doc::arch::arch_handle(ArchId(0));
+        let cabinet = cadcraft_doc::arch::cabinet_handle(ArchId(0));
+        let row = |id: &str| format!("{ARCH}{id}");
+        // The rows every one of them has, in the table's order; nothing a kind does not share.
+        let want = [row("all.settings"), row("all.copy"), row("all.move"), row("all.delete")];
+        for selection in [vec![wall, cabinet], vec![cabinet, wall]] {
+            app.session.set_selection(selection.clone());
+            let ids: Vec<String> = arch_entries(&app)
+                .into_iter()
+                .filter_map(|e| match e {
+                    Entry::Item { id, .. } => Some(id),
+                    Entry::Sub { .. } => None,
+                })
+                .collect();
+            assert_eq!(ids, want, "the mixture gets what every one of them has: {selection:?}");
+            let labels: Vec<String> = arch_entries(&app)
+                .into_iter()
+                .flat_map(|e| match e {
+                    Entry::Item { label, .. } | Entry::Sub { label, .. } => vec![label],
+                })
+                .collect();
+            assert!(!labels.iter().any(|label| label == "Gable End"), "a row of one kind is not offered: {selection:?}");
+            assert!(!labels.iter().any(|label| label == "Set as Default"), "a row of one kind is not offered: {selection:?}");
+            assert!(!labels.iter().any(|label| label == "Hardware"), "a row of one kind is not offered: {selection:?}");
+        }
+        // An arch object and a drawing entity are not a subject: the menu is the drafting one.
+        let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied()).expect("a line");
+        app.session.set_selection(vec![cabinet, line]);
+        assert!(arch_entries(&app).is_empty(), "an entity among them leaves the table out");
+        assert!(!entries(&app).iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
     }
 }
