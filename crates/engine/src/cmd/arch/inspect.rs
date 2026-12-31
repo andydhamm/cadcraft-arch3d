@@ -265,6 +265,9 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
     }
     obj.insert("type".to_string(), json!(w.wall_type.to_string()));
     obj.insert("level".to_string(), json!(w.base_level));
+    if let Some(status) = d.arch.effective_status("wall", w.id) {
+        obj.insert("status".to_string(), json!(status.name()));
+    }
     if detail {
         use cadcraft_doc::arch::RoofDirective as Ends;
         let roof = match w.roof_directive {
@@ -456,6 +459,9 @@ fn opening_row(
     obj.insert("swing".to_string(), json!(o.swing));
     obj.insert("layer".to_string(), json!(o.layer));
     obj.insert("hardware".to_string(), door_hardware_json(arch, o));
+    if let Some(status) = arch.effective_status("opening", o.id) {
+        obj.insert("status".to_string(), json!(status.name()));
+    }
 
     if symbols {
         if let Some(sym) = opening_symbol(arch, o) {

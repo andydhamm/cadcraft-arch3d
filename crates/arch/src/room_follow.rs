@@ -71,20 +71,39 @@ fn overlap(pts: &[Vec2], was: f64, now: &Room) -> f64 {
 /// A room drawn free of the walls, an Open Below room, and a room whose face is gone stay as they are.
 /// The rooms' areas are worked out again. Returns the rooms whose outline changed.
 pub fn rooms_follow(model: &mut ArchModel, before: &ArchModel, moved: Option<(&[ArchId], &Mat3)>) -> Vec<ArchId> {
+    // Faces are read from the After copies of both drawings, not from the drawings as they
+    // stand: a demolished wall divides neither, so a stored room that roomdetect made
+    // without it follows the walls that stay. The stored rooms themselves are written
+    // back into `model`, as before.
+    let before_stage = crate::stage::at_stage(before, crate::stage::Stage::After);
+    let before_eff: &ArchModel = before_stage.as_ref().unwrap_or(before);
     let mut levels: Vec<u32> = before.rooms.iter().map(|r| r.level).collect();
     levels.sort_unstable();
     levels.dedup();
+    // Faces first, while `model` is borrowed for its own After copy; the rooms are
+    // then written back into it.
+    let faces_by_level: Vec<(u32, Vec<Room>, Vec<Room>)> = {
+        let model_stage = crate::stage::at_stage(model, crate::stage::Stage::After);
+        let model_eff: &ArchModel = model_stage.as_ref().unwrap_or(model);
+        levels.iter().map(|&level| (level, detect_rooms_at_level(before_eff, level), detect_rooms_at_level(model_eff, level))).collect()
+    };
     let mut changed = Vec::new();
-    for level in levels {
-        changed.extend(follow_on(model, before, level, moved));
+    for (level, faces, now) in &faces_by_level {
+        changed.extend(follow_on(model, before, before_eff, faces, now, *level, moved));
     }
     crate::area::refresh_areas(model);
     changed
 }
 
-fn follow_on(model: &mut ArchModel, before: &ArchModel, level: u32, moved: Option<(&[ArchId], &Mat3)>) -> Vec<ArchId> {
-    let faces = detect_rooms_at_level(before, level);
-    let now = detect_rooms_at_level(model, level);
+fn follow_on(
+    model: &mut ArchModel,
+    before: &ArchModel,
+    before_eff: &ArchModel,
+    faces: &[Room],
+    now: &[Room],
+    level: u32,
+    moved: Option<(&[ArchId], &Mat3)>,
+) -> Vec<ArchId> {
     // How well each room fits each new face, best first.
     let mut fits: Vec<(f64, ArchId, usize)> = Vec::new();
     for room in before.rooms.iter().filter(|r| r.level == level && r.room_type != RoomType::OpenBelow) {
@@ -93,7 +112,7 @@ fn follow_on(model: &mut ArchModel, before: &ArchModel, level: u32, moved: Optio
         }
         let mut pts = samples(room);
         if let Some((walls, m)) = moved
-            && bounding_walls(before, room).iter().all(|w| walls.contains(w))
+            && bounding_walls(before_eff, room).iter().all(|w| walls.contains(w))
         {
             pts.iter_mut().for_each(|p| *p = m.apply(*p));
         }

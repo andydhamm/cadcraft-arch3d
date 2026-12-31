@@ -40,7 +40,9 @@ impl ArchModel {
     /// - Each `next_*_id` counter is above the largest id already in use for
     ///   its kind (skipped when the in-use ids reach [`u32::MAX`]).
     pub fn validate(&mut self) -> Vec<String> {
-        let mut messages = self.validate_framing();
+        let mut messages = Vec::new();
+        self.repair_statuses(&mut messages);
+        messages.extend(self.validate_framing());
         self.repair_trim(&mut messages);
         self.repair_look(&mut messages);
         self.repair_roof_curves(&mut messages);

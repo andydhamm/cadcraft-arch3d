@@ -371,8 +371,11 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     // Determine target level
     let target_level = level.unwrap_or(top_level(&s.doc()?.arch));
 
-    // Build roof on a copy of the model to validate
-    let mut model = s.doc()?.arch.clone();
+    // Build roof on a copy of the model to validate: the walls that stay, not the drawing as it stands.
+    let mut model = match cadcraft_arch::stage::at_stage(&s.doc()?.arch, cadcraft_arch::stage::Stage::After) {
+        Some(staged) => staged,
+        None => s.doc()?.arch.clone(),
+    };
 
     // Apply directives to walls in the model copy
     super::roofstyle::restate_in_12(&mut model, target_level);
@@ -415,13 +418,19 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         if doc.arch.roofs[idx].manual {
             return Ok(json!({"manual": true, "rebuilt": false}));
         }
-        // Replace
+        // Replace. The roof just asked for does not inherit the mark of the one it
+        // replaces: a demolished roof asked for again is a new roof, and stands.
         let mut new_roof = built_roof;
         new_roof.id = doc.arch.roofs[idx].id;
+        let had_mark = doc.arch.status_of("roof", new_roof.id).is_some();
         new_roof.covering = doc.arch.roofs[idx].covering;
         new_roof.framing.clone_from(&doc.arch.roofs[idx].framing);
         unset = cadcraft_arch::frame::follow(&doc.arch.roofs[idx], &mut new_roof);
+        let roof_id = new_roof.id;
         doc.arch.roofs[idx] = new_roof;
+        if had_mark {
+            doc.arch.set_status("roof", roof_id, Some(cadcraft_doc::arch::ObjectStatus::New));
+        }
         rebuilt = true;
     } else {
         // Push new
@@ -642,11 +651,19 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
     let mut kept: Vec<Roof> = Vec::with_capacity(d.arch.roofs.len());
     let mut covered: Vec<Roof> = Vec::new();
     let mut made: Vec<u32> = Vec::new();
-    let seated: Vec<ArchId> = levels_with_roofs(&d.arch).iter().flat_map(|l| cadcraft_arch::ceiling::seated_ceiling_items(&d.arch, *l)).collect();
+    // Automatic roofs are made again from the walls that stay, not from the drawing as it stands.
+    let staged = cadcraft_arch::stage::at_stage(&d.arch, cadcraft_arch::stage::Stage::After);
+    let model = staged.as_ref().unwrap_or(&d.arch);
+    let seated: Vec<ArchId> = levels_with_roofs(model).iter().flat_map(|l| cadcraft_arch::ceiling::seated_ceiling_items(model, *l)).collect();
 
     for roof in d.arch.roofs.iter() {
-        if roof.manual || roof.hand_edited || !on(roof.level) {
-            // Manual and hand-edited roofs are left untouched.
+        if roof.manual
+            || roof.hand_edited
+            || !on(roof.level)
+            || d.arch.effective_status("roof", roof.id).is_some_and(|s| s == cadcraft_doc::arch::ObjectStatus::Demolish)
+        {
+            // Manual and hand-edited roofs are left untouched, and so is a demolished one: it
+            // stays in the drawing and comes back when its status changes.
             kept.push(roof.clone());
             continue;
         }
@@ -655,7 +672,7 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
             // One that came with a copied house: the first covers that now.
             continue;
         }
-        match fit_roof_or_plain(&d.arch, roof.level, roof) {
+        match fit_roof_or_plain(model, roof.level, roof) {
             Ok((mut new_roof, fit)) => {
                 new_roof.covering = roof.covering;
                 made.push(roof.level);
@@ -675,7 +692,7 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
                 covered.push(Roof { planes: Vec::new(), edges: Vec::new(), ..roof.clone() });
                 done.removed.push(Told::new(d, roof, &RoofError::Covered));
             }
-            Err(_) if has_loose_walls(&d.arch, roof.level) => {
+            Err(_) if has_loose_walls(model, roof.level) => {
                 done.kept.push(Told::new(d, roof, &OPEN_WALLS));
                 kept.push(roof.clone());
             }
@@ -683,11 +700,11 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
             Err(why) => done.removed.push(Told::new(d, roof, &why)),
         }
     }
-    for roof in std::mem::take(&mut d.arch.covered_roofs) {
+    for roof in d.arch.covered_roofs.clone() {
         if kept.iter().any(|r| r.level == roof.level) {
             continue;
         }
-        match fit_roof_or_plain(&d.arch, roof.level, &roof) {
+        match fit_roof_or_plain(model, roof.level, &roof) {
             _ if !on(roof.level) => covered.push(roof),
             Ok((new, fit)) => {
                 done.of.push(roof.id);
@@ -699,7 +716,7 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
                 kept.push(new);
             }
             Err(RoofError::Covered | RoofError::OpenStorey) => covered.push(roof),
-            Err(_) if has_loose_walls(&d.arch, roof.level) => covered.push(roof),
+            Err(_) if has_loose_walls(model, roof.level) => covered.push(roof),
             Err(_) => {}
         }
     }

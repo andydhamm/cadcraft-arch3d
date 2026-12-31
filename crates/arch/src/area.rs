@@ -166,17 +166,18 @@ pub fn perimeter(model: &ArchModel, room: &Room, which: Perimeter) -> f64 {
 /// Re-stores `Room::interior_area` and `Room::standard_area` for every room,
 /// computed from the free functions. Two passes (compute, then write) keep the
 /// mutable borrow and the immutable `model`/`room` borrows from conflicting.
+///
+/// Standard areas are measured against the house as it will be: the After
+/// copy of `model`, with demolished walls taken out. Every caller that
+/// re-stores areas after an edit gets that here, so no caller stages on its
+/// own. An unmarked drawing stages to `None` and measures as before.
 pub fn refresh_areas(model: &mut ArchModel) {
-    let n = model.rooms.len();
-    let mut values = Vec::with_capacity(n);
-    for i in 0..n {
-        let interior = interior_area(&model.rooms[i]);
-        let standard = standard_area(model, &model.rooms[i]);
-        values.push((interior, standard));
-    }
-    for (i, (interior, standard)) in values.into_iter().enumerate() {
-        model.rooms[i].interior_area = interior;
-        model.rooms[i].standard_area = standard;
+    let staged = crate::stage::at_stage(model, crate::stage::Stage::After);
+    let measure: &ArchModel = staged.as_ref().unwrap_or(model);
+    let values: Vec<(f64, f64)> = model.rooms.iter().map(|room| (interior_area(room), standard_area(measure, room))).collect();
+    for (room, (interior, standard)) in model.rooms.iter_mut().zip(values) {
+        room.interior_area = interior;
+        room.standard_area = standard;
     }
 }
 
@@ -596,6 +597,28 @@ mod tests {
         let mut model = ArchModel::default();
         refresh_areas(&mut model);
         assert!(model.rooms.is_empty());
+    }
+
+    #[test]
+    fn refresh_areas_measures_standard_against_the_walls_that_stay() {
+        let mut model = ArchModel::default();
+        model.ensure_ground_level();
+        for (a, b) in [(pt(0.0, 0.0), pt(10.0, 0.0)), (pt(10.0, 0.0), pt(10.0, 8.0)), (pt(10.0, 8.0), pt(0.0, 8.0)), (pt(0.0, 8.0), pt(0.0, 0.0))] {
+            push_exterior(&mut model, a, b);
+        }
+        push_interior(&mut model, pt(6.0, 0.0), pt(6.0, 8.0), 0.2);
+        for room in crate::room::detect_rooms_at_level(&model, 0) {
+            model.push_room(room);
+        }
+        refresh_areas(&mut model);
+        let was: Vec<f64> = model.rooms.iter().map(|r| r.standard_area).collect();
+        let interior: Vec<f64> = model.rooms.iter().map(|r| r.interior_area).collect();
+        // The inner wall (id 4) is demolished: its centre line no longer pushes the
+        // rooms' standard edges, so the standard areas shrink; interiors do not move.
+        model.set_status("wall", cadcraft_doc::arch::ArchId(4), Some(cadcraft_doc::arch::ObjectStatus::Demolish));
+        refresh_areas(&mut model);
+        assert!(model.rooms.iter().map(|r| r.standard_area).zip(&was).all(|(now, then)| now < *then));
+        assert_eq!(model.rooms.iter().map(|r| r.interior_area).collect::<Vec<_>>(), interior);
     }
 
     #[test]
