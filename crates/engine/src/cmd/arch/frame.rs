@@ -198,7 +198,7 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
             .map(|r| {
                 json!({
                     "key": r.key,
-                    "role": r.role.word(),
+                    "role": r.role,
                     "size": r.size.to_string(),
                     "count": r.count,
                     "cutLength": r.cut_length,
