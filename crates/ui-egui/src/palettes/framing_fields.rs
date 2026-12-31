@@ -207,7 +207,7 @@ pub(super) fn notes_of(model: &ArchModel, h: Handle) -> Vec<String> {
 
 /// Whether the length `key` can be emptied, for the usual one to hold again.
 pub(super) fn can_be_empty(key: &str) -> bool {
-    matches!(key.rsplit(':').next(), Some("studSpacing" | "joistSpacing" | "rafterSpacing" | "ceilingJoistSpacing"))
+    matches!(key.rsplit(':').next(), Some("studSpacing" | "joistSpacing" | "rafterSpacing" | "ceilingJoistSpacing" | "shutterWidth"))
 }
 
 /// Which drawing the notes were last looked for in, and those that hold for each: one is said when it comes, and not again

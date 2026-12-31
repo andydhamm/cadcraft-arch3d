@@ -4,6 +4,23 @@ use super::{Param, ParamTable, may, must, table};
 
 const GRILLE: &[Param] = &[must("across", "n", "panes across"), must("down", "n", ""), may("part", "whole|top", "the part of the glass with bars")];
 
+pub(super) const SHUTTERS: &[Param] = &[
+    may("kind", "louvred|panelled|boardAndBatten", ""),
+    may("width", "m", "each shutter; half the opening's width when not given"),
+    may("material", "key", ""),
+    may("hardware", "bool", "hinges and a holdback"),
+];
+
+pub(super) const WINDOW_BOX: &[Param] = &[
+    may("width", "m", "as wide as the frame when not given"),
+    may("depth", "m", "0.2 when not given"),
+    may("height", "m", "0.2 when not given"),
+    may("material", "key", ""),
+    may("plants", "null|item", "plants from the library, under the sill").of(&[BOX_PLANTS]),
+];
+
+pub(super) const BOX_PLANTS: &[Param] = &[may("item", "library item id", "a 3D model from the library"), may("count", "n", "5 when not given")];
+
 pub(super) const HARDWARE: &[Param] = &[
     may("handle", "none|knob|lever|handleset", ""),
     may("function", "passage|privacy|entry|dummy", ""),
@@ -136,6 +153,8 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("sashes", "n", "window sashes"),
             may("projectionDepth", "m", "how far a bay, box or bow window stands out"),
             may("sideAngle", "degrees", "angle of the side sashes of a bay"),
+            may("shutters", "null", "a pair beside the frame, on the outside face").of(&[SHUTTERS]),
+            may("windowBox", "null", "a box under the sill, on the outside face").of(&[WINDOW_BOX]),
         ]],
         "",
     ),

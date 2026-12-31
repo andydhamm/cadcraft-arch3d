@@ -177,12 +177,12 @@ pub(crate) fn trim_meshes(roof: &Roof, sides: &[Vec<Side>]) -> Vec<Mesh> {
     let (mut tails, mut returns, mut timber, mut gutters) =
         (part("fascia-tails"), part("fascia-returns"), part("fascia-timber"), part("fascia-gutter"));
     let eaves = eaves(roof, sides);
+    if trim.gutters {
+        push_gutters(&mut gutters, &eaves, roof.id);
+    }
     for e in &eaves {
         if trim.tails > 0.0 {
             push_tails(&mut tails, e, trim);
-        }
-        if trim.gutters {
-            push_gutter(&mut gutters, e);
         }
         if trim.returns > 0.0 {
             push_returns(&mut returns, e, trim, roof.fascia);
@@ -232,20 +232,287 @@ fn push_tails(mesh: &mut Mesh, e: &Eave<'_>, trim: &RoofTrim) {
     }
 }
 
-/// An open channel along the eave, against its board and right under the end of the covering.
-fn push_gutter(mesh: &mut Mesh, e: &Eave<'_>) {
+/// The gutter's cross-section of `e`, relative to its inner face and its bottom, and that bottom
+/// (m): seen from the roof's edge outwards, the outer side leans. The same profile on every eave
+/// of one gutter, so a run can turn a corner on the mitre of the next.
+fn gutter_geometry(e: &Eave<'_>) -> Option<(Vec<[f64; 2]>, f64)> {
     let (w, h, t) = GUTTER;
     let slope = eave_slope(e);
     let out = -e.face;
     let thick = (e.plane.thickness - COVER).max(e.plane.thickness / 2.0);
     let under = underside_z_of(e.plane, e.a).unwrap_or(e.plane.eave_z);
     let top = (under + thick * slope.hypot(1.0) - slope.max(0.0) * (out + LIP) - DROP).max(under);
-    // Seen along the eave, from the roof's edge outwards; the outer side leans.
     let ring = [(0.0, top), (0.0, top - h), (w * 0.7, top - h), (w, top), (w - t, top), (w * 0.7 - t, top - h + t), (t, top - h + t), (t, top)];
-    let ring = ring.map(|(x, z)| Vec2::new(x + out, z));
+    let bottom = top - h;
+    Some((ring.iter().map(|&(x, z)| [x, z - bottom]).collect(), bottom))
+}
+
+/// An open channel along one eave, against its board and right under the end of the covering,
+/// with square ends: what a run that meets nothing, and what a chain that will not sweep, gets.
+fn push_gutter(mesh: &mut Mesh, e: &Eave<'_>) {
+    let Some((profile, bottom)) = gutter_geometry(e) else { return };
+    let out = -e.face;
+    let ring: Vec<Vec2> = profile.iter().map(|&[x, z]| Vec2::new(x + out, z + bottom)).collect();
     if let Some(frame) = Frame::new(e.a, -e.up, 0.0) {
         let len = (e.b - e.a).dot(frame.left());
         push_profile(mesh, &ring, len.min(0.0), len.max(0.0), &frame);
+    }
+}
+
+/// The crossing of the line through `p` along `d` and the line through `q` along `e`;
+/// `None` when they run parallel.
+fn intersect(p: Vec2, d: Vec2, q: Vec2, e: Vec2) -> Option<Vec2> {
+    let den = d.cross(e);
+    if !den.is_finite() || den.abs() < 1e-12 {
+        return None;
+    }
+    Some(p + d * ((q - p).cross(e) / den))
+}
+
+/// Whether `e` and `f` meet at a corner their gutters can join on: a shared end of the roof's
+/// edge, and gutters that stand at the same height. Two eaves of different heights, or of
+/// different pitches (their gutters hang at different heights), do not join: both ends stay closed.
+fn joins(e: &Eave<'_>, f: &Eave<'_>) -> bool {
+    let (Some((_, eb)), Some((_, fb))) = (gutter_geometry(e), gutter_geometry(f)) else { return false };
+    (eb - fb).abs() <= 1e-6 && [e.a, e.b].iter().any(|p| [f.a, f.b].iter().any(|q| p.near(*q, 1e-6)))
+}
+
+/// The gutters of all `eaves`, one run per eave that meets nothing, and one mitred sweep for a
+/// chain of eaves that meet at corners. A corner that will not mitre breaks the chain there
+/// only: the runs on either side keep their other mitres, and the run that cannot be mitred
+/// goes back to square ends.
+fn push_gutters(mesh: &mut Mesh, eaves: &[Eave<'_>], object: cadcraft_doc::ArchId) {
+    let mut used = vec![false; eaves.len()];
+    for start in 0..eaves.len() {
+        if used[start] {
+            continue;
+        }
+        // Grow the chain forward from `start`, then backward from it, over eaves that join the
+        // last one added; each step is (index, direction) with direction +1 for a -> b.
+        let mut chain: Vec<(usize, i32)> = vec![(start, 1)];
+        used[start] = true;
+        let mut closed = false;
+        loop {
+            let Some(&(last, dir)) = chain.last() else { break };
+            let end = if dir > 0 { eaves[last].b } else { eaves[last].a };
+            let Some(next) =
+                (0..eaves.len()).find(|&i| !used[i] && joins(&eaves[last], &eaves[i]) && (eaves[i].a.near(end, 1e-6) || eaves[i].b.near(end, 1e-6)))
+            else {
+                break;
+            };
+            used[next] = true;
+            chain.push((next, if eaves[next].a.near(end, 1e-6) { 1 } else { -1 }));
+        }
+        loop {
+            let (first, dir) = chain[0];
+            let begin = if dir > 0 { eaves[first].a } else { eaves[first].b };
+            let Some(prev) = (0..eaves.len())
+                .find(|&i| !used[i] && joins(&eaves[first], &eaves[i]) && (eaves[i].a.near(begin, 1e-6) || eaves[i].b.near(begin, 1e-6)))
+            else {
+                break;
+            };
+            used[prev] = true;
+            chain.insert(0, (prev, if eaves[prev].a.near(begin, 1e-6) { -1 } else { 1 }));
+        }
+        // A chain whose last end runs back into its first start is a closed loop of eaves.
+        let first_start = if chain[0].1 > 0 { eaves[chain[0].0].a } else { eaves[chain[0].0].b };
+        let last_end = match chain.last() {
+            Some(&(i, dir)) => {
+                if dir > 0 {
+                    eaves[i].b
+                } else {
+                    eaves[i].a
+                }
+            }
+            None => first_start,
+        };
+        closed = chain.len() >= 3 && last_end.near(first_start, 1e-6);
+        push_chain(mesh, &eaves, chain, closed, object);
+    }
+}
+
+/// The ends of `step`, in the direction the chain travels it.
+fn step_ends(eaves: &[Eave<'_>], step: (usize, i32)) -> (Vec2, Vec2, Vec2) {
+    let (from, to) = if step.1 > 0 { (eaves[step.0].a, eaves[step.0].b) } else { (eaves[step.0].b, eaves[step.0].a) };
+    (from, to, if step.1 > 0 { eaves[step.0].along } else { -eaves[step.0].along })
+}
+
+fn inner_of(e: &Eave<'_>, p: Vec2) -> Vec2 {
+    p + e.up * e.face
+}
+
+/// The sweep path of `chain`, following the gutter's inner face, `face` inside the roof's
+/// edge (the board over the eave), not the edge itself: a vertex between two runs is where
+/// their inner lines cross, so the mitre is cut on the inner lines and the outer corner
+/// lands on the outer lines. A closed chain has one vertex per run.
+fn chain_path(eaves: &[Eave<'_>], chain: &[(usize, i32)], closed: bool) -> (Vec<Vec2>, Vec<f64>) {
+    let mut path: Vec<Vec2> = Vec::with_capacity(chain.len() + 1);
+    let mut zs: Vec<f64> = Vec::with_capacity(chain.len() + 1);
+    for (k, &step) in chain.iter().enumerate() {
+        let (from, to, _) = step_ends(eaves, step);
+        let bottom = gutter_geometry(&eaves[step.0]).map_or(eaves[step.0].plane.eave_z, |(_, bottom)| bottom);
+        if k == 0 {
+            path.push(inner_of(&eaves[step.0], from));
+            zs.push(bottom);
+        } else {
+            let prev = chain[k - 1];
+            let (_, prev_to, prev_dir) = step_ends(eaves, prev);
+            let (_, _, dir) = step_ends(eaves, step);
+            path.push(
+                intersect(inner_of(&eaves[prev.0], prev_to), prev_dir, inner_of(&eaves[step.0], from), dir)
+                    .unwrap_or_else(|| inner_of(&eaves[step.0], from)),
+            );
+            zs.push(bottom);
+        }
+        if k + 1 == chain.len() {
+            path.push(inner_of(&eaves[step.0], to));
+            zs.push(bottom);
+        }
+    }
+    if closed {
+        path.pop();
+        zs.pop();
+        // The first vertex is where the last run's inner line crosses the first's,
+        // like every other vertex of the loop.
+        if let (Some(&last), Some(&first)) = (chain.last(), chain.first()) {
+            let (_, last_to, last_dir) = step_ends(eaves, last);
+            let (first_from, _, first_dir) = step_ends(eaves, first);
+            if let Some(v) = intersect(inner_of(&eaves[last.0], last_to), last_dir, inner_of(&eaves[first.0], first_from), first_dir) {
+                path[0] = v;
+            }
+        }
+    }
+    (path, zs)
+}
+
+/// Whether the corner between `prev` and `curr` cannot be mitred: their inner lines do not
+/// cross ahead of both runs, or the turn is too sharp for the sweep's mitre. A corner that
+/// fails here is the only one a chain is broken at for that reason.
+fn joint_bad(eaves: &[Eave<'_>], prev: (usize, i32), curr: (usize, i32)) -> bool {
+    let (prev_from, prev_to, prev_dir) = step_ends(eaves, prev);
+    let (curr_from, curr_to, curr_dir) = step_ends(eaves, curr);
+    let Some(v) = intersect(inner_of(&eaves[prev.0], prev_to), prev_dir, inner_of(&eaves[curr.0], curr_from), curr_dir) else {
+        return true;
+    };
+    if (v - inner_of(&eaves[prev.0], prev_from)).dot(prev_dir) <= 1e-9 || (inner_of(&eaves[curr.0], curr_to) - v).dot(curr_dir) <= 1e-9 {
+        return true;
+    }
+    let left = |d: Vec2| Vec2::new(-d.y, d.x);
+    let sum = left(prev_dir) + left(curr_dir);
+    let len = sum.len();
+    if !len.is_finite() || len <= 1e-12 {
+        return true;
+    }
+    (sum / len).dot(left(prev_dir)).abs() < 0.05
+}
+
+/// The first joint of `chain` that cannot be mitred, as the index of the run before it
+/// (`chain[j]` meets `chain[j + 1]`, wrapping for a closed chain); `None` when every joint
+/// can be. When a sweep still fails with every joint sound, the run whose path goes
+/// backwards gives the joint to break instead.
+fn first_bad_joint(eaves: &[Eave<'_>], chain: &[(usize, i32)], closed: bool) -> Option<usize> {
+    let joints = if closed { chain.len() } else { chain.len().saturating_sub(1) };
+    for j in 0..joints {
+        if joint_bad(eaves, chain[j], chain[(j + 1) % chain.len()]) {
+            return Some(j);
+        }
+    }
+    let (path, _) = chain_path(eaves, chain, closed);
+    for (k, &step) in chain.iter().enumerate() {
+        let (from, _, dir) = step_ends(eaves, step);
+        let (entry, exit) = if closed { (path[k], path[(k + 1) % path.len()]) } else { (path[k], path[k + 1]) };
+        if (exit - inner_of(&eaves[step.0], from)).dot(dir) - (entry - inner_of(&eaves[step.0], from)).dot(dir) <= 1e-9 {
+            // Break at this run's exit joint, or at its entry joint when it is the last run.
+            return Some(if closed || k + 1 < chain.len() { k } else { k - 1 });
+        }
+    }
+    // A run whose inner line advances can still fold: the mitres at its ends reach past
+    // each other along the run when the run is shorter than the two mitre extents of the
+    // gutter's outer edge. The outer edge, not the inner line, is what folds, so check it
+    // too, at the profile's greatest width out from the path.
+    for (k, &step) in chain.iter().enumerate() {
+        let (_, _, dir) = step_ends(eaves, step);
+        let entry = path[k];
+        let exit = path[(k + 1) % path.len()];
+        let width = gutter_geometry(&eaves[step.0]).map_or(0.12, |(profile, _)| profile.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max));
+        let frame = |prev: (usize, i32), curr: (usize, i32)| {
+            let (_, _, d_prev) = step_ends(eaves, prev);
+            let (_, _, d_curr) = step_ends(eaves, curr);
+            mitre_frame(d_prev, d_curr)
+        };
+        let entry_frame = if closed {
+            frame(chain[(k + chain.len() - 1) % chain.len()], step)
+        } else if k == 0 {
+            Some((Vec2::new(-dir.y, dir.x), 1.0))
+        } else {
+            frame(chain[k - 1], step)
+        };
+        let exit_frame = if closed {
+            frame(step, chain[(k + 1) % chain.len()])
+        } else if k + 1 == chain.len() {
+            Some((Vec2::new(-dir.y, dir.x), 1.0))
+        } else {
+            frame(step, chain[k + 1])
+        };
+        let entry_joint = if closed || k > 0 { (k + chain.len() - 1) % chain.len() } else { k };
+        let exit_joint = if closed || k + 1 < chain.len() { k } else { k - 1 };
+        let Some((m_entry, s_entry)) = entry_frame else { return Some(entry_joint) };
+        let Some((m_exit, s_exit)) = exit_frame else { return Some(exit_joint) };
+        // The sweep puts the profile's x to the right of travel, so its outer edge sits
+        // at -width along each mitre direction.
+        let outer = |v: Vec2, (m, s): (Vec2, f64)| v - m * (width * s);
+        if (outer(exit, (m_exit, s_exit)) - outer(entry, (m_entry, s_entry))).dot(dir) <= 1e-9 {
+            // Break at this run's entry joint, or at its exit joint when it is the first run.
+            return Some(entry_joint);
+        }
+    }
+    None
+}
+
+/// The mitre direction and scale of the sweep at a joint between two directions, or `None`
+/// when the turn is too sharp to mitre.
+fn mitre_frame(d_in: Vec2, d_out: Vec2) -> Option<(Vec2, f64)> {
+    let left = |d: Vec2| Vec2::new(-d.y, d.x);
+    let sum = left(d_in) + left(d_out);
+    let len = sum.len();
+    if !len.is_finite() || len <= 1e-12 {
+        return None;
+    }
+    let m = sum / len;
+    let dot = m.dot(left(d_in));
+    if dot.abs() < 0.05 {
+        return None;
+    }
+    Some((m, 1.0 / dot))
+}
+
+/// One mitred sweep for `chain`, or, when one corner will not sweep, the chain broken at
+/// that corner only: the two sides are swept as their own chains, so every other corner
+/// keeps its mitre. A single run is a square-ended run.
+fn push_chain(mesh: &mut Mesh, eaves: &[Eave<'_>], chain: Vec<(usize, i32)>, closed: bool, object: cadcraft_doc::ArchId) {
+    if chain.len() == 1 {
+        push_gutter(mesh, &eaves[chain[0].0]);
+        return;
+    }
+    let (path, zs) = chain_path(eaves, &chain, closed);
+    let swept = gutter_geometry(&eaves[chain[0].0]).and_then(|(p, _)| crate::sweep::sweep(&p, &path, &zs, closed, -1.0, "fascia-gutter", object));
+    if let Some(swept) = swept.filter(|m| !m.indices.is_empty() && m.positions.iter().flatten().all(|v| v.is_finite()) && m.is_manifold()) {
+        crate::boards::append(mesh, swept);
+        return;
+    }
+    // Break at the first corner that cannot be mitred; if none is named, at a middle
+    // corner that splits the chain in two, so the chain still makes progress towards
+    // square-ended runs.
+    let joint = first_bad_joint(eaves, &chain, closed).unwrap_or_else(|| chain.len().saturating_sub(1) / 2);
+    if closed {
+        // The loop opened at this joint is one chain, in the order it was travelled.
+        let mut open: Vec<(usize, i32)> = chain[joint + 1..].to_vec();
+        open.extend_from_slice(&chain[..=joint]);
+        push_chain(mesh, eaves, open, false, object);
+    } else {
+        let (left, right) = chain.split_at(joint + 1);
+        push_chain(mesh, eaves, left.to_vec(), false, object);
+        push_chain(mesh, eaves, right.to_vec(), false, object);
     }
 }
 

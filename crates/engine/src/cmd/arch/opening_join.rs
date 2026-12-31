@@ -80,8 +80,7 @@ fn run_join(s: &mut Session, v: &Value) -> crate::Result<Value> {
         return Err(bad(JOIN, "`ids`: unknown opening"));
     };
 
-    let left_edge = a.offset.min(b.offset) - a.width.min(b.width) / 2.0;
-    let right_edge = a.offset.max(b.offset) + a.width.max(b.width) / 2.0;
+    let (left_edge, right_edge) = edges(&[keep.clone(), other.clone()]);
     let width = right_edge - left_edge;
     let offset = (left_edge + right_edge) / 2.0;
 
@@ -293,13 +292,20 @@ fn joined_width(joined: &[Opening]) -> f64 {
     if joined.len() < 2 {
         return 0.0;
     }
-    let left = joined.iter().map(|o| o.offset - o.width / 2.0).fold(f64::INFINITY, f64::min);
-    let right = joined.iter().map(|o| o.offset + o.width / 2.0).fold(f64::NEG_INFINITY, f64::max);
+    let (left, right) = edges(joined);
     right - left
 }
 
+/// Where the first of the doors begins and the last one ends, along their wall.
+fn edges(doors: &[Opening]) -> (f64, f64) {
+    let left = doors.iter().map(|o| o.offset - o.width / 2.0).fold(f64::INFINITY, f64::min);
+    let right = doors.iter().map(|o| o.offset + o.width / 2.0).fold(f64::NEG_INFINITY, f64::max);
+    (left, right)
+}
+
 fn restore_from_joined(model: &mut cadcraft_doc::arch::ArchModel, d: &Opening, joined: &[Opening]) -> Vec<Value> {
-    let shift = d.offset - ((joined[0].offset + joined[1].offset) / 2.0);
+    let (left, right) = edges(joined);
+    let shift = d.offset - (left + right) / 2.0;
     model.remove_opening(d.id);
     let mut out = Vec::new();
     for saved in joined {
@@ -338,6 +344,8 @@ fn single_opening(base: &Opening, host: ArchId, ty: &OpeningType, s: Single) -> 
     o.rough_width = s.width + allowance;
     o.rough_height = base.height + allowance;
     o.joined = None;
+    // There is no room for shutters between the two.
+    o.shutters = None;
     o.hinge = s.hinge;
     o.set_type(ty.clone());
     o
@@ -396,6 +404,26 @@ mod tests {
         let rows = s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"].as_array().unwrap().clone();
         assert!((rows[0]["width"].as_f64().unwrap() - 0.8).abs() < 1e-9);
         assert!((rows[1]["width"].as_f64().unwrap() - 0.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn doors_of_two_widths_keep_their_outer_edges_and_come_apart_where_they_were() {
+        for (first, second) in [(1.0, 0.7), (0.7, 1.0)] {
+            let mut s = Session::new();
+            s.execute("wall", &json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6], [0, 0]], "exterior": true})).unwrap();
+            s.execute("door", &json!({"wall": "w0", "offset": 2.0, "width": first, "height": 2.1})).unwrap();
+            s.execute("door", &json!({"wall": "w0", "offset": 3.05, "width": second, "height": 2.1})).unwrap();
+            let r = s.execute("opening.join", &json!({"ids": ["o0", "o1"]})).unwrap();
+            let (at, wide) = (r["offset"].as_f64().unwrap(), r["width"].as_f64().unwrap());
+            assert!((at - wide / 2.0 - (2.0 - first / 2.0)).abs() < 1e-9, "{r}");
+            assert!((at + wide / 2.0 - (3.05 + second / 2.0)).abs() < 1e-9, "{r}");
+            s.execute("opening.unjoin", &json!({"id": "o0"})).unwrap();
+            let rows = s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"].as_array().unwrap().clone();
+            let place = |k: usize| (rows[k]["offset"].as_f64().unwrap(), rows[k]["width"].as_f64().unwrap());
+            for (now, was) in [(place(0), (2.0, first)), (place(1), (3.05, second))] {
+                assert!((now.0 - was.0).abs() < 1e-9 && (now.1 - was.1).abs() < 1e-9, "{now:?} {was:?}");
+            }
+        }
     }
 
     #[test]
