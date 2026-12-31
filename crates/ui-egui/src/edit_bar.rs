@@ -822,7 +822,7 @@ mod tests {
         let mut focus = app.edit_bar.focus.clone();
         let mut press = None;
         let step = |focus: &mut Option<(String, String)>, by: isize| {
-            super::step_focus(focus, &rows, by, &mut press);
+            super::step_focus(focus, "canvas", &rows, by, &mut press);
             focus.as_ref().map(|(_, id)| id.clone())
         };
         let second = rows.iter().enumerate().skip(1).find(|(_, row)| row.enabled()).expect("a second enabled row").1.id.clone();
@@ -903,7 +903,7 @@ mod tests {
         // Walking forward from the first enabled button reaches one behind More buttons.
         let mut reached = None;
         for _ in 0..rows.len() {
-            super::step_focus(&mut focus, &rows, 1, &mut press);
+            super::step_focus(&mut focus, "canvas", &rows, 1, &mut press);
             let index = rows.iter().position(|row| focus.as_ref().is_some_and(|(_, id)| row.id == *id));
             if index.is_some_and(|index| index >= shown) {
                 reached = index;
