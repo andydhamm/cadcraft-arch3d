@@ -381,7 +381,7 @@ fn standing(d: &Dormer, base: Built) -> Result<Built, String> {
     let pieces = base.main.clone();
     let (half, wall) = (d.width / 2.0, d.wall_thickness);
     let piece_at = |v: f64| -> &MainPiece {
-        pieces.iter().find(|p| p.lo <= v && v <= p.hi).unwrap_or_else(|| if v < pieces[0].lo { &pieces[0] } else { pieces.last().unwrap() })
+        pieces.iter().find(|p| p.lo <= v && v <= p.hi).unwrap_or_else(|| if v < pieces[0].lo { &pieces[0] } else { &pieces[pieces.len() - 1] })
     };
     let main_z = |v: f64| piece_at(v).under.at(Vec2::new(0.0, v));
     let slab_z = |v: f64| piece_at(v).slab().at(Vec2::new(0.0, v));
@@ -736,7 +736,7 @@ impl Built {
         self.main
             .iter()
             .find(|p| p.lo <= v && v <= p.hi)
-            .unwrap_or_else(|| if v < self.main[0].lo { &self.main[0] } else { self.main.last().unwrap() })
+            .unwrap_or_else(|| if v < self.main[0].lo { &self.main[0] } else { &self.main[self.main.len() - 1] })
     }
 
     /// The main roof's underside over `p` in frame coordinates.

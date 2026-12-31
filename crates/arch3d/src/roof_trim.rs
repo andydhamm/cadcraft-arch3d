@@ -454,20 +454,16 @@ fn first_bad_joint(eaves: &[Eave<'_>], chain: &[(usize, i32)], closed: bool) -> 
         } else {
             frame(step, chain[k + 1])
         };
-        if entry_frame.is_none() {
-            return Some(if closed || k > 0 { (k + chain.len() - 1) % chain.len() } else { k });
-        }
-        if exit_frame.is_none() {
-            return Some(if closed || k + 1 < chain.len() { k } else { k - 1 });
-        }
-        let (m_entry, s_entry) = entry_frame.unwrap();
-        let (m_exit, s_exit) = exit_frame.unwrap();
+        let entry_joint = if closed || k > 0 { (k + chain.len() - 1) % chain.len() } else { k };
+        let exit_joint = if closed || k + 1 < chain.len() { k } else { k - 1 };
+        let Some((m_entry, s_entry)) = entry_frame else { return Some(entry_joint) };
+        let Some((m_exit, s_exit)) = exit_frame else { return Some(exit_joint) };
         // The sweep puts the profile's x to the right of travel, so its outer edge sits
         // at -width along each mitre direction.
         let outer = |v: Vec2, (m, s): (Vec2, f64)| v - m * (width * s);
         if (outer(exit, (m_exit, s_exit)) - outer(entry, (m_entry, s_entry))).dot(dir) <= 1e-9 {
             // Break at this run's entry joint, or at its exit joint when it is the first run.
-            return Some(if closed || k > 0 { (k + chain.len() - 1) % chain.len() } else { k });
+            return Some(entry_joint);
         }
     }
     None
