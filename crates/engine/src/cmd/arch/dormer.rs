@@ -142,18 +142,25 @@ fn advised(model: &ArchModel, d: &Dormer, p: &Value, why: String) -> String {
     if !ways.is_empty() {
         return format!("{why}; it would fit with {}", ways.join(", or "));
     }
-    if why.contains("does not fit on the roof plane") { format!("{why}; make it smaller, lower or flatter") } else { why }
+    if why.contains("does not fit on the roof plane") || why.contains("does not fit on the flat roof") {
+        format!("{why}; make it smaller, lower or flatter")
+    } else {
+        why
+    }
 }
 
 fn fit(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Dormer, String> {
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
     let host = model.roofs.iter().filter(|r| r.level == d.level).flat_map(|r| &r.planes);
+    let deck = host.clone().filter(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at)).any(|q| q.part == cadcraft_doc::arch::PlanePart::Deck);
     let slope = host.filter(|q| cadcraft_geom::point_in_polygon(&q.ring, d.at)).map(|q| q.slope).next();
-    if let Some(slope) = slope.filter(|_| !given("pitch")) {
-        match d.kind {
-            DormerKind::Gable | DormerKind::Hip => d.pitch = (slope * 12.0).clamp(3.0, 14.0),
-            DormerKind::Shed => d.pitch = d.pitch.min(slope * 6.0),
-            _ => {}
+    if !deck {
+        if let Some(slope) = slope.filter(|_| !given("pitch")) {
+            match d.kind {
+                DormerKind::Gable | DormerKind::Hip => d.pitch = (slope * 12.0).clamp(3.0, 14.0),
+                DormerKind::Shed => d.pitch = d.pitch.min(slope * 6.0),
+                _ => {}
+            }
         }
     }
     let first = match stands(model, &d) {

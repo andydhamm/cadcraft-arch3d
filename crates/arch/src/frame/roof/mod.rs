@@ -566,6 +566,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     let beams: Vec<Beam> =
         lines.iter().enumerate().filter_map(|(k, l)| lines::beam(&slopes, (k, l), on.contains(&k), with, (&i.vaults, &i.ceilings))).collect();
     let beams = lines::cut(&slopes, beams);
+    let beams = lines::cut_at_holes(&beams, &slopes, &i.holes);
     for s in &mut slopes {
         let half = s.size.width / 2.0;
         for side in s.sides.iter_mut().flatten().filter(|side| matches!(side.what, What::Line(_)) && side.inset == 0.0) {

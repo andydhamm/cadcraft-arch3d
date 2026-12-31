@@ -2,7 +2,7 @@
 //! joists on the plates, on ledgers or beside the rafters, and no piece in another one.
 
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, Dormer, DormerKind, FrameSettings, LumberStandard, Roof, RoofFraming, RoofShape, RoofStyle, Room};
+use cadcraft_doc::arch::{ArchId, Dormer, DormerKind, FrameSettings, LumberStandard, Roof, RoofFraming, RoofShape, RoofStyle, Room, Wall};
 use cadcraft_geom::Vec2;
 
 use super::wall_tests::{inside, round};
@@ -313,6 +313,41 @@ fn a_dormer_leaves_its_hole_free_and_says_that_its_walls_have_no_frame() {
     }
     assert!(of(&h, Framed::Roof, Rafter).len() >= whole - 3);
     assert!(h.roof_notes().any(|n| n.text.contains("dormers")));
+}
+
+/// On a bent roof the rafters still stop at a dormer's hole and end at headers,
+/// stretch by stretch of the profile.
+#[test]
+fn a_dormer_on_a_bent_roof_ends_its_rafters_at_headers() {
+    // Box B as drawn by hand: walls 10 by 8, a room, a roofauto-shaped roof.
+    for (style, pitch, at) in [(RoofStyle::Gambrel, 20.0, Vec2::new(5.0, 0.6)), (RoofStyle::Mansard, 30.0, Vec2::new(5.0, 0.3))] {
+        let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, whole: true, ..Default::default() }), ..Default::default() };
+        let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+        for i in 0..4 {
+            m.push_wall(Wall { height: 2.7, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+        }
+        find_rooms(&mut m, 2.4);
+        let wish = Roof {
+            shape: RoofShape { style, ..Default::default() },
+            pitch_rise: pitch,
+            pitch_run: 12.0,
+            overhang: 0.5,
+            thickness: 0.2,
+            ..Default::default()
+        };
+        m.push_roof(crate::roof::build_roof(&m, 0, &wish).expect("a roof"));
+        m.push_dormer(Dormer { at, width: 2.0, wall_height: 0.6, pitch: 6.0, window_height: 0.48, ..Dormer::of(DormerKind::Gable) });
+        let Some(hole) = crate::dormer::standing_in(&m).first().map(|b| b.hole.clone()) else {
+            panic!("the dormer stands on {style:?}: {:?}", crate::dormer::resolve(&m));
+        };
+        let h = frame(&m);
+        for r in h.roof(m.roofs[0].id).unwrap().iter().filter(|r| r.key.role != Ridge) {
+            let on = super::roof::cut::common(&r.board.ring, &crate::poly::ensure_ccw(&hole));
+            assert!(crate::poly::ring_area(&on) < 1e-4, "{style:?}: {} runs through the dormer", r.key);
+        }
+        assert!(of(&h, Framed::Roof, MemberRole::Header).len() >= 1, "{style:?}: a header carries the cut rafters");
+        assert!(of(&h, Framed::Roof, MemberRole::Trimmer).len() >= 1, "{style:?}: trimmers stand beside the hole");
+    }
 }
 
 /// The way walls are drawn, and what was framed before, say nothing about the result.

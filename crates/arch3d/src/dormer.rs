@@ -79,6 +79,9 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
             out.extend(front_wall(b, f).map(|m| i.wall.dress(m, DORMER_WALL)));
             out.extend(f.window.iter().flat_map(|w| window(b, *w)));
         }
+        if let Some(f) = &b.back {
+            out.extend(front_wall(b, f).map(|m| i.wall.dress(m, DORMER_WALL)));
+        }
     }
     out.retain(|m| !m.indices.is_empty());
     for m in &mut out {
@@ -164,7 +167,7 @@ fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
     Some(sides.collect())
 }
 
-/// The front wall: its outline at the outer and at the inner face, joined point to point, with the
+/// An end wall: its outline at the outer and at the inner face, joined point to point, with the
 /// window's opening through both.
 fn front_wall(b: &Built, f: &Front) -> Option<Mesh> {
     let hole: Vec<Vec<Vec2>> =
@@ -176,7 +179,7 @@ fn front_wall(b: &Built, f: &Front) -> Option<Mesh> {
         [q.x as f32, q.y as f32, p.y as f32]
     };
     // The faces, the outer one seen from in front and the inner one from behind.
-    for (ring, v, sign) in [(&f.outer, 0.0, -1.0f32), (&f.inner, b.wall_thickness, 1.0)] {
+    for (ring, v, sign) in [(&f.outer, f.outer_v, -1.0f32), (&f.inner, f.inner_v, 1.0)] {
         let ring = cadcraft_arch::roof_shape::clean(ring.clone());
         let cut = if hole.is_empty() { None } else { Some(triangulate_with_holes(&ring, &hole)?) };
         let (ring, tris) = cut.unwrap_or_else(|| (ring.clone(), triangulate_simple(&ring)));
@@ -197,11 +200,11 @@ fn front_wall(b: &Built, f: &Front) -> Option<Mesh> {
         let j = (i + 1) % n;
         let (a, c) = (*f.outer.get(i)?, *f.outer.get(j)?);
         let (p, q) = (*f.inner.get(i)?, *f.inner.get(j)?);
-        push_quad(&mut mesh, [at(a, 0.0), at(p, b.wall_thickness), at(q, b.wall_thickness), at(c, 0.0)]);
+        push_quad(&mut mesh, [at(a, f.outer_v), at(p, f.inner_v), at(q, f.inner_v), at(c, f.outer_v)]);
     }
     for ring in &hole {
         for (a, c) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            push_quad(&mut mesh, [at(*a, 0.0), at(*a, b.wall_thickness), at(*c, b.wall_thickness), at(*c, 0.0)]);
+            push_quad(&mut mesh, [at(*a, f.outer_v), at(*a, f.inner_v), at(*c, f.inner_v), at(*c, f.outer_v)]);
         }
     }
     Some(mesh)
