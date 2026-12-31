@@ -529,9 +529,12 @@ mod tests {
         let (after, source, sleeping) = apply(Host::new(Framed::Wall, id), before, &edits, &rules);
         assert!(sleeping.is_empty());
         assert_eq!(after.len(), before.len());
+        // The piece the change landed on is the stud that moved, and it came from its own place in `before`.
         let changed = after.iter().find(|x| x.edited == Some(Edited::Changed)).expect("a changed stud");
-        let on = after.iter().position(|x| std::ptr::eq(x, changed)).unwrap_or_default();
-        assert_eq!(source.get(on), Some(&0));
+        assert_eq!(changed.key, stud.key);
+        let was = before.iter().position(|x| x.key == stud.key).expect("the stud");
+        let on = after.iter().position(|x| x.key == changed.key).expect("a moved stud");
+        assert_eq!(source.get(on), Some(&was));
         for (a, b) in before.iter().zip(after.iter()) {
             let dx = b.board.ring.iter().map(|p| p.x).sum::<f64>() / b.board.ring.len() as f64
                 - a.board.ring.iter().map(|p| p.x).sum::<f64>() / a.board.ring.len() as f64;
