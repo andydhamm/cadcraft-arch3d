@@ -51,7 +51,7 @@ pub(super) fn plan(
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
     let system = roof.framing.as_ref().and_then(|f| f.system.as_ref())?;
-    if !matches!(system, cadcraft_doc::arch::framing::FramingSystem::Trusses) {
+    if !matches!(system, cadcraft_doc::arch::FramingSystem::Trusses) {
         return None;
     }
 
