@@ -1,6 +1,6 @@
 //! Which roofs get trusses, and why not.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room};
+use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room, TrussKind as DocTrussKind};
 use cadcraft_geom::Vec2;
 
 use super::roof::slope::Slope;
@@ -51,7 +51,7 @@ pub(super) fn plan(
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
     let framing = roof.framing.as_ref()?;
-    if framing.system.as_ref().is_none_or(|s| !matches!(s, cadcraft_doc::arch::FramingSystem::Trusses)) {
+    if framing.system.as_ref().is_none_or(|s| !matches!(s, FramingSystem::Trusses)) {
         return None;
     }
 
@@ -270,11 +270,11 @@ pub(super) fn plan(
     let asked = roof.framing.as_ref().and_then(|f| f.truss_kind);
     let kind = if let Some(k) = asked {
         match k {
-            cadcraft_doc::arch::TrussKind::Mono if slopes.len() != 1 => return Some(Err("a mono truss needs a shed roof".into())),
-            cadcraft_doc::arch::TrussKind::Mono => TrussKind::Mono,
+            DocTrussKind::Mono if slopes.len() != 1 => return Some(Err("a mono truss needs a shed roof".into())),
+            DocTrussKind::Mono => TrussKind::Mono,
             _ if slopes.len() == 1 => return Some(Err("a shed roof takes mono trusses".into())),
-            cadcraft_doc::arch::TrussKind::Scissor if !is_vaulted => return Some(Err("a scissor truss needs a vaulted ceiling".into())),
-            cadcraft_doc::arch::TrussKind::Scissor => TrussKind::Scissor,
+            DocTrussKind::Scissor if !is_vaulted => return Some(Err("a scissor truss needs a vaulted ceiling".into())),
+            DocTrussKind::Scissor => TrussKind::Scissor,
             _ if is_vaulted => return Some(Err("over a vaulted ceiling only a scissor truss fits".into())),
             _ => {
                 if span_len <= 5.0 {
@@ -327,7 +327,7 @@ mod tests {
     use super::*;
     use crate::frame::HouseFrame;
     use crate::frame::roof::slopes as get_slopes;
-    use cadcraft_doc::arch::{ArchModel, FrameSettings, Level, RoofStyle, Room, RoomType, Wall};
+    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, RoofStyle, Room, RoomType, Wall};
     use cadcraft_geom::Vec2;
 
     fn house() -> ArchModel {
