@@ -5,6 +5,13 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 use cadcraft_doc::arch::{ArchId, EditPlace, EditSide, HeaderKind, LumberSize, PieceRef, opening_label, roof_label, room_label, wall_label};
+use std::collections::BTreeMap;
+use std::ops::Deref;
+use std::sync::Arc;
+
+use cadcraft_geom::Vec2;
+
+use crate::boards::Board;
 use cadcraft_geom::Vec2;
 
 use crate::boards::Board;
