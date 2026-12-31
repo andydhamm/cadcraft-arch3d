@@ -90,6 +90,8 @@ const PINNED_ARCH_IDS: &[&str] = &[
     "moldingline.edit",
     "niche",
     "opening.edit",
+    "opening.join",
+    "opening.unjoin",
     "outlet",
     "outlets.auto",
     "paint.material",
