@@ -1216,4 +1216,41 @@ mod arch_tests {
         assert_eq!(after.arch.openings[0].width, before.width, "the refused hardware left the size alone");
         assert!(app.session.selection().len() == 1, "the selection is untouched");
     }
+
+    /// Several objects get the rows every one of them has, and no others; an arch object and a
+    /// drawing entity are not a subject, so the menu is the drafting one and has no arch entry.
+    #[test]
+    fn more_than_one_selected_object_leaves_no_arch_entries() {
+        let mut app = app_with_cabinet();
+        let wall = cadcraft_doc::arch::arch_handle(ArchId(0));
+        let cabinet = cadcraft_doc::arch::cabinet_handle(ArchId(0));
+        let row = |id: &str| format!("{ARCH}{id}");
+        // The rows every one of them has, in the table's order; nothing a kind does not share.
+        let want = [row("all.settings"), row("all.copy"), row("all.move"), row("all.delete")];
+        for selection in [vec![wall, cabinet], vec![cabinet, wall]] {
+            app.session.set_selection(selection.clone());
+            let ids: Vec<String> = arch_entries(&app)
+                .into_iter()
+                .filter_map(|e| match e {
+                    Entry::Item { id, .. } => Some(id),
+                    Entry::Sub { .. } => None,
+                })
+                .collect();
+            assert_eq!(ids, want, "the mixture gets what every one of them has: {selection:?}");
+            let labels: Vec<String> = arch_entries(&app)
+                .into_iter()
+                .flat_map(|e| match e {
+                    Entry::Item { label, .. } | Entry::Sub { label, .. } => vec![label],
+                })
+                .collect();
+            assert!(!labels.iter().any(|label| label == "Gable End"), "a row of one kind is not offered: {selection:?}");
+            assert!(!labels.iter().any(|label| label == "Set as Default"), "a row of one kind is not offered: {selection:?}");
+            assert!(!labels.iter().any(|label| label == "Hardware"), "a row of one kind is not offered: {selection:?}");
+        }
+        // An arch object and a drawing entity are not a subject: the menu is the drafting one.
+        let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied()).expect("a line");
+        app.session.set_selection(vec![cabinet, line]);
+        assert!(arch_entries(&app).is_empty(), "an entity among them leaves the table out");
+        assert!(!entries(&app).iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id.starts_with(ARCH))));
+    }
 }
