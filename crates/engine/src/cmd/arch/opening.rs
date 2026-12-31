@@ -995,6 +995,13 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     }
     validate_top(&d.arch, &mut o).map_err(|e| crate::cmd::bad(cmd, e))?;
 
+    // A shutter in the way is named before the rough-span rule speaks: without this,
+    // a frame that also runs into a neighbour's rough span is refused with the
+    // generic overlap, and the person sees a free wall. With `fit`, the placed
+    // opening is checked below instead, once the fit has had its say.
+    if !fit {
+        cadcraft_arch::shutters::check_frame_room(&d.arch, &o, None).map_err(|e| crate::cmd::bad(cmd, e))?;
+    }
     let mut placed = place_opening(&d.arch, o, fit).map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
     // `fit` may have slid or narrowed a shaped window: a roof top's derived height belongs to its
     // final centre, so derive it again there.
@@ -1136,9 +1143,15 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         }
     };
 
-    // 4. Re-validate on the host wall. `ignore = Some(id)` so the opening is
-    // not compared against itself.
+    // The shutter check runs before the rough-span rule, so a move into a
+    // neighbour's shutters is refused naming them, not with the generic overlap.
     let check_h = cadcraft_arch::opening::check_height(&d.arch, &clone);
+    clone.offset = new_offset;
+    if clone.shutters.is_some() {
+        cadcraft_arch::shutters::check(&d.arch, &clone).map_err(|e| crate::cmd::bad(cmd, e))?;
+    } else {
+        cadcraft_arch::shutters::check_frame_room(&d.arch, &clone, Some(id)).map_err(|e| crate::cmd::bad(cmd, e))?;
+    }
     cadcraft_arch::opening::validate_placement(
         &d.arch,
         host,
@@ -1154,17 +1167,10 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     // A shaped top is checked, and a roof top's height derived, at the new centre.
     let shaped = clone.top != OpeningTop::Square;
     if shaped {
-        clone.offset = new_offset;
         validate_top(&d.arch, &mut clone).map_err(|e| crate::cmd::bad(cmd, e))?;
     }
 
-    clone.offset = new_offset;
     super::room::guard_door(&d.arch, &clone, cmd)?;
-    if clone.shutters.is_some() {
-        cadcraft_arch::shutters::check(&d.arch, &clone).map_err(|e| crate::cmd::bad(cmd, e))?;
-    } else {
-        cadcraft_arch::shutters::check_frame_room(&d.arch, &clone, Some(id)).map_err(|e| crate::cmd::bad(cmd, e))?;
-    }
 
     // 5. Write the new offset back through the index (there is no setter).
     if let Some(i) = d.arch.opening_index(id) {

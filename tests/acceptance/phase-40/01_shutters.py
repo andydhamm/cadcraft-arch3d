@@ -68,6 +68,12 @@ for kind in ('louvred', 'panelled', 'boardAndBatten'):
             want_hi = (4.37 if side == 'left' else 6.23, -0.09, 2.1)
             if any(lo[i] < want_lo[i] - 1e-3 or hi[i] > want_hi[i] + 1e-3 for i in range(3)):
                 fail(f"the {hardware_part} of the {side} shutter stays on its shutter: {lo}..{hi} in {want_lo}..{want_hi}")
+    if kind == 'boardAndBatten':
+        # Battens stand 16 mm proud of the boards' front (y -0.161, the leaf ends at -0.145).
+        for side in ('left', 'right'):
+            lo, _hi = sh_node_bounds(jj, f'window-shutter-battens-{side}-o0')
+            if lo[1] > -0.16:
+                fail(f"the {side} battens stand proud of the boards: y min {lo[1]}")
     if kind == 'louvred':
         for side in ('left', 'right'):
             bounds = sh_node_bounds(jj, f'window-shutter-louvred-slats-{side}-o0')
@@ -111,17 +117,24 @@ if not any(abs(u - 3.77) <= 0.01 for u in us) or not any(abs(u - 6.23) <= 0.01 f
     fail(f"the elevation draws the shutters' outer edges at 3.77 and 6.23: {us}")
 print("ok: schedule column louvred 0.600, elevation draws the shutter edges")
 
-# 8. IFC: one element per shutter, with its material.
-ifc_path = sh_export(BOX_WIN + [sh_shutters('o0', {"material": "oak"})], os.path.join(TMP, 'shutters.ifc'), 'ifc')
+# 8. IFC: one IfcShadingDevice per shutter (PredefinedType .SHUTTER.), with
+#    Pset_ShadingDeviceCommon (IsExternal) and our own set for kind/material/hardware.
+ifc_path = sh_export(BOX_WIN + [sh_shutters('o0', {"material": "oak", "hardware": True})], os.path.join(TMP, 'shutters.ifc'), 'ifc')
 text = open(ifc_path).read()
-if text.count('=IFCBUILDINGELEMENTPROXY(') != 2:
-    fail(f"one IFC element per shutter: {text.count('=IFCBUILDINGELEMENTPROXY(')}")
+if text.count('=IFCSHADINGDEVICE(') != 2 or text.count('.SHUTTER.') != 2:
+    fail(f"one IfcShadingDevice .SHUTTER. per shutter: {text.count('=IFCSHADINGDEVICE(')}")
+if '=IFCBUILDINGELEMENTPROXY(' in text:
+    fail("shutters are no longer proxies")
 for side in ('left', 'right'):
     if f"'window-shutter-louvred-{side}-o0'" not in text:
         fail(f"the IFC names the {side} shutter")
+if text.count('Pset_ShadingDeviceCommon') < 2 or "IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$)" not in text:
+    fail("the IFC shutters carry Pset_ShadingDeviceCommon with IsExternal")
 if text.count('CADCraft_Shutter') < 2 or "IFCLABEL('oak')" not in text:
     fail("the IFC shutters carry their material")
-print("ok: IFC has one element per shutter, material oak")
+if "IFCPROPERTYSINGLEVALUE('Hardware',$,IFCBOOLEAN(.T.),$)" not in text:
+    fail("the IFC shutters carry their hardware in our own set")
+print("ok: IFC has one IfcShadingDevice .SHUTTER. per shutter, material oak")
 
 # 9. Widened to 1.6 the default shutters become 0.8; mirrored they stay outside; copy, paste, undo
 #    and reopen keep them.
@@ -236,4 +249,23 @@ sh_refused(BOX_WIN, sh_shutters('o0', {"width": "wide"}), ['width'], "a width th
 sh_refused(BOX_WIN, sh_shutters('o0', {"kind": "roller"}), ['roller'], "an unknown kind")
 sh_refused(BOX_WIN, sh_shutters('o9', DEFAULT), ['o9'], "an unknown opening")
 print("ok: hostile shutters are refused whole")
+
+# 16. A window placed or moved into a shutter's span is refused naming the shutters and the
+#     missing metres, even when its rough span also runs into the neighbour's (the generic
+#     overlap must not speak first).
+sh_refused(BOX_WIN + [sh_shutters('o0', DEFAULT)], sh_window('w0', 4.0),
+           ['shutters of o0', '0.600'], "placing a window into the shutters")
+sh_refused(BOX_WIN + [sh_shutters('o0', DEFAULT), sh_window('w0', 8.0)],
+           cmd('arch.opening.move', {"id": "o1", "offset": 4.0}),
+           ['shutters of o0', '0.600'], "moving a window into the shutters")
+print("ok: placing and moving name the shutters, not the generic overlap")
+
+# 17. A wall.split or a stretch that would leave a shutter without wall is refused whole.
+sh_refused(BOX_WIN + [sh_shutters('o0', DEFAULT)], cmd('wall.split', {"id": "w0", "at": [3.9, 0]}),
+           ['shutter', '0.280'], "wall.split inside the left shutter's span")
+sh_refused(BOX_WIN + [sh_shutters('o0', DEFAULT)], cmd('arch.wall.stretch', {"id": "w0", "end": "end", "to": [6.0, 0]}),
+           ['shutter', '0.380'], "stretching the end past the right shutter")
+sh_refused(BOX_WIN + [sh_shutters('o0', DEFAULT)], cmd('wall.split', {"id": "w0", "height": 1.5}),
+           ['shutters of o0'], "a pony split through the shutters' height")
+print("ok: wall.split and arch.wall.stretch keep the shutters on wall")
 print("PASS 01")

@@ -71,7 +71,9 @@ pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), place: &
                     let mut battens = Mesh::new(&mat("battens"), o.id);
                     for b in 1..boards {
                         let joint = u0 + b as f64 * step;
-                        frame.push_box(&mut battens, (joint - 0.025, joint + 0.025), centre_off + sign * 0.004, (z0, z1), DEPTH + 0.008);
+                        // 16 mm proud of the boards' front, back flush with their back:
+                        // face-on, a batten in the same colour only reads by its step.
+                        frame.push_box(&mut battens, (joint - 0.025, joint + 0.025), centre_off + sign * 0.008, (z0, z1), DEPTH + 0.016);
                     }
                     if !battens.indices.is_empty() {
                         extra.push(battens);

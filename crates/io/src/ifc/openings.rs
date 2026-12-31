@@ -155,8 +155,10 @@ pub(super) fn emit(ctx: &mut Ctx) {
         // reads NEW here, as it does in the drawing.
         let pset = if o.kind == OpeningKind::Window { "Pset_WindowCommon" } else { "Pset_DoorCommon" };
         ctx.status_pset(pset, "opening", o.id, &key, &[filling]);
-        // One element per shutter leaf (IFC4 has no shutter class; a proxy carries it), with
-        // its kind and material. A shutter without a material of its own is wood.
+        // One IfcShadingDevice per shutter leaf (PredefinedType .SHUTTER.) with
+        // Pset_ShadingDeviceCommon (Status when the drawing is marked, IsExternal);
+        // kind, material, opening and hardware go in our own set, the standard having
+        // no property for them. A shutter without a material of its own is wood.
         if let Some(s) = &o.shutters {
             let prefix = if o.kind == OpeningKind::Window { "window" } else { "door" };
             for side in ["left", "right"] {
@@ -177,7 +179,15 @@ pub(super) fn emit(ctx: &mut Ctx) {
                     continue;
                 }
                 let name = format!("{prefix}-shutter-{}-{side}-o{n}", s.kind.key());
-                let element = ctx.element("IfcBuildingElementProxy", &format!("shutter/{n}/{side}"), &name, slot, &leaf, vec![P::Null]);
+                let element = ctx.element("IfcShadingDevice", &format!("shutter/{n}/{side}"), &name, slot, &leaf, vec![P::Null, P::Enum("SHUTTER")]);
+                let enums = ctx.status_word("opening", o.id).map_or_else(Vec::new, |word| vec![("Status", word)]);
+                ctx.pset_mixed(
+                    "Pset_ShadingDeviceCommon",
+                    &format!("shutter/{n}/{side}"),
+                    vec![("IsExternal", P::typed("IFCBOOLEAN", P::Bool(true)))],
+                    enums,
+                    &[element],
+                );
                 ctx.pset(
                     "CADCraft_Shutter",
                     &format!("shutter/{n}/{side}"),
@@ -186,6 +196,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
                         ("Material", P::typed("IFCLABEL", P::str(s.material.as_deref().unwrap_or("wood")))),
                         ("Opening", P::typed("IFCIDENTIFIER", P::str(format!("o{n}")))),
                         ("Width", P::typed("IFCLENGTHMEASURE", P::Real(s.effective_width(o.width)))),
+                        ("Hardware", P::typed("IFCBOOLEAN", P::Bool(s.hardware))),
                     ],
                     &[element],
                 );
@@ -586,21 +597,25 @@ mod tests {
 
     /// A window with no sashes has no partitioning to report, which IFC4 spells `NOTDEFINED`.
     #[test]
-    fn shutters_write_one_element_each_with_their_material() {
+    fn shutters_write_one_shading_device_each_with_their_material() {
         let mut m = model(&[OpeningKind::Window]);
         m.openings[0].shutters = Some(cadcraft_doc::arch::Shutters {
             kind: cadcraft_doc::arch::ShutterKind::Panelled,
             material: Some("oak".into()),
+            hardware: true,
             ..Default::default()
         });
         let text = export(&m);
-        assert_eq!(text.matches("=IFCBUILDINGELEMENTPROXY(").count(), 2, "{text}");
+        assert_eq!(text.matches("=IFCSHADINGDEVICE(").count(), 2, "{text}");
+        assert_eq!(text.matches(".SHUTTER.").count(), 2, "{text}");
         assert!(text.contains("'window-shutter-panelled-left-o0'") && text.contains("'window-shutter-panelled-right-o0'"), "{text}");
+        assert!(text.contains("'Pset_ShadingDeviceCommon'") && text.contains("IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$)"), "{text}");
         assert!(text.contains("'CADCraft_Shutter'") && text.contains("IFCLABEL('oak')"), "{text}");
         assert!(text.contains("IFCLABEL('panelled')"), "{text}");
-        // Without shutters the export has no proxies at all.
+        assert!(text.contains("IFCPROPERTYSINGLEVALUE('Hardware',$,IFCBOOLEAN(.T.),$)"), "{text}");
+        // Without shutters the export has no shading devices and no proxies at all.
         let plain = export(&model(&[OpeningKind::Window]));
-        assert!(!plain.contains("IFCBUILDINGELEMENTPROXY("));
+        assert!(!plain.contains("IFCSHADINGDEVICE(") && !plain.contains("IFCBUILDINGELEMENTPROXY("));
     }
 
     #[test]

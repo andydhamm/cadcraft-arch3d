@@ -193,6 +193,33 @@ pub fn check_frame_room(model: &ArchModel, o: &Opening, ignore: Option<ArchId>) 
     Ok(())
 }
 
+/// Every shuttered opening hosted by `wall` still fits its wall as it now stands
+/// (a split or a stretch may have shortened it past a shutter's room).
+pub fn check_shutters_on_wall(model: &ArchModel, wall: ArchId) -> Result<(), String> {
+    for o in model.openings.iter().filter(|o| o.host == wall && o.shutters.is_some()) {
+        check(model, o)?;
+    }
+    Ok(())
+}
+
+/// A pony-wall split at `height` must not cut through the height of a shuttered
+/// opening on `wall`: the upper part is glass, and the shutter stands on the
+/// lower part's outer face.
+pub fn check_split_height(model: &ArchModel, wall: ArchId, height: f64) -> Result<(), String> {
+    for o in model.openings.iter().filter(|o| o.host == wall && o.shutters.is_some()) {
+        if height > o.sill + 1e-9 && height < o.sill + o.height - 1e-9 {
+            return Err(format!(
+                "`wall.split` at {:.3} m would cut the shutters of {} between its sill {:.3} m and head {:.3} m",
+                height,
+                opening_label(o.id),
+                o.sill,
+                o.sill + o.height
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn opening_label(id: ArchId) -> String {
     format!("o{}", id.0)
 }
@@ -256,6 +283,22 @@ mod tests {
         o.shutters = Some(Shutters::default());
         let err = check(&_m, &o).expect_err("no room before the wall's start");
         assert!(err.contains("start of the wall"), "{err}");
+    }
+
+    #[test]
+    fn a_wall_shortened_past_a_shutter_is_caught_and_a_pony_split_in_its_height() {
+        let (mut m, w) = house();
+        let mut o = window(w, 5.0);
+        o.shutters = Some(Shutters::default());
+        m.push_opening(o);
+        // As drawn the pair fits; on a 6 m wall the right shutter needs 6.38 m.
+        assert!(check_shutters_on_wall(&m, w).is_ok());
+        m.walls[0].end = Vec2::new(6.0, 0.0);
+        let err = check_shutters_on_wall(&m, w).expect_err("the right shutter is past the end");
+        assert!(err.contains("end of the wall") && err.contains("0.380"), "{err}");
+        // A pony split through the shutter's height (0.9..2.1) is refused, one below the sill is not.
+        assert!(check_split_height(&m, w, 1.5).is_err());
+        assert!(check_split_height(&m, w, 0.5).is_ok());
     }
 
     #[test]

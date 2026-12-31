@@ -111,6 +111,11 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
             return Err(bad(cmd, format!("the {verb} would push o{} off w{}", o.id.0, o.host.0)));
         }
     }
+    // Shortening a wall past a shutter's room is refused the same way, naming
+    // the shutter and the missing metres, not only when the frame leaves.
+    for o in arch.openings.iter().filter(|o| o.shutters.is_some()) {
+        cadcraft_arch::shutters::check(arch, o).map_err(|e| bad(cmd, e))?;
+    }
     Ok(())
 }
 

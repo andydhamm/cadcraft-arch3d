@@ -93,6 +93,7 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
             if !(height >= 0.1 && height <= max_span - 0.1) {
                 return Err(bad("wall.split", format!("`height` must be in [0.1, {}] metres", (max_span - 0.1).max(0.0))));
             }
+            cadcraft_arch::shutters::check_split_height(&doc.arch, id, height).map_err(|e| bad("wall.split", e))?;
             wall.split =
                 Some(WallSplit { height, upper: "Glass".to_string(), upper_thickness: cadcraft_doc::arch::GLASS_THICKNESS, ..Default::default() });
             if let Some(lower) = p.get("lower").and_then(Value::as_str) {
@@ -191,6 +192,12 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
             _ => return Err(bad("wall.split", "`height` must be a finite number")),
         },
     };
+    if let Some(h) = pony {
+        cadcraft_arch::shutters::check_split_height(model, id, h).map_err(|e| bad("wall.split", e))?;
+    }
+    // A split that leaves a shutter past its part's end is refused whole: keep
+    // the drawing as it was, so the check below can run on the cut model.
+    let backup = model.clone();
     for o in model.openings.iter().filter(|o| o.host == id) {
         let half = o.rough_width.max(o.width) / 2.0;
         if o.offset - half < along && o.offset + half > along {
@@ -224,6 +231,12 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
         if let Some(o) = model.openings.get_mut(i) {
             o.host = second_id;
             o.offset -= along;
+        }
+    }
+    for wall_id in [id, second_id] {
+        if let Err(e) = cadcraft_arch::shutters::check_shutters_on_wall(model, wall_id) {
+            *model = backup;
+            return Err(bad("wall.split", e));
         }
     }
     Ok(json!({
