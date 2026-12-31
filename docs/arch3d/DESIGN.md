@@ -1515,3 +1515,17 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   step, so counters, moldings, schedules and trade codes work on them.
 - `grow` lets a corner cabinet take up the length a wall has more than the least size.
 - Open for later: sets of the user's own, saved in the same form.
+
+## Phase 35 plan
+
+## Phase 35: the edit toolbar (planned by the operator, 12-30)
+
+- **One table** (`crates/ui-egui/src/edit_actions`): kind of object, button, command, icon, when it is enabled and why not. The right-click menu, the bar and the tests read it. A button runs a registered command and writes it to the command history; what no command could do got one: `arch.each`, `arch.like`, `arch.next`, `opening.center`, `opening.join`, `opening.unjoin`, `wall.length`, and `fit` for `stair.edit`.
+- **The bar lies over the bottom of the pane** and takes no room from it. A bar that made the plan smaller would move the drawing under the pointer at every selection.
+- **Many objects, one step**: `arch.each` runs one edit command on each object without `Session::execute`, puts the drawing back at the first refusal and is one undo step. Properties of several objects use it.
+- **Doors that touch**: openings keep 0.05 m between their rough openings, so two doors touch when at most 0.10 m lies between those. The double door reaches from outer edge to outer edge and keeps the two it was made of (`Opening.joined`), so that taking it apart gives them back field for field; after a change of its size, or for a double door that was never two, it is halved.
+- **Centred in a room** means the middle of the wall's stretch between that room's inner faces, not the middle lines.
+- **Cameras** cannot be selected; their buttons show in the 3D pane while a saved camera is the active one and nothing is selected.
+- **Copy and mirror** already took walls, openings, rooms and cabinets. New is that they name what they leave out, and why.
+- `*VARIES*` is the word the program had for unlike values; Properties of several objects uses it too.
+
