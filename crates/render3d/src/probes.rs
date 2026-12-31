@@ -31,7 +31,7 @@ use cadcraft_doc::ArchId;
 use cadcraft_geom::{Vec2, Vec3};
 
 use crate::lit_frame::Lighting;
-use crate::pathtrace::scene_gpu::{MAT_GLASS, MAT_NO_SHADOW, GpuMaterial, material_for_scene};
+use crate::pathtrace::scene_gpu::{GpuMaterial, MAT_GLASS, MAT_NO_SHADOW, material_for_scene};
 use crate::pathtrace::{SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 
 /// The largest cell of a probe grid, metres.
@@ -48,8 +48,10 @@ const GLASS_MAX: usize = 16;
 const RHO_MAX: f64 = 0.95;
 /// Rays leave a surface this far off it.
 const OFFSET: f64 = 1e-4;
-/// How far a hit is stepped towards the room to learn which room it belongs to.
-const ROOM_STEP: f64 = 0.03;
+/// How far a hit is stepped along its normal, the side the ray came from, to learn which room it
+/// belongs to. A face in the middle of a wall (a frame, a pane's neighbour) needs more than the
+/// wall's half thickness, so the step grows until a room's outline holds the place.
+const ROOM_STEPS: [f64; 5] = [0.03, 0.08, 0.15, 0.25, 0.4];
 /// How far a hit is stepped along its normal to read the grid of the pass before.
 const HIT_STEP: f64 = 0.05;
 /// The faces, in order: +x, -x, +y, -y, +z, -z.
@@ -123,10 +125,8 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
         };
     };
     let (grids, mut rays) = solver.run(threads);
-    let Some(faces) = grids
-        .iter()
-        .find(|g| g.spaces.iter().any(|s| s.holds(Vec2::new(point.x, point.y), point.z)))
-        .and_then(|g| g.interpolate(point))
+    let Some(faces) =
+        grids.iter().find(|g| g.spaces.iter().any(|s| s.holds(Vec2::new(point.x, point.y), point.z))).and_then(|g| g.interpolate(point))
     else {
         // In a space, but its room has no grid (no ceiling space): the probes cannot answer
         // there, and the caller gives the direct light instead.
@@ -223,11 +223,7 @@ fn sky_radiance(lighting: &Lighting, d: Vec3) -> [f64; 3] {
     if let Some(environment) = &lighting.environment {
         return environment.radiance([d.x as f32, d.y as f32, d.z as f32]).map(f64::from);
     }
-    if lighting.sun.is_some() && lighting.look.sky.on {
-        sky_gradient(d)
-    } else {
-        [0.0; 3]
-    }
+    if lighting.sun.is_some() && lighting.look.sky.on { sky_gradient(d) } else { [0.0; 3] }
 }
 
 /// What one face of glass lets through of light arriving at cosine `c` and going straight on:
@@ -281,32 +277,30 @@ impl RoomGrid {
         )
     }
 
-    /// The faces at `p`, trilinearly between the eight probe centres around it.
+    /// The faces at `p`, trilinearly between the eight probe centres around it. Past the outer
+    /// centres the trend of the two nearest centres continues (a wall hit reads less than the
+    /// row beside it, not the row itself), never below zero.
     fn interpolate(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
+        let pairs: [(usize, usize, f64, f64); 3] = [0, 1, 2].map(|k| {
+            let u = ([p.x, p.y, p.z][k] - self.min[k]) / self.cell[k] - 0.5;
+            axis_pair(self.counts[k], u)
+        });
         let mut faces = [[0.0; 3]; 6];
         let mut weight_sum = 0.0;
-        for dx in 0..=1 {
-            for dy in 0..=1 {
-                for dz in 0..=1 {
-                    let offsets = [dx as i64, dy as i64, dz as i64];
-                    let cell = [0, 1, 2].map(|k| self.cell_of_axis(p, k, offsets[k]));
-                    let index = (cell[0] * self.counts[1] + cell[1]) * self.counts[2] + cell[2];
+        for a in 0..2 {
+            for b in 0..2 {
+                for c in 0..2 {
+                    let [i, j, k] = [axis_index(pairs[0], a), axis_index(pairs[1], b), axis_index(pairs[2], c)];
+                    let index = (i * self.counts[1] + j) * self.counts[2] + k;
                     if !self.usable.get(index).copied().unwrap_or(false) {
                         continue;
                     }
-                    let w = [0, 1, 2]
-                        .iter()
-                        .map(|&k| {
-                            let u = ([p.x, p.y, p.z][k] - self.min[k]) / self.cell[k] - 0.5;
-                            let frac = (u - u.floor()).clamp(0.0, 1.0);
-                            if offsets[k] == 1 { frac } else { 1.0 - frac }
-                        })
-                        .product::<f64>();
+                    let w = axis_weight(pairs[0], a) * axis_weight(pairs[1], b) * axis_weight(pairs[2], c);
                     weight_sum += w;
                     if let Some(probe_faces) = self.faces.get(index) {
                         for face in 0..6 {
-                            for k in 0..3 {
-                                faces[face][k] += w * probe_faces[face][k];
+                            for ch in 0..3 {
+                                faces[face][ch] += w * probe_faces[face][ch];
                             }
                         }
                     }
@@ -314,16 +308,10 @@ impl RoomGrid {
             }
         }
         if weight_sum > 0.0 {
-            return Some(faces.map(|f| f.map(|v| v / weight_sum)));
+            return Some(faces.map(|f| f.map(|v| (v / weight_sum).max(0.0))));
         }
         // No usable neighbour: the nearest usable probe of this room, or none.
         self.nearest_usable(p)
-    }
-
-    fn cell_of_axis(&self, p: Vec3, k: usize, offset: i64) -> usize {
-        let u = ([p.x, p.y, p.z][k] - self.min[k]) / self.cell[k] - 0.5;
-        let base = u.floor() as i64 + offset;
-        usize::try_from(base.clamp(0, self.counts[k].saturating_sub(1) as i64)).unwrap_or(0)
     }
 
     fn nearest_usable(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
@@ -338,6 +326,35 @@ impl RoomGrid {
         }
         best.and_then(|(_, i)| self.faces.get(i).copied())
     }
+}
+
+/// The two centres an axis's coordinate `u` (0 at the first centre) blends between, with their
+/// weights: the bracketing pair inside, the outer pair with a weight past 1 outside, so a linear
+/// field is given back everywhere. `(first, second, first weight, second weight)`.
+fn axis_pair(count: usize, u: f64) -> (usize, usize, f64, f64) {
+    if count <= 1 || !u.is_finite() {
+        return (0, 0, 1.0, 0.0);
+    }
+    let last = count - 1;
+    if u <= 0.0 {
+        (0, 1, 1.0 - u, u)
+    } else if u >= last as f64 {
+        (last - 1, last, last as f64 - u, u - (last - 1) as f64)
+    } else {
+        let i0 = u.floor() as usize;
+        let frac = u - i0 as f64;
+        (i0, i0 + 1, 1.0 - frac, frac)
+    }
+}
+
+/// The centre `axis_pair` picks for side `a` (0 = first, 1 = second).
+fn axis_index(pair: (usize, usize, f64, f64), a: usize) -> usize {
+    if a == 0 { pair.0 } else { pair.1 }
+}
+
+/// The weight `axis_pair` gives side `a` (0 = first, 1 = second).
+fn axis_weight(pair: (usize, usize, f64, f64), a: usize) -> f64 {
+    if a == 0 { pair.2 } else { pair.3 }
 }
 
 /// The light of a face-weighted normal: the faces it looks at, weighted by squared components.
@@ -594,12 +611,20 @@ impl<'a> Solver<'a> {
     }
 
     /// Trace through glass. Returns the outcome and the number of rays cast.
+    ///
+    /// A pane is one solid: its two faces take `glass_face` once, as `bsdf_sample_pane` does,
+    /// so the faces of one pane (6 mm apart) take it at the first face and go straight on
+    /// through the rest; a second pane on another track (45 mm apart) takes it again. Shadow
+    /// rays in [`clear`](Self::clear) take it per face, as `visibility` does.
     fn trace(&self, origin: Vec3, dir: Vec3, max_t: f64) -> (Traced, u64) {
         let mut count = 0u64;
         let mut from = origin;
         let mut weight = [1.0; 3];
         let mut remaining = max_t;
         let mut glass = 0;
+        /// Along the ray since the last glass face; the two faces of one pane are close, the
+        /// panes of a slider are not.
+        let mut since_glass = f64::INFINITY;
         loop {
             count += 1;
             let Some(hit) = self.field.ray_hit(from, dir, remaining) else {
@@ -610,6 +635,7 @@ impl<'a> Solver<'a> {
             };
             let normal = self.tri_normal(hit.mesh, hit.tri).unwrap_or(-dir);
             if mat.flags & MAT_NO_SHADOW != 0 {
+                since_glass += hit.distance;
                 from = hit.point + dir * OFFSET;
                 remaining = (remaining - hit.distance - OFFSET).max(0.0);
                 if remaining <= 0.0 {
@@ -619,10 +645,15 @@ impl<'a> Solver<'a> {
             }
             if mat.flags & MAT_GLASS != 0 && glass < GLASS_MAX {
                 glass += 1;
-                let face = glass_face(mat, dir.dot(normal).abs());
-                for k in 0..3 {
-                    weight[k] *= face[k];
+                // The travel since the last glass face, this leg included: the two faces of
+                // one pane are 6 mm apart along the ray, panes on two tracks 45 mm.
+                if since_glass + hit.distance > 0.03 {
+                    let face = glass_face(mat, dir.dot(normal).abs());
+                    for k in 0..3 {
+                        weight[k] *= face[k];
+                    }
                 }
+                since_glass = 0.0;
                 from = hit.point + dir * OFFSET;
                 remaining = (remaining - hit.distance - OFFSET).max(0.0);
                 if remaining <= 0.0 {
@@ -635,7 +666,13 @@ impl<'a> Solver<'a> {
                 normal = -normal;
             }
             let albedo = [f64::from(mat.albedo[0]), f64::from(mat.albedo[1]), f64::from(mat.albedo[2])];
-            let room = self.room_at(hit.point + normal * ROOM_STEP);
+            // The room is on the side the ray came from: along the normal, in growing steps.
+            // A face in the wall plane (a header's underside) never leaves the wall that way, so
+            // only then step back along the ray, which came from the room.
+            let room = ROOM_STEPS
+                .iter()
+                .find_map(|step| self.room_at(hit.point + normal * *step))
+                .or_else(|| ROOM_STEPS.iter().find_map(|step| self.room_at(hit.point - dir * *step)));
             let (direct, albedo) = match self.options.hit_light {
                 Some(hook) => hook(albedo),
                 None => {
@@ -644,10 +681,7 @@ impl<'a> Solver<'a> {
                 }
             };
             let open_sky = if room.is_none() { self.open_sky(normal) } else { [0.0; 3] };
-            return (
-                Traced::Hit(HitRecord { point: hit.point, normal, albedo, room, weight, direct, open_sky }),
-                count,
-            );
+            return (Traced::Hit(HitRecord { point: hit.point, normal, albedo, room, weight, direct, open_sky }), count);
         }
     }
 
@@ -798,9 +832,15 @@ impl<'a> Solver<'a> {
             for i in 0..RASTER {
                 for j in 0..RASTER {
                     let q = Vec3::new(
-                        owned.exit.corner[0] + owned.exit.along[0] * (i as f64 + 0.5) / RASTER as f64 + owned.exit.up[0] * (j as f64 + 0.5) / RASTER as f64,
-                        owned.exit.corner[1] + owned.exit.along[1] * (i as f64 + 0.5) / RASTER as f64 + owned.exit.up[1] * (j as f64 + 0.5) / RASTER as f64,
-                        owned.exit.corner[2] + owned.exit.along[2] * (i as f64 + 0.5) / RASTER as f64 + owned.exit.up[2] * (j as f64 + 0.5) / RASTER as f64,
+                        owned.exit.corner[0]
+                            + owned.exit.along[0] * (i as f64 + 0.5) / RASTER as f64
+                            + owned.exit.up[0] * (j as f64 + 0.5) / RASTER as f64,
+                        owned.exit.corner[1]
+                            + owned.exit.along[1] * (i as f64 + 0.5) / RASTER as f64
+                            + owned.exit.up[1] * (j as f64 + 0.5) / RASTER as f64,
+                        owned.exit.corner[2]
+                            + owned.exit.along[2] * (i as f64 + 0.5) / RASTER as f64
+                            + owned.exit.up[2] * (j as f64 + 0.5) / RASTER as f64,
                     );
                     let to = q - probe;
                     let dist = to.len();
@@ -817,7 +857,11 @@ impl<'a> Solver<'a> {
                     match traced {
                         Traced::Escape { weight } => {
                             let radiance = sky_radiance(self.lighting, dir);
-                            trace.raster.push((dir, solid, RasterLight::Sky([radiance[0] * weight[0], radiance[1] * weight[1], radiance[2] * weight[2]])));
+                            trace.raster.push((
+                                dir,
+                                solid,
+                                RasterLight::Sky([radiance[0] * weight[0], radiance[1] * weight[1], radiance[2] * weight[2]]),
+                            ));
                         }
                         Traced::Hit(hit) => trace.raster.push((dir, solid, RasterLight::Surface(hit))),
                     }
@@ -836,7 +880,8 @@ impl<'a> Solver<'a> {
         match hit.room {
             Some(room) => {
                 if let Some(grid) = prev.get(room) {
-                    if let Some(faces) = grid.interpolate(hit.point + hit.normal * HIT_STEP) {
+                    let faces = grid.interpolate(hit.point + hit.normal * HIT_STEP);
+                    if let Some(faces) = faces {
                         let w = weighted_faces(&faces, hit.normal);
                         for k in 0..3 {
                             light[k] += w[k];
@@ -957,7 +1002,8 @@ fn directionals(lighting: &Lighting) -> Vec<Directional> {
                     out.push(Directional {
                         dir: Vec3::new(f64::from(d[0]), f64::from(d[1]), f64::from(d[2])),
                         lux,
-                        shadows: lighting.sun_shadow,
+                        // The frame casts sun shadows whenever the look has them, default sun or not.
+                        shadows: lighting.look.sun.shadows,
                     });
                 }
             }
