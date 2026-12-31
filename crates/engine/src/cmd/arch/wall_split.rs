@@ -199,9 +199,13 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
     }
     let moved: Vec<usize> = model.openings.iter().enumerate().filter(|(_, o)| o.host == id && o.offset > along).map(|(i, _)| i).collect();
     let split_pt = wall.start.lerp(wall.end, along / len);
+    let (first_edits, second_edits) = cadcraft_doc::arch::frame_edits::split(wall.framing.as_ref().map_or(Vec::new(), |f| f.edits.clone()), along);
     let mut second = wall.clone();
     second.start = split_pt;
     second.join_start = cadcraft_doc::arch::JoinKind::Butt;
+    if let Some(f) = second.framing.as_mut() {
+        f.edits = second_edits;
+    }
     if let (Some(_), Some(t)) = (pony, model.ruling_type(&wall.wall_type).filter(|t| t.below.is_some())) {
         return Err(bad("wall.split", format!("the type `{}` has a type below it already: cut the wall without `height`", t.name)));
     }
@@ -219,12 +223,46 @@ fn split_at(model: &mut ArchModel, id: ArchId, index: usize, at: &Value, height:
     if let Some(first) = model.walls.get_mut(index) {
         first.end = split_pt;
         first.join_end = cadcraft_doc::arch::JoinKind::Butt;
+        if let Some(f) = first.framing.as_mut() {
+            f.edits = first_edits;
+        }
     }
     for i in moved {
         if let Some(o) = model.openings.get_mut(i) {
             o.host = second_id;
             o.offset -= along;
         }
+    }
+    // Drop framing edits that reference openings no longer hosted by the wall.
+    if let Some(f) = model.walls.get_mut(index).and_then(|w| w.framing.as_mut()) {
+        f.edits.retain(|edit| {
+            let mut keep = true;
+            cadcraft_doc::arch::frame_edits::each_place(edit, |p| {
+                if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                    if let Some(o) = model.openings.iter().find(|o| o.id == opening) {
+                        if o.host != id {
+                            keep = false;
+                        }
+                    }
+                }
+            });
+            keep
+        });
+    }
+    if let Some(f) = model.walls.iter_mut().find(|w| w.id == second_id).and_then(|w| w.framing.as_mut()) {
+        f.edits.retain(|edit| {
+            let mut keep = true;
+            cadcraft_doc::arch::frame_edits::each_place(edit, |p| {
+                if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                    if let Some(o) = model.openings.iter().find(|o| o.id == opening) {
+                        if o.host != second_id {
+                            keep = false;
+                        }
+                    }
+                }
+            });
+            keep
+        });
     }
     Ok(json!({
         "wall": id.to_string(),
@@ -936,6 +974,101 @@ mod tests {
         assert!(s.running.is_none(), "tool should be done");
         assert_eq!(s.doc().unwrap().arch.walls.len(), 2, "wall split with valid height");
         assert_eq!(s.doc().unwrap().arch.walls[1].split.as_ref().map(|p| p.height), Some(1.0));
+    }
+
+    /// Splitting a wall divides its framing edits: each half gets the edits that belong to it,
+    /// and the second half's edits are shifted by the split point. Edits referencing openings
+    /// are kept only by the wall that hosts the opening.
+    #[test]
+    fn a_split_wall_gives_each_half_its_changes() {
+        let mut s = new_session_with_level();
+        interior(&mut s, [[0.0, 0.0], [10.0, 0.0]]);
+        // Add openings to test filtering
+        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "width": 1.0, "height": 1.0, "sill": 0.5})).expect("window 1");
+        s.execute("window", &json!({"wall": "w0", "offset": 8.0, "width": 1.0, "height": 1.0, "sill": 0.5})).expect("window 2");
+
+        {
+            let d = s.doc_mut().expect("doc");
+            let wall = d.arch.walls.get_mut(0).expect("w0");
+            if wall.framing.is_none() {
+                wall.framing = Some(Box::new(cadcraft_doc::arch::WallFraming::default()));
+            }
+            // Edit on opening 0 (hosted by w0 initially, stays with first half if offset < 5)
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Remove {
+                on: cadcraft_doc::arch::frame_edits::PieceRef {
+                    role: "stud".into(),
+                    place: cadcraft_doc::arch::frame_edits::EditPlace::Opening {
+                        opening: ArchId(0),
+                        side: cadcraft_doc::arch::frame_edits::EditSide::Left,
+                    },
+                    nth: 0,
+                },
+            });
+            // Edit on opening 1 (hosted by w0 initially, moves to second half if offset > 5)
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Add {
+                id: 1,
+                role: "stud".into(),
+                at: cadcraft_doc::arch::frame_edits::EditPlace::Opening {
+                    opening: ArchId(1),
+                    side: cadcraft_doc::arch::frame_edits::EditSide::Right,
+                },
+                size: None,
+            });
+            // Edit along wall (first half)
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Remove {
+                on: cadcraft_doc::arch::frame_edits::PieceRef {
+                    role: "stud".into(),
+                    place: cadcraft_doc::arch::frame_edits::EditPlace::Along(2.0),
+                    nth: 0,
+                },
+            });
+            // Edit along wall (second half)
+            wall.framing.as_mut().expect("framing").edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Add {
+                id: 2,
+                role: "stud".into(),
+                at: cadcraft_doc::arch::frame_edits::EditPlace::Along(7.0),
+                size: None,
+            });
+        }
+        s.execute("wall.split", &json!({"id": "w0", "at": [5.0, 0.0]})).expect("split");
+        let d = s.doc().expect("doc");
+        assert_eq!(d.arch.walls.len(), 2);
+        let first = d.arch.walls.get(0).expect("w0");
+        let second = d.arch.walls.get(1).expect("w1");
+
+        let opening_ids = |w: &cadcraft_doc::arch::Wall| {
+            let mut ids = Vec::new();
+            if let Some(f) = w.framing.as_ref() {
+                for edit in &f.edits {
+                    cadcraft_doc::arch::frame_edits::each_place(edit, |p| {
+                        if let cadcraft_doc::arch::frame_edits::EditPlace::Opening { opening, .. } = p {
+                            ids.push(opening.0);
+                        }
+                    });
+                }
+            }
+            ids
+        };
+
+        // First half should keep: Edit on Opening 0 (hosted by w0), Edit Along 2.0.
+        // It should drop: Edit on Opening 1 (hosted by w1 now), Edit Along 7.0.
+        assert_eq!(first.framing.as_ref().expect("framing").edits.len(), 2);
+        assert_eq!(opening_ids(first), vec![0], "the first half keeps only its own opening");
+
+        // Second half should keep: Edit on Opening 1 (hosted by w1), Edit Along 7.0 (shifted).
+        // It should drop: Edit on Opening 0 (hosted by w0), Edit Along 2.0.
+        assert_eq!(second.framing.as_ref().expect("framing").edits.len(), 2);
+        assert_eq!(opening_ids(second), vec![1], "the second half keeps only its own opening");
+
+        // Verify the second half's along edit is shifted
+        let has_shifted_add = second.framing.as_ref().expect("framing").edits.iter().any(|e| {
+            if let cadcraft_doc::arch::frame_edits::MemberEdit::Add { at, .. } = e {
+                *at == cadcraft_doc::arch::frame_edits::EditPlace::Along(2.0) // 7.0 - 5.0
+            } else {
+                false
+            }
+        });
+        assert!(has_shifted_add, "second wall should have shifted along edit");
     }
 
     /// Pressing Escape from the start of the tool (no clicks, no changes) leaves the drawing
