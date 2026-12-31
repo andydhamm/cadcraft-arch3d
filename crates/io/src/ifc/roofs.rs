@@ -3,6 +3,7 @@
 use super::Ctx;
 use super::guid::global_id;
 use crate::step::{P, Ref};
+use cadcraft_arch::frame::Framed;
 use cadcraft_arch::plan::framing::NOTICE;
 use cadcraft_doc::arch::ArchId;
 
@@ -63,10 +64,11 @@ pub(super) fn emit(ctx: &mut Ctx) {
             let name = format!("roof-r{n}-{part_name}");
             parts.push(part(ctx, "IfcMember", &format!("rooftrim/{n}/{i}"), &name, slot, z0, &[mesh], "NOTDEFINED"));
         }
-        for (i, mesh) in ctx.pieces.get("roofframe", id).to_vec().into_iter().enumerate() {
-            let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
-            let ty = super::boards::member_type(&mesh.material);
-            parts.push(part(ctx, "IfcMember", &format!("roofframe/{n}/{i}"), &name, slot, z0, &[mesh], ty));
+        // One member per piece of the roof's frame, not one per merged mesh.
+        if !ctx.pieces.get("roofframe", id).is_empty()
+            && let Some(members) = ctx.frame.roof(id)
+        {
+            parts.extend(super::boards::piece_members(ctx, "roofframe", Framed::Roof, id, slot, members));
         }
         ctx.rel("IfcRelAggregates", &format!("rel/aggregates/roof/{n}"), vec![P::Ref(roof), P::refs(&parts)]);
     }

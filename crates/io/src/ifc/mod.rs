@@ -135,6 +135,11 @@ pub(crate) struct Ctx<'a> {
     pub(crate) storeys: Vec<Storey>,
     /// Each wall's `IfcWall`, by `ArchId` number: written by `walls`, read by `openings`.
     pub(crate) walls: BTreeMap<u32, Ref>,
+    /// The frame of the model, laid out once for the whole export (one piece per member, not one mesh per host).
+    pub(crate) frame: cadcraft_arch::frame::HouseFrame,
+    /// The shape representation of every different piece geometry, by [`geometry::shape_key`]: equal pieces hold
+    /// one shape between them.
+    pub(crate) shapes: BTreeMap<String, Ref>,
     /// The one `IfcPropertyEnumeration` named `PEnum_ElementStatus`, written at the first
     /// `Status` and reused by every one after it; `None` until a marked drawing asks for it.
     status_enumeration: Option<Ref>,
@@ -270,6 +275,8 @@ impl<'a> Ctx<'a> {
             building,
             storeys,
             walls: BTreeMap::new(),
+            frame: cadcraft_arch::frame::HouseFrame::make(model, None),
+            shapes: BTreeMap::new(),
             status_enumeration: None,
             contained: BTreeMap::new(),
             site_contained: Vec::new(),
@@ -299,6 +306,30 @@ impl<'a> Ctx<'a> {
     pub(crate) fn placement_in_site(&mut self) -> Ref {
         let axes = self.world_axes();
         self.w.add("IfcLocalPlacement", vec![P::Ref(self.site_placement), P::Ref(axes)])
+    }
+
+    /// The placement of a piece of geometry in its own frame: its origin and the two axes that turn it back where
+    /// it stands, in storey `slot`.
+    pub(crate) fn piece_placement(&mut self, slot: usize, local: &geometry::Local) -> Ref {
+        let [a1, a2] = local.axes;
+        let origin = self.w.add("IfcCartesianPoint", vec![P::reals(&local.origin)]);
+        let first = self.w.add("IfcDirection", vec![P::reals(&a1)]);
+        let second = self.w.add("IfcDirection", vec![P::reals(&a2)]);
+        let axes = self.w.add("IfcAxis2Placement3D", vec![P::Ref(origin), P::Ref(first), P::Ref(second)]);
+        let parent = self.storeys.get(slot).map_or(self.site_placement, |s| s.placement);
+        self.w.add("IfcLocalPlacement", vec![P::Ref(parent), P::Ref(axes)])
+    }
+
+    /// The body of a piece of geometry in its own frame: the shape representation of that geometry is written once,
+    /// so every piece that holds the same shape refers to it. `None` where the mesh holds no triangle.
+    pub(crate) fn piece_body(&mut self, local: &geometry::Local) -> Option<Ref> {
+        let key = geometry::shape_key(&local.mesh);
+        if let Some(r) = self.shapes.get(&key) {
+            return Some(*r);
+        }
+        let rep = geometry::representation(&mut self.w, self.body_context, std::slice::from_ref(&local.mesh), 0.0)?;
+        self.shapes.insert(key, rep);
+        Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[rep])]))
     }
 
     fn world_axes(&mut self) -> Ref {
