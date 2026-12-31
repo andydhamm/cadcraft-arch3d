@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-31 20:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 20:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 8 of 18 segments merged · 2 of 11 acceptance checks**
 
-25,319 workspace tests passing at the last merge · 2229 segments merged in all · 0 of 15 seats working
+25,357 workspace tests passing at the last merge · 2230 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,14 +43,14 @@ Updated 2026-12-31 20:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 2 / 11 | 33.4 h so far · expected done Jan 01 14:42–Jan 04 19:13 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 33.4 h so far · expected done Jan 02 16:49–Jan 15 11:22 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 20.1 h so far · expected done Jan 02 04:58–Jan 06 22:26 UTC |
-| 36 | The project browser and your own toolbars | building | 0 / 11 | 16.1 h so far · expected done Dec 31 22:17–Feb 13 00:42 UTC |
+| 33 | Framing: the count, and changes by hand | building | 2 / 11 | 33.6 h so far · expected done Jan 01 18:19–Jan 06 02:04 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 33.6 h so far · expected done Jan 03 10:54–Feb 11 15:43 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 20.4 h so far · expected done Jan 02 09:50–Jan 09 11:08 UTC |
+| 36 | The project browser and your own toolbars | building | 0 / 11 | 16.3 h so far · expected done Dec 31 22:32–Feb 13 00:57 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
-| 40 | House details | planned | — | — |
+| 40 | House details | pending | 4 / 4 | — |
 | 41 | Light that bounces, indoors, in the live 3D view | planned | — | — |
 | 42 | The estate house, furnished and landscaped | planned | — | — |
 | 43 | What the overview videos showed, part 1: seeing and typing | planned | — | — |
@@ -72,6 +72,7 @@ Updated 2026-12-31 20:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 31 20:18 | `p35-next` | merged | 25,357 pass | qwen4-ws1 |
 | Dec 31 16:54 | `p35-center` | refused | 0 pass | qwen4-ws5 |
 | Dec 31 16:54 | `p35-join` | merged | 25,319 pass | qwen4-ws1 |
 | Dec 31 16:54 | `p34-truss-shape` | merged | 25,319 pass | qwen4-ws5 |
@@ -83,7 +84,6 @@ Updated 2026-12-31 20:15 UTC. This page and the card in the README are regenerat
 | Dec 31 13:27 | `p33-room-labels` | merged | 25,305 pass | qwen4-ws1 |
 | Dec 31 13:27 | `p33-count-inspect` | merged | 25,305 pass | darwin-ws3 |
 | Dec 31 13:27 | `p33-edits-follow` | merged | 25,305 pass | qwen4-ws1 |
-| Dec 31 08:26 | `p35-like` | refused | 0 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
