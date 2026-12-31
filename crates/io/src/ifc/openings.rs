@@ -109,9 +109,25 @@ pub(super) fn emit(ctx: &mut Ctx) {
         let (ux, uy) = (dx / len, dy / len);
         let (nx, ny) = (-uy, ux);
         let half = wall.thickness.abs() / 2.0 + OVERSHOOT;
-        let a = o.offset - o.width / 2.0;
+        let mut a = o.offset - o.width / 2.0;
+        let mut run = o.width;
+        // A corner window's void runs to the mitre, not just to the wall's end.
+        if let Some(geo) = cadcraft_arch::corner::corner_geometry(model, o) {
+            let reach = |tau: f64| cadcraft_arch::corner::corner_u_end(&geo, tau);
+            match geo.end {
+                cadcraft_doc::arch::WallEnd::End => {
+                    let end = reach(-half).max(reach(half));
+                    run = (end - a).max(run);
+                }
+                cadcraft_doc::arch::WallEnd::Start => {
+                    let start = reach(-half).min(reach(half));
+                    run = (a + o.width - start).max(run);
+                    a = start;
+                }
+            }
+        }
         let origin = [wall.start.x + ux * a - nx * half, wall.start.y + uy * a - ny * half, o.sill];
-        let mesh = box_mesh(o.id, origin, [ux * o.width, uy * o.width, 0.0], [nx * 2.0 * half, ny * 2.0 * half, 0.0], [0.0, 0.0, o.height]);
+        let mesh = box_mesh(o.id, origin, [ux * run, uy * run, 0.0], [nx * 2.0 * half, ny * 2.0 * half, 0.0], [0.0, 0.0, o.height]);
 
         let placement = ctx.placement_in_storey(slot);
         let body = ctx.body(&[&mesh], 0.0).map_or(P::Null, P::Ref);
@@ -155,6 +171,27 @@ pub(super) fn emit(ctx: &mut Ctx) {
         // reads NEW here, as it does in the drawing.
         let pset = if o.kind == OpeningKind::Window { "Pset_WindowCommon" } else { "Pset_DoorCommon" };
         ctx.status_pset(pset, "opening", o.id, &key, &[filling]);
+        if let Some(corner) = &o.corner {
+            ctx.pset(
+                "CADCraft_CornerWindow",
+                &format!("corner/{n}"),
+                vec![
+                    ("Partner", P::typed("IFCIDENTIFIER", P::str(format!("o{}", corner.other.0)))),
+                    (
+                        "End",
+                        P::typed(
+                            "IFCLABEL",
+                            P::str(match corner.end {
+                                cadcraft_doc::arch::WallEnd::Start => "start",
+                                cadcraft_doc::arch::WallEnd::End => "end",
+                            }),
+                        ),
+                    ),
+                    ("Post", P::typed("IFCLENGTHMEASURE", P::Real(corner.post))),
+                ],
+                &[filling],
+            );
+        }
         // One IfcShadingDevice per shutter leaf (PredefinedType .SHUTTER.) with
         // Pset_ShadingDeviceCommon (Status when the drawing is marked, IsExternal);
         // kind, material, opening and hardware go in our own set, the standard having

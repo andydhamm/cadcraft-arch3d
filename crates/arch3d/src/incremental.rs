@@ -228,7 +228,7 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
     } else if m == "window-roof" || m.starts_with("window-roof-") {
         // A bay window's roof carries the part `roof` but its opening's id.
         ObjectKind::Opening
-    } else if m.starts_with("window-shutter-") || m.starts_with("door-shutter-") {
+    } else if m.starts_with("window-shutter-") || m.starts_with("door-shutter-") || m.starts_with("window-post") {
         ObjectKind::Opening
     } else {
         ObjectKind::from_part(part_of(mesh))

@@ -247,6 +247,19 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
         }
     }
 
+    // A corner window shows its mitre: the line across the wall thickness where the two
+    // walls meet, from the outside face to the inside face.
+    if o.corner.is_some() && !frame.path.is_curved() {
+        if let (Some(wall), Some(geo)) = (model.wall(o.host), crate::corner::corner_geometry(model, o)) {
+            let sign = if crate::outer_side::outer_side(model, wall) == cadcraft_doc::arch::Side::Left { 1.0 } else { -1.0 };
+            let (outer_tau, inner_tau) = (sign * wall.thickness / 2.0, -sign * wall.thickness / 2.0);
+            let rel = |tau: f64| crate::corner::corner_u_end(&geo, tau) - o.offset;
+            if let (Some(a), Some(b)) = (frame.point(rel(outer_tau), outer_tau), frame.point(rel(inner_tau), inner_tau)) {
+                polys.push(vec![a, b]);
+            }
+        }
+    }
+
     if polys.len() > MAX_POLYLINES {
         return None;
     }

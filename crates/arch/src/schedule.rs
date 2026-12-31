@@ -646,8 +646,18 @@ fn window_cell(model: &ArchModel, o: &Opening, key: &str) -> String {
         "level" => model.wall(o.host).map_or_else(String::new, |w| level_name(model, w.base_level)),
         "shutters" => shutters_cell(o),
         "windowBox" => window_box_cell(o),
+        "corner" => corner_cell(o),
         "status" => read_status(model, "opening", o.id).display().to_string(),
         _ => String::new(),
+    }
+}
+
+/// The corner of a corner window: the partner it meets, and the post between them when there is one.
+fn corner_cell(o: &Opening) -> String {
+    match &o.corner {
+        Some(c) if c.post > 0.0 => format!("{} (post {:.3})", cadcraft_doc::arch::opening_label(c.other), c.post),
+        Some(c) => cadcraft_doc::arch::opening_label(c.other),
+        None => String::new(),
     }
 }
 
@@ -833,6 +843,7 @@ fn opening_cells(model: &ArchModel, o: &Opening, columns: &[String]) -> Vec<(Str
                 "hardware" => hardware_text(o.hardware.as_ref()),
                 "shutters" => shutters_cell(o),
                 "windowBox" => window_box_cell(o),
+                "corner" => corner_cell(o),
                 "type" => {
                     if o.kind == OpeningKind::Window {
                         window_mark(model, o)
@@ -988,7 +999,9 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
 pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
     match kind {
         ScheduleKind::Door => &["number", "count", "width", "height", "style", "kind", "swing", "level", "hardware", "shutters", "type", "status"],
-        ScheduleKind::Window => &["number", "count", "width", "height", "sill", "style", "level", "shutters", "windowBox", "type", "status"],
+        ScheduleKind::Window => {
+            &["number", "count", "width", "height", "sill", "style", "level", "shutters", "windowBox", "corner", "type", "status"]
+        }
         ScheduleKind::Cabinet => &["number", "count", "kind", "width", "depth", "height", "fronts", "doors", "drawers", "level", "type", "status"],
         ScheduleKind::Room => &["name", "number", "level", "floor", "walls", "ceiling", "area", "ceilingHeight"],
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "ports", "height", "level"],
@@ -1056,6 +1069,7 @@ pub fn column_title(key: &str) -> &'static str {
         "hardware" => "Hardware",
         "shutters" => "Shutters",
         "windowBox" => "Window box",
+        "corner" => "Corner",
         "type" => "Type",
         "gangs" => "Gangs",
         "ports" => "Ports",
