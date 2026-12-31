@@ -317,6 +317,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("dimensions", "bool", ""),
             may("poche", "bool", "the fills between wall faces"),
             may("plan", "true|view name", "what the plan shows"),
+            may("stage", "\"asBuilt\"|\"after\"", "rooms and roofs as built, or as they will be"),
         ]],
         "",
     ),
