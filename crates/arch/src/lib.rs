@@ -101,6 +101,7 @@ pub mod room_follow;
 pub mod room_sets;
 pub mod schedule;
 pub mod site;
+pub mod stage;
 pub mod stair;
 pub mod stair_geom;
 pub mod stair_layout;

@@ -187,7 +187,9 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
             }
         }
         if copy {
-            model.copy_paint(&slid.iter().map(|(was, (_, now))| (*was, *now)).collect());
+            let now: std::collections::HashMap<_, _> = slid.iter().map(|(was, (_, now))| (*was, *now)).collect();
+            model.copy_paint(&now);
+            model.copy_status(&now);
         }
         done.made.extend(slid);
         within_limits(model)?;

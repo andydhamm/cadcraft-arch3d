@@ -64,8 +64,14 @@ impl Legend {
 }
 
 /// The rows of any schedule of a drawing. A legend asks the drawing which layers its view shows; the other kinds go by
-/// the model alone.
+/// the model alone. Schedules count with existing and new objects only: the drawing is staged once here,
+/// and the staged drawing's rows are the same rows the unmarked drawing gives.
 pub fn rows_in(d: &Drawing, s: &Schedule) -> Vec<LegendRow> {
+    if let Some(arch) = crate::stage::at_stage(&d.arch, crate::stage::Stage::After) {
+        let mut staged = d.clone();
+        staged.arch = arch;
+        return rows_in(&staged, s);
+    }
     match s.kind {
         ScheduleKind::Legend => legend_rows(d, s),
         ScheduleKind::Material => crate::material_rows::rows(&d.arch, s),

@@ -435,6 +435,14 @@ pub(super) const TABLES: &[ParamTable] = &[
         "",
     ),
     table(
+        "arch.status",
+        &[&[
+            must("ids", "[\"w4\", ...] | \"all\"", "the objects to mark, or all of them"),
+            must("status", "existing|demolish|new|none", "the mark; none takes it away"),
+        ]],
+        "",
+    ),
+    table(
         "arch.sample",
         &[&[
             may("walls", "N", "number of walls"),

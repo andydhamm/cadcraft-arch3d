@@ -105,6 +105,7 @@ pub mod site;
 pub(crate) mod site_inspect;
 pub mod soffit;
 pub mod stair;
+pub mod status;
 pub mod stretch;
 pub mod sun;
 pub mod sunangle;
@@ -243,6 +244,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(cabinet_face::specs());
     v.extend(schedule::specs());
     v.extend(title_block::specs());
+    v.extend(status::specs());
     v
 }
 

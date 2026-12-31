@@ -311,7 +311,75 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
             }
         }
     }
+    // A changed status changes the object, its wall's openings and the walls it met (their
+    // joins are solved again once the parts are made). Compared on the models as given, so
+    // a status-only edit is not mistaken for no edit.
+    if prev.statuses != next.statuses {
+        for (kind, id) in status_ids(prev).into_iter().chain(status_ids(next)) {
+            if prev.effective_status(kind, id) != next.effective_status(kind, id) {
+                let Some(object_kind) = status_object_kind(kind) else { continue };
+                changes.insert(ObjectKey { kind: object_kind, id });
+                if kind == "wall" {
+                    for o in prev.openings.iter().chain(&next.openings).filter(|o| o.host == id) {
+                        changes.insert(ObjectKey { kind: ObjectKind::Opening, id: o.id });
+                    }
+                    let level = prev.wall(id).or_else(|| next.wall(id)).map(|w| w.base_level);
+                    for w in prev.walls.iter().chain(&next.walls).filter(|w| level.is_some_and(|level| w.base_level == level)) {
+                        changes.insert(ObjectKey { kind: ObjectKind::Wall, id: w.id });
+                    }
+                }
+            }
+        }
+    }
     Some(changes)
+}
+
+/// The ids of the objects that carry a status in `model`, as `(kind, id)` — deduplicated by the
+/// caller through the status difference test, so repeats are harmless.
+fn status_ids(model: &ArchModel) -> Vec<(&'static str, ArchId)> {
+    let mut ids = Vec::new();
+    for w in &model.walls {
+        ids.push(("wall", w.id));
+    }
+    for o in &model.openings {
+        ids.push(("opening", o.id));
+    }
+    for r in &model.roofs {
+        ids.push(("roof", r.id));
+    }
+    for s in &model.stairs {
+        ids.push(("stair", s.id));
+    }
+    for c in &model.cabinets {
+        ids.push(("cabinet", c.id));
+    }
+    for f in &model.fixtures {
+        ids.push(("fixture", f.id));
+    }
+    for p in &model.posts {
+        ids.push(("post", p.id));
+    }
+    for r in &model.rooms {
+        if r.room_type == RoomType::Deck {
+            ids.push(("room", r.id));
+        }
+    }
+    ids
+}
+
+/// The [`ObjectKind`] of a status kind, or `None` for a kind that carries no status.
+fn status_object_kind(kind: &str) -> Option<ObjectKind> {
+    Some(match kind {
+        "wall" => ObjectKind::Wall,
+        "opening" => ObjectKind::Opening,
+        "roof" => ObjectKind::Roof,
+        "stair" => ObjectKind::Stair,
+        "cabinet" => ObjectKind::Cabinet,
+        "fixture" => ObjectKind::Fixture,
+        "post" => ObjectKind::Post,
+        "room" => ObjectKind::Room,
+        _ => return None,
+    })
 }
 
 /// The object a surface belongs to.
@@ -390,6 +458,16 @@ fn changed_ids<T: PartialEq>(prev: &[T], next: &[T], id: impl Fn(&T) -> ArchId) 
     a.keys().chain(b.keys()).filter(|k| a.get(k) != b.get(k)).copied().collect()
 }
 
+/// `model` as the house will be after the remodel, or the same `Arc` when nothing is
+/// demolished: the cache keeps the staged model, so [`changed_objects`] compares staged
+/// models and a status change shows as the objects it takes out.
+fn staged_model(model: Arc<ArchModel>) -> Arc<ArchModel> {
+    match cadcraft_arch::stage::at_stage(&model, cadcraft_arch::stage::Stage::After) {
+        Some(staged) => Arc::new(staged),
+        None => model,
+    }
+}
+
 /// What a rebuild did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RebuildStats {
@@ -410,14 +488,14 @@ pub struct SceneCache {
 }
 
 impl SceneCache {
-    /// A full build of `model`.
+    /// A full build of `model`, of the house as it will be (existing and new objects only).
     pub fn new(model: &ArchModel) -> (SceneCache, RebuildStats) {
-        SceneCache::made(Arc::new(model.clone()), Sections::default(), None)
+        SceneCache::made(staged_model(Arc::new(model.clone())), Sections::default(), None)
     }
 
     /// The scene of `model`, but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
     pub fn new_in_steps(model: Arc<ArchModel>, at_once: usize) -> (SceneCache, RebuildStats) {
-        SceneCache::made(model, Sections::default(), Some(at_once))
+        SceneCache::made(staged_model(model), Sections::default(), Some(at_once))
     }
 
     /// A build with nothing of `prev` but the parts that need not be made again.
@@ -433,12 +511,12 @@ impl SceneCache {
     /// [`changed_objects`]), else only the parts whose inputs changed are made again. Either way the
     /// materials, textures and backdrop are filled again from `model`.
     pub fn update(&mut self, model: &ArchModel) -> RebuildStats {
-        self.bring_up_to(Arc::new(model.clone()), None)
+        self.bring_up_to(staged_model(Arc::new(model.clone())), None)
     }
 
     /// [`SceneCache::update`], but for the furnishings when more than `at_once` corners are to be made ([`crate::arrivals`]).
     pub fn update_in_steps(&mut self, model: Arc<ArchModel>, at_once: usize) -> RebuildStats {
-        self.bring_up_to(model, Some(at_once))
+        self.bring_up_to(staged_model(model), Some(at_once))
     }
 
     fn bring_up_to(&mut self, model: Arc<ArchModel>, at_once: Option<usize>) -> RebuildStats {

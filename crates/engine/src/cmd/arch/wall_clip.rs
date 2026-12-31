@@ -36,6 +36,8 @@ pub(crate) fn part_of(m: &ArchModel, ids: &[ArchId]) -> ArchModel {
     out.electrical = m.electrical.iter().filter(|e| held.contains(&e.wall)).cloned().collect();
     let own = |kind, id: ArchId| ((kind, id), id);
     let kept = out.walls.iter().map(|w| own("wall", w.id)).chain(out.openings.iter().map(|o| own("opening", o.id)));
+    let kept_map: std::collections::HashMap<_, _> = kept.clone().collect();
+    out.statuses = m.status_of_copies(&kept_map).into_iter().collect();
     out.paints = m.paint_of_copies(&kept.chain(out.electrical.iter().map(|e| own("electrical", e.id))).collect()).into_iter().collect();
     // Types, and those below them: a type below has none below itself.
     let mut names: Vec<&str> = Vec::new();
@@ -169,6 +171,7 @@ fn put(m: &mut ArchModel, part: &ArchModel, by: Vec2) -> Result<Vec<ArchId>> {
     }
     now.extend(walls.iter().map(|(was, id)| (("wall", *was), *id)).chain(openings.iter().map(|(was, id)| (("opening", *was), *id))));
     m.paints.extend(part.paint_of_copies(&now));
+    m.statuses.extend(part.status_of_copies(&now));
     Ok(made)
 }
 
