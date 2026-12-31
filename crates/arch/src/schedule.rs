@@ -373,7 +373,7 @@ fn board_label(model: &ArchModel, row: &CountRow) -> String {
 /// The role of a count row in plain words, as the `role` column reads it. A role this program does
 /// not know reads as it is written.
 fn role_words(role: &str) -> String {
-    match role {
+    let words = match role {
         "corner" => "corner stud",
         "king" => "king stud",
         "sillPlate" => "sill plate",
@@ -384,8 +384,10 @@ fn role_words(role: &str) -> String {
         "deckRim" => "deck rim",
         "deckBeam" => "deck beam",
         "deckPost" => "deck post",
-        other => other.to_string(),
-    }
+        // A role this program does not know reads as it is written.
+        other => return other.to_string(),
+    };
+    words.to_string()
 }
 
 /// One demolition row's values; a `None` dimension reads empty in its column.
@@ -1127,7 +1129,17 @@ pub fn column_title(key: &str) -> &'static str {
         "role" => "Piece",
         "total" => "Total length",
         "stock" => "Board",
+        "size" => "Size",
         _ => "",
+    }
+}
+
+/// The human title for a column key of a schedule of `kind`; `""` for an unknown key. A framing
+/// row's length is the longest cut of that row, so its column reads as such.
+pub fn column_title_for(kind: ScheduleKind, key: &str) -> &'static str {
+    match (kind, key) {
+        (ScheduleKind::Framing, "length") => "Longest",
+        _ => column_title(key),
     }
 }
 

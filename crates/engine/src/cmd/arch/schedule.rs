@@ -463,7 +463,7 @@ fn build_table(arch: &ArchModel, rasters: &mut Rasters, schedule: &Schedule, row
     // Header row
     let mut header = Vec::new();
     for col_key in &schedule.columns {
-        header.push(cadcraft_arch::schedule::column_title(col_key).to_string());
+        header.push(cadcraft_arch::schedule::column_title_for(schedule.kind, col_key).to_string());
     }
     cells.push(header);
 
