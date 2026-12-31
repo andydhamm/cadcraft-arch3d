@@ -1,5 +1,6 @@
 //! Which roofs get trusses, and why not.
 
+use cadcraft_doc::arch::roof::FramingSystem;
 use cadcraft_doc::arch::{ArchId, ArchModel, Roof, RoofStyle, Room};
 use cadcraft_geom::Vec2;
 
@@ -51,7 +52,7 @@ pub(super) fn plan(
 ) -> Option<Result<TrussPlan, String>> {
     // Only proceed if the roof explicitly asks for trusses.
     let framing = roof.framing.as_ref()?;
-    if framing.system.as_ref().is_none_or(|s| !matches!(s, cadcraft_doc::arch::FramingSystem::Trusses)) {
+    if framing.system.as_ref().is_none_or(|s| !matches!(s, FramingSystem::Trusses)) {
         return None;
     }
 
@@ -327,7 +328,8 @@ mod tests {
     use super::*;
     use crate::frame::HouseFrame;
     use crate::frame::roof::slopes as get_slopes;
-    use cadcraft_doc::arch::{ArchModel, FrameSettings, FramingSystem, Level, RoofStyle, Room, RoomType, Wall};
+    use cadcraft_doc::arch::roof::FramingSystem;
+    use cadcraft_doc::arch::{ArchModel, FrameSettings, Level, RoofStyle, Room, RoomType, Wall};
     use cadcraft_geom::Vec2;
 
     fn house() -> ArchModel {
@@ -374,11 +376,11 @@ mod tests {
 
         let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
         assert!(result.is_some());
-        let plan = result.unwrap().expect("should be ok");
+        let truss_plan = result.unwrap().expect("should be ok");
 
         // Span is 8m (approx, depending on wall thickness and offset)
         // 8m span -> Fink (5-10m)
-        assert_eq!(plan.kind, TrussKind::Fink);
+        assert_eq!(truss_plan.kind, TrussKind::Fink);
 
         // Change span to small
         m.walls[1].end.x = 4.0; // Make it 4m wide
@@ -406,14 +408,14 @@ mod tests {
             .collect();
 
         let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
-        let plan = result.unwrap().expect("should be ok");
-        assert_eq!(plan.kind, TrussKind::KingPost);
+        let truss_plan = result.unwrap().expect("should be ok");
+        assert_eq!(truss_plan.kind, TrussKind::KingPost);
 
         // Vaulted ceiling
         m.rooms[0].flat_ceiling = false;
         let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &dormers);
-        let plan = result.unwrap().expect("should be ok");
-        assert_eq!(plan.kind, TrussKind::Scissor);
+        let truss_plan = result.unwrap().expect("should be ok");
+        assert_eq!(truss_plan.kind, TrussKind::Scissor);
     }
 
     #[test]
@@ -518,11 +520,11 @@ mod tests {
             .collect();
 
         let result = plan(&m, &m.roofs[0], &slopes, &walls_at, &[]);
-        let plan = result.unwrap().expect("should be ok");
+        let truss_plan = result.unwrap().expect("should be ok");
 
         // Span should be roughly 8m minus wall thicknesses/studs
         // The exact value depends on the bearing wall detection logic.
         // We just check it's reasonable.
-        assert!(plan.span.1 - plan.span.0 > 7.0 && plan.span.1 - plan.span.0 < 8.5);
+        assert!(truss_plan.span.1 - truss_plan.span.0 > 7.0 && truss_plan.span.1 - truss_plan.span.0 < 8.5);
     }
 }
