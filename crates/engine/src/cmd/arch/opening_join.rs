@@ -128,7 +128,7 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
     let id = id_param(v, UNJOIN)?;
     let doc = s.doc_mut()?;
     let model = &mut doc.arch;
-    let d = model.openings.iter().find(|o| o.id == id).ok_or_else(|| bad(UNJOIN, format!("`id`: unknown opening `{id}`")))?;
+    let d: Opening = model.openings.iter().find(|o| o.id == id).cloned().ok_or_else(|| bad(UNJOIN, format!("`id`: unknown opening `{id}`")))?;
 
     if d.kind == OpeningKind::Door {
         if let Some(saved) = d.joined.as_deref().map(joined_doors).filter(|s| s.len() == 2) {
@@ -137,7 +137,7 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
                 && (d.height - saved[0].height).abs() <= SAME_SIZE_EPS
                 && (d.sill - saved[0].sill).abs() <= SAME_SIZE_EPS
             {
-                let mut out = restore_from_joined(model, d, &saved);
+                let mut out = restore_from_joined(model, &d, &saved);
                 doc.touch_arch();
                 return Ok(json!({"openings": out}));
             }
@@ -158,7 +158,7 @@ fn run_unjoin(s: &mut Session, v: &Value) -> crate::Result<Value> {
     let host = d.host;
     let sill = d.sill;
     let height = d.height;
-    let before = clone_opening(d);
+    let before = d.clone();
     let each = (d.width - SPLIT_GAP) / 2.0;
     let left_offset = d.offset - d.width / 2.0 + each / 2.0;
     let right_offset = d.offset + d.width / 2.0 - each / 2.0;
