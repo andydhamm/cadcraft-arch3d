@@ -160,7 +160,9 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// After a command: marks of objects that are gone go with them, and what the command made in a
-/// drawing that already had marks is new. Runs inside the command's own undo step.
+/// drawing that already had marks is new. Runs inside the command's own undo step. What is new
+/// and the open plan view does not show (an as-built or demolition view) is said once, in the
+/// history, so drawing in such a view never looks like nothing happened.
 pub(crate) fn settle(s: &mut Session, before: Option<&std::sync::Arc<crate::doc::Drawing>>) {
     let (Some(before), Ok(st)) = (before, s.state_mut()) else { return };
     if std::sync::Arc::ptr_eq(before, &st.doc) || before.arch_revision == st.doc.arch_revision {
@@ -169,10 +171,36 @@ pub(crate) fn settle(s: &mut Session, before: Option<&std::sync::Arc<crate::doc:
     if before.arch.statuses.is_empty() && st.doc.arch.statuses.is_empty() {
         return;
     }
-    let d = std::sync::Arc::make_mut(&mut st.doc);
-    if d.arch.settle_statuses(&before.arch) {
-        d.touch_arch();
-    }
+    let said = {
+        let before_objects: std::collections::HashSet<(&str, cadcraft_doc::ArchId)> = before.arch.status_objects().into_iter().collect();
+        let d = std::sync::Arc::make_mut(&mut st.doc);
+        if d.arch.settle_statuses(&before.arch) {
+            d.touch_arch();
+        }
+        let Some(view) = cadcraft_arch::plan::active_view(&d.arch).cloned() else { return };
+        if !matches!(view.stage, Some(cadcraft_doc::arch::PlanViewStage::AsBuilt) | Some(cadcraft_doc::arch::PlanViewStage::Demolition)) {
+            return;
+        }
+        let mut kinds: Vec<&'static str> = Vec::new();
+        for (kind, id) in d.arch.status_objects() {
+            if before_objects.contains(&(kind, id)) || d.arch.effective_status(kind, id) != Some(ObjectStatus::New) {
+                continue;
+            }
+            let word = if kind == "room" { "deck" } else { kind };
+            if !kinds.contains(&word) {
+                kinds.push(word);
+            }
+        }
+        if kinds.is_empty() {
+            return;
+        }
+        if kinds.len() == 1 {
+            format!("This {} is new work: the plan view {} does not show it.", kinds[0], view.name)
+        } else {
+            format!("These {} are new work: the plan view {} does not show them.", kinds.join(" and "), view.name)
+        }
+    };
+    s.echo(said);
 }
 
 #[cfg(test)]
@@ -257,6 +285,32 @@ mod tests {
         s.execute("arch.status", &json!({"ids": "all", "status": "none"})).unwrap();
         assert_eq!(wall_status(&mut s, "w0"), None);
         assert!(s.doc().unwrap().arch.statuses.is_empty());
+    }
+
+    #[test]
+    fn a_wall_drawn_while_a_stage_view_is_open_says_it_is_not_shown() {
+        let mut s = house();
+        s.execute("arch.status", &json!({"ids": ["w4"], "status": "demolish"})).unwrap();
+        s.execute("planview", &json!({"name": "Demolition", "stage": "demolition"})).unwrap();
+        let mark = s.log_mark();
+        s.execute("wall", &json!({"points": [[3, 0], [3, 8]], "thickness": 0.2})).unwrap();
+        let said: Vec<&str> = s.log_since(mark).iter().map(String::as_str).collect();
+        assert!(
+            said.iter().any(|l| l.contains("new work") && l.contains("Demolition") && l.contains("does not show")),
+            "the unseen wall is said once, in the history: {said:?}"
+        );
+        assert_eq!(said.iter().filter(|l| l.contains("does not show")).count(), 1);
+        // The new view shows it, so nothing is said there.
+        s.execute("planview", &json!({"name": "New Work", "stage": "new"})).unwrap();
+        let mark = s.log_mark();
+        s.execute("wall", &json!({"points": [[4, 0], [4, 8]], "thickness": 0.2})).unwrap();
+        assert!(s.log_since(mark).iter().all(|l| !l.contains("does not show")), "a wall in the new view is shown: {:?}", s.log_since(mark));
+        // And with no stage view open.
+        s.execute("planview.close", &json!({"name": "New Work"})).unwrap();
+        s.execute("planview.close", &json!({"name": "Demolition"})).unwrap();
+        let mark = s.log_mark();
+        s.execute("wall", &json!({"points": [[5, 0], [5, 8]], "thickness": 0.2})).unwrap();
+        assert!(s.log_since(mark).iter().all(|l| !l.contains("does not show")), "no stage view, no warning: {:?}", s.log_since(mark));
     }
 
     #[test]
