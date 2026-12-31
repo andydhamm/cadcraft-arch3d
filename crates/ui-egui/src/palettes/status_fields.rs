@@ -54,14 +54,26 @@ pub(super) fn shown(model: &ArchModel, targets: &[Target]) -> String {
     "*VARIES*".to_string()
 }
 
-/// The Status row of one object of `kind`, when it carries a status.
+/// The Status row of one object of `kind`, when it carries a status. The key names the kind
+/// (`status:roof`, `status:room`, ...) so the edit can send the qualified id: a bare `r0`
+/// names the deck when one exists, else the roof.
 pub(super) fn status_field(model: &ArchModel, kind: &str, id: ArchId) -> Option<ArchField> {
     if !model.has_status_object(kind, id) {
         return None;
     }
     let value = model.effective_status(kind, id).map_or_else(|| "Existing".to_string(), |status| status.display().to_string());
     Some(ArchField {
-        key: "status",
+        key: match kind {
+            "wall" => "status:wall",
+            "opening" => "status:opening",
+            "roof" => "status:roof",
+            "stair" => "status:stair",
+            "cabinet" => "status:cabinet",
+            "fixture" => "status:fixture",
+            "post" => "status:post",
+            "room" => "status:room",
+            _ => return None,
+        },
         label: "Status",
         value: Value::String(value),
         input: Input::Choice(&["Existing", "To be demolished", "New", "No mark"]),
@@ -78,7 +90,9 @@ pub(super) fn draw_many(ui: &mut egui::Ui, model: &ArchModel, targets: &[Target]
         picked = pick_menu(ui, &current, CHOICES.iter().map(|(_, label)| (*label).to_string()));
     });
     picked.and_then(|label| {
-        word_of(&label).map(|word| ("arch.status", json!({ "ids": targets.iter().map(|(_, _, id)| id).collect::<Vec<_>>(), "status": word })))
+        word_of(&label).map(|word| {
+            ("arch.status", json!({ "ids": targets.iter().map(|(kind, _, id)| format!("{kind}/{id}")).collect::<Vec<_>>(), "status": word }))
+        })
     })
 }
 

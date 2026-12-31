@@ -19,9 +19,9 @@ pub(super) const ROWS: &[Action] = &[Action {
     does: status,
 }];
 
-/// Every selected object carries a status, as `(kind, id)`; an error with the reason when
-/// one does not, naming a room that is no deck.
-fn status_objects(subject: &Subject) -> Result<Vec<(&'static str, cadcraft_doc::ArchId)>, &'static str> {
+/// Every selected object carries a status, as `(kind, id, label)`; an error with the reason
+/// when one does not, naming a room that is no deck.
+fn status_objects(subject: &Subject) -> Result<Vec<(&'static str, cadcraft_doc::ArchId, String)>, &'static str> {
     let Some(model) = subject.model() else { return Err("No drawing is open") };
     let mut out = Vec::with_capacity(subject.ids.len());
     for (handle, id) in subject.handles.iter().zip(&subject.ids) {
@@ -32,7 +32,7 @@ fn status_objects(subject: &Subject) -> Result<Vec<(&'static str, cadcraft_doc::
         if !model.has_status_object(kind, parsed) {
             return Err(if kind == "room" { "Only a deck has a status, not a room" } else { "This selection has no status" });
         }
-        out.push((kind, parsed));
+        out.push((kind, parsed, object.label));
     }
     Ok(out)
 }
@@ -50,11 +50,16 @@ fn status(subject: &Subject) -> Does {
             // Before the first mark everything reads as existing.
             let ticked = targets
                 .iter()
-                .all(|(kind, id)| model.effective_status(kind, *id).unwrap_or(cadcraft_doc::arch::ObjectStatus::Existing).name() == *word);
+                .all(|(kind, id, _)| model.effective_status(kind, *id).unwrap_or(cadcraft_doc::arch::ObjectStatus::Existing).name() == *word);
             (
                 (*label).to_string(),
                 Some(ticked),
-                Does::Run { command: "arch.status", params: json!({ "ids": subject.ids, "status": word }), checked: None },
+                // Qualified ids: a bare `r0` names the deck when one exists, else the roof.
+                Does::Run {
+                    command: "arch.status",
+                    params: json!({ "ids": targets.iter().map(|(kind, _, label)| format!("{kind}/{label}")).collect::<Vec<_>>(), "status": word }),
+                    checked: None,
+                },
             )
         })
         .collect();
@@ -104,7 +109,7 @@ mod tests {
         assert_eq!(choices.iter().map(|(label, _, _)| label.as_str()).collect::<Vec<_>>(), ["Existing", "To be demolished", "New"]);
         let (_, _, Does::Run { command, params, .. }) = &choices[1] else { panic!("a run") };
         assert_eq!(*command, "arch.status");
-        assert_eq!(params, &json!({ "ids": ["w4"], "status": "demolish" }), "one call for the wall");
+        assert_eq!(params, &json!({ "ids": ["wall/w4"], "status": "demolish" }), "one call for the wall");
     }
 
     #[test]
@@ -114,7 +119,7 @@ mod tests {
         let handles = vec![cadcraft_doc::arch::arch_handle(ArchId(0)), cadcraft_doc::arch::cabinet_handle(ArchId(0))];
         let choices = choose(&mut app, handles);
         let (_, _, Does::Run { params, .. }) = &choices[2] else { panic!("a run") };
-        assert_eq!(params, &json!({ "ids": ["w0", "cb0"], "status": "new" }), "all of them in the one call");
+        assert_eq!(params, &json!({ "ids": ["wall/w0", "cabinet/cb0"], "status": "new" }), "all of them in the one call, qualified");
     }
 
     #[test]
@@ -159,6 +164,11 @@ mod tests {
             assert!(super::super::actions(&subj).iter().any(|(action, _)| action.id == "all.status"), "{kind} is offered the Status row");
             assert!(matches!(status(&subj), Does::Choose { .. }), "{kind} offers the Status submenu");
         }
+        // The roof and the deck are both `r0`: the roof's call must name it `roof/r0`.
+        let subj = subject(&mut app, vec![cadcraft_doc::arch::roof_handle(ArchId(0))]);
+        let Does::Choose { choices, .. } = status(&subj) else { panic!("a Status submenu") };
+        let (_, _, Does::Run { params, .. }) = &choices[0] else { panic!("a run") };
+        assert_eq!(params, &json!({ "ids": ["roof/r0"], "status": "existing" }), "the roof, not the deck");
     }
 
     #[test]

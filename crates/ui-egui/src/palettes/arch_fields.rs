@@ -599,8 +599,10 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     let cmd = f.command?;
     if cmd == "arch.status" {
         // The row shows the display names; `arch.status` takes the word, as a list of ids.
+        // The key names the kind, so the id is qualified: a bare `r0` is a deck or a roof.
+        let kind = key.strip_prefix("status:")?;
         let word = value.as_str().and_then(super::status_fields::word_of)?;
-        return Some((cmd, json!({ "ids": [obj.id], "status": word })));
+        return Some((cmd, json!({ "ids": [format!("{kind}/{}", obj.id)], "status": word })));
     }
     if cmd == "wall.gable" {
         return Some((cmd, json!({ "id": obj.id, "gable": value })));
@@ -775,8 +777,8 @@ mod tests {
         }
         // The rows of its trim and frame name their part before a colon and have commands of their own;
         // the Status row is `arch.status`, not `opening.edit`.
-        assert!(door.fields.iter().filter(|f| !f.key.contains(':') && f.key != "status").all(|f| f.command == Some("opening.edit")));
-        assert!(door.fields.iter().any(|f| f.key == "status" && f.command == Some("arch.status")));
+        assert!(door.fields.iter().filter(|f| !f.key.contains(':')).all(|f| f.command == Some("opening.edit")));
+        assert!(door.fields.iter().any(|f| f.key == "status:opening" && f.command == Some("arch.status")));
 
         let window = object(&app, cadcraft_doc::arch::opening_handle(ArchId(1)));
         assert_eq!(window.title, "Window");
@@ -959,11 +961,21 @@ mod tests {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).expect("a wall");
         let obj = object(&app, cadcraft_doc::arch::arch_handle(ArchId(0)));
-        let row = obj.fields.iter().find(|f| f.key == "status").expect("a Status row");
+        let row = obj.fields.iter().find(|f| f.key == "status:wall").expect("a Status row");
         assert_eq!(row.value, json!("Existing"), "before the first mark it reads existing");
-        assert_eq!(edit_call(&obj, "status", json!("To be demolished")), Some(("arch.status", json!({ "ids": ["w0"], "status": "demolish" }))));
-        assert_eq!(edit_call(&obj, "status", json!("No mark")), Some(("arch.status", json!({ "ids": ["w0"], "status": "none" }))));
-        assert_eq!(edit_call(&obj, "status", json!("gone")), None, "a word the row does not offer queues nothing");
+        assert_eq!(
+            edit_call(&obj, "status:wall", json!("To be demolished")),
+            Some(("arch.status", json!({ "ids": ["wall/w0"], "status": "demolish" })))
+        );
+        assert_eq!(edit_call(&obj, "status:wall", json!("No mark")), Some(("arch.status", json!({ "ids": ["wall/w0"], "status": "none" }))));
+        assert_eq!(edit_call(&obj, "status:wall", json!("gone")), None, "a word the row does not offer queues nothing");
+        // A roof and a deck are both `r0`: the roof's row sends `roof/r0`, not `r0`.
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true })).expect("a wall");
+        app.run("roofauto", json!({ "style": "gable" })).expect("a roof");
+        app.run("deck", json!({ "polygon": [[12.0, 0.0], [16.0, 0.0], [16.0, 3.0], [12.0, 3.0], [12.0, 0.0]] })).expect("a deck");
+        let roof = object(&app, cadcraft_doc::arch::roof_handle(ArchId(0)));
+        assert_eq!(edit_call(&roof, "status:roof", json!("New")), Some(("arch.status", json!({ "ids": ["roof/r0"], "status": "new" }))));
     }
 
     /// A row with no command never queues one, however it is edited; the object's editable rows
@@ -1064,7 +1076,7 @@ mod tests {
         let editable: Vec<&str> = obj.fields.iter().filter_map(|f| f.command.map(|_| f.key)).collect();
         assert_eq!(
             editable,
-            ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type", "trim:style", "cast:style", "status"]
+            ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type", "trim:style", "cast:style", "status:wall"]
         );
         for f in obj.fields.iter().filter(|f| f.command.is_none()) {
             assert!(edit_call(&obj, f.key, json!(1)).is_none(), "the read-only row {} queues nothing", f.key);

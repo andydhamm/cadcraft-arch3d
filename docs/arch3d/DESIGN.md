@@ -1542,3 +1542,35 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
 - **A toolbar file** is JSON with one setting to a line; every refusal names the line. A command this version does not have stays at its place, greyed, and is written back as it was.
 - The settings file may be 256 KiB (was 64) and is version 5 of the layout, so an older program keeps its own.
 
+
+## Phase 39: remodelling — existing, to be demolished, new
+
+- **One mark, kept beside the model** (`ArchModel::statuses`, as `paints` is): a sorted map
+  from the object's key (`wall/w4`, `opening/o0`, `room/r0` for a deck) to existing, demolish
+  or new, left out of the file when empty. `arch.status` takes a list of ids (or `"all"`) and
+  one status, checks every id first, and is one undo step; `none` takes the mark away. A
+  drawing without marks has no status at all, in `arch.inspect` and in every export.
+- **What reads as, not only what is stored**: in a marked drawing an unmarked object reads as
+  existing, and an opening without a mark of its own follows its wall. What a command makes
+  after the first mark is new (`settle_statuses`, one place after a command), except an opening
+  in a demolished or new wall, which follows the wall. Copy, split and paste carry the mark;
+  deleting an object drops it.
+- **Only these kinds carry a status**: wall, opening, stair, cabinet, fixture, roof, post and
+  a deck (a room of type deck). Other rooms and dimensions have none; `arch.status` refuses
+  them by name. Demolished objects stop counting everywhere the house as it will be is used
+  (areas, rooms, framing, schedules), through the staged model (`stage::at_stage`), and the
+  house as built is kept in its own view. `arch.demolition` lists what goes, walls by length
+  and face area, the rest by count.
+- **Three plan views, drawn from the model each time** (`planview.stages` makes As Built,
+  Demolition and New Work): a stage view shows only what reads as at that stage, dashed for
+  demolition. The Demolition and New Work legends name their statuses (As Built is the plain
+  plan, with no status rows), and the status in the lists reads the same `effective_status`.
+- **Exports carry the status in the standard's form**: `Status` as an
+  `IfcPropertyEnumeratedValue` of `IfcLabel`s in one `PEnum_ElementStatus`
+  `IfcPropertyEnumeration`, written lazily at the first marked set; property sets go out where
+  they are asked for, as before phase 39, so an unmarked drawing exports the same bytes.
+  glTF and the framing plan colour new work apart, and a demolished wall has no framing.
+- **In the window**: Properties shows the Status row for one object and for several at once
+  (`*VARIES*` when they do not read alike), and the edit table's Status submenu runs the same
+  one `arch.status` call. The row shows what the object reads as, so an opening follows its
+  wall until No mark takes its own mark away again.
