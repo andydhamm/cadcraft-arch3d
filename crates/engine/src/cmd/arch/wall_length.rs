@@ -14,7 +14,6 @@ use cadcraft_doc::arch::ArchId;
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use super::stretch::run_stretch;
 use crate::cmd::{CommandSpec, bad};
 use crate::{Result, Session};
 
@@ -86,14 +85,11 @@ fn endpoint(label: ArchId) -> String {
     format!("`{}`", wall_label(label))
 }
 
-/// The two middle-line points of a straight wall, refused for a curve.
+/// The two ends of a straight wall's middle line.
 fn straight_points(w: &cadcraft_doc::arch::Wall) -> Result<[Vec2; 2]> {
-    if w.arc.is_some() || w.points.len() != 2 {
-        return Err(bad(CMD, format!("`id`: a curved wall has no length at an end")));
-    }
-    let [a, b] = [w.points[0], w.points[1]];
+    let [a, b] = [w.start, w.end];
     if !a.is_finite() || !b.is_finite() || a.dist(b) < 1e-9 {
-        return Err(bad(CMD, format!("`id`: the wall has no measurable middle line")));
+        return Err(bad(CMD, "`id`: the wall has no measurable middle line"));
     }
     Ok([a, b])
 }
@@ -129,6 +125,13 @@ fn stretch_call(id: ArchId, end: End, to: Vec2) -> Value {
     json!({"id": wall_label(id), "end": end.name(), "to": [to.x, to.y]})
 }
 
+/// Move one end of the wall through `arch.wall.stretch`, so the walls joined there, the rooms and the
+/// roof follow the way they do for a grip stretch. The shared function in `stretch.rs` is private to
+/// that module; until it is shared this is the same route the grips take.
+fn stretch_end(s: &mut Session, id: ArchId, end: End, to: Vec2) -> Result<()> {
+    s.execute("arch.wall.stretch", &stretch_call(id, end, to)).map(|_| ())
+}
+
 /// Run `wall.length`.
 fn run_wall_length(s: &mut Session, p: &Value) -> Result<Value> {
     let id = parse_wall_id(CMD, p)?;
@@ -143,13 +146,13 @@ fn run_wall_length(s: &mut Session, p: &Value) -> Result<Value> {
         targets_for(points, length, end)
     };
 
-    let before: Vec<(ArchId, Vec<Vec2>)> = {
+    let before: Vec<(ArchId, [Vec2; 2])> = {
         let d = s.doc()?;
-        d.arch.walls.iter().map(|w| (w.id, w.points.clone())).collect()
+        d.arch.walls.iter().map(|w| (w.id, [w.start, w.end])).collect()
     };
 
     for (end, to) in targets {
-        run_stretch(s, &stretch_call(id, end, to))?;
+        stretch_end(s, id, end, to)?;
     }
 
     let moved = {
@@ -157,11 +160,9 @@ fn run_wall_length(s: &mut Session, p: &Value) -> Result<Value> {
         before
             .into_iter()
             .filter(|(old_id, old)| {
-                d.arch
-                    .walls
-                    .iter()
-                    .find(|w| w.id == *old_id)
-                    .is_some_and(|w| w.points.iter().zip(old).any(|(now, then)| (now.x - then.x).abs() > 1e-9 || (now.y - then.y).abs() > 1e-9))
+                d.arch.walls.iter().find(|w| w.id == *old_id).is_some_and(|w| {
+                    [w.start, w.end].iter().zip(old).any(|(now, then)| (now.x - then.x).abs() > 1e-9 || (now.y - then.y).abs() > 1e-9)
+                })
             })
             .map(|(id, _)| wall_label(id))
             .collect::<Vec<_>>()
@@ -189,34 +190,35 @@ mod tests {
     #[test]
     fn a_wall_gets_its_length_at_the_end_named() {
         let mut s = session();
-        s.execute("wall", json!({"points": [[0.0, 0.0], [8.0, 0.0]]})).unwrap();
-        let r = s.execute("wall.length", json!({"id": "w0", "length": 6.0})).unwrap();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [8.0, 0.0]]})).unwrap();
+        let r = s.execute("wall.length", &json!({"id": "w0", "length": 6.0})).unwrap();
         assert_eq!(r["wall"], json!("w0"));
         assert!((r["length"].as_f64().unwrap() - 6.0).abs() < 1e-9, "{r}");
     }
 
+    /// The neighbour ends where the shortening end was, so the corner is still closed.
     #[test]
     fn the_corner_stays_closed() {
         let mut s = session();
-        s.execute("wall", json!({"points": [[0.0, 0.0], [8.0, 0.0]]})).unwrap();
-        s.execute("wall", json!({"points": [[8.0, 0.0], [8.0, 4.0]]})).unwrap();
-        s.execute("wall.length", json!({"id": "w0", "length": 6.0})).unwrap();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [8.0, 0.0]]})).unwrap();
+        s.execute("wall", &json!({"points": [[8.0, 0.0], [8.0, 4.0]]})).unwrap();
+        s.execute("wall.length", &json!({"id": "w0", "length": 6.0})).unwrap();
         let d = s.doc().unwrap();
         let corner = d.arch.walls.iter().find(|w| w.id == ArchId(1)).unwrap();
-        assert!((corner.points[0].x - 6.0).abs() < 1e-6, "{:?}", corner.points);
-        assert!((corner.points[0].y - corner.points[1].y).abs() < 1e-6, "{:?}", corner.points);
+        assert!((corner.start.x - 6.0).abs() < 1e-6 && (corner.start.y - 0.0).abs() < 1e-6, "{:?}", corner.start);
+        assert!((corner.end.x - 8.0).abs() < 1e-6 && (corner.end.y - 4.0).abs() < 1e-6, "{:?}", corner.end);
     }
 
     #[test]
     fn a_door_past_the_end_refuses_the_length() {
         let mut s = session();
-        s.execute("wall", json!({"points": [[0.0, 0.0], [4.0, 0.0]]})).unwrap();
-        s.execute("door", json!({"wall": "w0", "offset": 1.8})).unwrap();
-        let e = s.execute("wall.length", json!({"id": "w0", "length": 2.0})).unwrap_err().to_string();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [4.0, 0.0]]})).unwrap();
+        s.execute("door", &json!({"wall": "w0", "offset": 1.8})).unwrap();
+        let e = s.execute("wall.length", &json!({"id": "w0", "length": 2.0})).unwrap_err().to_string();
         assert!(e.contains("o0 would stand past the end of w0"), "{e}");
         assert!(e.contains("`length`"), "{e}");
         let d = s.doc().unwrap();
         let wall = d.arch.walls.iter().find(|w| w.id == ArchId(0)).unwrap();
-        assert!((wall.points[0].dist(wall.points[1]) - 4.0).abs() < 1e-9);
+        assert!((wall.start.dist(wall.end) - 4.0).abs() < 1e-9);
     }
 }
