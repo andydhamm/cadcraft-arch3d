@@ -171,6 +171,20 @@ pub fn translate_wall(model: &mut ArchModel, id: ArchId, delta: Vec2) -> Result<
             .map_err(|_| format!("opening o{} would leave wall w{}", opening.id.0, opening.host.0))?;
             clone.openings[idx].offset = validated;
         }
+
+        if host_after.0 != old.0 {
+            let dir = (host_after.1 - host_after.0).normalized();
+            if dir.is_finite() && dir != Vec2::ZERO {
+                let shift_amt = (old.0 - host_after.0).dot(dir);
+                if shift_amt.abs() > 1e-9 {
+                    if let Some(pos) = clone.walls.iter().position(|w| w.id == *wid) {
+                        if let Some(f) = clone.walls[pos].framing.as_mut() {
+                            cadcraft_doc::arch::frame_edits::shift(&mut f.edits, shift_amt);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     *model = clone;
