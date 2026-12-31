@@ -74,10 +74,15 @@ fn plan_json(view: Option<&PlanView>, level: Option<u32>, a: &PlanAnnotation) ->
         })
         .collect();
     let fill = |f: &PlanFill| {
-        json!({
-            "layer": f.layer, "kind": f.role.word(), "handle": handle_json(f.handle),
-            "points": f.ring.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
-        })
+        let mut o = JsonMap::new();
+        o.insert("layer".to_string(), json!(f.layer));
+        o.insert("kind".to_string(), json!(f.role.word()));
+        o.insert("handle".to_string(), json!(handle_json(f.handle)));
+        o.insert("points".to_string(), json!(f.ring.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>()));
+        if let Some(status) = &f.status {
+            o.insert("status".to_string(), json!(status.name()));
+        }
+        Value::Object(o)
     };
     let fills: Vec<Value> = a.fills.iter().map(fill).collect();
     json!({

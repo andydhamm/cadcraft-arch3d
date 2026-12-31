@@ -434,6 +434,11 @@ pub(super) const TABLES: &[ParamTable] = &[
         "",
     ),
     table(
+        "arch.demolition",
+        &[],
+        "the short form of a demolition schedule: the walls, with solved length, gross area and netArea, and the counts of the other kinds, that read as demolished",
+    ),
+    table(
         "arch.sample",
         &[&[
             may("walls", "N", "number of walls"),

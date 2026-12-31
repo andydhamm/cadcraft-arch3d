@@ -824,7 +824,8 @@ mod arch_tests {
         assert_eq!(labels(&app), ["Edit", "Copy", "Move", "Delete", "Set as Default"]);
         let groups = entries(&app);
         assert!(groups.len() > 1, "the drafting entries follow after a separator");
-        assert_eq!(groups[0].len(), 5, "the arch entries are their own first group");
+        // Five items plus the Status submenu, which `labels` leaves out.
+        assert_eq!(groups[0].len(), 6, "the arch entries are their own first group");
         assert!(groups[1..].iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries are still there");
     }
 
@@ -966,11 +967,19 @@ mod arch_tests {
             }
         }
         assert!(!ids.is_empty(), "a wall has entries: {ids:?}");
-        // An id is `<ARCH><action id>`, the row's own id in the table.
+        // An id is `<ARCH><action id>`, the row's own id in the table; a submenu's choice
+        // adds its number after a colon, as the Status row's three choices do.
         for id in &ids {
             let rest = id.strip_prefix(ARCH).expect("the menu's own");
-            assert!(!rest.contains(':'), "an entry names a row, not an object: {id}");
+            let (row, choice) = rest.split_once(':').unwrap_or((rest, ""));
+            assert!(!choice.is_empty() == rest.contains(':'), "a choice number follows its row: {id}");
+            assert!(choice.is_empty() || choice.bytes().all(|b| b.is_ascii_digit()), "the choice is numbered: {id}");
+            assert!(row == "all.status" || choice.is_empty(), "only the Status submenu has choices: {id}");
         }
+        assert!(
+            ids.contains(&format!("{ARCH}all.status:0")) && ids.contains(&format!("{ARCH}all.status:2")),
+            "a wall has the three Status choices: {ids:?}"
+        );
         assert!(ids.contains(&format!("{ARCH}walls.gable")), "the wall's gable entry: {ids:?}");
         assert!(ids.contains(&format!("{ARCH}all.delete")), "the wall can be deleted: {ids:?}");
         assert!(ids.contains(&format!("{ARCH}all.settings")), "the wall can be edited: {ids:?}");
@@ -986,6 +995,7 @@ mod arch_tests {
     #[test]
     fn several_objects_get_the_rows_every_one_has() {
         let mut app = app_with_cabinet();
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).expect("the wall the mixture holds");
         let wall = cadcraft_doc::arch::arch_handle(ArchId(0));
         let cabinet = cadcraft_doc::arch::cabinet_handle(ArchId(0));
         let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied());
@@ -995,15 +1005,26 @@ mod arch_tests {
                 app.session.set_selection(selection.clone());
                 crate::edit_actions::actions(&crate::edit_actions::Subject::of(&app).expect("two arch objects"))
                     .into_iter()
-                    .map(|(action, _)| format!("{ARCH}{}", action.id))
+                    .flat_map(|(action, does)| match does {
+                        crate::edit_actions::Does::Choose { choices, .. } => {
+                            choices.into_iter().enumerate().map(move |(n, _)| format!("{ARCH}{}:{}", action.id, n)).collect()
+                        }
+                        _ => vec![format!("{ARCH}{}", action.id)],
+                    })
                     .collect()
             };
             app.session.set_selection(selection.clone());
             let ids: Vec<String> = arch_entries(&app)
                 .into_iter()
-                .filter_map(|e| match e {
-                    Entry::Item { id, .. } => Some(id),
-                    Entry::Sub { .. } => None,
+                .flat_map(|e| match e {
+                    Entry::Item { id, .. } => vec![id],
+                    Entry::Sub { children, .. } => children
+                        .into_iter()
+                        .filter_map(|c| match c {
+                            Entry::Item { id, .. } => Some(id),
+                            _ => None,
+                        })
+                        .collect(),
                 })
                 .collect();
             assert_eq!(ids, want, "the mixture gets what every one has: {selection:?}");

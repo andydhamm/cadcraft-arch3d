@@ -4,6 +4,7 @@ use cadcraft_doc::arch::{ArchModel, LabelArea, Room, RoomLabelShow, room_handle}
 use cadcraft_geom::Vec2;
 
 use super::ceiling::{ceiling_label_holes, room_ceiling_text};
+use super::place::{Spot, text_width};
 use super::{PlanAnnotation, PlanLabel, PlanLabelKind, ring_label_point};
 
 /// Height of the name line (m).
@@ -12,6 +13,109 @@ const NAME_HEIGHT: f64 = 0.24;
 const DETAIL_HEIGHT: f64 = 0.18;
 /// Line pitch as a multiple of the larger of two adjacent text heights.
 const LINE_PITCH: f64 = 1.5;
+
+/// A block of room labels with its anchor and bounding box.
+#[derive(Clone)]
+struct LabelBlock {
+    room_id: u32,
+    lines: Vec<(PlanLabelKind, String, f64)>,
+    anchor: Vec2,
+    /// The bounding box of the block centered at `anchor`.
+    box_w: f64,
+    box_h: f64,
+    /// The distance from the first line to the last, which the block is centred on.
+    stack: f64,
+    /// The room's polygon and holes for containment checks.
+    polygon: Vec<Vec2>,
+    holes: Vec<Vec<Vec2>>,
+}
+
+impl LabelBlock {
+    fn spot(&self) -> Spot {
+        Spot::new(self.anchor, Vec2::X, (self.box_w, self.box_h))
+    }
+
+    fn overlaps(&self, other: &LabelBlock) -> bool {
+        let a = self.spot();
+        let b = other.spot();
+        // Simple AABB overlap check since labels are axis-aligned
+        let ax = a.at.x;
+        let ay = a.at.y;
+        let aw = a.width / 2.0;
+        let ah = a.height / 2.0;
+        let bx = b.at.x;
+        let by = b.at.y;
+        let bw = b.width / 2.0;
+        let bh = b.height / 2.0;
+
+        (ax - aw < bx + bw) && (ax + aw > bx - bw) && (ay - ah < by + bh) && (ay + ah > by - bh)
+    }
+
+    fn is_inside_room(&self, pos: Vec2) -> bool {
+        if !cadcraft_geom::point_in_polygon(&self.polygon, pos) {
+            return false;
+        }
+        !self.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, pos))
+    }
+
+    fn box_center(&self) -> Vec2 {
+        self.anchor
+    }
+
+    fn room_box(&self) -> (Vec2, Vec2) {
+        let mut min = Vec2::new(f64::INFINITY, f64::INFINITY);
+        let mut max = Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for p in &self.polygon {
+            min.x = min.x.min(p.x);
+            min.y = min.y.min(p.y);
+            max.x = max.x.max(p.x);
+            max.y = max.y.max(p.y);
+        }
+        (min, max)
+    }
+
+    /// The block with its middle at `at`; its lines move with it.
+    fn at(&self, at: Vec2) -> LabelBlock {
+        let mut moved = self.clone();
+        moved.anchor = at;
+        moved
+    }
+
+    /// The places to try when the block lies over one placed before, nearest its own place first: up
+    /// and down and to the sides in steps of a quarter of the block's height, as far as three of its
+    /// heights. The places whose middle is in the room and clear of its holes come first, then those
+    /// only inside the room's box.
+    fn places(&self) -> Vec<Vec2> {
+        let step = self.box_h / 4.0;
+        let dirs = [Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0), Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0)];
+        let (lo, hi) = self.room_box();
+        let mut in_room: Vec<(f64, usize, Vec2)> = Vec::new();
+        let mut in_box: Vec<(f64, usize, Vec2)> = Vec::new();
+        for (way, dir) in dirs.iter().enumerate() {
+            for k in 1..=3 * 4 {
+                let at = self.anchor + *dir * (step * k as f64);
+                let near = at.dist(self.anchor);
+                if self.is_inside_room(at) {
+                    in_room.push((near, way, at));
+                } else if at.x > lo.x && at.x < hi.x && at.y > lo.y && at.y < hi.y {
+                    in_box.push((near, way, at));
+                }
+            }
+        }
+        let by_distance = |a: &(f64, usize, Vec2), b: &(f64, usize, Vec2)| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1));
+        in_room.sort_by(by_distance);
+        in_box.sort_by(by_distance);
+        in_room.into_iter().map(|(_, _, at)| at).chain(in_box.into_iter().map(|(_, _, at)| at)).collect()
+    }
+}
+
+/// The place under the last of `placed` that `block` lies over, when none of its places is free.
+fn under_last(block: &LabelBlock, placed: &[LabelBlock]) -> Vec2 {
+    match placed.iter().rev().find(|p| p.overlaps(block)) {
+        Some(last) => Vec2::new(block.anchor.x, last.anchor.y - last.box_h / 2.0 - block.box_h / 2.0 - 0.01),
+        None => block.anchor,
+    }
+}
 
 /// The room's bounding rectangle aligned with its longest edge as `"w x d"` (w along that
 /// edge, d across), or `None` when the polygon has no usable edge.
@@ -86,7 +190,12 @@ fn room_lines(model: &ArchModel, r: &Room, show: RoomLabelShow) -> Vec<(PlanLabe
 /// each when its flag is on, and with the ceiling a floor height other than 0. The name alone sits at the polygon's vertex average; a block of
 /// several lines is centred on a point inside the room that keeps out of its holes and, with the
 /// ceiling shown, out of its top-level trays (whose own height labels sit at the room's centre).
+///
+/// Blocks are placed in room order. If a block overlaps a previously placed block, it is shifted
+/// minimally to avoid the overlap, preferring positions inside the room.
 pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, out: &mut PlanAnnotation) {
+    let mut blocks: Vec<LabelBlock> = Vec::new();
+
     for r in &model.rooms {
         if r.polygon.len() < 3 || level.is_some_and(|l| l != r.level) || !r.polygon.iter().all(|p| p.is_finite()) {
             continue;
@@ -97,25 +206,74 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
         }
         let avg = vertex_average(&r.polygon);
         let name_only = matches!(lines.as_slice(), [(PlanLabelKind::RoomName, _, _)]);
-        let anchor = if name_only {
-            avg
-        } else {
-            let mut holes = r.holes.clone();
-            if show.ceiling {
-                holes.extend(ceiling_label_holes(model, r));
-            }
-            ring_label_point(&r.polygon, &holes).unwrap_or(avg)
-        };
-        let span: f64 = lines.windows(2).map(|w| w.iter().map(|l| l.2).fold(0.0, f64::max) * LINE_PITCH).sum();
-        let mut y = anchor.y + span / 2.0;
-        let mut prev: Option<f64> = None;
-        for (kind, text, height) in lines {
-            if let Some(h) = prev {
-                y -= LINE_PITCH * h.max(height);
-            }
-            prev = Some(height);
-            out.push_label(PlanLabel::new("A-ROOM", kind, text, Vec2::new(anchor.x, y), height, room_handle(r.id)));
+
+        let mut holes = r.holes.clone();
+        if show.ceiling {
+            holes.extend(ceiling_label_holes(model, r));
         }
+
+        let anchor = if name_only { avg } else { ring_label_point(&r.polygon, &holes).unwrap_or(avg) };
+
+        // The block's height runs from the top of its first line to the foot of its last: the
+        // stack from one line to the next, with half of each of the two ends.
+        let mut max_w = 0.0;
+        let mut stack = 0.0;
+        let mut first = 0.0;
+        let mut last = 0.0;
+        let mut prev_h: Option<f64> = None;
+
+        for (_, text, height) in &lines {
+            let w = text_width(text, *height);
+            if w > max_w {
+                max_w = w;
+            }
+            if let Some(ph) = prev_h {
+                stack += LINE_PITCH * ph.max(*height);
+            } else {
+                first = *height;
+            }
+            last = *height;
+            prev_h = Some(*height);
+        }
+
+        // The anchor is the middle of the block, so the first line lies half a stack above it and
+        // the last half a stack below.
+        let box_h = stack + (first + last) / 2.0;
+
+        blocks.push(LabelBlock { room_id: r.id.0, lines, anchor, box_w: max_w, box_h, stack, polygon: r.polygon.clone(), holes });
+    }
+
+    // Blocks are placed in the order of the rooms, the first come first served. One whose box lies
+    // over a block placed before moves as little as it can; the rest stay where they are.
+    let mut placed: Vec<LabelBlock> = Vec::new();
+
+    for block in blocks {
+        let mut block = block;
+        if placed.iter().any(|p| p.overlaps(&block)) {
+            let free = block.places().into_iter().find(|at| !placed.iter().any(|p| p.overlaps(&block.at(*at))));
+            block.anchor = free.unwrap_or_else(|| under_last(&block, &placed));
+        }
+
+        // Emit labels, top line first, the whole block moving with its anchor.
+        let mut y = block.anchor.y + block.stack / 2.0;
+        let mut prev: Option<f64> = None;
+
+        for (kind, text, height) in &block.lines {
+            if let Some(h) = prev {
+                y -= LINE_PITCH * h.max(*height);
+            }
+            prev = Some(*height);
+            out.push_label(PlanLabel::new(
+                "A-ROOM",
+                *kind,
+                text.clone(),
+                Vec2::new(block.anchor.x, y),
+                *height,
+                room_handle(cadcraft_doc::ArchId(block.room_id)),
+            ));
+        }
+
+        placed.push(block);
     }
 }
 
@@ -399,5 +557,59 @@ mod tests {
         assert!(kinds.contains(&PlanLabelKind::RoomDimensions));
         let area_label = l.iter().find(|x| x.kind == PlanLabelKind::RoomArea).unwrap();
         assert_eq!(area_label.text, "0.00 m2");
+    }
+
+    #[test]
+    fn labels_of_rooms_on_one_spot_do_not_lie_over_each_other() {
+        // Two rooms with the same center and same label content (name only)
+        // They should not overlap. The second one should be moved.
+        let mut m = ArchModel::default();
+        // Room 1: 4x3 at (0,0) -> center (2, 1.5)
+        m.push_room(Room { polygon: quad(0.0, 0.0), name: "Room 1".into(), ..Room::default() });
+        // Room 2: 4x3 at (0,0) -> center (2, 1.5) - Same spot
+        m.push_room(Room { polygon: quad(0.0, 0.0), name: "Room 2".into(), ..Room::default() });
+
+        let s = RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, ..Default::default() };
+        let l = run(&m, s);
+
+        assert_eq!(l.len(), 2);
+        // They should have different Y coordinates if they overlap
+        assert_ne!(l[0].at.y, l[1].at.y, "Labels should not be at the exact same Y if they overlap");
+
+        // Check that they don't overlap vertically (simple check for name-only labels)
+        // Height is 0.24. If centers are same, they overlap.
+        // The second one should be moved by at least one step (0.24/4 = 0.06)
+        assert!((l[0].at.y - l[1].at.y).abs() > 0.05);
+    }
+
+    #[test]
+    fn a_label_alone_stays_where_it_was() {
+        let mut m = ArchModel::default();
+        m.push_room(Room { polygon: quad(0.0, 0.0), name: "Alone".into(), ..Room::default() });
+
+        let s = RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, ..Default::default() };
+        let l = run(&m, s);
+
+        assert_eq!(l.len(), 1);
+        // Vertex average of quad(0,0) is (2.0, 1.5)
+        assert_eq!(l[0].at, Vec2::new(2.0, 1.5));
+    }
+
+    #[test]
+    fn five_hundred_rooms_are_placed_without_delay() {
+        let mut m = ArchModel::default();
+        // Create 500 rooms in a grid
+        for i in 0..500 {
+            let x = (i % 25) as f64 * 5.0;
+            let y = (i / 25) as f64 * 5.0;
+            m.push_room(Room { polygon: quad(x, y), name: format!("Room {}", i), ..Room::default() });
+        }
+
+        let s = RoomLabelShow { name: true, area: true, dimensions: true, ceiling: false, ..Default::default() };
+
+        // This test primarily ensures it doesn't panic or take excessively long.
+        // We just run it.
+        let l = run(&m, s);
+        assert_eq!(l.len(), 500 * 3); // Name, Area, Dimensions for each room
     }
 }

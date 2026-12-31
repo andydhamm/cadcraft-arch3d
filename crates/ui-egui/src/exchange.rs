@@ -40,6 +40,10 @@ pub fn route(app: &mut CadApp, id: &str) -> Result<Value, String> {
                     export_svg_window(app, path);
                     return Ok(Value::Null);
                 }
+                if is_ifc_path(&path) && has_demolished(app) {
+                    export_ifc_window(app, path);
+                    return Ok(Value::Null);
+                }
                 let params = version_params(&app.ui, &path);
                 app.run("export", params)
             })
@@ -244,6 +248,94 @@ pub fn svg_dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     }
     if *open {
         SVG_PENDING.with(|pending| *pending.borrow_mut() = Some(state));
+    }
+}
+
+/// Whether `path` names an IFC file (the extension, case-insensitively).
+fn is_ifc_path(path: &str) -> bool {
+    std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc"))
+}
+
+/// Whether the active drawing marks anything demolished, so an IFC export can offer to keep it.
+fn has_demolished(app: &CadApp) -> bool {
+    app.session.state().ok().is_some_and(|s| s.doc.arch.statuses.values().any(|v| matches!(v, cadcraft_doc::arch::ObjectStatus::Demolish)))
+}
+
+/// A chosen IFC file and whether demolished objects go in with it, marked `DEMOLISH`.
+struct IfcExport {
+    /// The drawing the window was opened for; it is the one written even if another is shown now.
+    doc: Option<u64>,
+    path: String,
+    include_demolished: bool,
+    focus: bool,
+    error: Option<String>,
+}
+
+thread_local! {
+    static IFC_PENDING: std::cell::RefCell<Option<IfcExport>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Open the Export IFC window for the file `path` and the active drawing.
+fn export_ifc_window(app: &mut CadApp, path: String) {
+    let doc = app.session.state().ok().map(|s| s.uid);
+    IFC_PENDING.with(|pending| {
+        *pending.borrow_mut() = Some(IfcExport { doc, path, include_demolished: false, focus: true, error: None });
+    });
+    app.ui.dialog = Some("exportifc".into());
+}
+
+/// Ask whether demolished objects go in the chosen IFC file, marked `DEMOLISH`, or the file
+/// holds the house as it will be. Only opened when the drawing has something demolished.
+pub fn ifc_dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
+    let Some(mut state) = IFC_PENDING.with(|pending| pending.borrow_mut().take()) else {
+        *open = false;
+        return;
+    };
+    let name = std::path::Path::new(&state.path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let (mut export, mut cancel) = (false, false);
+    egui::Window::new(crate::tl!("Export IFC")).id(egui::Id::unique("cc_ifc_export")).open(open).collapsible(false).resizable(false).show(
+        ctx,
+        |ui| {
+            ui.label(&name);
+            ui.checkbox(&mut state.include_demolished, crate::tl!("Include demolished objects"));
+            if let Some(error) = &state.error {
+                let t = crate::theme::Tokens::get();
+                let shown = ui.label(egui::RichText::new(crate::tf!("Export failed: {error}", error = error)).color(t.warn));
+                // Focus stays on the Export IFC button, so the failure is announced.
+                ui.ctx().accesskit_node_builder(shown.id, |node| node.set_live(egui::accesskit::Live::Assertive));
+            }
+            ui.horizontal(|ui| {
+                let button = ui.button(crate::tl!("Export IFC"));
+                if state.focus {
+                    button.request_focus();
+                    state.focus = false;
+                }
+                export = button.clicked();
+                cancel = ui.button(crate::tl!("Cancel")).clicked();
+            });
+        },
+    );
+    if crate::framework::escape_pressed(ctx) {
+        cancel = true;
+    }
+    if export && !cancel {
+        let params = json!({ "path": state.path, "includeDemolished": state.include_demolished });
+        let index = state.doc.and_then(|uid| app.session.docs.iter().position(|d| d.uid == uid));
+        let result = match index {
+            None => Err(crate::tl!("The drawing this window was opened for is closed; nothing was exported.").to_string()),
+            Some(i) if i != app.session.active => app.run("document.switch", json!({ "index": i })).and_then(|_| app.run("export", params)),
+            Some(_) => app.run("export", params),
+        };
+        match result {
+            Ok(_) => *open = false,
+            Err(error) => state.error = Some(error),
+        }
+    }
+    if cancel {
+        *open = false;
+    }
+    if *open {
+        IFC_PENDING.with(|pending| *pending.borrow_mut() = Some(state));
     }
 }
 
@@ -747,6 +839,29 @@ mod tests {
         app.finish_pick(&ctx);
         assert!(app.pending_pick.is_none());
         assert!(app.status.is_some(), "IMPORT ran with the picked file and reported its error");
+    }
+
+    #[test]
+    fn an_ifc_pick_with_demolished_objects_opens_the_ifc_dialog() {
+        let (mut app, _asked, answer) = deferred_app();
+        app.start("export");
+        answer.borrow_mut().take().unwrap()(Some("house.ifc".into()));
+        app.finish_pick(&egui::Context::default());
+        assert!(app.ui.dialog.is_none(), "nothing demolished: the IFC goes out at once");
+        app.run("wall", json!({ "points": [[0, 0], [10, 0]], "thickness": 0.2 })).unwrap();
+        app.run("arch.status", json!({ "ids": ["w0"], "status": "demolish" })).unwrap();
+        app.start("export");
+        answer.borrow_mut().take().unwrap()(Some("house.IFC".into()));
+        app.finish_pick(&egui::Context::default());
+        assert_eq!(app.ui.dialog.as_deref(), Some("exportifc"), "demolished objects: the choice is offered by mouse");
+    }
+
+    #[test]
+    fn the_ifc_dialog_without_a_pending_pick_closes() {
+        let (mut app, _) = app();
+        let mut open = true;
+        crate::exchange::ifc_dialog(&mut app, &egui::Context::default(), &mut open);
+        assert!(!open);
     }
 
     /// A dialog's answer acts on the drawing that asked for it, even when another drawing was

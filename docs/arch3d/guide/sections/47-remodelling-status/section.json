@@ -1,0 +1,315 @@
+{
+  "title": "Remodelling: existing, demolished and new",
+  "summary": "Mark the wall that goes in a small house To be demolished in Properties, draw the wall that takes its place, and put the As Built, Demolition and New Work plans on one sheet.",
+  "reference": "Chief Architect X18 Reference Manual: Remodeling and Phasing (CHIEF-REFERENCE.md)",
+  "start": "A new home plan with a house of 10 m by 8 m, from [4, 2] to [14, 10], and one inner wall at x = 10, with its rooms found.",
+  "measurement": "metric",
+  "rules": 29,
+  "steps": [
+    {
+      "run": "home.new",
+      "setup": true
+    },
+    {
+      "key": "Escape",
+      "setup": true
+    },
+    {
+      "key": "Escape",
+      "setup": true
+    },
+    {
+      "run": "wall",
+      "params": {
+        "points": [
+          [
+            4,
+            2
+          ],
+          [
+            14,
+            2
+          ],
+          [
+            14,
+            10
+          ],
+          [
+            4,
+            10
+          ]
+        ],
+        "closed": true,
+        "thickness": 0.2
+      },
+      "setup": true
+    },
+    {
+      "run": "wall",
+      "params": {
+        "points": [
+          [
+            10,
+            2
+          ],
+          [
+            10,
+            10
+          ]
+        ],
+        "thickness": 0.2
+      },
+      "setup": true
+    },
+    {
+      "run": "roomdetect",
+      "params": {},
+      "setup": true
+    },
+    {
+      "shot": "house",
+      "caption": "The house before the remodel: four outer walls and one inner wall at x = 10."
+    },
+    {
+      "plan": [
+        10,
+        6
+      ],
+      "say": "Click the inner wall at x = 10 to select it. This is the wall that goes."
+    },
+    {
+      "label": "Properties",
+      "say": "Click the **Properties** tab on the right."
+    },
+    {
+      "label": "Existing",
+      "in": "Properties",
+      "say": "In Properties, click the **Status** list, which shows Existing before the first mark."
+    },
+    {
+      "label": "To be demolished",
+      "say": "Choose **To be demolished**. Only this wall is marked; the others now read as existing."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "walls": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/walls/4/status",
+        "equals": "demolish"
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/walls/0/status",
+        "equals": "existing"
+      }
+    },
+    {
+      "see": "w4",
+      "in": "plan"
+    },
+    {
+      "shot": "demolished",
+      "caption": "The inner wall is marked To be demolished in Properties."
+    },
+    {
+      "label": "Wall",
+      "say": "Click **Wall** in the tool set to draw the wall that takes its place."
+    },
+    {
+      "plan": [
+        7,
+        2
+      ],
+      "say": "Click the south wall at x = 7 to start the new wall."
+    },
+    {
+      "plan": [
+        7,
+        10
+      ],
+      "say": "Click the north wall at x = 7 to finish it. A wall drawn after a mark is new without being asked."
+    },
+    {
+      "key": "Escape"
+    },
+    {
+      "key": "Escape"
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "walls": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/walls",
+        "len": 6
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/walls/5/status",
+        "equals": "new"
+      }
+    },
+    {
+      "see": "w5",
+      "in": "plan"
+    },
+    {
+      "shot": "new-wall",
+      "caption": "The new wall at x = 7, marked New beside the demolished wall at x = 10."
+    },
+    {
+      "label": "Architecture",
+      "in": "menu",
+      "say": "Open the **Architecture** menu."
+    },
+    {
+      "label": "Views and Sheets",
+      "in": "Drawing",
+      "say": "Point to **Views and Sheets**."
+    },
+    {
+      "label": "Plan Views",
+      "say": "Point to **Plan Views**."
+    },
+    {
+      "label": "Remodel Plan Views",
+      "say": "Click **Remodel Plan Views** to make the As Built, Demolition and New Work plans at once."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "planViews": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/planViews",
+        "len": 13
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/planViews/10/name",
+        "equals": "As Built"
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/planViews/11/name",
+        "equals": "Demolition"
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/planViews/12/name",
+        "equals": "New Work"
+      }
+    },
+    {
+      "see": "w4",
+      "in": "plan"
+    },
+    {
+      "shot": "three-views",
+      "caption": "The three stage plans: as built, demolition and new work."
+    },
+    {
+      "scroll": "Tool Sets",
+      "to": "Sheet",
+      "say": "Scroll to find the Sheet tool."
+    },
+    {
+      "label": "Sheet",
+      "in": "Tool Sets",
+      "say": "Click **Sheet**. The sheet number A-101 is already filled in."
+    },
+    {
+      "label": "Name",
+      "in": "command line",
+      "say": "Click **Name** in the command line."
+    },
+    {
+      "click": [
+        500,
+        845
+      ],
+      "say": "Click in the command line, so that you can type the name."
+    },
+    {
+      "text": "Remodel stages",
+      "say": "Type the name of the sheet. It is also its title."
+    },
+    {
+      "key": "Enter"
+    },
+    {
+      "label": "Scale",
+      "in": "command line",
+      "say": "Click **Scale**."
+    },
+    {
+      "label": "1:100",
+      "in": "command line",
+      "say": "Click **1:100**."
+    },
+    {
+      "say": "Click **Views** to choose what goes on the sheet.",
+      "keyword": "Views"
+    },
+    {
+      "say": "Click **As Built**.",
+      "keyword": "As Built"
+    },
+    {
+      "say": "Click **Demolition**.",
+      "keyword": "Demolition"
+    },
+    {
+      "say": "Click **New Work**.",
+      "keyword": "New Work"
+    },
+    {
+      "key": "Enter",
+      "say": "Press Enter to keep these three views."
+    },
+    {
+      "key": "Enter",
+      "say": "Press Enter to make the sheet."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "sheets": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/sheets",
+        "len": 1
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/sheets/0/views",
+        "len": 3
+      }
+    },
+    {
+      "inspect": true
+    },
+    {
+      "shot": "sheet",
+      "caption": "The sheet is made with the three stage plans on it."
+    }
+  ],
+  "notes": "A window without a mark of its own follows its wall, and No mark in Properties takes an opening's own mark away again. Only decks carry a status among rooms."
+}

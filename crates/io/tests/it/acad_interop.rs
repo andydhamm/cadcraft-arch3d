@@ -888,3 +888,21 @@ fn read_time_records_share_one_copy_of_a_style() {
     assert_eq!(styles.len(), 2, "a record for each centred text");
     assert!(std::sync::Arc::ptr_eq(styles[0], styles[1]));
 }
+
+/// A demolished wall is not drawn as proxy geometry for a foreign reader: the DXF
+/// proxies are the house as it will be, while the drawing keeps the mark.
+#[test]
+fn dxf_proxies_leave_a_demolished_wall_out() {
+    use cadcraft_doc::arch::{ArchId, ArchModel, ObjectStatus, Wall};
+    use cadcraft_geom::Vec2;
+    let mut d = Drawing::new_metric();
+    d.arch = ArchModel::default();
+    d.arch.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+    d.arch.push_wall(Wall { start: Vec2::new(6.0, 0.0), end: Vec2::new(6.0, 8.0), thickness: 0.2, height: 2.7, ..Wall::default() });
+    d.arch.set_status("wall", ArchId(1), Some(ObjectStatus::Demolish));
+    let plain = write_dxf(&d);
+    assert_eq!(plain.matches("ARCHWALL").count(), 1, "only the standing wall has a proxy polyline");
+    // The mark itself still round-trips through the CADCRAFT_ARCH record.
+    let back = read(plain.as_bytes(), "t.dxf").unwrap();
+    assert_eq!(back.arch.status_of("wall", ArchId(1)), Some(ObjectStatus::Demolish));
+}

@@ -151,6 +151,10 @@ pub(super) fn emit(ctx: &mut Ctx) {
         let tail = vec![P::Null, P::Real(o.height), P::Real(o.width), P::Enum(kind), P::Enum(operation), P::Null];
         let filling = ctx.element(entity, &key, &name, slot, &meshes, tail);
         ctx.rel("IfcRelFillsElement", &format!("rel/fills/{n}"), vec![P::Ref(void), P::Ref(filling)]);
+        // Doors and windows have their own Common sets; an unmarked opening in a new wall
+        // reads NEW here, as it does in the drawing.
+        let pset = if o.kind == OpeningKind::Window { "Pset_WindowCommon" } else { "Pset_DoorCommon" };
+        ctx.status_pset(pset, "opening", o.id, &key, &[filling]);
     }
 }
 
@@ -194,6 +198,26 @@ mod tests {
         assert!(text.contains(",'opening-o0',$,$,#") && text.contains(",$,.OPENING.);"), "{text}");
         assert_eq!(text.matches("=IFCDOOR(").count(), 1);
         assert_eq!(text.matches("=IFCWINDOW(").count(), 1);
+    }
+
+    #[test]
+    fn doors_and_windows_carry_their_status_in_their_own_common_sets() {
+        use cadcraft_doc::arch::ObjectStatus;
+        let mut m = model(&[OpeningKind::Door, OpeningKind::Window]);
+        m.set_status("opening", ArchId(0), Some(ObjectStatus::Demolish));
+        m.set_status("opening", ArchId(1), Some(ObjectStatus::New));
+        // The demolished door is out of the default export; with the choice it is there.
+        let mut opts = IfcOptions::default();
+        opts.include_demolished = true;
+        let text = write_model(&m, &Scene3d::build(&m), &opts);
+        assert!(text.contains("'Pset_DoorCommon'") && text.contains("'Pset_WindowCommon'"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('DEMOLISH')),#"), "{text}");
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "{text}");
+        // An unmarked window in a new wall reads NEW, without a mark of its own.
+        let mut m = model(&[OpeningKind::Window]);
+        m.set_status("wall", ArchId(0), Some(ObjectStatus::New));
+        let text = export(&m);
+        assert!(text.contains("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#"), "the window follows its wall: {text}");
     }
 
     #[test]

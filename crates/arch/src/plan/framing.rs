@@ -815,6 +815,13 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         .collect();
     for m in house.members() {
         let host = m.key.host;
+        // A demolished wall has no framing: its members are not drawn or counted here, as
+        // they are not in the 3D scene. Other hosts keep their frame whatever their status.
+        if host.framed == Framed::Wall
+            && model.wall(host.id).is_some_and(|w| model.effective_status("wall", w.id) == Some(cadcraft_doc::arch::ObjectStatus::Demolish))
+        {
+            continue;
+        }
         let here = match host.framed {
             Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
             Framed::Roof => roofs.iter().any(|r| r.id == host.id),
@@ -827,7 +834,11 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         }
         let (layer, handle, ring) = (layer_of(host.framed), handle_of(m), &m.board.ring);
         if look == Look::Cut {
-            out.push_fill(PlanFill::new(layer, m.key.role, ring.clone(), handle));
+            let mut fill = PlanFill::new(layer, m.key.role, ring.clone(), handle);
+            if host.framed == Framed::Wall {
+                fill.status = model.wall(host.id).and_then(|w| model.effective_status("wall", w.id)).filter(|status| status.is_known());
+            }
+            out.push_fill(fill);
             drawn.ring(ring);
             continue;
         }
