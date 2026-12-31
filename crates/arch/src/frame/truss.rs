@@ -490,9 +490,9 @@ mod tests {
                                     Piece::BottomChord => s.foot,
                                     _ => s.bottom_top(at),
                                 };
-                                assert!(foot_z(&bar.board, p, at) >= bottom - 1e-3, "{kind:?} {bar:?}");
-                                assert!(top_z(&bar.board, p, at) <= under + 1e-3, "{kind:?} {bar:?} {under}");
-                                assert!(foot_z(&bar.board, p, at) <= top_z(&bar.board, p, at) + 1e-3, "{kind:?} {bar:?}");
+                                assert!(foot_z(&bar.board, *p, at) >= bottom - 1e-3, "{kind:?} {bar:?}");
+                                assert!(top_z(&bar.board, *p, at) <= under + 1e-3, "{kind:?} {bar:?} {under}");
+                                assert!(foot_z(&bar.board, *p, at) <= top_z(&bar.board, *p, at) + 1e-3, "{kind:?} {bar:?}");
                             }
                         }
                     }
