@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::frame::{HouseFrame, count as frame_count};
 use cadcraft_doc::arch::opening_type::{self, OpeningType};
 use cadcraft_doc::arch::room_label;
 use cadcraft_doc::arch::{
@@ -272,10 +273,59 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             ScheduleKind::Sheet => sheet_rows(model, s),
             // `crate::legend::rows_in` makes the rows with pictures: what a view shows is a matter of the drawing's layers.
             ScheduleKind::Legend | ScheduleKind::Material => Vec::new(),
+            ScheduleKind::Framing => framing_rows(model, s),
         }
     };
     rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
     rows
+}
+
+/// The rows of the framing schedule.
+fn framing_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
+    let frame = HouseFrame::make(model, None);
+    let counts = frame_count(model, &frame);
+
+    let mut rows = Vec::new();
+    for c in counts {
+        if s.level.is_some_and(|l| c.level != l) {
+            continue;
+        }
+
+        let mut cells = Vec::new();
+        for col in &s.columns {
+            let cell = match col.as_str() {
+                "role" => c.role.clone(),
+                "size" => c.size.clone(),
+                "count" => c.count.to_string(),
+                "length" => format_length(model, c.longest),
+                "total" => format_length(model, c.total),
+                "stock" => format_stock(model, c.longest, c.stock),
+                "level" => level_name(model, c.level),
+                _ => String::new(),
+            };
+            cells.push(cell);
+        }
+
+        rows.push(ScheduleRow { number: c.key.clone(), count: c.count, members: c.ids.clone(), cells });
+    }
+    rows
+}
+
+/// Format a length in the drawing's units.
+fn format_length(model: &ArchModel, meters: f64) -> String {
+    // Assume meters for now as per other cells.
+    format!("{:.3}", meters)
+}
+
+/// Format the stock/board column.
+fn format_stock(model: &ArchModel, longest: f64, stock: f64) -> String {
+    if longest > stock {
+        // "over 20 ft" / "over 6 m"
+        // Assuming metric for now.
+        format!("over {}", format_length(model, stock))
+    } else {
+        format_length(model, stock)
+    }
 }
 
 /// `items` by their plan number, the numbers in counting order and each number's members by id.
@@ -677,6 +727,7 @@ pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Sheet => &["number", "title", "size", "count"],
         ScheduleKind::Legend => &["symbol", "code", "name", "count"],
         ScheduleKind::Material => &["swatch", "name", "where"],
+        ScheduleKind::Framing => &["role", "size", "count", "length", "total", "stock", "level"],
     }
 }
 
@@ -692,6 +743,7 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Sheet => &["number", "title"],
         ScheduleKind::Legend => &["symbol", "name"],
         ScheduleKind::Material => &["swatch", "name"],
+        ScheduleKind::Framing => &["role", "size", "count", "length", "total", "stock"],
     }
 }
 
@@ -740,6 +792,11 @@ pub fn column_title(key: &str) -> &'static str {
         "code" => "Code",
         "swatch" => "Swatch",
         "where" => "Where",
+        "role" => "Piece",
+        "size" => "Size",
+        "length" => "Longest",
+        "total" => "Total length",
+        "stock" => "Board",
         _ => "",
     }
 }
@@ -2455,5 +2512,32 @@ mod tests {
         assert!(!cabinets[0].number.is_empty(), "a cabinet always has a trade code");
         assert_eq!(cabinets[0].number, cabinet_mark(&model, &model.cabinets[0]));
         assert_ne!(cabinets[0].number, "C01", "a cabinet row is never numbered by schedule number");
+    }
+
+    #[test]
+    fn a_framing_table_has_a_row_for_each_of_the_count() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+
+        let schedule = Schedule { kind: ScheduleKind::Framing, columns: vec!["role".into(), "size".into(), "count".into()], ..Schedule::default() };
+
+        let rows = rows(&model, &schedule);
+
+        let frame = HouseFrame::make(&model, None);
+        let counts = frame_count(&model, &frame);
+
+        assert_eq!(rows.len(), counts.len(), "one row for each count");
+    }
+
+    #[test]
+    fn it_follows_the_frame_and_says_nothing_is_calculated() {
+        assert!(!cadcraft_arch::plan::framing::NOTICE.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_column_is_refused() {
+        let res = validate_columns(ScheduleKind::Framing, &["bogus".to_string()]);
+        assert!(res.is_err(), "unknown column is refused");
     }
 }

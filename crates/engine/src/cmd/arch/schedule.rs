@@ -8,6 +8,7 @@ use crate::cmd::CommandSpec;
 use crate::cmd::table::make_table;
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_arch::legend::{LegendRow, picture_column, rows_in};
+use cadcraft_arch::plan::framing::NOTICE;
 use cadcraft_arch3d::swatch::cell_drawing;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, LAYER_SCHEDULE, LINK_SCHEDULE, MAX_SCHEDULE_ROWS, MAX_SCHEDULES, Schedule, ScheduleGroup, ScheduleKind, link_tags, read_link,
@@ -445,7 +446,12 @@ fn build_table(arch: &ArchModel, rasters: &mut Rasters, schedule: &Schedule, row
     // A symbol or a swatch needs more room than a line of text.
     let pictures = picture_column(&schedule.columns);
     let tall = pictures.map(|_| 2.0 * (style.text_height * 5.0 / 3.0 + 2.0 * style.margin));
-    let mut table = make_table(&style, at, rows.len(), cols, None, None, Some(&schedule.name), Some(cells[0].clone()), &cells[1..]);
+    let mut title_text = schedule.name.clone();
+    if schedule.kind == ScheduleKind::Framing {
+        title_text.push_str("\n");
+        title_text.push_str(cadcraft_arch::plan::framing::NOTICE);
+    }
+    let mut table = make_table(&style, at, rows.len(), cols, None, None, Some(&title_text), Some(cells[0].clone()), &cells[1..]);
 
     if let (Some(column), Some(tall)) = (pictures, tall) {
         if let Some(w) = col_widths.get_mut(column) {
@@ -562,6 +568,7 @@ fn default_name(kind: ScheduleKind) -> String {
         ScheduleKind::Sheet => "Sheet Index".to_string(),
         ScheduleKind::Legend => "Legend".to_string(),
         ScheduleKind::Material => "Materials".to_string(),
+        ScheduleKind::Framing => "Framing Schedule".to_string(),
     }
 }
 
@@ -588,6 +595,7 @@ const KINDS: [(&str, ScheduleKind); 9] = [
     ("Sheet", ScheduleKind::Sheet),
     ("Legend", ScheduleKind::Legend),
     ("Material", ScheduleKind::Material),
+    ("Framing", ScheduleKind::Framing),
 ];
 
 /// Interactive `schedule` machine: a keyword picks what is scheduled (default doors), a click
