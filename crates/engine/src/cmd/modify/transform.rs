@@ -506,8 +506,9 @@ pub(crate) fn say_skipped(s: &mut Session, hs: &[Handle], copy: bool) {
         return;
     }
     if total <= 3 {
-        for (_, why) in &left {
-            s.echo(format!("1 object was left out: {why}."));
+        for (h, why) in &left {
+            let label = arch_object(*h).map_or(h.hex(), |o| o.label);
+            s.echo(format!("{label} was left out: {why}."));
         }
         if entity_skipped > 0 {
             s.echo(format!(

@@ -132,8 +132,8 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
                 // A manual or hand-edited roof is copied when it or all its walls are selected.
                 if going == 0 || (copy && going == outline.len()) { Go::Whole } else { Go::Along }
             } else if copy {
-                // An automatic roof is never copied: it will automatically cover the new house.
-                Go::Stay("it follows the walls under it: copy them with it".into())
+                // An automatic roof is copied only when all its walls go with it.
+                if going == outline.len() { Go::Whole } else { Go::Stay("it follows the walls under it: copy them with it".into()) }
             } else if going == 0 {
                 Go::Whole
             } else {
