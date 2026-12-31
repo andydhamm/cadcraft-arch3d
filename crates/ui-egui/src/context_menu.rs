@@ -759,7 +759,7 @@ mod arch_tests {
         let row = format!("{ARCH}openings.hardware");
         assert_eq!(ids.len(), 9, "the row's choices are numbered after it");
         for (n, id) in ids.iter().enumerate() {
-            assert_eq!(id, format!("{row}:{n}"), "choice {n} of the hardware row: {id}");
+            assert_eq!(id.as_str(), format!("{row}:{n}").as_str(), "choice {n} of the hardware row: {id}");
         }
         for (n, set) in [
             "hardware:door-passage-knob",
@@ -952,20 +952,17 @@ mod arch_tests {
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
         app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
 
-        let ids: Vec<String> = arch_entries(&app)
-            .into_iter()
-            .filter_map(|e| match e {
-                Entry::Item { id, .. } => Some(id),
-                Entry::Sub { children, .. } => children
-                    .iter()
-                    .filter_map(|e| match e {
-                        Entry::Item { id, .. } => Some(id.clone()),
-                        _ => None,
-                    })
-                    .collect(),
-                _ => None,
-            })
-            .collect();
+        let mut ids: Vec<String> = Vec::new();
+        for entry in arch_entries(&app) {
+            match entry {
+                Entry::Item { id, .. } => ids.push(id),
+                Entry::Sub { children, .. } => ids.extend(children.iter().filter_map(|e| match e {
+                    Entry::Item { id, .. } => Some(id.clone()),
+                    _ => None,
+                })),
+                _ => {}
+            }
+        }
         assert!(!ids.is_empty(), "a wall has entries: {ids:?}");
         // An id is `<ARCH><action id>`, the row's own id in the table.
         for id in &ids {

@@ -64,7 +64,7 @@ pub(super) const ROWS: &[Action] = &[
         kinds: &["furnishing"],
         several: false,
         command: "rotate",
-        does: start("rotate"),
+        does: start_rotate,
     },
     Action {
         id: "all.replace",
@@ -104,6 +104,11 @@ fn start_copy(_: &Subject) -> Does {
 /// A row that only starts Move.
 fn start_move(_: &Subject) -> Does {
     Does::Start("move")
+}
+
+/// A row that only starts Rotate.
+fn start_rotate(_: &Subject) -> Does {
+    Does::Start("rotate")
 }
 
 /// A row that only starts Library placement.

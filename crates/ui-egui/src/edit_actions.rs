@@ -69,7 +69,7 @@ impl<'a> Subject<'a> {
 
     /// The arch model the selection belongs to.
     pub fn model(&self) -> Option<&'a cadcraft_doc::arch::ArchModel> {
-        Some(self.app.session.doc().ok()?.arch)
+        Some(&self.app.session.doc().ok()?.arch)
     }
 
     /// The single selected object's label, or `None` for several.
@@ -298,7 +298,6 @@ mod tests {
             .chain(roofs::ROWS.iter())
             .chain(frame::ROWS.iter())
             .chain(every::ROWS.iter())
-            .copied()
             .collect()
     }
 
