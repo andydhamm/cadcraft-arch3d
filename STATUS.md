@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-31 03:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-31 03:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 3 of 18 segments merged · 1 of 11 acceptance checks**
 
@@ -43,9 +43,9 @@ Updated 2026-12-31 03:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 16.4 h so far · expected done Jan 02 06:41–Jan 15 15:23 UTC |
-| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 16.4 h so far · expected done Dec 31 04:42–Feb 06 01:39 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 3.1 h so far · expected done Dec 31 05:00–Feb 09 04:41 UTC |
+| 33 | Framing: the count, and changes by hand | building | 1 / 11 | 16.6 h so far · expected done Jan 02 06:55–Jan 15 15:37 UTC |
+| 34 | Trusses for gable and shed roofs | building | 0 / 9 | 16.6 h so far · expected done Dec 31 04:57–Feb 06 01:53 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 3.4 h so far · expected done Dec 31 05:14–Feb 09 04:55 UTC |
 | 36 | The project browser and your own toolbars | planned | — | — |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
@@ -73,6 +73,7 @@ Updated 2026-12-31 03:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 31 03:29 | `harden-p31-projecting-3d` | refused | 25,201 pass | qwen4-ws5 |
 | Dec 31 00:03 | `p33-piece-names` | refused | 25,122 pass | qwen4-ws1 |
 | Dec 30 20:57 | `upstream-sync-00352159f` | merged | 25,120 pass | qwen4-ws1 |
 | Dec 30 19:33 | `harden-p31-sink-base` | merged | 25,087 pass | qwen4-ws5 |
@@ -84,7 +85,6 @@ Updated 2026-12-31 03:15 UTC. This page and the card in the README are regenerat
 | Dec 30 10:51 | `upstream-sync-8de467a90` | merged | 25,024 pass | darwin-ws3 |
 | Dec 30 09:45 | `harden-p31-fix-tool-type-section` | merged | 24,991 pass | qwen4-ws5 |
 | Dec 30 08:04 | `harden-p31-sink-base` | refused | 24,919 pass | qwen4-ws5 |
-| Dec 30 05:00 | `upstream-sync-8de467a90` | refused | 24,923 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -103,5 +103,5 @@ Updated 2026-12-31 03:15 UTC. This page and the card in the README are regenerat
 | qwen4-mac2 | qwen4 | idle | 10 |
 | qwen4-ws1 | qwen4 | gate | 667 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | agent | 300 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1813 |
+| qwen4-ws5 | qwen4 | gate | 301 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1813 |
