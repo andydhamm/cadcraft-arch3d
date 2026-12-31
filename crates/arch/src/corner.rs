@@ -7,11 +7,10 @@
 
 use cadcraft_doc::arch::{ArchId, CornerWindow, Opening, OpeningKind, Wall, WallEnd, opening_label, opening_type::Projection};
 use cadcraft_doc::arch::{ArchModel, Side};
-use cadcraft_geom::{Vec2, point_in_polygon};
+use cadcraft_geom::Vec2;
 
 use crate::opening::{MIN_SEPARATION, PlacementError, ROUGH_ALLOWANCE, check_height, min_segment, min_width};
 use crate::outer_side::outer_side;
-use crate::roof::level_footprint;
 
 /// The smallest and largest angle between the two walls a corner window can turn through.
 pub const CORNER_MIN_ANGLE: f64 = 60.0;
@@ -218,13 +217,24 @@ pub fn is_plain_window(o: &Opening) -> bool {
     o.kind == OpeningKind::Window && matches!(o.opening_type(), cadcraft_doc::arch::OpeningType::Window(w) if w.projection == Projection::Flat)
 }
 
-/// Whether the corner at `corner_pt` between the rays `r1` and `r2` is an inside corner: the
-/// building reaches into a side quadrant, not only into the wedge between the rays. With no
-/// footprint to ask, the corner is taken as outside.
-fn is_inside_corner(model: &ArchModel, level: u32, corner_pt: Vec2, r1: Vec2, r2: Vec2) -> bool {
-    let Some(fp) = level_footprint(model, level) else { return false };
-    let side = |v: Vec2| v.normalized() * 0.3 + corner_pt;
-    point_in_polygon(&fp.outer, side(r2 - r1)) || point_in_polygon(&fp.outer, side(r1 - r2))
+/// Whether the corner is an inside one: the mitre toward where the two outer faces meet points
+/// into the wedge between the rays that run from the corner into the walls. At an outside corner
+/// the outer faces meet on the far side of the corner from that wedge, so the mitre points away
+/// from it. The footprint is not asked: it is itself a thickness larger than the walls, and a
+/// probe a thickness out from the corner falls in it at an outside corner too.
+fn is_inside_corner(model: &ArchModel, wall_a: &Wall, end_a: WallEnd, wall_b: &Wall, end_b: WallEnd, corner_pt: Vec2, r1: Vec2, r2: Vec2) -> bool {
+    let dir_a = (wall_a.end - wall_a.start).normalized();
+    let dir_b = (wall_b.end - wall_b.start).normalized();
+    let sign = |wall: &Wall| match outer_side(model, wall) {
+        Side::Left => 1.0,
+        Side::Right => -1.0,
+    };
+    let Some(outer) = face_lines(corner_pt, dir_a, sign(wall_a) * wall_a.thickness / 2.0, dir_b, sign(wall_b) * wall_b.thickness / 2.0) else {
+        return false;
+    };
+    let mitre = outer - corner_pt;
+    let wedge = r1 + r2;
+    mitre.len() > 1e-9 && wedge.len() > 1e-9 && mitre.dot(wedge) > 0.0
 }
 
 /// Whether joining `a` and `b` at a corner with a `post` (0 for glass meeting glass) is
@@ -304,7 +314,7 @@ pub fn validate_corner(model: &ArchModel, a: &Opening, b: &Opening, post: f64) -
     if !(CORNER_MIN_ANGLE..=CORNER_MAX_ANGLE).contains(&angle) {
         return Err(bad(format!("the corner is {angle:.0} degrees: corner windows need {CORNER_MIN_ANGLE:.0} to {CORNER_MAX_ANGLE:.0} degrees")));
     }
-    if is_inside_corner(model, wall_a.base_level, corner_pt, r1, r2) {
+    if is_inside_corner(model, wall_a, end_a, wall_b, end_b, corner_pt, r1, r2) {
         return Err(bad("windows are joined at outside corners".into()));
     }
     for (o, wall, end) in [(a, wall_a, end_a), (b, wall_b, end_b)] {
@@ -429,6 +439,18 @@ mod tests {
         assert!(settle_corners(&mut m));
         assert!((m.opening(ArchId(0)).unwrap().offset - 9.4).abs() < 1e-9);
         assert!((m.opening(ArchId(1)).unwrap().offset - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_shallow_outside_corner_of_thick_walls_joins() {
+        // [0,0] [6,0] [9.54,3.54] is 135 degrees, outside, at 0.3 thick: a probe a thickness
+        // out from the corner falls in the footprint, but the mitre points away from the wedge.
+        let mut m = ArchModel::default();
+        m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(6.0, 0.0), 0.3));
+        m.push_wall(Wall::new(Vec2::new(6.0, 0.0), Vec2::new(9.54, 3.54), 0.3));
+        let mut b = window(1, 2.0);
+        b.id = ArchId(1);
+        assert!(validate_corner(&m, &window(0, 5.0), &b, 0.0).is_ok());
     }
 
     #[test]
