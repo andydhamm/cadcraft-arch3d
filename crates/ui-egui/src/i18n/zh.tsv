@@ -275,20 +275,6 @@
 	Extents	范围
 	Extrude	拉伸
 	File	文件
-	File Tab	文件选项卡
-	Edit Toolbar	编辑工具栏
-	Go to Edit Toolbar	转到编辑工具栏
-	Selection	选择
-	{n} selected	已选择 {n} 项
-	More buttons	更多按钮
-	Enter a number.	输入一个数字。
-	Not a number.	不是一个数字。
-	Enter x, y.	输入 x、y。
-	Copy the selected objects	复制所选对象
-	Move the selected objects	移动所选对象
-	Rotate the selection	旋转所选内容
-	Mirror the selection	镜像所选内容
-	Delete the selected objects	删除所选对象
 	Fillet	圆角
 	Filter	筛选器
 	Filters	筛选器
