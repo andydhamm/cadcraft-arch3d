@@ -79,14 +79,7 @@ fn frame(ctx: &mut Ctx) {
 /// One `IfcMember` for each piece of `members`: named as its mesh is named in glTF, tagged with its own key, its
 /// size as its `ObjectType`, its length among the quantities of the pieces that are as long, and its shape held once
 /// for every piece that is the same. Returns the products, in order.
-pub(super) fn piece_members(
-    ctx: &mut Ctx,
-    kind: &'static str,
-    framed: Framed,
-    object: ArchId,
-    slot: usize,
-    members: &[Member],
-) -> Vec<Ref> {
+pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, object: ArchId, slot: usize, members: &[Member]) -> Vec<Ref> {
     let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
     let mut out: Vec<Ref> = Vec::with_capacity(members.len());
     let mut lengths: BTreeMap<String, Vec<Ref>> = BTreeMap::new();
@@ -128,10 +121,8 @@ pub(super) fn piece_members(
 fn quantities(ctx: &mut Ctx, lengths: &BTreeMap<String, Vec<Ref>>) {
     for (length, members) in lengths {
         let value = ctx.w.add("IfcQuantityLength", vec![P::str("Length"), P::Null, P::Null, P::Real(length.parse().unwrap_or(0.0))]);
-        let set = ctx.w.add(
-            "IfcElementQuantity",
-            vec![P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::Null, P::Null, P::Null, P::refs(&[value])],
-        );
+        let set =
+            ctx.w.add("IfcElementQuantity", vec![P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::Null, P::Null, P::Null, P::refs(&[value])]);
         ctx.rel("IfcRelDefinesByProperties", &format!("rel/props/qto-member-length/{length}"), vec![P::refs(members), P::Ref(set)]);
     }
 }
@@ -145,10 +136,10 @@ pub(super) fn member_type(material: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::super::{IfcOptions, write_model};
-    use std::collections::{BTreeMap, BTreeSet};
     use cadcraft_arch3d::Scene3d;
     use cadcraft_doc::arch::{ArchModel, CeilingBeams, Opening, OpeningTrim, Room, RoomType, Wainscot, Wall, WallTrim};
     use cadcraft_geom::Vec2;
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn boards_are_exported_under_their_own_names_and_an_openings_stay_with_it() {
@@ -300,7 +291,7 @@ mod tests {
             assert!(p[7].contains('/') && !p[7].contains(','), "the tag is the member's key: {}", p[7]);
             assert_eq!(p[3], format!("'{NOTICE}'"), "every piece says it is a drawing aid: {}", p[3]);
             assert!(p[4] != "$", "every piece names its size: {}", p[4]);
-            assert_eq!(p[8], ".MEMBER.") || assert_ne!(p[8], "$"), "every piece has a predefined type: {}", p[8]);
+            assert!(p[8] != "$", "every piece has a predefined type: {}", p[8]);
         }
         // Every tag names the object and the role it belongs to.
         for (_, p) in &pieces {
@@ -317,8 +308,7 @@ mod tests {
             assert_eq!(inst[&body].0, "IFCPRODUCTDEFINITIONSHAPE");
             refs(&inst[&body].1[2]).first().copied().expect("a body has a representation")
         };
-        let studs: Vec<&Vec<String>> =
-            members(&inst).into_iter().filter(|(_, p)| p[2] == "'wall-w0-frame-stud'").map(|(_, p)| p).collect();
+        let studs: Vec<&Vec<String>> = members(&inst).into_iter().filter(|(_, p)| p[2] == "'wall-w0-frame-stud'").map(|(_, p)| p).collect();
         assert!(studs.len() > 1, "a wall has more than one stud: {studs:?}");
         let shapes: BTreeSet<u32> = studs.iter().map(|p| shape(&inst, p)).collect();
         assert_eq!(shapes.len(), 1, "the studs of one length hold one shape between them: {shapes:?}");
