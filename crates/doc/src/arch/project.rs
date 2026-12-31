@@ -400,6 +400,7 @@ fn apply_pins(d: &Drawing, items: Vec<ProjectItem>) -> Vec<ProjectItem> {
                 if pins.contains(slot.key()) {
                     let mut pinned = item;
                     pinned.group = ProjectGroup::Pinned;
+                    pinned.pinned = true;
                     slot.insert(pinned);
                 } else {
                     free.push(item);
