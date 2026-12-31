@@ -365,11 +365,12 @@ mod tests {
         let subject = Subject::of(&app).expect("a cabinet is selected");
         let table: Vec<String> = actions(&subject)
             .into_iter()
-            .filter(|(_, does)| !matches!(does, Does::No(_) | Does::Ask { .. }))
+            .filter(|(_, does)| !matches!(does, Does::No(_)))
             .flat_map(|(action, does)| match does {
                 Does::Choose { choices, .. } => {
                     std::iter::once(menu_label(action).to_string()).chain(choices.into_iter().map(|(label, _, _)| label)).collect()
                 }
+                Does::Ask { .. } => vec![context_menu::ask_label(action)],
                 _ => vec![menu_label(action).to_string()],
             })
             .collect();

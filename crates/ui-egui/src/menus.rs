@@ -149,6 +149,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.toggle.toolbar", "Tool Bar", &["Window", "Tool Bar"], None),
     ("ui.toggle.filetabs", "File Tab", &["Window", "File Tab"], None),
     ("ui.toggle.editbar", "Edit Toolbar", &["Window", "Edit Toolbar"], None),
+    ("ui.editbar.focus", "Go to Edit Toolbar", &["Window", "Go to Edit Toolbar"], Some("F6")),
     ("ui.toggle.statusbar", "Status Bar", &["Window", "Status Bar"], None),
     ("ui.toggle.cmdline", "Command Line", &["Window", "Command Line"], Some("Cmd+9")),
     ("ui.show3d", "3D View", &["View", "3D View"], None),
@@ -245,6 +246,11 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     }
     if id == "ui.maximize" {
         return Some(crate::docking::maximize(app, params));
+    }
+    // The bar takes the keyboard: the first enabled button of the plan's bar, or of the 3D pane's.
+    if id == "ui.editbar.focus" {
+        crate::edit_bar::focus_app(app);
+        return Some(Ok(Value::Null));
     }
     match id {
         "workspace" => return Some(crate::workspaces::command(app, params)),
@@ -1416,6 +1422,7 @@ pub(crate) fn builtin_shortcuts() -> Vec<(egui::KeyboardShortcut, &'static str)>
         (sc(Modifiers::NONE, Key::F2), "ui.toggle.history"),
         (sc(Modifiers::NONE, Key::F3), "osnap"),
         (sc(Modifiers::NONE, Key::F5), "isoplane"),
+        (sc(Modifiers::NONE, Key::F6), "ui.editbar.focus"),
         (sc(cmd, Key::E), "isoplane"),
         (sc(Modifiers::NONE, Key::F7), "grid"),
         (sc(Modifiers::NONE, Key::F8), "ortho"),

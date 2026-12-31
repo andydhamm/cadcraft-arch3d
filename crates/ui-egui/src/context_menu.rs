@@ -109,12 +109,20 @@ fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
     }
 }
 
-/// One entry of the table: a greyed row or one that asks for a value is left out, since an entry is
-/// never shown disabled.
+/// The label of an asking row: its own, with the dots a row that asks for a value shows.
+pub(crate) fn ask_label(action: &Action) -> String {
+    format!("{}...", edit_actions::menu_label(action))
+}
+
+/// One entry of the table: a greyed row is left out, since an entry is never shown disabled. A row
+/// that asks for a value keeps its place, with the dots a question shows.
 fn row_entry(action: &Action, does: &Does) -> Option<Entry> {
     let label = edit_actions::menu_label(action).to_string();
     match does {
-        Does::No(_) | Does::Ask { .. } => None,
+        Does::No(_) => None,
+        Does::Ask { .. } => {
+            Some(Entry::Item { label: ask_label(action), id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: None })
+        }
         Does::Run { checked, .. } => {
             Some(Entry::Item { label, id: format!("{ARCH}{}", action.id), shortcut: None, enabled: true, checked: *checked })
         }
@@ -136,6 +144,11 @@ fn row_entry(action: &Action, does: &Does) -> Option<Entry> {
             (!children.is_empty()).then(|| Entry::Sub { label, children })
         }
     }
+}
+
+/// The pane a right-click menu was opened from, so an asking row opens its field there.
+pub(crate) fn note_pane(app: &mut CadApp, pane: &'static str) {
+    app.edit_bar.note_menu_pane(pane);
 }
 
 /// The entries leading the menu of a selection of arch objects: the rows of the edit table that are
@@ -164,6 +177,14 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
             other => other.clone(),
         }
     };
+    // A row that asks for a value opens its field in the pane the menu was opened from.
+    if let Does::Ask { value, .. } = &does {
+        let pane = app.edit_bar.take_menu_pane().unwrap_or("canvas");
+        let rows = crate::edit_bar::rows_for_app(app);
+        let id = rows.iter().find(|row| row.id == id).map(|row| row.id.clone()).unwrap_or_else(|| id.to_string());
+        app.edit_bar.open_action_ask(pane, &id, value);
+        return;
+    }
     edit_actions::press(app, &does);
 }
 
@@ -506,6 +527,7 @@ pub(crate) fn popup(drawing: &egui::Response) -> egui::Popup<'static> {
 /// Attach the menu to the canvas response: it opens on a right-click, as the object snap menu
 /// when that click held Shift or Ctrl (`CanvasState::snap_menu`).
 pub fn show(app: &mut CadApp, resp: &egui::Response) {
+    app.edit_bar.note_menu_pane("canvas");
     let mut clicked = None;
     let snap = app.canvas.snap_menu;
     // Right-Click Customization: with the time-sensitive right-click off and nothing selected
@@ -545,6 +567,7 @@ pub fn show(app: &mut CadApp, resp: &egui::Response) {
 /// The same menu as the plan's, on the 3D pane: a right-click picks the object under it, and the
 /// menu opens with that object's entries first.
 pub fn show_in_3d(app: &mut CadApp, resp: &egui::Response) {
+    app.edit_bar.note_menu_pane("view3d");
     let mut clicked = None;
     popup(resp).show(|ui| groups_ui(ui, &entries(app), &mut clicked));
     if let Some(id) = clicked {
@@ -820,8 +843,9 @@ mod arch_tests {
     fn arch_context_menu_leads_with_edit_default_replace_delete() {
         let mut app = app_with_cabinet();
         app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
-        // The rows of the table, in its own order: a cabinet has no Rotate and no Replace.
-        assert_eq!(labels(&app), ["Edit", "Copy", "Move", "Delete", "Set as Default"]);
+        // The rows of the table, in its own order: a cabinet has no Rotate and no Replace. Move
+        // asks for the way to move, so its menu entry shows the dots a question shows.
+        assert_eq!(labels(&app), ["Edit", "Copy", "Move...", "Delete", "Set as Default"]);
         let groups = entries(&app);
         assert!(groups.len() > 1, "the drafting entries follow after a separator");
         // Five items plus the Status submenu, which `labels` leaves out.
@@ -842,17 +866,30 @@ mod arch_tests {
         assert!(app.session.selection().is_empty(), "the deleted object is no longer selected");
     }
 
+    /// Rotate starts its tool at once; Move asks for the way to move, opens its field in the pane
+    /// the menu was opened from, and runs `move` with the answer when it is given.
     #[test]
-    fn furnishing_context_menu_move_and_rotate_start_the_tools() {
-        for (label, command) in [("Move", "move"), ("Rotate", "rotate")] {
-            let mut app = app_with_furnishing();
-            app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
-            let item = id_of(&app, label).expect("a furnishing entry");
-            assert!(item.starts_with(ARCH), "the furnishing's own entry comes first: {item}");
-            choose(&mut app, &item);
-            assert!(app.session.current_prompt().is_some(), "{command} waits for a point");
-            assert_eq!(app.session.last_command.as_deref(), Some(command));
-        }
+    fn furnishing_context_menu_rotates_at_once_and_move_asks() {
+        let mut app = app_with_furnishing();
+        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+        let rotate = id_of(&app, "Rotate").expect("a furnishing entry");
+        assert!(rotate.starts_with(ARCH), "the furnishing's own entry comes first: {rotate}");
+        choose(&mut app, &rotate);
+        assert!(app.session.current_prompt().is_some(), "rotate waits for a point");
+        assert_eq!(app.session.last_command.as_deref(), Some("rotate"));
+
+        app.session.cancel();
+        app.session.set_selection(vec![cadcraft_doc::arch::furnishing_handle(ArchId(0))]);
+        app.edit_bar.note_menu_pane("canvas");
+        let move_entry = id_of(&app, "Move...").expect("move asks for a number");
+        choose(&mut app, &move_entry);
+        assert!(app.session.current_prompt().is_none(), "nothing is started before an answer");
+        assert_eq!(app.edit_bar.pane_of_ask(), Some("canvas"), "the field opens in the pane the menu came from");
+
+        app.edit_bar.set_ask_text("2, 0");
+        let rows = crate::edit_bar::rows_for_app(&app);
+        crate::edit_bar::submit(rows.as_slice(), &mut app, "canvas");
+        assert_eq!(app.session.last_command.as_deref(), Some("move"), "move runs with the answer");
     }
 
     #[test]
