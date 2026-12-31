@@ -1441,7 +1441,12 @@ impl Sections {
             .iter()
             .map(|b| (b.id, crate::dormer::DormerIn::new(model, b, house.dormer(b.id).map(|m| m.iter().cloned().collect()).unwrap_or_default())))
             .collect();
-        let dormers = parts(pdm, dormer_items, crate::dormer::dormer_meshes);
+        let dormers = parts(pdm, dormer_items, |i| {
+            let (frame, rest) = crate::dormer::dormer_meshes(i).into_iter().partition(|m| m.material.starts_with("frame-"));
+            let mut out: Vec<Mesh> = rest;
+            out.extend(laid(model, frame));
+            out
+        });
         let post_items = model.posts.iter().map(|p| (p.id, crate::framing::post_input(model, p))).collect();
         let posts = parts(ppt, post_items, |i| painted(model, crate::framing::post_meshes(i)));
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();
