@@ -2960,6 +2960,23 @@ impl ArchModel {
         true
     }
 
+    /// Insert an opening with its id before the first opening with a higher id, raising
+    /// `next_opening_id` above it. Returns `false` (and changes nothing) when the id is taken.
+    pub fn put_opening(&mut self, mut o: Opening) -> bool {
+        let id = o.id;
+        if self.openings.iter().any(|x| x.id == id) {
+            return false;
+        }
+        let pos = self.openings.iter().position(|x| x.id > id);
+        let slot = match pos {
+            Some(p) => p,
+            None => self.openings.len(),
+        };
+        self.openings.insert(slot, o);
+        self.next_opening_id = self.next_opening_id.max(id.0.saturating_add(1));
+        true
+    }
+
     /// Look up an opening by id.
     pub fn opening(&self, id: ArchId) -> Option<&Opening> {
         self.openings.iter().find(|o| o.id == id)
@@ -6371,29 +6388,27 @@ mod tests {
         let mut m = ArchModel::default();
         let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
         m.push_opening(Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door));
-        m.push_opening(Opening::new(w, 3.0, 0.9, 2.1, OpeningKind::Door));
         m.push_opening(Opening::new(w, 5.0, 0.9, 2.1, OpeningKind::Door));
-        assert_eq!(m.openings.len(), 3);
+        assert_eq!(m.openings.len(), 2);
         // Put a new opening with id 1 (between 0 and 2).
-        let mut o = Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door);
+        let mut o = Opening::new(w, 3.0, 0.9, 2.1, OpeningKind::Door);
         o.id = ArchId(1);
         assert!(m.put_opening(o));
-        assert_eq!(m.openings.len(), 4);
+        assert_eq!(m.openings.len(), 3);
         assert_eq!(m.openings[0].id, ArchId(0));
         assert_eq!(m.openings[1].id, ArchId(1));
         assert_eq!(m.openings[2].id, ArchId(2));
-        assert_eq!(m.openings[3].id, ArchId(3));
-        assert_eq!(m.next_opening_id, 4);
+        assert_eq!(m.next_opening_id, 3);
         // Duplicate id is refused.
         let mut dup = Opening::new(w, 4.0, 0.9, 2.1, OpeningKind::Door);
         dup.id = ArchId(1);
         assert!(!m.put_opening(dup));
-        assert_eq!(m.openings.len(), 4);
+        assert_eq!(m.openings.len(), 3);
         // An id past the end is appended.
         let mut last = Opening::new(w, 6.0, 0.9, 2.1, OpeningKind::Door);
         last.id = ArchId(10);
         assert!(m.put_opening(last));
-        assert_eq!(m.openings[4].id, ArchId(10));
+        assert_eq!(m.openings[3].id, ArchId(10));
         assert_eq!(m.next_opening_id, 11);
     }
 

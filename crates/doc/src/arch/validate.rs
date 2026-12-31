@@ -241,6 +241,9 @@ impl ArchModel {
             is_door(o) && o.width.is_finite() && o.width > 0.0 && o.height.is_finite() && o.height > 0.0 && o.offset.is_finite() && o.joined.is_none()
         };
         for o in &mut self.openings {
+            if o.joined.is_none() {
+                continue;
+            }
             if o.joined.as_ref().is_some_and(|j| sound(&j.doors[0]) && sound(&j.doors[1])) {
                 continue;
             }
