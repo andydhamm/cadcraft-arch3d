@@ -2768,8 +2768,8 @@ mod tests {
         assert!(crate::plan::framing::NOTICE.contains("not calculated"), "{}", crate::plan::framing::NOTICE);
 
         let m = framed();
-        let schedule =
-            Schedule { kind: ScheduleKind::Framing, columns: ["role".to_string(), "count".to_string(), "level".to_string()], ..Schedule::default() };
+        let columns: Vec<String> = ["role", "count", "level"].iter().map(|c| c.to_string()).collect();
+        let schedule = Schedule { kind: ScheduleKind::Framing, columns, ..Schedule::default() };
         assert!(!rows(&m, &schedule).is_empty(), "a framed house has a framing table");
 
         // It follows the frame: without one there is nothing to count.
