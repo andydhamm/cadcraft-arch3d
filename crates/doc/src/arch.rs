@@ -6310,4 +6310,79 @@ mod tests {
         assert_eq!(railing.host, RailingHost::StairLeft);
         assert!(railing.auto && (railing.inset - 0.1).abs() < 1e-12);
     }
+
+    /// A wall saved before it carried its own identity loads as it was drawn before: no id, on
+    /// level 0, an exterior wall mitred at both ends. Its identity and the flat store survive the
+    /// model's own round trip.
+    #[test]
+    fn an_old_wall_without_its_identity_takes_the_defaults() {
+        let v = serde_json::json!({"start": {"x": 1.0, "y": 2.0}, "end": {"x": 3.0, "y": 2.0}, "thickness": 0.2});
+        let w: Wall = serde_json::from_value(v).unwrap();
+        assert_eq!(w.id, ArchId(0));
+        assert_eq!(w.base_level, 0);
+        assert!(!w.to_ceiling);
+        assert!(w.exterior);
+        assert_eq!(w.wall_type, "Exterior");
+        assert_eq!((w.join_start, w.join_end), (JoinKind::Mitre, JoinKind::Mitre));
+
+        let mut m = ArchModel::default();
+        let id = m.push_wall(w);
+        let text = serde_json::to_string(&m).unwrap();
+        assert!(text.contains("\"wall_type\":\"Exterior\""), "{text}");
+        let back: ArchModel = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.walls.len(), 1);
+        assert_eq!(back.wall(id).unwrap().wall_type, "Exterior");
+        assert_eq!(back.next_id, 1, "the counter travels with the store");
+        assert_eq!(back.next_wall_id(), ArchId(1));
+    }
+
+    /// `push_wall` gives the wall the counter's id whatever id it arrived carrying, and `len` and
+    /// `next_wall_id` read the flat store, never the walls' own fields.
+    #[test]
+    fn push_wall_gives_the_wall_its_own_id_and_counts_the_store() {
+        let mut m = ArchModel::default();
+        assert_eq!((m.len(), m.next_wall_id()), (0, ArchId(0)));
+
+        let mut foreign = test_wall();
+        foreign.id = ArchId(99);
+        let id = m.push_wall(foreign);
+        assert_eq!(id, ArchId(0), "the counter's id wins over the stored one");
+        assert_eq!(m.wall(id).unwrap().id, ArchId(0));
+        assert!(!m.wall(ArchId(99)).is_some(), "the arriving id is not looked up");
+        assert_eq!((m.len(), m.next_wall_id()), (1, ArchId(1)));
+        assert_eq!(m.wall_index(ArchId(0)), Some(0));
+
+        let other = m.push_wall(test_wall());
+        assert_eq!((other, m.len(), m.next_wall_id()), (ArchId(1), 2, ArchId(2)));
+        assert_eq!(m.len(), m.walls.len(), "len is the size of the flat store");
+    }
+
+    /// Where two walls share one id (a hostile file, or an edit that copied one), `wall` and
+    /// `wall_index` answer for the first of them and `wall_ids` reports the store's own order.
+    #[test]
+    fn wall_lookup_answers_for_the_first_of_two_walls_sharing_an_id() {
+        let mut m = ArchModel::default();
+        let first = m.push_wall(Wall { thickness: 0.1, ..test_wall() });
+        let second = m.push_wall(Wall { thickness: 0.4, ..test_wall() });
+        m.walls[1].id = first;
+
+        assert_eq!(m.wall_index(first), Some(0), "the first of a duplicated id is the one found");
+        assert_eq!(m.wall(first).map(|w| w.thickness), Some(0.1));
+        assert_eq!(m.wall_ids().collect::<Vec<ArchId>>(), vec![first, first]);
+        // The bounds cover both walls, so the thicker one reaches further from its centre line.
+        let b = m.bounds();
+        assert!(b.max.y.abs() > 0.15, "the thicker wall must widen the poché: {b:?}");
+    }
+
+    /// A wall with a huge but finite thickness keeps [`ArchModel::bounds`] finite: the poché
+    /// reaches half the thickness without overflowing to infinity.
+    #[test]
+    fn bounds_stay_finite_for_a_huge_thickness() {
+        let mut m = ArchModel::default();
+        m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), thickness: f64::MAX, ..Wall::default() });
+        let b = m.bounds();
+        assert!(!b.min.x.is_nan() && !b.min.y.is_nan() && !b.max.x.is_nan() && !b.max.y.is_nan(), "bounds went non-finite: {b:?}");
+        assert!(b.max.y.is_finite() && b.min.y.is_finite(), "bounds overflowed: {b:?}");
+        assert!(b.max.y > f64::MAX / 4.0, "the poché must reach half the thickness: {b:?}");
+    }
 }
