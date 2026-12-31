@@ -104,20 +104,31 @@ fn run_join(s: &mut Session, v: &Value) -> crate::Result<Value> {
     // placement check is answered by what else is on the wall and not by a door that is becoming it.
     model.remove_opening(other_id);
     model.remove_opening(source_id);
-    match validate_placement(model, source.host, source.offset, source.width, source.sill, source.height, source.kind, &source.opening_type(), None) {
+    let joined = match validate_placement(
+        model,
+        source.host,
+        source.offset,
+        source.width,
+        source.sill,
+        source.height,
+        source.kind,
+        &source.opening_type(),
+        None,
+    ) {
         Ok(_) => {
             model.put_opening(source);
-            doc.touch_arch();
-            match model.openings.iter().find(|o| o.id == ids[0]) {
-                Some(o) => Ok(reply_opening(o)),
-                None => Err(bad(JOIN, format!("`ids`: unknown opening `{}`", ids[0]))),
-            }
+            model.openings.iter().find(|o| o.id == ids[0]).cloned()
         }
         Err(e) => {
             model.put_opening(keep);
             model.put_opening(other);
-            Err(bad(JOIN, format!("`ids`: {}", e)))
+            return Err(bad(JOIN, format!("`ids`: {}", e)));
         }
+    };
+    doc.touch_arch();
+    match joined {
+        Some(o) => Ok(reply_opening(&o)),
+        None => Err(bad(JOIN, format!("`ids`: unknown opening `{}`", ids[0]))),
     }
 }
 
