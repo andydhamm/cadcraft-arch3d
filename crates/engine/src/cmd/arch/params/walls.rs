@@ -435,4 +435,13 @@ pub(super) const TABLES: &[ParamTable] = &[
         ]],
         "",
     ),
+    table(
+        "arch.each",
+        &[&[
+            must("command", "a command that takes an id", ""),
+            must("ids", "[id, ...]", "1 to 10000 labels"),
+            may("params", "object", "the settings the command takes, without its id"),
+        ]],
+        "",
+    ),
 ];
