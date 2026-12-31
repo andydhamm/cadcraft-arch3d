@@ -179,6 +179,7 @@ pub const NO_FILES: &[&str] = &[
     "moldingline.delete",
     "moldingline.edit",
     "niche",
+    "opening.center",
     "opening.edit",
     "opening.delete",
     "outlet",

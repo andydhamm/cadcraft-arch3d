@@ -168,6 +168,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("casedopening", json!({"wall": "w4", "offset": 4, "topShape": "segment"})),
         ("casedopening", json!({"wall": "w6", "offset": 2, "topShape": "roof"})),
         ("arch.opening.move", json!({"id": "o0", "offset": 2.2})),
+        ("opening.center", json!({"id": "o0", "on": "wall"})),
+        ("opening.center", json!({"id": "o0", "on": "room"})),
         ("opening.edit", json!({"id": "o0", "hardware": {"handle": "lever"}})),
         ("opening.edit", json!({"id": "o1", "grille": {"across": 2, "down": 2}})),
         ("opening.edit", json!({"id": "o1", "projection": "bay", "sashes": 3})),
