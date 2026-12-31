@@ -31,22 +31,24 @@ if rows['o0'].get('corner') != {"other": "o1", "end": "end", "post": 0.0} or row
     fail(f"the corner links answer each other: {rows['o0'].get('corner')} / {rows['o1'].get('corner')}")
 print("ok: joined at the corner, offsets 9.4 and 0.6, links answer each other")
 
-# 2. The glass meets at the corner: probes on the mitre at 1.1, 1.5 and 1.9 find glass and
-#    nothing else; at 0.5 and 2.5 they find wall. Both tracks reach the corner too.
-rr = sh_go(CORNERED + [probe_cmd([[10.03, -0.03, 1.1], [10.03, -0.03, 1.5], [10.03, -0.03, 1.9],
-                                  [10.03, -0.03, 0.5], [10.03, -0.03, 2.5],
-                                  [9.8, -0.005, 1.5], [10.05, 0.3, 1.5]])], "the corner glass")
-sh_probe(rr, [([10.03, -0.03, 1.1], ('glass', 'o0')), ([10.03, -0.03, 1.5], ('glass', 'o0')),
-              ([10.03, -0.03, 1.9], ('glass', 'o0')), ([10.03, -0.03, 0.5], 'wall'),
-              ([10.03, -0.03, 2.5], 'wall'), ([9.8, -0.005, 1.5], ('glass', 'o0')),
+# 2. The glass meets at the corner: the panes stand on y = -0.05 and x = 10.05, crossing at
+#    (10.05, -0.05), so probes on those planes near the crossing find glass at 1.1, 1.5 and
+#    1.9; at 0.5 and 2.5 the same crossing point finds wall. (The old probe at (10.03, -0.03)
+#    hit a diagonal pane built only for it; no such pane is built now.)
+rr = sh_go(CORNERED + [probe_cmd([[9.95, -0.05, 1.1], [9.95, -0.05, 1.5], [9.95, -0.05, 1.9],
+                                  [10.05, -0.05, 0.5], [10.05, -0.05, 2.5],
+                                  [9.8, -0.05, 1.5], [10.05, 0.3, 1.5]])], "the corner glass")
+sh_probe(rr, [([9.95, -0.05, 1.1], ('glass', 'o0')), ([9.95, -0.05, 1.5], ('glass', 'o0')),
+              ([9.95, -0.05, 1.9], ('glass', 'o0')), ([10.05, -0.05, 0.5], 'wall'),
+              ([10.05, -0.05, 2.5], 'wall'), ([9.8, -0.05, 1.5], ('glass', 'o0')),
               ([10.05, 0.3, 1.5], ('glass', 'o1'))], "glass meets glass at the corner")
-print("ok: probes at (10.03, -0.03) find glass at 1.1, 1.5, 1.9 and wall at 0.5, 2.5")
+print("ok: probes on the glass planes find glass at 1.1, 1.5, 1.9 and wall at 0.5, 2.5")
 
 # 3. With a post of 0.05 the probe at the corner finds the post, and glass on both sides.
-rr = sh_go(CORNER_PAIR + [corner(post=0.05), probe_cmd([[10.03, -0.03, 1.5], [9.8, -0.005, 1.5], [10.05, 0.3, 1.5]])],
+rr = sh_go(CORNER_PAIR + [corner(post=0.05), probe_cmd([[10.03, -0.03, 1.5], [9.99, -0.05, 1.5], [10.05, 0.01, 1.5]])],
            "a post of 0.05")
-sh_probe(rr, [([10.03, -0.03, 1.5], 'post'), ([9.8, -0.005, 1.5], ('glass', 'o0')),
-              ([10.05, 0.3, 1.5], ('glass', 'o1'))], "post and glass")
+sh_probe(rr, [([10.03, -0.03, 1.5], 'post'), ([9.99, -0.05, 1.5], ('glass', 'o0')),
+              ([10.05, 0.01, 1.5], ('glass', 'o1'))], "post and glass")
 print("ok: post 0.05 at the corner, glass on both sides")
 
 # 4. The room keeps its interior area of 9.8 x 7.8 = 76.44 m2.
@@ -86,8 +88,8 @@ handles = {row['id']: row['handle'] for row in objects_named(inspected(rr), 'wal
 o_handles = {k: v['handle'] for k, v in sh_openings(rr).items()}
 rr = sh_go(CORNERED + [cmd('move', {"handles": [handles['w0'], handles['w1'], o_handles['o0'], o_handles['o1']],
                                     "delta": [1.0, -0.5]}),
-                     probe_cmd([[11.03, -0.53, 1.5]]), SH_INSPECT], "the corner moved")
-sh_probe(rr, [([11.03, -0.53, 1.5], ('glass', 'o0'))], "the moved corner")
+                     probe_cmd([[10.95, -0.55, 1.5]]), SH_INSPECT], "the corner moved")
+sh_probe(rr, [([10.95, -0.55, 1.5], ('glass', 'o0'))], "the moved corner")
 rows = sh_openings(rr)
 near(rows['o0']['offset'], 9.4, 1e-9, "o0 keeps its offset when moved")
 near(rows['o1']['offset'], 0.6, 1e-9, "o1 keeps its offset when moved")
@@ -185,7 +187,7 @@ MIXED = [cmd('wall', {"points": [[0, 0], [10, 0]], "thickness": 0.2, "height": 2
          cmd('wall', {"points": [[10, 8], [0, 8]], "thickness": 0.2, "height": 2.7}),
          cmd('wall', {"points": [[0, 8], [0, 0]], "thickness": 0.2, "height": 2.7})]
 rr = sh_go(MIXED + [sh_window('w0', 9.0), sh_window('w1', 2.0), corner(),
-                    probe_cmd([[10.03, -0.02, 1.5]])], "walls of 0.2 and 0.3")
-sh_probe(rr, [([10.03, -0.02, 1.5], ('glass', 'o0'))], "unequal thicknesses meet on the mitre")
+                    probe_cmd([[9.95, -0.05, 1.5]])], "walls of 0.2 and 0.3")
+sh_probe(rr, [([9.95, -0.05, 1.5], ('glass', 'o0'))], "unequal thicknesses meet at the glass crossing")
 print("ok: inside corner and third wall refused; 0.2 and 0.3 join")
 print("PASS 06")
