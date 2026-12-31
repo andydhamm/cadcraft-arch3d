@@ -371,10 +371,12 @@ mod tests {
             .into_iter()
             .flat_map(|e| match e {
                 menus::Entry::Item { label, .. } => vec![label],
-                menus::Entry::Sub { label, children } => std::iter::once(label).chain(children.into_iter().filter_map(|c| match c {
-                    menus::Entry::Item { label, .. } => Some(label),
-                    menus::Entry::Sub { .. } => None,
-                })),
+                menus::Entry::Sub { label, children } => std::iter::once(label)
+                    .chain(children.into_iter().filter_map(|c| match c {
+                        menus::Entry::Item { label, .. } => Some(label),
+                        menus::Entry::Sub { .. } => None,
+                    }))
+                    .collect(),
             })
             .collect();
         assert!(!table.is_empty(), "the cabinet has rows");

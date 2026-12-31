@@ -775,7 +775,7 @@ mod arch_tests {
         .enumerate()
         {
             let id = find_entry(
-                &[vec![Entry::Sub { label: "Hardware".into(), children }]],
+                &[vec![Entry::Sub { label: "Hardware".into(), children: children.clone() }]],
                 [
                     "Passage knob set",
                     "Privacy knob set",
@@ -989,10 +989,6 @@ mod arch_tests {
         let line = app.session.doc().ok().and_then(|d| d.model.handles().first().copied());
         assert!(line.is_some(), "the segment's line exists");
         for selection in [vec![wall, cabinet], vec![cabinet, wall]] {
-            let subject = {
-                app.session.set_selection(selection.clone());
-                crate::edit_actions::Subject::of(&app).expect("two arch objects")
-            };
             let want: Vec<String> = {
                 app.session.set_selection(selection.clone());
                 crate::edit_actions::actions(&crate::edit_actions::Subject::of(&app).expect("two arch objects"))
@@ -1010,7 +1006,6 @@ mod arch_tests {
                 .collect();
             assert_eq!(ids, want, "the mixture gets what every one has: {selection:?}");
             assert!(!ids.iter().any(|id| id == &format!("{ARCH}walls.gable")), "a row of one kind is not offered: {selection:?}");
-            let _ = subject;
             let groups = entries(&app);
             assert!(groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries remain");
         }
