@@ -198,6 +198,19 @@ pub struct Look {
     /// light that comes in stays as it is. Path tracer only.
     #[serde(skip_serializing_if = "is_zero")]
     pub window_stops: f64,
+    /// Whether the shaded picture shows the light the probe grids work out for a room (phase 41, C2):
+    /// brighter at the window, darker in the corners, tinted by the walls. On by default; saved only
+    /// where it is off, so a drawing that never touches it saves as before.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub bounce_light: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 impl Default for Look {
@@ -216,6 +229,7 @@ impl Default for Look {
             lens: Lens::default(),
             film: Film::default(),
             window_stops: 0.0,
+            bounce_light: true,
         }
     }
 }
@@ -585,6 +599,19 @@ mod tests {
             assert_eq!(look.validate().is_ok(), ok, "{stops}");
             assert!(ok || look.validate().unwrap_err().contains("windowStops"));
         }
+    }
+
+    #[test]
+    fn bounce_light_is_on_by_default_and_saved_only_when_off() {
+        let mut look = Look::default();
+        assert!(look.bounce_light);
+        assert!(serde_json::to_value(&look).unwrap().get("bounceLight").is_none(), "an unchanged look saves as before");
+        assert!(serde_json::from_str::<Look>(r#"{"nearClip":0.5}"#).unwrap().bounce_light, "an old drawing reads on");
+        look.bounce_light = false;
+        let v = serde_json::to_value(&look).unwrap();
+        assert_eq!(v["bounceLight"], false);
+        assert_eq!(serde_json::from_value::<Look>(v).unwrap(), look);
+        assert!(look.validate().is_ok());
     }
 
     #[test]
