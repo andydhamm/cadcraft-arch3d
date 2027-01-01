@@ -843,7 +843,7 @@ mod tests {
         d.layouts.clear();
         d.layouts.push(crate::Layout::new("MyLayout", 0));
         d.views.clear();
-        d.views.push(crate::View { name: "MySaved".into(), ..Default::default() });
+        d.views.push(crate::SavedView { name: "MySaved".into(), ..Default::default() });
 
         // Plan
         assert!(ProjectRef::find(&d, "plan:myplan").is_some());
@@ -865,5 +865,31 @@ mod tests {
         // Saved
         assert!(ProjectRef::find(&d, "saved:mysaved").is_some());
         assert!(ProjectRef::find(&d, "saved:MYSaved").is_some());
+    }
+
+    #[test]
+    fn project_ref_parse_rejects_empty_key() {
+        assert_eq!(ProjectRef::parse("plan:"), None);
+        assert_eq!(ProjectRef::parse("level:"), None);
+        assert_eq!(ProjectRef::parse(":"), None);
+        assert_eq!(ProjectRef::parse(""), None);
+    }
+
+    #[test]
+    fn project_kind_from_key_is_case_sensitive() {
+        assert_eq!(ProjectKind::from_key("plan"), Some(ProjectKind::Plan));
+        assert_eq!(ProjectKind::from_key("PLAN"), None);
+        assert_eq!(ProjectKind::from_key("Plan"), None);
+    }
+
+    #[test]
+    fn empty_drawing_has_no_items() {
+        let mut d = Drawing::new_metric();
+        // A new metric drawing has a default level and default plan views. Clear them to test truly empty.
+        d.arch.levels.clear();
+        d.arch.plan_views.clear();
+        let items = project_items(&d, &Space::Model);
+        assert!(items.is_empty(), "items: {:?}", items);
+        assert!(group_of(&d, ProjectGroup::Floors).is_empty());
     }
 }
