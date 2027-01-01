@@ -13,6 +13,8 @@ const NAME_HEIGHT: f64 = 0.24;
 const DETAIL_HEIGHT: f64 = 0.18;
 /// Line pitch as a multiple of the larger of two adjacent text heights.
 const LINE_PITCH: f64 = 1.5;
+/// A label box is not treated as lying over another by rounding error alone.
+const OVERLAP_EPS: f64 = 1e-9;
 
 /// A block of room labels with its anchor and bounding box.
 #[derive(Clone)]
@@ -38,17 +40,14 @@ impl LabelBlock {
     fn overlaps(&self, other: &LabelBlock) -> bool {
         let a = self.spot();
         let b = other.spot();
-        // Simple AABB overlap check since labels are axis-aligned
-        let ax = a.at.x;
-        let ay = a.at.y;
-        let aw = a.width / 2.0;
-        let ah = a.height / 2.0;
-        let bx = b.at.x;
-        let by = b.at.y;
-        let bw = b.width / 2.0;
-        let bh = b.height / 2.0;
+        // Simple AABB overlap check since labels are axis-aligned. The epsilon keeps a
+        // floating-point touch, two boxes whose edges meet exactly, from being read as an
+        // overlap: such a block stays where it is rather than moving for nothing.
+        let (ax, ay, aw, ah) = (a.at.x, a.at.y, a.width / 2.0, a.height / 2.0);
+        let (bx, by, bw, bh) = (b.at.x, b.at.y, b.width / 2.0, b.height / 2.0);
+        let eps = OVERLAP_EPS;
 
-        (ax - aw < bx + bw) && (ax + aw > bx - bw) && (ay - ah < by + bh) && (ay + ah > by - bh)
+        (ax - aw < bx + bw - eps) && (ax + aw > bx - bw + eps) && (ay - ah < by + bh - eps) && (ay + ah > by - bh + eps)
     }
 
     fn is_inside_room(&self, pos: Vec2) -> bool {
@@ -150,7 +149,19 @@ fn dimensions_text(polygon: &[Vec2]) -> Option<String> {
 
 fn vertex_average(polygon: &[Vec2]) -> Vec2 {
     let n = polygon.len() as f64;
-    Vec2::new(polygon.iter().map(|p| p.x).sum::<f64>() / n, polygon.iter().map(|p| p.y).sum::<f64>() / n)
+    let direct = Vec2::new(polygon.iter().map(|p| p.x).sum::<f64>() / n, polygon.iter().map(|p| p.y).sum::<f64>() / n);
+    if direct.is_finite() {
+        return direct;
+    }
+    // A house far from the origin can sum past `f64::MAX`, so the average is worked out one vertex
+    // at a time instead: the running mean of a finite point stays finite.
+    let mut mean = Vec2::ZERO;
+    for (k, p) in polygon.iter().enumerate() {
+        let k = k as f64 + 1.0;
+        mean.x += (p.x - mean.x) / k;
+        mean.y += (p.y - mean.y) / k;
+    }
+    mean
 }
 
 /// The label lines of one room, top to bottom.
@@ -630,5 +641,68 @@ mod tests {
         // We just run it.
         let l = run(&m, s);
         assert_eq!(l.len(), 500 * 3); // Name, Area, Dimensions for each room
+    }
+
+    #[test]
+    fn boxes_that_only_touch_do_not_lie_over_each_other() {
+        let block = |x: f64| LabelBlock {
+            room_id: 1,
+            lines: vec![(PlanLabelKind::RoomName, "Den".into(), 0.24)],
+            anchor: Vec2::new(x, 1.5),
+            box_w: 2.0,
+            box_h: 0.24,
+            stack: 0.24,
+            polygon: rect(0.0, 0.0, 4.0, 3.0),
+            holes: Vec::new(),
+        };
+        let left = block(1.0);
+        // Their edges meet at x = 2.0: nothing lies over, so the block keeps its place.
+        assert!(!left.overlaps(&block(3.0)));
+        assert!(left.overlaps(&block(2.9)), "one step of overlap is an overlap");
+        assert!(left.overlaps(&block(1.0)), "a block lies over itself");
+    }
+
+    #[test]
+    fn vertex_average_survives_a_sum_that_overflows() {
+        let far = vec![Vec2::new(9.0e307, 1.0e307); 4];
+        let avg = vertex_average(&far);
+        assert!(avg.is_finite(), "four such vertices sum past f64::MAX");
+        assert_eq!(avg.x, 9.0e307);
+        assert_eq!(avg.y, 1.0e307);
+    }
+
+    #[test]
+    fn a_label_of_a_far_away_room_keeps_its_place() {
+        let m = one_room(Room {
+            polygon: vec![Vec2::new(9.0e307, 1.0e307), Vec2::new(9.0e307, 2.0e307), Vec2::new(9.0e307, 2.0e307), Vec2::new(9.0e307, 1.0e307)],
+            name: "Far".into(),
+            ..Room::default()
+        });
+        let l = run(&m, RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, ..Default::default() });
+        assert_eq!(l.len(), 1);
+        assert!(l[0].at.is_finite());
+        assert_eq!(l[0].at.x, 9.0e307);
+        assert!((l[0].at.y - 1.5e307).abs() < 1e296, "{}", l[0].at.y);
+    }
+
+    #[test]
+    fn a_block_with_no_free_place_moves_straight_down_keeping_its_x() {
+        let block = LabelBlock {
+            room_id: 7,
+            lines: vec![(PlanLabelKind::RoomName, "Tight".into(), 0.24)],
+            anchor: Vec2::new(10.0, 10.0),
+            box_w: 1.0,
+            box_h: 1.0,
+            stack: 1.0,
+            polygon: rect(0.0, 0.0, 1.0, 1.0),
+            holes: Vec::new(),
+        };
+        let placed = vec![block.clone()];
+        assert!(block.places().is_empty(), "its anchor is out of its own room's box");
+
+        let moved = block.at(under_all(&block, &placed));
+        assert_eq!(moved.anchor.x, block.anchor.x, "a block that must move keeps its x");
+        assert!(moved.anchor.y < placed[0].anchor.y);
+        assert!(!moved.overlaps(&placed[0]));
     }
 }
