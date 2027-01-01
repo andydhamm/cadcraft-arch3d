@@ -1392,6 +1392,25 @@ in a test, a render, an export and Render This Picture build and draw the comple
   steps: the first steps would succeed every time and look like progress. A try for which the window would wait is left out
   while the card has no more room than at the last one (`faults::room`).
 - **The sky** is a coarse copy of itself (64 x 32 texels) until its pictures are there. A generated sky is made in the frame.
+- **Probe grids** (`settle::Kind::Grids`, phase 41, C3). The window does not wait for the grids: the first frame is drawn
+  with the flat light, as before, and the rooms get their own light one after another. All of this state lives in
+  `settle::Beside` and nowhere else; `Offscreen::probe_grids` still solves at once for stills, exports and sheets. A
+  `Kind::Grids` job starts only when `Offscreen::settle` returns a whole scene (so the scene is whole, the light meter's
+  `Kind::Field` has landed, and the sky is there) and `lighting.look.bounce_light` is on; the pane turns that off for
+  styles for which `Style::takes_grids` is false, so no job is begun for them. The job is keyed by
+  (`probes::scene_key`, `probes::light_key`); a new key stops the old job at once (its generation is bumped, and stale
+  parcels are dropped on arrival), and an edit in the middle therefore never shows a solve of the old scene. The solver
+  is split into owned pieces (`GridJob` holds an `Arc<Scene3d>`, an `Arc<Lighting>` and its own field, materials and
+  grids; no borrowed scene crosses a frame). The smallest step is one probe's trace; a pass is worked out one room at a
+  time and a `Parcel::GridPass(room, pass, grid)` is sent per room and pass, then `Parcel::GridsDone(key)`. A pass is
+  shown for a room only when every room joined to it (a trace of one hits a surface of the other) has that pass, so no
+  room flashes a pass behind its neighbour. Passes run to the same settled-or-maximum count as `solve_grids`, so the
+  finished grids are the same numbers to the bit, whatever the steps. Without threads a frame does at most
+  `FrameShare::seconds` (12 ms) of it, one probe at a time. A frame before the grids are there shows today's light and
+  is not whole (`lacks_details` counts grids in flight for the styles that take them); when a component is published the
+  picture's key changes (`details` counts publications), so the frame is drawn again. The exposure meter still reads no
+  grids until `GridsDone`, then moves once. A failed or panicked grids thread is refused like any other kind: the view
+  keeps the flat light and says so once (`take_notice`).
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A
