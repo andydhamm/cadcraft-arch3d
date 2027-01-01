@@ -43,8 +43,11 @@ fn present<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 /// The value of `key` in an object, unless it is absent or null.
-fn field<'a>(o: &'a JsonMap, key: &str) -> Option<&'a Value> {
-    present(&Value::Object(o.clone()), key)
+fn field<'a>(o: &'a JsonMap<String, Value>, key: &str) -> Option<&'a Value> {
+    match o.get(key) {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v),
+    }
 }
 
 /// A string parameter that may be absent.
@@ -124,7 +127,7 @@ fn size_of(d: &Drawing, source: &SheetSource, scale: f64) -> [f64; 2] {
 fn fits(d: &Drawing, source: &SheetSource, scale: f64, paper: (f64, f64)) -> bool {
     let (pw, ph) = paper;
     let size = size_of(d, source, scale);
-    size.iter().zip([pw, ph]).all(|(s, p)| s.is_finite() && s <= p)
+    size.iter().zip([pw, ph]).all(|(s, p)| s.is_finite() && *s <= p)
 }
 
 /// The middle of the viewport, moved inwards until the rectangle lies on the paper. A rectangle
@@ -339,7 +342,8 @@ mod tests {
         let x = at[0].as_f64().unwrap();
         assert!(x > 10.0, "{r}");
         let sheet = s.doc().unwrap().arch.sheet("S").unwrap();
-        let view = sheet.views.iter().find(|v| v.number == r["number"].as_u64().unwrap()).unwrap();
+        let number = r["number"].as_u64().unwrap_or_default();
+        let view = sheet.views.iter().find(|v| v.number == u32::try_from(number).unwrap_or(u32::MAX)).unwrap();
         let left = view.at[0] - view.size[0] / 2.0;
         assert!(left.abs() < 1e-6, "{left} {r}");
     }
