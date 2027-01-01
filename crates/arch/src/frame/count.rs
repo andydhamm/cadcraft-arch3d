@@ -9,12 +9,31 @@ use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{ArchId, ArchKind, ArchModel, LumberStandard, RoomType};
 
-use super::{Framed, HouseFrame, Member, TrussKind, TrussSize, settings};
+use super::{Framed, HouseFrame, Member, MemberKey, MemberRole, settings};
 
 /// A foot, in metres: the boards of one standard are named in feet.
 const FOOT: f64 = 0.3048;
 /// How far a board may fall short of the piece before it is refused (m).
 const SLACK: f64 = 1e-6;
+
+/// The kind of truss, named by the webs that fill it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TrussKind {
+    KingPost,
+    Fink,
+    Howe,
+    Scissor,
+    Mono,
+}
+
+/// What the count needs of one whole truss.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrussSize {
+    pub kind: TrussKind,
+    pub span: f64,
+    pub pitch: f64,
+    pub heel: f64,
+}
 
 /// The lengths a board is bought at, in metres, shortest first, for `standard`.
 fn stocks(standard: LumberStandard) -> [f64; 7] {
@@ -309,12 +328,26 @@ fn member_rank_of(word: &str) -> usize {
 
 /// The kind's key, as a count-row key holds it.
 fn truss_kind_key(kind: TrussKind) -> String {
-    kind.key()
+    match kind {
+        TrussKind::KingPost => "kingPost",
+        TrussKind::Fink => "fink",
+        TrussKind::Howe => "howe",
+        TrussKind::Scissor => "scissor",
+        TrussKind::Mono => "mono",
+    }
+    .to_string()
 }
 
 /// The kind's label, as a count-row size holds it.
 fn truss_kind_label(kind: TrussKind) -> String {
-    kind.label()
+    match kind {
+        TrussKind::KingPost => "king post",
+        TrussKind::Fink => "fink",
+        TrussKind::Howe => "howe",
+        TrussKind::Scissor => "scissor",
+        TrussKind::Mono => "mono",
+    }
+    .to_string()
 }
 
 /// Pitch without trailing zeros: 6.0 is `6`, 4.50 is `4.5`, 4.25 is `4.25`.
@@ -344,7 +377,7 @@ fn truss_group(truss: &TrussSize) -> TrussGroup {
 /// `truss/<kind key>/<span in mm>/<pitch>/<heel in mm>`.
 fn truss_key(truss: &TrussSize) -> String {
     format!(
-        "truss/{}/{}/{}/{}/{}",
+        "truss/{}/{}/{}/{}",
         truss_kind_key(truss.kind),
         (truss.span.max(0.0) * 1000.0).round(),
         pitch_key(truss.pitch),
@@ -379,18 +412,92 @@ fn member_pieces(model: &ArchModel, house: &HouseFrame) -> Vec<Piece> {
 
 /// Every member of `house` that is one whole truss, one truss piece each.
 fn member_trusses(model: &ArchModel, house: &HouseFrame) -> Vec<TrussPiece> {
-    house
-        .members()
-        .filter_map(|m| {
-            m.truss.as_ref().map(|truss| {
-                truss_piece(
-                    level_of(model, m),
-                    TrussSize { kind: truss.kind, span: truss.span, pitch: truss.pitch, heel: truss.heel },
-                    m.key.to_string(),
-                )
-            })
-        })
-        .collect()
+    let mut out = Vec::new();
+    let mut seen: Vec<MemberKey> = Vec::new();
+    for m in house.members().filter(|m| m.truss.is_some()) {
+        let Some(key) = m.truss.as_ref() else { continue };
+        if seen.contains(key) {
+            continue;
+        }
+        seen.push(*key);
+        let pieces: Vec<&Member> = house.members().filter(|x| x.truss.as_ref() == Some(key)).collect();
+        if let Some(truss) = truss_size_of(&pieces) {
+            out.push(truss_piece(level_of(model, m), truss, key.to_string()));
+        }
+    }
+    out
+}
+
+/// The sizes of one whole truss, read from the pieces that carry its key.
+fn truss_size_of(pieces: &[&Member]) -> Option<TrussSize> {
+    let pitch = truss_pitch(pieces)?;
+    let span = truss_span(pieces)?;
+    Some(TrussSize { kind: truss_kind_of(pieces)?, span, pitch, heel: truss_heel(pieces) })
+}
+
+/// The kind from the webs that fill it.
+fn truss_kind_of(pieces: &[&Member]) -> Option<TrussKind> {
+    let webs = pieces.iter().filter(|m| m.key.role == MemberRole::Web).count();
+    match webs {
+        1 => Some(TrussKind::KingPost),
+        2 => Some(TrussKind::Mono),
+        3 => Some(TrussKind::Scissor),
+        4 => Some(TrussKind::Fink),
+        5 => Some(TrussKind::Howe),
+        _ => None,
+    }
+}
+
+/// The roof pitch as rise per 12, from the top chord's own plane.
+fn truss_pitch(pieces: &[&Member]) -> Option<f64> {
+    pieces
+        .iter()
+        .filter(|m| matches!(m.key.role, MemberRole::TopChord | MemberRole::Rafter))
+        .filter_map(truss_top_pitch)
+        .reduce(f64::max)
+        .filter(|pitch| pitch.is_finite() && *pitch > 0.0)
+}
+
+fn truss_top_pitch(m: &Member) -> Option<f64> {
+    let plane = m.board.tilt.map(|t| t[1])?;
+    let gradient = (plane[0] * plane[0] + plane[1] * plane[1]).sqrt();
+    (gradient.is_finite() && gradient > 1e-9).then(|| gradient * 12.0)
+}
+
+/// The horizontal distance between the farthest corners of the truss pieces.
+fn truss_span(pieces: &[&Member]) -> Option<f64> {
+    let bottom: Vec<&Member> = pieces.iter().copied().filter(|m| m.key.role == MemberRole::BottomChord).collect();
+    let chosen = if bottom.is_empty() { pieces.to_vec() } else { bottom };
+    farthest_plan_distance(&chosen)
+}
+
+fn farthest_plan_distance(pieces: &[&Member]) -> Option<f64> {
+    let mut best = 0.0;
+    for a in pieces {
+        for p in &a.board.ring {
+            if !p.is_finite() {
+                continue;
+            }
+            for b in pieces {
+                for q in &b.board.ring {
+                    if q.is_finite() {
+                        best = best.max((*p - *q).len());
+                    }
+                }
+            }
+        }
+    }
+    (best.is_finite() && best > 0.0).then_some(best)
+}
+
+/// The upright at a heel, when a piece gives one; zero where the geometry says none.
+fn truss_heel(pieces: &[&Member]) -> f64 {
+    pieces
+        .iter()
+        .filter(|m| m.key.role == MemberRole::Heel)
+        .filter_map(|m| (m.board.z.1 - m.board.z.0).is_finite().then(|| (m.board.z.1 - m.board.z.0).max(0.0)))
+        .fold(0.0, f64::max)
+        .max(0.0)
 }
 
 /// The posts and beams placed by hand.
