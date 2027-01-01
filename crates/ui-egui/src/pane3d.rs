@@ -290,6 +290,15 @@ fn lock_final(m: &std::sync::Mutex<FinalUi>) -> std::sync::MutexGuard<'_, FinalU
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The camera names of the project list's Cameras group, in the order the project browser stores.
+fn saved_camera_names(model: &cadcraft_doc::ArchModel) -> Vec<String> {
+    let d = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
+    cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Cameras)
+        .into_iter()
+        .map(|item| item.key.to_string())
+        .collect()
+}
+
 /// The active view look of `model`: the active camera's own look, else the global one (the body
 /// of `cadcraft_engine::view_look`, which takes a whole drawing).
 fn view_of(model: &cadcraft_doc::ArchModel) -> cadcraft_engine::ViewLook {
@@ -1620,7 +1629,8 @@ impl Pane3d {
     pub fn sync(&mut self, revision: u64, model: Option<&cadcraft_doc::ArchModel>) -> bool {
         match model {
             Some(m) => {
-                self.saved_cameras = m.cameras.iter().map(|c| c.name.clone()).collect();
+                let saved_cameras = saved_camera_names(m);
+                let camera_order_changed = self.saved_cameras != saved_cameras;
                 let mut rebuilt = false;
                 if self.site != m.site {
                     self.site = m.site.clone();
@@ -1629,12 +1639,18 @@ impl Pane3d {
                 let stale = self.env_built.as_ref().is_none_or(|(n, d, t)| (*n, d.as_str(), t.as_str()) != built);
                 let effective = cadcraft_engine::effective_look(m, m.active_camera.as_deref().and_then(|n| m.camera_by_name(n)));
                 let look_changed = self.view.look != effective;
-                if self.last_revision != revision || stale || look_changed {
+                if self.last_revision != revision || camera_order_changed || stale || look_changed {
                     self.refresh_look(m);
                 }
+                self.saved_cameras = saved_cameras;
                 self.load_active_camera(m);
                 let base_state = (self.view.look.light_set.clone(), self.view.look.backdrop.clone());
-                if self.last_revision != revision || self.other_house || self.stage_dirty || self.base_state.as_ref() != Some(&base_state) {
+                if self.last_revision != revision
+                    || camera_order_changed
+                    || self.other_house
+                    || self.stage_dirty
+                    || self.base_state.as_ref() != Some(&base_state)
+                {
                     rebuilt = true;
                     self.other_house = false;
                     self.stage_dirty = false;
@@ -8969,6 +8985,26 @@ pub(crate) mod tests {
         h.run();
         assert!(h.query_by_label("Front").is_some(), "front camera is listed");
         assert!(h.query_by_label("Isometric").is_some(), "isometric camera is listed");
+    }
+
+    /// The picker reads the project list's Cameras group, so a new order of cameras alone (no model
+    /// edit that moves `arch_revision` of its own) reaches it.
+    #[test]
+    fn the_camera_picker_follows_a_new_order() {
+        let mut arch = house();
+        for name in ["Front", "Kitchen", "Dusk"] {
+            arch.set_camera(cadcraft_doc::arch::Camera3d { name: name.into(), kind: cadcraft_doc::arch::CameraKind::Orbit, ..Default::default() })
+                .expect("the saved camera");
+        }
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        assert_eq!(pane.saved_cameras, vec!["Front".to_string(), "Kitchen".to_string(), "Dusk".to_string()]);
+
+        arch.cameras.rotate_left(1);
+        let listed: Vec<String> = saved_camera_names(&arch);
+        assert_eq!(listed, vec!["Kitchen".to_string(), "Dusk".to_string(), "Front".to_string()]);
+        assert!(pane.sync(2, Some(&arch)), "a new order of cameras alone reaches the pane");
+        assert_eq!(pane.saved_cameras, listed);
     }
 
     #[test]
