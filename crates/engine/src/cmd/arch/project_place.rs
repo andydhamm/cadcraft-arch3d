@@ -27,11 +27,7 @@ const MAX_AT_MM: f64 = 1e5;
 
 /// Command specs for the project commands.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new(CMD, "Place on Sheet", run).params("{item: {view|camera, ...}, sheet?, at?, scale?}").menu(&[
-        "Architecture",
-        "Views and Sheets",
-        "Place on Sheet",
-    ])]
+    vec![CommandSpec::new(CMD, "Place on Sheet", run).params("{item: {view|camera, ...}, sheet?, at?, scale?}")]
 }
 
 /// The value of `key` unless it is absent or null.
@@ -254,13 +250,16 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             row.insert("view".to_string(), json!(view));
         }
         SheetSource::View { id } => {
-            row.insert("view".to_string(), json!(id.0.to_string()));
+            row.insert("view".to_string(), json!(format!("v{}", id.0)));
         }
         SheetSource::Schedule { id } => {
-            row.insert("view".to_string(), json!(id.0.to_string()));
+            row.insert("view".to_string(), json!(format!("sc{}", id.0)));
         }
     }
-    row.insert("scale".to_string(), json!(scale));
+    // A picture takes no scale: `sheet.edit` refuses one.
+    if !matches!(source, SheetSource::Camera { .. }) {
+        row.insert("scale".to_string(), json!(scale));
+    }
     if let Some([x, y]) = at {
         row.insert("at".to_string(), json!([x, y]));
     }
