@@ -865,7 +865,10 @@ fn grids_arrive_beside_the_window_and_end_as_fresh() {
     let Some(mut off) = beside_with(FrameShare::default()) else { return };
     let first = settle(&mut off, &scene, 7);
     assert!(first.whole && off.grids_pending() && off.lacks_details(Style::Shaded), "the scene is whole, the grids are not");
-    let (bounce_on, flat) = (drawn(&mut off, &first.scene, first.key, &lighting(), Style::Shaded), drawn(&mut off, &first.scene, first.key, &flat_lighting(), Style::Shaded));
+    let (bounce_on, flat) = (
+        drawn(&mut off, &first.scene, first.key, &lighting(), Style::Shaded),
+        drawn(&mut off, &first.scene, first.key, &flat_lighting(), Style::Shaded),
+    );
     assert_eq!(bounce_on, flat, "before the grids arrive the frame shows today's light");
     let start = Instant::now();
     loop {
@@ -899,7 +902,8 @@ fn every_way_out_of_a_loading_grid_solve_ends() {
     let edited = Arc::new(Scene3d::build(&edited));
     let other = Arc::new(Scene3d::build(&house()));
     for exit in ["stay", "other", "edit", "failed", "panic", "silence"] {
-        let Some(mut off) = beside_with(if exit == "panic" { FrameShare { seconds: 0.0, ..FrameShare::default() } } else { FrameShare::default() }) else {
+        let Some(mut off) = beside_with(if exit == "panic" { FrameShare { seconds: 0.0, ..FrameShare::default() } } else { FrameShare::default() })
+        else {
             return;
         };
         let first = settle(&mut off, &scene, 1);

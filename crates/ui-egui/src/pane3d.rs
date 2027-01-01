@@ -5123,10 +5123,20 @@ pub(crate) mod tests {
         let mut eight = Vec::new();
         for _ in 0..5 {
             let start = std::time::Instant::now();
-            let _ = cadcraft_render3d::probes::solve_grids(&scene, &lighting, &cadcraft_render3d::probes::ProbeOptions { threads: 1, ..Default::default() }, 1);
+            let _ = cadcraft_render3d::probes::solve_grids(
+                &scene,
+                &lighting,
+                &cadcraft_render3d::probes::ProbeOptions { threads: 1, ..Default::default() },
+                1,
+            );
             one.push(start.elapsed().as_secs_f64());
             let start = std::time::Instant::now();
-            let _ = cadcraft_render3d::probes::solve_grids(&scene, &lighting, &cadcraft_render3d::probes::ProbeOptions { threads: 8, ..Default::default() }, 8);
+            let _ = cadcraft_render3d::probes::solve_grids(
+                &scene,
+                &lighting,
+                &cadcraft_render3d::probes::ProbeOptions { threads: 8, ..Default::default() },
+                8,
+            );
             eight.push(start.elapsed().as_secs_f64());
         }
         eprintln!("C3 kitchen first frame before (flat) median {:.3}s; after (grids beside) median {:.3}s", median(before), median(first));

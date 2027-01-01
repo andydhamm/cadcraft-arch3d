@@ -1572,9 +1572,7 @@ impl GridJob {
                 let i = state.probe;
                 state.probe += 1;
                 let prev: Option<&[RoomGrid]> = (state.pass > 0).then(|| &state.current[..]);
-                let faces = state.traces[state.room][i]
-                    .as_ref()
-                    .map_or([[0.0; 3]; 6], |t| state.solver.faces_from_trace(t, prev));
+                let faces = state.traces[state.room][i].as_ref().map_or([[0.0; 3]; 6], |t| state.solver.faces_from_trace(t, prev));
                 state.next[state.room].faces[i] = faces;
                 (None, true)
             }

@@ -23,8 +23,8 @@ use crate::frame_look::MeterView;
 use crate::lit::SkyMirror;
 use crate::lit_frame::Lighting;
 use crate::offscreen::{NoRoom, Offscreen, Style, extra_meshes};
-use crate::probes::{GridJob, GridKey, GridParcel, ProbeOptions, RoomGrid};
 use crate::pipeline::Plan;
+use crate::probes::{GridJob, GridKey, GridParcel, ProbeOptions, RoomGrid};
 use crate::sky_map::{self, SkyTexture};
 use crate::slabs::{self, Key, Lists, Spot};
 use crate::textures::{Making, MaterialLayers, MaterialTextures};
@@ -291,14 +291,7 @@ struct GridsState {
 
 impl GridsState {
     fn new(key: GridKey, rooms: usize) -> Self {
-        GridsState {
-            key,
-            components: None,
-            pending: vec![Vec::new(); rooms],
-            shown: vec![None; rooms],
-            shown_pass: vec![0; rooms],
-            done: false,
-        }
+        GridsState { key, components: None, pending: vec![Vec::new(); rooms], shown: vec![None; rooms], shown_pass: vec![0; rooms], done: false }
     }
 
     /// Put away one room's pass; whether a whole joined group now shows it.
@@ -527,11 +520,7 @@ impl Offscreen {
 
     /// Whether probe grids are on their way for a style that takes them, and not yet done.
     pub fn grids_pending(&self) -> bool {
-        self.beside.as_ref().is_some_and(|b| {
-            b.grids_key.is_some()
-                && !b.refused.contains(&Kind::Grids)
-                && b.grids.as_ref().is_none_or(|g| !g.done)
-        })
+        self.beside.as_ref().is_some_and(|b| b.grids_key.is_some() && !b.refused.contains(&Kind::Grids) && b.grids.as_ref().is_none_or(|g| !g.done))
     }
 
     /// The probe grids shown so far for `key`, with whether they are done and what has been shown.
