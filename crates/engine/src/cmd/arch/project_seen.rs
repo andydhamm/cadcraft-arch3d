@@ -3,12 +3,12 @@
 
 use std::borrow::Cow;
 
-use cadcraft_doc::arch::{ArchId, ProjectKind, ProjectRef};
+use cadcraft_doc::arch::ProjectRef;
 use cadcraft_doc::{Drawing, Space};
 use cadcraft_geom::{Bounds2, Vec2};
 
 use super::planview::apply_plan_view;
-use super::sheets::{frame_of, plan_frame, schedule_extents};
+use super::sheets::{plan_frame, schedule_extents};
 
 /// What a project item shows: the drawing to render, the space, and the window to render.
 pub struct Seen<'a> {
@@ -22,18 +22,18 @@ pub struct Seen<'a> {
 
 /// What `item` shows, or why it shows nothing (English, a sentence without a full stop).
 pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
+    let key = item.key.as_str();
     match item.kind {
-        ProjectKind::PlanView => {
-            let name = item.name.as_deref().ok_or("no plan view name")?;
-            let view = d.arch.plan_view(name).ok_or_else(|| format!("no plan view `{name}`"))?;
+        cadcraft_doc::arch::ProjectKind::Plan => {
+            let view = d.arch.plan_view(key).ok_or_else(|| format!("no plan view `{key}`"))?;
             let mut doc = d.clone();
             apply_plan_view(&mut doc, view);
-            let window = plan_frame(d, name, view.level);
+            let window = plan_frame(d, key, view.level);
             check_window(&window)?;
             Ok(Seen { doc: Cow::Owned(doc), space: Space::Model, window })
         }
-        ProjectKind::Floor => {
-            let level = item.level.ok_or("no floor level")?;
+        cadcraft_doc::arch::ProjectKind::Level => {
+            let level = key.parse::<u32>().map_err(|_| format!("no floor level `{key}`"))?;
             let mut doc = d.clone();
             let name = level_name(&doc, level);
             let view = doc
@@ -48,23 +48,26 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             check_window(&window)?;
             Ok(Seen { doc: Cow::Owned(doc), space: Space::Model, window })
         }
-        ProjectKind::View | ProjectKind::Schedule => {
-            let window = bounds_of(d, item).ok_or("There is nothing to show yet")?;
+        cadcraft_doc::arch::ProjectKind::View => {
+            let window = view_bounds(d, key).ok_or("There is nothing to show yet")?;
             check_window(&window)?;
             Ok(Seen { doc: Cow::Borrowed(d), space: Space::Model, window })
         }
-        ProjectKind::Sheet | ProjectKind::Layout => {
-            let name = item.name.as_deref().ok_or("no sheet or layout name")?;
-            let window = cadcraft_render::paper::sheet(d, name).map(|s| s.bounds()).ok_or_else(|| format!("no layout `{name}`"))?;
-            if item.kind == ProjectKind::Layout && d.layout(name).map_or(true, |l| l.entities.is_empty()) {
+        cadcraft_doc::arch::ProjectKind::Schedule => {
+            let window = schedule_bounds(d, key).ok_or("There is nothing to show yet")?;
+            check_window(&window)?;
+            Ok(Seen { doc: Cow::Borrowed(d), space: Space::Model, window })
+        }
+        cadcraft_doc::arch::ProjectKind::Sheet | cadcraft_doc::arch::ProjectKind::Layout => {
+            let window = cadcraft_render::paper::sheet(d, key).map(|s| s.bounds()).ok_or_else(|| format!("no layout `{key}`"))?;
+            if item.kind == cadcraft_doc::arch::ProjectKind::Layout && d.layout(key).map_or(true, |l| l.entities.is_empty()) {
                 return Err("This layout is empty".into());
             }
             check_window(&window)?;
-            Ok(Seen { doc: Cow::Borrowed(d), space: Space::Paper(name.to_string()), window })
+            Ok(Seen { doc: Cow::Borrowed(d), space: Space::Paper(key.to_string()), window })
         }
-        ProjectKind::SavedView => {
-            let name = item.name.as_deref().ok_or("no saved view name")?;
-            let sv = d.arch.saved_views.iter().find(|sv| sv.name == name).ok_or_else(|| format!("no saved view `{name}`"))?;
+        cadcraft_doc::arch::ProjectKind::Saved => {
+            let sv = d.arch.saved_views.iter().find(|sv| sv.name == key).ok_or_else(|| format!("no saved view `{key}`"))?;
             let window = Bounds2::new(
                 Vec2::new(sv.center[0] - sv.width / 2.0, sv.center[1] - sv.height / 2.0),
                 Vec2::new(sv.center[0] + sv.width / 2.0, sv.center[1] + sv.height / 2.0),
@@ -72,13 +75,12 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             check_window(&window)?;
             Ok(Seen { doc: Cow::Borrowed(d), space: sv.space.clone(), window })
         }
-        ProjectKind::Camera => Err("A camera has a picture of its own".into()),
-        ProjectKind::Framing => {
-            let name = item.name.as_deref().ok_or("no framing name")?;
-            let view = d.arch.plan_view(name).ok_or_else(|| format!("no plan view `{name}`"))?;
+        cadcraft_doc::arch::ProjectKind::Camera => Err("A camera has a picture of its own".into()),
+        cadcraft_doc::arch::ProjectKind::FramingPlan => {
+            let view = d.arch.plan_view(key).ok_or_else(|| format!("no plan view `{key}`"))?;
             let mut doc = d.clone();
             apply_plan_view(&mut doc, view);
-            let window = plan_frame(d, name, view.level);
+            let window = plan_frame(d, key, view.level);
             check_window(&window)?;
             Ok(Seen { doc: Cow::Owned(doc), space: Space::Model, window })
         }
@@ -107,19 +109,22 @@ pub fn same_to_see(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
 /// Where a view or a schedule is drawn in the model.
 pub(crate) fn bounds_of(d: &Drawing, item: &ProjectRef) -> Option<Bounds2> {
     match item.kind {
-        ProjectKind::View => {
-            let id = item.id?;
-            let v = d.arch.view(id)?;
-            let [x0, y0, x1, y1] = v.bounds()?;
-            Some(Bounds2::from_points([Vec2::new(x0, y0), Vec2::new(x1, y1)]).expand(1.5))
-        }
-        ProjectKind::Schedule => {
-            let id = item.id?;
-            let b = schedule_extents(d, id);
-            if b.is_empty() { None } else { Some(b.expand(0.2)) }
-        }
+        cadcraft_doc::arch::ProjectKind::View => view_bounds(d, &item.key),
+        cadcraft_doc::arch::ProjectKind::Schedule => schedule_bounds(d, &item.key),
         _ => None,
     }
+}
+
+fn view_bounds(d: &Drawing, key: &str) -> Option<Bounds2> {
+    let v = d.arch.view_by_ref(key)?;
+    let [x0, y0, x1, y1] = v.bounds()?;
+    Some(Bounds2::from_points([Vec2::new(x0, y0), Vec2::new(x1, y1)]).expand(1.5))
+}
+
+fn schedule_bounds(d: &Drawing, key: &str) -> Option<Bounds2> {
+    let sc = d.arch.schedule_by_ref(key)?;
+    let b = schedule_extents(d, sc.id);
+    if b.is_empty() { None } else { Some(b.expand(0.2)) }
 }
 
 fn level_name(d: &Drawing, level: u32) -> String {
@@ -153,7 +158,7 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
     na.arch.active_camera = None;
     nb.arch.active_camera = None;
     match item.kind {
-        ProjectKind::PlanView | ProjectKind::Floor | ProjectKind::Framing => {}
+        cadcraft_doc::arch::ProjectKind::Plan | cadcraft_doc::arch::ProjectKind::Level | cadcraft_doc::arch::ProjectKind::FramingPlan => {}
         _ => {
             na.arch.plan_level = None;
             nb.arch.plan_level = None;
@@ -183,7 +188,7 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
     for v in &mut nb.arch.plan_views {
         v.zoom = None;
     }
-    if item.kind != ProjectKind::Camera {
+    if item.kind != cadcraft_doc::arch::ProjectKind::Camera {
         na.arch.cameras = Vec::new();
         nb.arch.cameras = Vec::new();
     }
@@ -199,7 +204,6 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
 mod tests {
     use super::*;
     use cadcraft_doc::Wall;
-    use serde_json::json;
 
     fn house() -> Drawing {
         let mut d = Drawing::new();
@@ -214,7 +218,7 @@ mod tests {
     #[test]
     fn a_plan_view_is_seen_with_its_own_layers() {
         let d = house();
-        let item = ProjectRef::PlanView("Floor Plan".into());
+        let item = ProjectRef::Plan("Floor Plan".into());
         let s = seen(&d, &item).expect("Floor Plan should be seen");
         assert_eq!(s.space, Space::Model);
         assert!(!s.window.is_empty());
@@ -230,7 +234,7 @@ mod tests {
         // Open different plan views in each.
         apply_plan_view(&mut d1, d1.arch.plan_view("Floor Plan").unwrap());
         apply_plan_view(&mut d2, d2.arch.plan_view("Reflected Ceiling").unwrap());
-        let item = ProjectRef::PlanView("Floor Plan".into());
+        let item = ProjectRef::Plan("Floor Plan".into());
         assert!(same_to_see(&d1, &d2, &item), "opening another view should not change the Floor Plan picture");
     }
 
@@ -241,10 +245,10 @@ mod tests {
         // Add a wall to d2.
         d2.arch.push_wall(Wall { start: Vec2::new(5.0, 0.0), end: Vec2::new(5.0, 8.0), thickness: 0.1, height: 2.7, ..Wall::default() });
         d2.touch_arch();
-        let plan_item = ProjectRef::PlanView("Floor Plan".into());
+        let plan_item = ProjectRef::Plan("Floor Plan".into());
         assert!(!same_to_see(&d1, &d2, &plan_item), "a new wall should change the plan picture");
         // A schedule of sheets should not change (no schedule exists, so both error the same).
-        let sched_item = ProjectRef::Schedule(ArchId(0));
+        let sched_item = ProjectRef::Schedule("sc0".into());
         assert!(same_to_see(&d1, &d2, &sched_item), "a new wall should not change a schedule picture");
     }
 
@@ -261,7 +265,7 @@ mod tests {
     fn a_hostile_window_is_refused() {
         // A drawing with no walls: plan_frame returns an empty window.
         let d = Drawing::new();
-        let item = ProjectRef::PlanView("Floor Plan".into());
+        let item = ProjectRef::Plan("Floor Plan".into());
         let result = seen(&d, &item);
         assert!(result.is_err(), "empty drawing should error");
         assert_eq!(result.unwrap_err(), "There is nothing to show yet");
