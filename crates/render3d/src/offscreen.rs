@@ -32,9 +32,9 @@ use image::ImageEncoder;
 pub const CLEAR: wgpu::Color = wgpu::Color { r: 0.02, g: 0.025, b: 0.034, a: 1.0 };
 
 /// What `take_notice` says, once, when the card cannot hold the probe texture of the
-/// rooms: the picture is today's light instead. The window translates it by this
+/// rooms: the picture has no reflected light then. The window translates it by this
 /// English text, as it does every other notice.
-pub const PROBE_TEXTURE_NOTICE: &str = "The card could not hold the light of the rooms, so this picture shows today's light instead.";
+pub const PROBE_TEXTURE_NOTICE: &str = "The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.";
 
 /// Longest a readback may wait for the GPU before it is reported as an error, never a hang.
 pub const READBACK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -394,9 +394,9 @@ pub struct Offscreen {
     /// The room on the card, for tests.
     #[cfg(test)]
     pub(crate) room: Option<usize>,
-    /// The probe texture of the drawing was refused: the flat light is drawn until
-    /// [`Offscreen::forget_scene`] starts the next drawing.
-    pub(crate) probe_refused: bool,
+    /// The scene whose probe texture was refused. A window draws the flat light until [`Offscreen::forget_scene`] starts
+    /// the next drawing; a renderer of stills, which nobody tells of a drawing, until it is asked for another scene.
+    pub(crate) probe_refused: Option<u64>,
     /// Test hook: refuse only the probe texture, as a card that cannot hold it.
     #[cfg(test)]
     pub(crate) probe_texture_refused: bool,
@@ -527,7 +527,7 @@ impl Offscreen {
             full_at: None,
             #[cfg(test)]
             room: None,
-            probe_refused: false,
+            probe_refused: None,
             #[cfg(test)]
             probe_texture_refused: false,
             #[cfg(test)]

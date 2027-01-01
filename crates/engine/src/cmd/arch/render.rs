@@ -851,7 +851,7 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         let drawn_as_path = m.get("finalMode").is_some_and(|mode| mode == "path");
         let drawn_as_path = if m.contains_key("finalMode") { drawn_as_path } else { request.final_mode == FinalMode::Path };
         // The renderer says "fallback" when the card could not hold the probe texture, so the
-        // picture is today's light: that outranks the request, and is the only word for it.
+        // picture has no reflected light: that outranks the request, and is the only word for it.
         let fell_back = m.remove("probeLight").is_some_and(|v| v == "fallback");
         m.insert(
             "bounceLight".to_string(),
@@ -1524,7 +1524,7 @@ mod tests {
         let mut reply = json!({"finalMode": "path"});
         finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
         assert_eq!(reply["bounceLight"], "off", "drawn as path, whatever was asked");
-        // The card could not hold the probe texture: today's light, said once, not "done".
+        // The card could not hold the probe texture: no reflected light, said once, not "done".
         let mut reply = json!({"probeLight": "fallback"});
         finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
         assert_eq!(reply["bounceLight"], "fallback", "a refused probe texture is not done");

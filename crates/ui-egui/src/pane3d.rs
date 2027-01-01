@@ -1576,7 +1576,7 @@ impl Pane3d {
             // The probe texture's own sentence is translated by its English text, as every
             // other notice is; the rest stay as the renderer worded them.
             if why == cadcraft_render3d::offscreen::PROBE_TEXTURE_NOTICE {
-                return crate::tl!("The card could not hold the light of the rooms, so this picture shows today's light instead.").to_string();
+                return crate::tl!("The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.").to_string();
             }
             let words = crate::tl!("A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.");
             if why.is_empty() { words.to_string() } else { format!("{words} ({why})") }

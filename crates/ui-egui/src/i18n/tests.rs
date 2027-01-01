@@ -17,7 +17,7 @@ fn translated() -> impl Iterator<Item = &'static Language> {
 /// The probe texture's refusal is said in the window's language, not in English only.
 #[test]
 fn probe_texture_notice_is_translated() {
-    let key = "The card could not hold the light of the rooms, so this picture shows today's light instead.";
+    let key = "The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.";
     for language in ["uk", "zh"] {
         let said = tr(language, key);
         assert_ne!(said, key, "{language}: the probe texture notice is not translated");

@@ -358,7 +358,10 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
         if grids.is_some() && probe_view.is_none() {
             bounce = false;
             grids = None;
-            off.note_probe_texture_refused();
+            off.note_probe_texture_refused(job.key);
+        } else if grids.is_some() && !off.works_beside() {
+            // Every still tries again, and its reply says what it got.
+            off.probe_refused = None;
         }
         let sun_map = match sun.filter(|_| job.lighting.sun_shadow || bounce) {
             Some(s) => job.target.build_shadow(&job.scene, job.key, &s, job.ground),

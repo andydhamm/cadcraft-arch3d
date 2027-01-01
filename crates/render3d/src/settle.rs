@@ -805,7 +805,7 @@ impl Offscreen {
     /// Give up what is being made and what is on the card: another drawing is shown.
     pub fn forget_scene(&mut self) {
         // Another drawing may hold its probe texture where this one could not.
-        self.probe_refused = false;
+        self.probe_refused = None;
         if let Some(b) = &mut self.beside {
             // Another drawing may do better.
             b.refused.clear();
@@ -916,11 +916,12 @@ impl Offscreen {
     /// was written): the drawing is drawn with today's light from now on, the grids are no
     /// longer worked out beside the window, and the word is said once. The next drawing
     /// ([`Offscreen::forget_scene`]) tries the texture again.
-    pub(crate) fn note_probe_texture_refused(&mut self) {
-        if self.probe_refused {
+    pub(crate) fn note_probe_texture_refused(&mut self, scene_key: u64) {
+        // A card that is gone refuses everything, and says so itself.
+        if self.probe_refused.is_some() || crate::faults::lost(&self.device).is_some() {
             return;
         }
-        self.probe_refused = true;
+        self.probe_refused = Some(scene_key);
         self.lit_state.probe_tex = None;
         if self.notice.is_none() {
             self.notice = Some(crate::offscreen::PROBE_TEXTURE_NOTICE.into());

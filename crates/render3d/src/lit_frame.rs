@@ -205,7 +205,7 @@ impl Offscreen {
     /// Whether the last picture that asked for the probe grids was drawn without them:
     /// the card could not hold the texture, so today's light was used instead.
     pub fn probe_light_fell_back(&self) -> bool {
-        self.probe_refused
+        self.probe_refused.is_some()
     }
 
     /// Group 2 for drawing `scene` (uploaded under `scene_key`, with the ground quad when
@@ -328,7 +328,10 @@ impl Offscreen {
         // With a metered exposure the passes wait too: the exposure is metered on the grids, so
         // showing them before the exposure moves would show the room in the flat light's
         // exposure. With a fixed exposure the passes show as they come.
-        let grids = if lighting.look.bounce_light && !self.probe_refused {
+        if self.beside.is_none() && self.probe_refused != Some(scene_key) {
+            self.probe_refused = None;
+        }
+        let grids = if lighting.look.bounce_light && self.probe_refused.is_none() {
             if self.beside.is_some() {
                 // Beside the window the groups and their keys were worked
                 // out once, beside the window; a frame reads the cache.
@@ -395,7 +398,7 @@ impl Offscreen {
             false
         };
         if refused {
-            self.note_probe_texture_refused();
+            self.note_probe_texture_refused(scene_key);
             grids = None;
         }
         let grids_on = grids.is_some();
@@ -1077,6 +1080,23 @@ mod tests {
         assert_eq!(got, draw_here(&mut fresh, &scene, &Lighting::default()).unwrap(), "the texture is used again");
     }
 
+    /// A renderer of stills is told of no drawing: one refusal must not take the light from every picture after it.
+    #[test]
+    fn another_scene_of_a_renderer_of_stills_is_tried_again() {
+        let Some((device, queue)) = skip_without_device() else { return };
+        let scene = room_house();
+        let mut off = Offscreen::with_device(device, queue, (96, 72));
+        let eye = [2.5, 2.0, 1.5];
+        off.probe_texture_refused = true;
+        off.lit_frame(&scene, 1, eye, &Lighting::default(), false).expect("a frame");
+        assert!(off.probe_light_fell_back());
+        off.probe_texture_refused = false;
+        off.lit_frame(&scene, 1, eye, &Lighting::default(), false).expect("a frame");
+        assert!(off.probe_light_fell_back(), "the same scene is not tried in every frame");
+        off.lit_frame(&scene, 2, eye, &Lighting::default(), false).expect("a frame");
+        assert!(!off.probe_light_fell_back(), "another scene has its own turn");
+    }
+
     /// With room for the house only, the house is still drawn when the probe texture is refused.
     #[test]
     fn the_house_stays_when_the_probe_texture_is_refused() {
@@ -1105,6 +1125,7 @@ mod tests {
         crate::faults::watch_loss(&device);
         device.destroy();
         assert!(off.lit_frame(&scene, 1, [2.5, 2.0, 1.5], &Lighting::default(), false).is_none(), "a lost card draws nothing, and does not panic");
+        assert!(!off.probe_light_fell_back(), "a card that is gone is not one without room");
         let Some((device, queue)) = device_with(wgpu::Limits::downlevel_webgl2_defaults()) else { return };
         let mut fresh = Offscreen::with_device(device, queue, (96, 72));
         assert!(draw_here(&mut fresh, &scene, &Lighting::default()).is_some(), "a card that comes after draws again");
