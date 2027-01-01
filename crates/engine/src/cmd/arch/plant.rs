@@ -59,6 +59,7 @@ impl Interactive for PlantM {
         if self.height_pending {
             return Prompt {
                 message: "Specify planted height:".to_string(),
+                note: None,
                 keywords: Vec::new(),
                 default: None,
                 accept: Accept::TEXT,
@@ -82,6 +83,7 @@ impl Interactive for PlantM {
         }
         Prompt {
             message: "Specify plant location:".to_string(),
+            note: None,
             keywords: self.species_keywords(s),
             default: None,
             accept: Accept::POINT,

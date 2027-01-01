@@ -14,6 +14,18 @@ fn translated() -> impl Iterator<Item = &'static Language> {
     LANGUAGES.iter().filter(|l| !l.source.is_empty())
 }
 
+/// Render Look's warning that the active camera has its own look is said in the window's
+/// language, not in English only, and stays one line.
+#[test]
+fn camera_own_look_note_is_translated() {
+    let key = "The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.";
+    for language in ["uk", "zh"] {
+        let said = tr(language, key);
+        assert_ne!(said, key, "{language}: the camera-own-look note is not translated");
+        assert!(!said.is_empty() && !said.contains('\n'), "{language}: one line, as in English: {said}");
+    }
+}
+
 /// The probe texture's refusal is said in the window's language, not in English only.
 #[test]
 fn probe_texture_notice_is_translated() {

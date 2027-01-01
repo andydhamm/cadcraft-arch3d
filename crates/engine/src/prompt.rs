@@ -70,6 +70,11 @@ const NO_OR: &[&str] = &[
 #[serde(rename_all = "camelCase")]
 pub struct Prompt {
     pub message: String,
+    /// A second line under the message, shown whenever the prompt is: a warning that what the
+    /// prompt changes does not reach what is on screen. Translated by the same lookup as the
+    /// message; `None` for the ordinary prompt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Keyword options, written with their shortcut letters capitalised (e.g. "Undo", "Close").
     pub keywords: Vec<String>,
     pub default: Option<String>,
@@ -186,6 +191,11 @@ pub enum Picker {
 impl Prompt {
     pub fn new(message: impl Into<String>, accept: Accept) -> Self {
         Prompt { message: message.into(), accept, ..Default::default() }
+    }
+    /// The second line under the message (the `note` field).
+    pub fn note(mut self, note: impl Into<String>) -> Self {
+        self.note = Some(note.into());
+        self
     }
     /// The grip being stretched (the `grip` field).
     pub fn grip(mut self, g: (Handle, usize)) -> Self {
