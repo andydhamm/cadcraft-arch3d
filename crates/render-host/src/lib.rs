@@ -104,9 +104,7 @@ fn renderer() -> std::sync::MutexGuard<'static, Option<State>> {
 /// that runs `render`, `render.ladder`, `sunstudy` or path-traced `illuminance` calls it at start:
 /// `cadcraft-cli run`, `cadcraft-cli mcp` and the desktop app.
 pub fn install() {
-    set_render_hooks(
-        RenderHooks::new(render_one, stats).with_illuminance(illuminance_one).with_probes(probes_one).with_denoiser_info(denoiser_info),
-    );
+    set_render_hooks(RenderHooks::new(render_one, stats).with_illuminance(illuminance_one).with_probes(probes_one).with_denoiser_info(denoiser_info));
 }
 
 /// The embedded denoiser weights and whether the learned denoiser can run on the session's
@@ -829,8 +827,13 @@ fn probes_one(req: &IlluminanceRequest) -> Result<Value, String> {
         .probes
         .iter()
         .map(|[point, normal]| {
-            let answer =
-                cadcraft_render3d::probes::probe_illuminance(&scene, &lighting, Vec3::new(point[0], point[1], point[2]), Vec3::new(normal[0], normal[1], normal[2]), &options);
+            let answer = cadcraft_render3d::probes::probe_illuminance(
+                &scene,
+                &lighting,
+                Vec3::new(point[0], point[1], point[2]),
+                Vec3::new(normal[0], normal[1], normal[2]),
+                &options,
+            );
             let stats = &answer.stats;
             json!({
                 "lux": answer.lux,
