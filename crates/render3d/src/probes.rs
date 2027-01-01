@@ -2472,6 +2472,102 @@ mod tests {
         }
     }
 
+    /// The grids worked out one probe at a time are the same numbers as `solve_grids` to the
+    /// bit, in a house that reaches every branch: two rooms joined by a door, a window, a
+    /// sun, a lamp, and a cupboard that shuts a probe in.
+    #[test]
+    fn incremental_grids_match_solve_grids_in_a_lit_house() {
+        use cadcraft_doc::ArchModel;
+        use cadcraft_doc::arch::{Level, LightFixture, Opening, OpeningKind, Room, Wall};
+        let mut m = ArchModel::default();
+        let corners = [(-0.1, -0.1), (10.1, -0.1), (10.1, 4.1), (-0.1, 4.1)];
+        for k in 0..4 {
+            let mut w = Wall::new(Vec2::new(corners[k].0, corners[k].1), Vec2::new(corners[(k + 1) % 4].0, corners[(k + 1) % 4].1), 0.2);
+            w.height = 2.4;
+            m.push_wall(w);
+        }
+        let mut partition = Wall::new(Vec2::new(5.0, -0.1), Vec2::new(5.0, 4.1), 0.2);
+        partition.height = 2.4;
+        m.push_wall(partition);
+        let mut window = Opening::new(ArchId(0), 2.5, 1.4, 1.3, OpeningKind::Window);
+        window.sill = 0.9;
+        m.push_opening(window);
+        let mut door = Opening::new(ArchId(4), 1.5, 0.9, 2.1, OpeningKind::Door);
+        door.sill = 0.0;
+        m.push_opening(door);
+        let mut fixture = LightFixture::new(ArchId(1), "Recessed pot light", Vec2::new(2.5, 2.0));
+        if let Some(t) = cadcraft_arch::light::find_type("Recessed pot light") {
+            fixture = cadcraft_arch::light::fixture_from_type(fixture.id, &t, fixture.position);
+        }
+        m.lights.push(fixture);
+        m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        // The two halves of the house, by their own polygons: a door joins them for light,
+        // not for the room list.
+        m.rooms.push(Room {
+            id: ArchId(0),
+            polygon: [(-0.1, -0.1), (5.0, -0.1), (5.0, 4.1), (-0.1, 4.1)].map(|p| Vec2::new(p.0, p.1)).to_vec(),
+            ..Default::default()
+        });
+        m.rooms.push(Room {
+            id: ArchId(1),
+            polygon: [(5.0, -0.1), (10.1, -0.1), (10.1, 4.1), (5.0, 4.1)].map(|p| Vec2::new(p.0, p.1)).to_vec(),
+            ..Default::default()
+        });
+        let mut scene = Scene3d::build(&m);
+        // A closed cupboard in the first room: a probe inside it is shut in.
+        let (lo, hi) = ([0.1f32, 0.1, 0.9], [0.7f32, 0.7, 1.5]);
+        let mut cupboard = crate::types::Mesh::new("cabinet", ArchId(7));
+        cupboard.positions = (0..8).map(|n| [0, 1, 2].map(|k| if n >> k & 1 == 0 { lo[k] } else { hi[k] })).collect();
+        let sides: [[u32; 4]; 6] = [[0, 2, 6, 4], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6], [1, 3, 7, 5]];
+        cupboard.indices = sides.iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d]).collect();
+        scene.meshes.push(cupboard);
+        let mut lighting = Lighting {
+            sun: Some(crate::light::Light::from_sun(
+                &crate::light::Sun { dir: [0.0, -0.5, 0.866], ..crate::light::Sun::default() },
+                crate::light::Light::DEFAULT.ambient,
+            )),
+            ..Lighting::default()
+        };
+        lighting.look.sun.shadows = true;
+        let options = ProbeOptions { bounces: 4, threads: 1, ..ProbeOptions::default() };
+        let (want, _) = solve_grids(&scene, &lighting, &options, 1);
+        assert!(want.len() >= 2, "two rooms, two grids: {}", want.len());
+        assert!(want.iter().any(|g| g.usable.contains(&false)), "the cupboard shuts a probe in");
+        assert!(want.iter().any(|g| g.faces.iter().any(|f| f.iter().any(|v| v.iter().any(|x| *x != 0.0)))), "sun and lamp light some probe");
+        let mut job = GridJob::new((0, 0), Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0);
+        let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
+        let (mut steps, mut shaped) = (0, false);
+        loop {
+            let (parcel, more) = job.step();
+            steps += 1;
+            assert!(steps < 100_000, "the job never ends");
+            match parcel {
+                Some(GridParcel::Shape(_, _)) => shaped = true,
+                Some(GridParcel::Room(_, room, pass, grid)) => {
+                    if let Some(slot) = got.iter_mut().find(|(r, _, _)| *r == room) {
+                        assert!(pass > slot.1, "a room's passes come in order");
+                        *slot = (room, pass, grid);
+                    } else {
+                        got.push((room, pass, grid));
+                    }
+                }
+                Some(GridParcel::Done(_)) => break,
+                None => {}
+            }
+            assert!(more, "more was said false before the end");
+        }
+        assert!(shaped, "the joining of the rooms was told");
+        got.sort_by_key(|(room, _, _)| *room);
+        assert_eq!(got.len(), want.len());
+        for ((_, _, grid), want) in got.iter().zip(&want) {
+            assert_eq!(
+                (grid.room, grid.min, grid.cell, grid.counts, grid.usable.clone()),
+                (want.room, want.min, want.cell, want.counts, want.usable.clone())
+            );
+            assert_eq!(grid.faces, want.faces, "room {}: the incremental faces differ", grid.room.0);
+        }
+    }
+
     /// The grids are worked out again when a wall's paint or anything of a lamp changes, and not for a note.
     #[test]
     fn the_key_knows_paint_and_lamps() {
