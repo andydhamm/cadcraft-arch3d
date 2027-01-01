@@ -1,0 +1,255 @@
+//! The project browser's one list ([`project.list`]) and the helpers the other project commands
+//! share with it.
+//!
+//! `project.list {}` reports every floor, plan view, view, camera, sheet, layout, schedule and saved
+//! view of the drawing, each with the group it sits in, in the project browser's order. It reads
+//! nothing it does not report and changes nothing, so it records no undo step.
+//!
+//! [`item_param`] reads the `item` parameter the other project commands take (`"plan:Floor Plan"`)
+//! and [`row_of`] gives the row of the project browser for one of them.
+
+use cadcraft_doc::{Drawing, Space};
+use serde_json::{Value, json};
+
+use crate::Session;
+use crate::cmd::{CommandSpec, bad};
+use crate::error::Result;
+
+const CMD: &str = "project.list";
+
+/// The command specs of the project browser: `project.list`.
+pub fn specs() -> Vec<CommandSpec> {
+    vec![CommandSpec::new(CMD, "List Project Items", run_list).noundo()]
+}
+
+/// An item of the project browser: its own name for it, such as `"plan:Floor Plan"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProjectRef {
+    item: String,
+}
+
+impl ProjectRef {
+    /// The string this item is named by.
+    pub fn as_str(&self) -> &str {
+        &self.item
+    }
+}
+
+/// The words of an item's kind, as a refusal names it. The words a `kind:` prefix may take.
+fn kind_in_words(prefix: &str) -> Option<&'static str> {
+    Some(match prefix.to_ascii_lowercase().as_str() {
+        "floor" | "plan" | "planview" => "floor",
+        "plan-view" | "planview-item" => "plan view",
+        "view" => "view",
+        "camera" => "camera",
+        "sheet" => "sheet",
+        "layout" => "layout",
+        "schedule" => "schedule",
+        "saved" | "savedview" | "saved-view" => "saved view",
+        _ => return None,
+    })
+}
+
+/// The rows of the project browser for the drawing as it is in `s`.
+fn rows(s: &Session) -> Vec<Value> {
+    let Ok(d) = s.doc() else { return Vec::new() };
+    let space: Space = s.layout_space();
+    cadcraft_doc::arch::project::project_items(&d, &space).iter().map(row_json).collect()
+}
+
+/// The row of the project browser of one item.
+fn row_json(item: &cadcraft_doc::arch::project::Item) -> Value {
+    json!({
+        "item": item.item,
+        "group": item.group,
+        "kind": item.kind,
+        "name": item.name,
+        "note": item.note,
+        "level": item.level,
+        "open": item.open,
+        "active": item.active,
+        "pinned": item.pinned,
+    })
+}
+
+/// `project.list {}`: what the project browser lists, and the groups with their counts.
+fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
+    let Ok(d) = s.doc() else { return Ok(json!({"items": [], "groups": []})) };
+    let space: Space = s.layout_space();
+    let listed = cadcraft_doc::arch::project::project_items(&d, &space);
+    let items: Vec<Value> = listed.iter().map(row_json).collect();
+    let groups: Vec<Value> = listed.groups().iter().map(|g| json!({"group": g.group, "name": g.name, "count": g.count})).collect();
+    Ok(json!({"items": items, "groups": groups}))
+}
+
+/// The `item` parameter of a project command: `{"item": "plan:Floor Plan"}`. A value that is not a
+/// string, a kind that is not known, or an item that is not in the drawing is refused, naming the
+/// parameter and, for one that is not there, the kind and the name.
+pub(super) fn item_param(cmd: &str, d: &Drawing, p: &Value) -> Result<ProjectRef> {
+    let Some(v) = p.get("item") else { return Err(bad(cmd, "`item` is required")) };
+    let text = v.as_str().ok_or_else(|| bad(cmd, "`item` must be a name from project.list, such as plan:Floor Plan"))?;
+    let text = text.trim();
+    let (prefix, name) = text.split_once(':').ok_or_else(|| bad(cmd, "`item` must be a name from project.list, such as plan:Floor Plan"))?;
+    let name = name.trim();
+    let words = kind_in_words(prefix.trim()).ok_or_else(|| bad(cmd, "`item` must be a name from project.list, such as plan:Floor Plan"))?;
+    if name.is_empty() {
+        return Err(bad(cmd, "`item` must be a name from project.list, such as plan:Floor Plan"));
+    }
+    let item = ProjectRef { item: text.to_string() };
+    if !present(d, &item) {
+        return Err(bad(cmd, format!("`item`: there is no {words} `{name}`")));
+    }
+    Ok(item)
+}
+
+/// Whether the project browser holds `item`.
+fn present(d: &Drawing, item: &ProjectRef) -> bool {
+    let space: Space = Space::Model;
+    cadcraft_doc::arch::project::project_items(d, &space).iter().any(|i| i.item == item.item)
+}
+
+/// The row of the project browser of `item`, as the other project commands report it.
+pub(super) fn row_of(s: &Session, item: &ProjectRef) -> Value {
+    let Ok(d) = s.doc() else { return json!({}) };
+    let space: Space = s.layout_space();
+    cadcraft_doc::arch::project::project_items(&d, &space)
+        .iter()
+        .map(row_json)
+        .find(|row| row.get("item").and_then(Value::as_str) == Some(item.as_str()))
+        .unwrap_or_else(|| json!({"item": item.as_str()}))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use crate::Session;
+    use serde_json::json;
+
+    /// A square house with rooms, so plan views, sheets and cameras all have something to show.
+    fn house() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]]})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s
+    }
+
+    /// The names the project browser lists under one item prefix, in its order.
+    fn listed(s: &Session, prefix: &str) -> Vec<String> {
+        s.execute("project.list", &json!({})).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["item"].as_str().is_some_and(|i| i.starts_with(prefix)))
+            .map(|r| r["name"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// The names a group's own list command gives, in its order.
+    fn own(s: &Session, cmd: &str) -> Vec<String> {
+        let r = s.execute(cmd, &json!({})).unwrap();
+        let key = match cmd {
+            "planview.list" => "planViews",
+            "sheet.list" => "sheets",
+            _ => "cameras",
+        };
+        r[key].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    /// What the project browser lists is what the old list commands list.
+    #[test]
+    fn the_list_has_what_the_old_lists_have() {
+        let mut s = house();
+        s.execute("elevation", &json!({"side": "south"})).unwrap();
+        s.execute("camera", &json!({"name": "Front", "kind": "orbit", "azimuth": 0.0})).unwrap();
+        s.execute("sheet", &json!({"name": "Cover", "views": [{"view": "Floor Plan", "scale": 100}]})).unwrap();
+        let p = s.execute("project.list", &json!({})).unwrap();
+        assert!(!p["items"].as_array().unwrap().is_empty(), "{p}");
+        for group in ["floors", "plans", "framing", "views", "cameras", "sheets", "layouts", "schedules", "savedViews"] {
+            assert!(p["groups"].as_array().unwrap().iter().any(|g| g["group"].as_str() == Some(group)), "no group `{group}` in {p}");
+        }
+        let plans: Vec<String> = p["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["item"].as_str().is_some_and(|i| i.starts_with("plan:")))
+            .map(|r| r["name"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(plans, own(&s, "planview.list"), "the plan views are the same, in the same order");
+        assert_eq!(listed(&s, "sheet:"), own(&s, "sheet.list"), "the sheets are the same, in the same order");
+        assert_eq!(listed(&s, "camera:"), own(&s, "camera.list"), "the cameras are the same, in the same order");
+    }
+
+    /// A change to the drawing is a change in the list: a plan view, a camera and a sheet join it,
+    /// and leaving again takes them out.
+    #[test]
+    fn the_list_follows_every_change() {
+        let mut s = house();
+        let before = listed(&s, "plan:");
+        s.execute("planview", &json!({"name": "My Plan", "open": false})).unwrap();
+        assert_eq!(listed(&s, "plan:").len(), before.len() + 1);
+        assert!(listed(&s, "plan:").contains(&"My Plan".to_string()));
+        s.execute("planview.delete", &json!({"name": "My Plan"})).unwrap();
+        assert_eq!(listed(&s, "plan:"), before, "a deleted plan view leaves the list");
+
+        s.execute("camera", &json!({"name": "Side", "kind": "orbit", "azimuth": 30.0})).unwrap();
+        assert!(listed(&s, "camera:").contains(&"Side".to_string()));
+        s.execute("camera.delete", &json!({"name": "Side"})).unwrap();
+        assert!(!listed(&s, "camera:").contains(&"Side".to_string()));
+
+        s.execute("sheet", &json!({"name": "A-1", "views": [{"view": "Floor Plan", "scale": 100}]})).unwrap();
+        assert!(listed(&s, "sheet:").contains(&"A-1".to_string()));
+        s.execute("sheet.delete", &json!({"name": "A-1"})).unwrap();
+        assert!(!listed(&s, "sheet:").contains(&"A-1".to_string()));
+
+        // The groups are all there whatever the drawing holds, counts included.
+        let g = s.execute("project.list", &json!({})).unwrap()["groups"].as_array().unwrap().clone();
+        assert_eq!(g.len(), 9, "{g:?}");
+        assert!(g.iter().any(|x| x["count"].as_u64() == Some(0)), "an empty group is listed too: {g:?}");
+    }
+
+    /// Opening a sheet shows the sheet, not the plan under it, so the plan is no longer the active
+    /// one in the list and the sheet is open.
+    #[test]
+    fn a_sheet_open_makes_the_plan_under_it_inactive() {
+        let mut s = house();
+        s.execute("sheet", &json!({"name": "Plans", "views": [{"view": "Floor Plan", "scale": 100}]})).unwrap();
+        s.execute("planview.open", &json!({"name": "Floor Plan"})).unwrap();
+        let row = |s: &Session, item: &str| {
+            s.execute("project.list", &json!({})).unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["item"].as_str() == Some(item))
+                .cloned()
+                .unwrap_or_else(|| panic!("no row for {item}"))
+        };
+        assert!(row(&s, "plan:Floor Plan")["active"].as_bool().unwrap(), "the open plan view is active");
+        assert!(!row(&s, "sheet:Plans")["open"].as_bool().unwrap(), "the sheet is not open yet");
+        s.execute("sheet.open", &json!({"name": "Plans"})).unwrap();
+        assert!(!row(&s, "plan:Floor Plan")["active"].as_bool().unwrap(), "opening the sheet takes the plan out of active");
+        assert!(row(&s, "sheet:Plans")["open"].as_bool().unwrap(), "the sheet is open");
+    }
+
+    /// A value that is not a name, a kind that is not known, or a name that is not in the drawing is
+    /// refused, naming the parameter.
+    #[test]
+    fn an_unknown_item_is_named() {
+        let s = house();
+        let d = s.doc().unwrap();
+        for item in ["nonsense:Floor Plan", ":", "plan:", "plan :"] {
+            let e = item_param("project.open", &d, &json!({"item": item})).unwrap_err().to_string();
+            assert!(e.contains("`item`"), "{item}: {e}");
+        }
+        let e = item_param("project.open", &d, &json!({"item": 5})).unwrap_err().to_string();
+        assert!(e.contains("`item` must be a name from project.list"), "{e}");
+        let e = item_param("project.open", &d, &json!({})).unwrap_err().to_string();
+        assert!(e.contains("`item`"), "{e}");
+        let e = item_param("project.open", &d, &json!({"item": "plan:Nope"})).unwrap_err().to_string();
+        assert!(e.contains("there is no floor `Nope`"), "{e}");
+        let e = item_param("project.open", &d, &json!({"item": "camera:Nope"})).unwrap_err().to_string();
+        assert!(e.contains("there is no camera `Nope`"), "{e}");
+        let ok = item_param("project.open", &d, &json!({"item": "plan:Floor Plan"})).unwrap();
+        assert_eq!(ok.as_str(), "plan:Floor Plan");
+    }
+}
