@@ -612,19 +612,19 @@ impl<'a> Solver<'a> {
 
     /// Trace through glass. Returns the outcome and the number of rays cast.
     ///
-    /// A pane is one solid: its two faces take `glass_face` once, as `bsdf_sample_pane` does,
-    /// so the faces of one pane (6 mm apart) take it at the first face and go straight on
-    /// through the rest; a second pane on another track (45 mm apart) takes it again. Shadow
-    /// rays in [`clear`](Self::clear) take it per face, as `visibility` does.
+    /// Every face of glass takes `glass_face`, as `bsdf_sample_pane` does on entry and on
+    /// leaving: a pane's two faces together let about 0.80 through, and a second pane takes
+    /// it again. The second face of a pane sees the ray at the refracted cosine (Snell), so
+    /// its Fresnel loss is smaller than the entry's. Shadow rays in [`clear`](Self::clear)
+    /// take it per face at the geometric cosine, as `visibility` does.
     fn trace(&self, origin: Vec3, dir: Vec3, max_t: f64) -> (Traced, u64) {
         let mut count = 0u64;
         let mut from = origin;
         let mut weight = [1.0; 3];
         let mut remaining = max_t;
         let mut glass = 0;
-        /// Along the ray since the last glass face; the two faces of one pane are close, the
-        /// panes of a slider are not.
-        let mut since_glass = f64::INFINITY;
+        /// Cosine at the entry face of the pane the ray is inside, or `None` between panes.
+        let mut pane_entry: Option<f64> = None;
         loop {
             count += 1;
             let Some(hit) = self.field.ray_hit(from, dir, remaining) else {
@@ -635,7 +635,6 @@ impl<'a> Solver<'a> {
             };
             let normal = self.tri_normal(hit.mesh, hit.tri).unwrap_or(-dir);
             if mat.flags & MAT_NO_SHADOW != 0 {
-                since_glass += hit.distance;
                 from = hit.point + dir * OFFSET;
                 remaining = (remaining - hit.distance - OFFSET).max(0.0);
                 if remaining <= 0.0 {
@@ -645,15 +644,22 @@ impl<'a> Solver<'a> {
             }
             if mat.flags & MAT_GLASS != 0 && glass < GLASS_MAX {
                 glass += 1;
-                // The travel since the last glass face, this leg included: the two faces of
-                // one pane are 6 mm apart along the ray, panes on two tracks 45 mm.
-                if since_glass + hit.distance > 0.03 {
-                    let face = glass_face(mat, dir.dot(normal).abs());
-                    for k in 0..3 {
-                        weight[k] *= face[k];
+                let cos_i = dir.dot(normal).abs();
+                let cos = match pane_entry.take() {
+                    // The second face of the pane the ray entered: the refracted cosine.
+                    Some(entry) if hit.distance <= 0.03 => {
+                        let ior = if mat.ior >= 1.0 { f64::from(mat.ior) } else { 1.5 };
+                        (1.0 - (1.0 - entry * entry).max(0.0) / (ior * ior)).max(0.0).sqrt()
                     }
+                    _ => {
+                        pane_entry = Some(cos_i);
+                        cos_i
+                    }
+                };
+                let face = glass_face(mat, cos);
+                for k in 0..3 {
+                    weight[k] *= face[k];
                 }
-                since_glass = 0.0;
                 from = hit.point + dir * OFFSET;
                 remaining = (remaining - hit.distance - OFFSET).max(0.0);
                 if remaining <= 0.0 {
@@ -661,6 +667,7 @@ impl<'a> Solver<'a> {
                 }
                 continue;
             }
+            pane_entry = None;
             let mut normal = normal;
             if normal.dot(dir) > 0.0 {
                 normal = -normal;
