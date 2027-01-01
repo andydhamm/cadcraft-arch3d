@@ -1133,166 +1133,156 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
         }
     }
 
-    // Now handle trusses.
-    if !truss_chords.is_empty() {
-        // Group truss chords by roof and position along the ridge.
-        // A truss is defined by its position along the ridge.
-        // We group by handle (roof) and the `along` coordinate (distance along the roof plane).
-        // Since top chords of a gable roof have different directions, we need to project them onto a common axis.
-        // The ridge direction is perpendicular to the slope direction? No, the ridge is horizontal.
-        // The `along` coordinate is along the chord.
-        // For a gable roof, the two chords of a truss meet at the ridge.
-        // We can group by the midpoint of the chord's projection onto the ridge line.
+    truss_labels(model, truss_chords, labels);
+}
 
-        // Simpler: Group by handle and the `across` coordinate relative to the ridge?
-        // Actually, `across` is perpendicular to the chord.
-        // Let's group by handle and the position along the ridge.
-        // The ridge is the line where the two slopes meet.
-        // We can estimate the ridge position from the chords.
+/// Label the fields of trusses: one label per field, naming the kind and the spacing.
+fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels) {
+    if truss_chords.is_empty() {
+        return;
+    }
 
-        // Alternative: Group by handle and the `along.0` coordinate?
-        // If chords are parallel to the slope, `along` is along the slope.
-        // The position along the ridge is the `across` coordinate? No.
+    let mut by_handle: BTreeMap<Handle, Vec<Stick>> = BTreeMap::new();
+    for s in truss_chords {
+        by_handle.entry(s.handle).or_default().push(s);
+    }
 
-        // Let's use the midpoint of the chord.
-        // Group by handle and the distance from the ridge?
-
-        // Let's try grouping by handle and the `along` coordinate of the midpoint, projected onto the ridge direction.
-        // We don't know the ridge direction easily.
-
-        // Let's assume the chords are laid out at regular intervals along the ridge.
-        // We can sort them by their position along the ridge.
-        // The position along the ridge can be approximated by the `across` coordinate if the ridge is horizontal?
-        // No, `across` is perpendicular to the chord.
-
-        // Let's group by handle and the `along.0` coordinate?
-        // If the chords are parallel, `along` is along the slope.
-        // The position along the ridge is the coordinate perpendicular to the slope.
-        // That is `across`.
-
-        // So, group by handle and `across`.
-        // But `across` varies for each chord? No, for a gable roof, the chords are symmetric.
-        // The left chord and right chord have different `across` values?
-        // Yes, they are on opposite sides of the ridge.
-
-        // So we need to group the left and right chords of the same truss.
-        // They share the same position along the ridge.
-        // We can find this position by looking at the intersection of the chords?
-        // Or simply by sorting by `along.0` and pairing them?
-
-        // Let's try: Group by handle. Sort by `along.0`.
-        // Then look for pairs of chords that are close in `along.0` but have different directions?
-
-        // Actually, the previous code tried to group by direction.
-        // Let's refine that.
-
-        let mut by_handle: BTreeMap<Handle, Vec<Stick>> = BTreeMap::new();
-        for s in truss_chords {
-            by_handle.entry(s.handle).or_default().push(s);
+    for (handle, mut list) in by_handle {
+        if list.len() < 2 {
+            continue;
         }
 
-        for (handle, mut list) in by_handle {
-            if list.len() < 2 {
-                continue;
-            }
+        // Group chords into trusses.
+        // A truss consists of two top chords meeting at the ridge.
+        // We group by the position along the ridge.
+        // For a gable roof, the ridge is horizontal. The chords slope down from it.
+        // The "position along the ridge" can be approximated by the coordinate perpendicular to the slope direction.
+        // However, since chords from opposite sides have different directions, we use the midpoint's projection.
+        // A simpler heuristic: sort by `along.0` (start of chord) and group close ones.
+        // But chords from the same truss might have different `along.0`.
+        // Let's use the midpoint of the chord.
 
-            // Sort by `along.0`
-            list.sort_by(|a, b| a.along.0.total_cmp(&b.along.0));
+        // Calculate midpoints and sort by the coordinate along the ridge.
+        // We need a common axis. The ridge direction is perpendicular to the slope.
+        // Let's assume the roof is aligned such that we can use `across` or `along` of one side?
+        // No, `across` is perpendicular to the chord.
 
-            // Find pairs of chords that form a truss.
-            // A truss has two chords meeting at the ridge.
-            // They should have similar `along.0` values?
-            // No, they are at the same position along the ridge.
-            // Their `along.0` values might be different if they start at different points.
-            // But their midpoints should be close.
+        // Let's try grouping by the midpoint's distance from the origin along the ridge line.
+        // We can estimate the ridge line from the chords.
+        // The chords meet at the ridge.
 
-            // Let's group by the midpoint's projection onto the ridge.
-            // We can estimate the ridge direction from the chords.
-            // The ridge is perpendicular to the slope direction?
-            // The slope direction is `dir`.
-            // The ridge direction is `dir.perp()`?
-            // No, `dir` is along the slope.
-            // The ridge is horizontal.
+        // Simpler approach:
+        // 1. Sort all chords by their midpoint's projection onto a dominant axis (e.g. X or Y).
+        // 2. Group chords that are close in this projection.
 
-            // Let's just group by the `across` coordinate?
-            // No.
+        // Determine a dominant axis for the ridge.
+        // The ridge is the line of symmetry.
+        // Let's use the average direction of the chords? No, they are opposite.
+        // Let's use the perpendicular to the average direction?
 
-            // Let's try grouping by the `along.0` coordinate, allowing for a tolerance.
-            // If two chords have similar `along.0`, they might be part of the same truss.
+        // Let's just use the X coordinate of the midpoint, or Y, whichever varies more?
+        // Or better: project onto the direction perpendicular to the slope.
+        // Since we have two slopes, we can take the direction of one slope, and project onto its perpendicular.
+        // This works for gable roofs.
 
-            let mut trusses: Vec<(f64, Vec<Stick>)> = Vec::new();
-            for s in list {
-                let mut found = false;
-                for t in trusses.iter_mut() {
-                    if (t.0 - s.along.0).abs() < 0.1 {
-                        t.1.push(s.clone());
-                        found = true;
-                        break;
-                    }
-                }
-                if !found {
-                    trusses.push((s.along.0, vec![s]));
-                }
-            }
+        let slope_dir = list[0].dir;
+        let ridge_dir = slope_dir.perp();
 
-            // Now we have groups of chords that are close in position.
-            // Each group should be a truss (or part of one).
-            // We need to find the spacing between trusses.
+        let mut trusses: Vec<(f64, Vec<Stick>)> = Vec::new();
+        for s in list {
+            let mid = s.middle();
+            let pos = mid.dot(ridge_dir);
 
-            let mut spacings: Vec<f64> = Vec::new();
-            let mut spots: Vec<Spot> = Vec::new();
-
-            // Sort trusses by position
-            trusses.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-            for pair in trusses.windows(2) {
-                let (a, b) = (&pair[0], &pair[1]);
-                let gap = b.0 - a.0;
-                if gap > 0.1 && gap < 5.0 {
-                    spacings.push(gap);
-                    // Spot between them
-                    let mid = (a.0 + b.0) / 2.0;
-                    // Use the first stick of the first truss for position
-                    if let Some(s) = a.1.first() {
-                        spots.push(Spot::new(s.at(mid, s.across), s.dir, (1.0, 1.0)));
-                    }
+            let mut found = false;
+            for t in trusses.iter_mut() {
+                if (t.0 - pos).abs() < 0.1 {
+                    t.1.push(s);
+                    found = true;
+                    break;
                 }
             }
+            if !found {
+                trusses.push((pos, vec![s]));
+            }
+        }
 
-            if !spacings.is_empty() {
-                // Find the most common spacing
-                spacings.sort_by(|a, b| a.total_cmp(b));
-                let mut best_spacing = spacings[0];
-                let mut max_count = 1;
-                let mut current_count = 1;
-                for i in 1..spacings.len() {
-                    if (spacings[i] - spacings[i - 1]).abs() < 0.01 {
-                        current_count += 1;
-                        if current_count > max_count {
-                            max_count = current_count;
-                            best_spacing = spacings[i];
-                        }
-                    } else {
-                        current_count = 1;
-                    }
-                }
+        // Sort trusses by position along the ridge
+        trusses.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-                // Find a spot for the label
-                if let Some(spot) = spots.first() {
-                    // Determine truss kind from span.
-                    // We need the span of the roof.
-                    // We can estimate from the chord length?
-                    // Or look up the roof in the model.
-                    let roof = model.roofs.iter().find(|r| roof_handle(r.id) == handle);
-                    let span = roof.map_or(7.0, |r| {
-                        // Estimate span from roof planes?
-                        // For now, use a default.
-                        7.0
-                    });
-                    let kind = truss_kind(span);
-                    labels.trusses(kind, best_spacing, *spot, handle);
+        if trusses.len() < 2 {
+            continue;
+        }
+
+        // Calculate spacings between trusses
+        let mut spacings: Vec<f64> = Vec::new();
+        let mut spots: Vec<Spot> = Vec::new();
+
+        for pair in trusses.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            let gap = b.0 - a.0;
+            if gap > 0.1 && gap < 5.0 {
+                spacings.push(gap);
+                // Spot between them
+                let mid = (a.0 + b.0) / 2.0;
+                // Use the first stick of the first truss for position
+                if let Some(s) = a.1.first() {
+                    // Place the spot along the ridge, at the midpoint between trusses
+                    // We need a 2D position.
+                    // Use the midpoint of the chord of the first truss, projected to the ridge?
+                    // Or just use the midpoint of the two chords' midpoints?
+                    let m1 = a.1.first().map(|s| s.middle()).unwrap_or(Vec2::ZERO);
+                    let m2 = b.1.first().map(|s| s.middle()).unwrap_or(Vec2::ZERO);
+                    let spot_at = m1.lerp(m2, 0.5);
+                    // Orient the label along the ridge
+                    spots.push(Spot::new(spot_at, ridge_dir, (1.0, 1.0)));
                 }
             }
+        }
+
+        if spacings.is_empty() {
+            continue;
+        }
+
+        // Find the most common spacing
+        spacings.sort_by(|a, b| a.total_cmp(b));
+        let mut best_spacing = spacings[0];
+        let mut max_count = 1;
+        let mut current_count = 1;
+        for i in 1..spacings.len() {
+            if (spacings[i] - spacings[i - 1]).abs() < 0.01 {
+                current_count += 1;
+                if current_count > max_count {
+                    max_count = current_count;
+                    best_spacing = spacings[i];
+                }
+            } else {
+                current_count = 1;
+            }
+        }
+
+        // Determine truss kind from span.
+        // Estimate span from the roof.
+        let roof = model.roofs.iter().find(|r| roof_handle(r.id) == handle);
+        let span = roof.map_or(7.0, |r| {
+            // Estimate span from roof planes?
+            // For now, use a default or calculate from planes.
+            // The planes have rings. The span is the distance between the eaves.
+            // We can approximate it.
+            r.planes
+                .first()
+                .map(|p| {
+                    let xs: Vec<f64> = p.ring.iter().map(|v| v.x).collect();
+                    let ys: Vec<f64> = p.ring.iter().map(|v| v.y).collect();
+                    let dx = xs.iter().fold(f64::NEG_INFINITY, f64::max) - xs.iter().fold(f64::INFINITY, f64::min);
+                    let dy = ys.iter().fold(f64::NEG_INFINITY, f64::max) - ys.iter().fold(f64::INFINITY, f64::min);
+                    dx.max(dy)
+                })
+                .unwrap_or(7.0)
+        });
+        let kind = truss_kind(span);
+
+        if let Some(spot) = spots.first() {
+            labels.trusses(kind, best_spacing, *spot, handle);
         }
     }
 }
