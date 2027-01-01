@@ -394,6 +394,55 @@ fn a_long_roof_and_the_ceilings_under_it_are_framed_in_time() {
     }
 }
 
+/// A hundred changes on 100 walls (set `Wall.framing.edits` directly) keep the budgets of the framed case: full build
+/// < 50 ms, one wall changed < 5 ms (medians of 5, release). If the budgets are exceeded, the cause is in
+/// `frame/edits.rs` (an overlay made anew without need).
+#[test]
+fn a_hundred_changes_stay_within_the_framed_budget() {
+    use cadcraft_doc::arch::FrameSettings;
+    let median = |mut run: Box<dyn FnMut() -> f64 + '_>| {
+        let mut times: Vec<f64> = (0..5).map(|_| run()).collect();
+        times.sort_by(f64::total_cmp);
+        times[2]
+    };
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let mut model = build_300_wall_grid();
+    model.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+
+    // Add 100 edits, one per wall for the first 100 walls.
+    for i in 0..100 {
+        model.walls[i].framing.edits.push(cadcraft_doc::arch::WallEdit { part: "stud".to_string(), at: 0.5, shift: 0.1 });
+    }
+
+    // Full build
+    let full = median(Box::new(|| {
+        let t = Instant::now();
+        assert!(cadcraft_arch3d::build(&model).meshes.len() >= 300);
+        ms(t)
+    }));
+
+    // One-wall incremental update
+    let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
+    let mut k = 0;
+    let mut edited = model.clone();
+    let one = median(Box::new(|| {
+        k += 1;
+        edited.walls[0].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
+        let t = Instant::now();
+        let stats = cache.update(&edited);
+        let took = ms(t);
+        assert!(stats.incremental && stats.rebuilt >= 1 && stats.rebuilt * 10 <= stats.objects, "{stats:?}");
+        took
+    }));
+    assert_eq!(cache.scene().digest(), cadcraft_arch3d::build(&edited).digest());
+
+    println!("100 edits, full: {full:.2} ms, one wall: {one:.2} ms");
+    if !cfg!(debug_assertions) {
+        assert!(full < 50.0, "full build with 100 edits took {full:.2} ms (budget 50 ms)");
+        assert!(one < 5.0, "one-wall update with 100 edits took {one:.2} ms (budget 5 ms)");
+    }
+}
+
 /// 300 walls with their framing switched on (and shown or not): a full build < 50 ms, one wall changed < 5 ms, and the
 /// frame by itself < 10 ms and < 1 ms (medians of 5, release).
 #[test]
