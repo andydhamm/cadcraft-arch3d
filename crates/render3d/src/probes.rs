@@ -1423,6 +1423,7 @@ pub(crate) struct GridJob {
     generation: Arc<AtomicUsize>,
     own: usize,
     /// Test hook: panic on the first step, as a thread that dies mid-solve.
+    #[cfg(test)]
     pub(crate) panic_next: bool,
     state: Option<GridState>,
 }
@@ -1458,7 +1459,17 @@ impl GridJob {
         generation: Arc<AtomicUsize>,
         own: usize,
     ) -> Self {
-        GridJob { key, scene, lighting, options, generation, own, panic_next: false, state: None }
+        GridJob {
+            key,
+            scene,
+            lighting,
+            options,
+            generation,
+            own,
+            #[cfg(test)]
+            panic_next: false,
+            state: None,
+        }
     }
 
     /// Whether a newer job has taken this one's place.
@@ -1472,6 +1483,7 @@ impl GridJob {
         if self.stale() {
             return (None, false);
         }
+        #[cfg(test)]
         if self.panic_next {
             self.panic_next = false;
             panic!("a grids thread died mid-solve (test hook)");
