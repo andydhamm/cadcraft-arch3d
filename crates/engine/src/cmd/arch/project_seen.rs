@@ -68,7 +68,7 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             Ok(Seen { doc: Cow::Borrowed(d), space: Space::Paper(key.to_string()), window })
         }
         cadcraft_doc::arch::ProjectKind::Saved => {
-            let sv = d.arch.saved_views.iter().find(|sv| sv.name == key).ok_or_else(|| format!("no saved view `{key}`"))?;
+            let sv = d.arch.saved.iter().find(|sv| sv.name == key).ok_or_else(|| format!("no saved view `{key}`"))?;
             let window = Bounds2::new(
                 Vec2::new(sv.center[0] - sv.width / 2.0, sv.center[1] - sv.height / 2.0),
                 Vec2::new(sv.center[0] + sv.width / 2.0, sv.center[1] + sv.height / 2.0),
