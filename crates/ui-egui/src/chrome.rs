@@ -616,6 +616,10 @@ fn layout_mode_width() -> f32 {
     crate::i18n::t("Layout Mode").chars().count() as f32 * 6.6 + 16.0
 }
 
+fn layout_names(model: &cadcraft_doc::ArchModel) -> Vec<String> {
+    cadcraft_doc::arch::project::group_of(model, cadcraft_doc::arch::project::ProjectGroup::Sheets).into_iter().map(|item| item.name).collect()
+}
+
 /// The status bar's Layout Mode toggle, its right edge at `right`: it shows the model area of every
 /// layout in the Model tab and edits them. Returns the right edge left for the controls before it.
 fn layout_mode_button(app: &mut CadApp, ui: &mut egui::Ui, p: &egui::Painter, t: &Tokens, right: f32, cy: f32) -> f32 {
@@ -806,7 +810,8 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             cadcraft_doc::Space::Paper(n) => n.clone(),
         });
         if let Ok(st) = app.session.state() {
-            let mut ls: Vec<_> = st.doc.layouts.iter().collect();
+            let listed = layout_names(&st.doc.arch);
+            let mut ls: Vec<_> = st.doc.layouts.iter().filter(|l| listed.iter().any(|name| name == &l.name)).collect();
             ls.sort_by_key(|l| l.tab_order);
             tabs.extend(ls.iter().map(|l| l.name.clone()));
         }
@@ -1186,6 +1191,38 @@ mod tests {
         assert!(switch_target(b, Some(b)).is_none());
         assert!(switch_target(a, None).is_none());
         assert!(switch_target(b, None).is_none());
+    }
+
+    /// The layout tabs take their names from the project list's Sheets group, and their order from
+    /// each layout's own `tab_order`: the two hold the same names, whatever order they come in.
+    #[test]
+    fn the_layout_tabs_have_the_names_of_the_list() {
+        let mut session = cadcraft_engine::Session::new();
+        let first = session.execute("layout.new", &json!({})).expect("the first layout")["name"].as_str().expect("a name").to_string();
+        let second = session.execute("layout.new", &json!({})).expect("the second layout")["name"].as_str().expect("a name").to_string();
+        if let Ok(doc) = session.doc_mut() {
+            for name in [&first, &second] {
+                if let Some(l) = doc.layouts.iter_mut().find(|l| &l.name == name) {
+                    l.tab_order = if name == &first { 10 } else { 1 };
+                }
+            }
+        }
+        let doc = session.doc().expect("the drawing");
+        let mut listed = layout_names(&doc.arch);
+        listed.sort();
+        let mut ordered: Vec<String> = doc.layouts.iter().map(|l| l.name.clone()).collect();
+        ordered.sort_by_key(|name| doc.layouts.iter().find(|l| &l.name == name).map_or(u32::MAX, |l| l.tab_order));
+        assert_eq!(listed.len(), 2, "the list holds both layouts");
+        assert_eq!(ordered, vec![second.clone(), first.clone()], "the tabs follow `tab_order`");
+        assert_eq!(
+            listed,
+            {
+                let mut want = vec![first, second];
+                want.sort();
+                want
+            },
+            "the list and the status bar hold the same names"
+        );
     }
 
     /// The control's accessible label ("Workspace") must not collide with a selected preset;

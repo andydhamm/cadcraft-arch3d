@@ -288,11 +288,16 @@ pub fn toggle_view(session: &mut Session, tools: &mut ElectricalTools) -> Result
 /// Unnamed levels (typically the default ground level) are omitted from the picker.
 pub fn level_choices(model: &ArchModel) -> Vec<(String, Value)> {
     let mut rows = vec![("All levels".to_string(), json!("all"))];
-    let mut levels: Vec<_> = model.levels.iter().filter(|l| !l.name.is_empty()).collect();
-    levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then(a.index.cmp(&b.index)));
-    for l in levels {
-        let label = l.name.clone();
-        rows.push((label, json!(l.index)));
+    let names: Vec<String> = cadcraft_doc::arch::project::group_of(model, cadcraft_doc::arch::project::ProjectGroup::Floors)
+        .into_iter()
+        .map(|item| item.name)
+        .rev()
+        .filter(|name| !name.is_empty())
+        .collect();
+    for label in names {
+        if let Some(level) = model.levels.iter().find(|l| l.name == label) {
+            rows.push((label, json!(level.index)));
+        }
     }
     rows
 }
@@ -911,5 +916,28 @@ mod tests {
         show_level(&mut s, &rows[2].1).expect("level.show");
         let model = s.doc().expect("doc").arch.clone();
         assert_eq!(level_selected(&model), 2);
+    }
+
+    #[test]
+    fn the_floor_control_has_the_floors_of_the_list() {
+        let mut s = session_with_wall();
+        if let Ok(doc) = s.doc_mut() {
+            doc.arch.levels.clear();
+            doc.arch.levels.push(Level { index: 0, name: "Ground".into(), ..Default::default() });
+            doc.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 3.0, ..Default::default() });
+            doc.arch.levels.push(Level { index: 2, name: "".into(), elevation: 6.0, ..Default::default() });
+            doc.arch.levels.push(Level { index: 3, name: "Roof Terrace".into(), elevation: 9.0, ..Default::default() });
+        }
+        let model = s.doc().expect("doc").arch.clone();
+        let listed: Vec<String> = cadcraft_doc::arch::project::group_of(&model, cadcraft_doc::arch::project::ProjectGroup::Floors)
+            .into_iter()
+            .map(|item| item.name)
+            .rev()
+            .filter(|name| !name.is_empty())
+            .collect();
+        let labels: Vec<String> = level_choices(&model).into_iter().skip(1).map(|r| r.0).collect();
+        assert_eq!(labels, listed);
+        assert_eq!(labels[0], "Ground");
+        assert_eq!(labels.last().unwrap(), "Roof Terrace");
     }
 }

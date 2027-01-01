@@ -49,6 +49,24 @@ pub fn copy_name(app: &CadApp, name: &str) -> String {
     (2..=MAX_NAME_TRIES).map(|n| format!("{base} {n}")).find(|n| !taken(app, n)).unwrap_or(base)
 }
 
+fn project_names(model: &cadcraft_doc::ArchModel, group: ProjectGroup) -> Vec<String> {
+    group_of(model, group).into_iter().map(|item| item.name).collect()
+}
+
+/// Closed plan views offered by the "+": the project list's Plans and Framing groups, put back in
+/// their place in `plan_views` so the two groups stay together as the stored views are stored.
+fn closed_plan_views(model: &cadcraft_doc::ArchModel, open: &[String]) -> Vec<String> {
+    let listed = project_names(model, ProjectGroup::Plans)
+        .into_iter()
+        .chain(project_names(model, ProjectGroup::Framing))
+        .filter(|name| !open.iter().any(|o| o.eq_ignore_ascii_case(name)))
+        .collect::<Vec<_>>();
+    let rank = |name: &str| model.plan_views.iter().position(|v| v.name.eq_ignore_ascii_case(name)).unwrap_or(usize::MAX);
+    let mut names: Vec<_> = listed.into_iter().collect();
+    names.sort_by_key(|name| rank(name));
+    names
+}
+
 /// Run a command, echoing an error to the command line.
 fn run(app: &mut CadApp, command: &str, params: Value) {
     if let Err(e) = app.run(command, params) {
@@ -153,11 +171,7 @@ pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
         Ok(d) => (d.arch.open_plan_views.clone(), d.arch.active_plan_view.clone()),
         Err(_) => return,
     };
-    let closed: Vec<String> = app
-        .session
-        .doc()
-        .map(|d| d.arch.plan_views.iter().filter(|v| !open.iter().any(|o| o.eq_ignore_ascii_case(&v.name))).map(|v| v.name.clone()).collect())
-        .unwrap_or_default();
+    let closed: Vec<String> = app.session.doc().map(|d| closed_plan_views(&d.arch, &open)).unwrap_or_default();
     let levels: Vec<Option<u32>> =
         app.session.doc().map(|d| open.iter().map(|n| d.arch.plan_view(n).and_then(|v| v.level)).collect()).unwrap_or_default();
     let mut drawn: Vec<DrawnTab> = Vec::new();
@@ -281,7 +295,8 @@ mod tests {
     use super::*;
     use crate::menus::Entry;
     use crate::shortcut_menus::{choose, plan_tab_entries};
-    use cadcraft_doc::arch::{Level, Wall};
+    use cadcraft_doc::arch::project::{ProjectGroup, group_of};
+    use cadcraft_doc::arch::{Level, PlanView, Wall};
     use cadcraft_engine::Session;
     use cadcraft_geom::Vec2;
     use egui::accesskit::Role;
@@ -567,5 +582,34 @@ mod tests {
         // new_view_name and copy_name use taken(), so they respect case-insensitivity
         assert_eq!(new_view_name(&app), "View 1");
         assert_eq!(copy_name(&app, "alpha"), "alpha copy");
+    }
+
+    #[test]
+    fn the_plus_menu_offers_the_closed_views_of_the_list() {
+        let mut app = app_with(&[]);
+        for name in ["Working", "Floor Plan", "Roof Plan", "Framing Plan", "Kitchen & Bath"] {
+            app.run("planview", json!({ "name": name })).unwrap();
+        }
+        {
+            let d = app.session.doc_mut().unwrap();
+            if let Some(view) = d.arch.plan_view_mut("Framing Plan") {
+                view.framing = true;
+            }
+            d.arch.plan_views.rotate_left(1);
+        }
+        app.run("planview.open", json!({ "name": "Working" })).unwrap();
+        app.run("planview.edit", json!({ "name": "Roof Plan", "rename": "Roof" })).unwrap();
+        app.run("planview.delete", json!({ "name": "Kitchen & Bath" })).unwrap();
+
+        let d = app.session.doc().unwrap();
+        let open = &d.arch.open_plan_views;
+        let listed = project_names(&d.arch, ProjectGroup::Plans)
+            .into_iter()
+            .chain(project_names(&d.arch, ProjectGroup::Framing))
+            .filter(|name| !open.iter().any(|o| o.eq_ignore_ascii_case(name)))
+            .collect::<Vec<_>>();
+        assert_eq!(closed_plan_views(&d.arch, open), listed);
+        assert!(closed_plan_views(&d.arch, open).contains(&"Framing Plan".to_string()));
+        assert!(!closed_plan_views(&d.arch, open).iter().any(|n| n == "Working" || n == "Roof"));
     }
 }
