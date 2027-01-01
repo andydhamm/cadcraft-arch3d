@@ -42,6 +42,11 @@ fn present<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
+/// The value of `key` in an object, unless it is absent or null.
+fn field<'a>(o: &'a JsonMap, key: &str) -> Option<&'a Value> {
+    present(&Value::Object(o.clone()), key)
+}
+
 /// A string parameter that may be absent.
 fn opt_str(cmd: &str, p: &Value, key: &str) -> Result<Option<String>> {
     match present(p, key) {
@@ -119,7 +124,7 @@ fn size_of(d: &Drawing, source: &SheetSource, scale: f64) -> [f64; 2] {
 fn fits(d: &Drawing, source: &SheetSource, scale: f64, paper: (f64, f64)) -> bool {
     let (pw, ph) = paper;
     let size = size_of(d, source, scale);
-    size.iter().zip(paper).all(|(s, p)| s.is_finite() && s <= p)
+    size.iter().zip([pw, ph]).all(|(s, p)| s.is_finite() && s <= p)
 }
 
 /// The middle of the viewport, moved inwards until the rectangle lies on the paper. A rectangle
@@ -180,7 +185,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let (source, own) = {
         let d = s.doc()?;
         let sheet = d.arch.sheet(&sheet_name).ok_or_else(|| bad(CMD, format!("unknown sheet `{sheet_name}`")))?;
-        let thing = match present(item, "camera") {
+        let thing = match field(item, "camera") {
             Some(c) => {
                 let name = c.as_str().ok_or_else(|| bad(CMD, "`item`: `camera` must be a camera name"))?;
                 if d.arch.camera_by_name(name).is_none() {
@@ -188,7 +193,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 }
                 Thing::Camera(name.to_string())
             }
-            None => match present(item, "view") {
+            None => match field(item, "view") {
                 Some(v) => {
                     let name = v.as_str().ok_or_else(|| bad(CMD, "`item`: `view` must be a name"))?;
                     resolve(d, name)?
