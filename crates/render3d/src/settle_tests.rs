@@ -1627,8 +1627,11 @@ fn the_switch_toggled_while_the_grids_are_on_their_way() {
     let flat = flat_lighting();
     let off_frame = off.settle(&scene, (7, 7), true, &flat, MeterView::of(&camera(), SIZE, &flat));
     assert!(off_frame.whole);
-    assert_eq!(drawn(&mut off, &off_frame.scene, off_frame.key, &flat, Style::Shaded), drawn(&mut renderer().unwrap(), &scene, 7, &flat, Style::Shaded),
-               "switched off mid-solve: today's light to the pixel");
+    assert_eq!(
+        drawn(&mut off, &off_frame.scene, off_frame.key, &flat, Style::Shaded),
+        drawn(&mut renderer().unwrap(), &scene, 7, &flat, Style::Shaded),
+        "switched off mid-solve: today's light to the pixel"
+    );
     let start = Instant::now();
     loop {
         let s = settle(&mut off, &scene, 7);

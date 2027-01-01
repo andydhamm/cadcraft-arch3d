@@ -6051,7 +6051,8 @@ pub(crate) mod tests {
         use cadcraft_doc::arch::{Opening, OpeningKind, Room};
         let (device, queue) = test_device().expect("device");
         let mut arch = house();
-        let corners: Vec<cadcraft_geom::Vec2> = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].into_iter().map(|(x, y)| cadcraft_geom::Vec2::new(x, y)).collect();
+        let corners: Vec<cadcraft_geom::Vec2> =
+            [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].into_iter().map(|(x, y)| cadcraft_geom::Vec2::new(x, y)).collect();
         arch.rooms.push(Room { id: cadcraft_doc::ArchId(0), polygon: corners, ..Default::default() });
         let mut window = Opening::new(cadcraft_doc::ArchId(0), 5.0, 1.4, 1.3, OpeningKind::Window);
         window.sill = 0.9;
