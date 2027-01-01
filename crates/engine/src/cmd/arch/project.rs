@@ -60,9 +60,9 @@ fn rows(s: &Session) -> Vec<Value> {
 /// The row of the project browser of one item.
 fn row_json(item: &cadcraft_doc::arch::project::ProjectItem) -> Value {
     json!({
-        "item": item.item.as_str(),
-        "group": item.group,
-        "kind": item.kind,
+        "item": item.item.key.as_str(),
+        "group": group_key(item.group),
+        "kind": item.item.kind,
         "name": item.name,
         "note": item.note,
         "level": item.level,
@@ -105,7 +105,7 @@ pub(super) fn item_param(cmd: &str, d: &Drawing, p: &Value) -> Result<ProjectRef
 /// Whether the project browser holds `item`.
 fn present(d: &Drawing, item: &ProjectRef) -> bool {
     let space: Space = Space::Model;
-    cadcraft_doc::arch::project::project_items(d, &space).iter().any(|i| i.item.as_str() == item.item)
+    cadcraft_doc::arch::project::project_items(d, &space).iter().any(|i| i.item.key.as_str() == item.item)
 }
 
 /// The row of the project browser of `item`, as the other project commands report it.
@@ -131,11 +131,28 @@ const GROUP_ROWS: [(&str, &str); 9] = [
     ("savedViews", "Saved Views"),
 ];
 
+/// The project browser's JSON key for a group.
+fn group_key(group: cadcraft_doc::arch::project::ProjectGroup) -> &'static str {
+    let debug = format!("{group:?}");
+    match debug.as_str() {
+        "Floors" | "Floor" => "floors",
+        "Plans" | "PlanViews" | "Plan" => "plans",
+        "Framing" => "framing",
+        "Views" => "views",
+        "Cameras" => "cameras",
+        "Sheets" => "sheets",
+        "Layouts" => "layouts",
+        "Schedules" => "schedules",
+        "SavedViews" | "Saved" => "savedViews",
+        _ => "other",
+    }
+}
+
 /// The group summary for `items`: every group, in the project browser's order, with its count.
 fn group_rows(items: &[cadcraft_doc::arch::project::ProjectItem]) -> Vec<Value> {
     let mut counts = [0_usize; GROUP_ROWS.len()];
     for item in items {
-        if let Some(at) = GROUP_ROWS.iter().position(|(group, _)| item.group == *group) {
+        if let Some(at) = GROUP_ROWS.iter().position(|(group, _)| group_key(item.group) == *group) {
             counts[at] += 1;
         }
     }
