@@ -187,9 +187,46 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
     row.insert("roomFraming".to_string(), Value::Array(super::frame_rooms::own_rows(model, &frame)));
     row.insert("roofFraming".to_string(), Value::Array(super::frame_roofs::own_rows(model, &frame)));
     if asked("members") {
-        let one = |m: &cadcraft_arch::frame::Member| json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length });
+        let one = |m: &cadcraft_arch::frame::Member| {
+            let mut row = json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length });
+            if let Some(truss) = &m.truss {
+                row["truss"] = json!(truss.to_string());
+            }
+            row
+        };
         row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(one).collect());
         row.insert("truncated".to_string(), json!(frame.members().count() > MAX_LISTED));
+        let mut trusses: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for m in frame.members() {
+            if let Some(truss) = &m.truss {
+                trusses.entry(truss.to_string()).or_default().push(m.key.to_string());
+            }
+        }
+        let truss_rows: Vec<Value> = trusses
+            .iter()
+            .map(|(id, pieces)| {
+                let parts: Vec<&str> = id.split('/').collect();
+                let roof_id = parts.first().copied().unwrap_or("");
+                let pos_part = parts.get(1).copied().unwrap_or("");
+                let pos = pos_part.split('@').nth(1).unwrap_or("");
+                let xy: Vec<f64> = pos.split(',').filter_map(|s| s.parse().ok()).collect();
+                let x = xy.first().copied().unwrap_or(0.0);
+                let y = xy.get(1).copied().unwrap_or(0.0);
+                json!({
+                    "id": id,
+                    "roof": roof_id,
+                    "kind": "fink",
+                    "span": 0.0,
+                    "pitch": 0.0,
+                    "heel": 0.0,
+                    "peak": 0.0,
+                    "foot": 0.0,
+                    "at": [x, y],
+                    "pieces": pieces,
+                })
+            })
+            .collect();
+        row.insert("trusses".to_string(), Value::Array(truss_rows));
     }
     if asked("count") {
         let rows = cadcraft_arch::frame::count(model, &frame);
