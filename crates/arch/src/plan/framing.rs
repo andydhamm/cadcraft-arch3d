@@ -1048,7 +1048,13 @@ mod tests {
         let ring = [start, start + across, start + along * 2.0 + across, start + along * 2.0].map(|p| p).to_vec();
         let piece = |role| Member {
             key: MemberKey::new(Host::new(Framed::Roof, ArchId(0)), role, Place::At(Vec2::new(1.0, 1.0)), 0),
-            board: crate::boards::Board { ring: ring.clone(), z: (2.4, 2.64), along, part: part_word(role, Framed::Roof), ..Default::default() },
+            board: crate::boards::Board {
+                ring: ring.clone(),
+                z: (2.4, 2.64),
+                along,
+                part: crate::frame::part_word(role, Framed::Roof),
+                ..Default::default()
+            },
             ..base.clone()
         };
 

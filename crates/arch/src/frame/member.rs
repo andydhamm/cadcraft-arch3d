@@ -244,8 +244,6 @@ impl MemberRole {
             | MemberRole::Ridge
             | MemberRole::Hip
             | MemberRole::Valley
-            | MemberRole::Web
-            | MemberRole::Heel
             | MemberRole::Truss => "MEMBER",
             MemberRole::Web => "STRUT",
             MemberRole::Heel => "POST",
