@@ -154,7 +154,7 @@ impl ProjectRef {
             ProjectKind::Level => self.key.parse::<u32>().ok().is_some_and(|i| d.arch.level(i).is_some()),
             ProjectKind::Plan => d.arch.plan_view(&self.key).is_some(),
             ProjectKind::View => d.arch.view_by_label(&self.key).is_some(),
-            ProjectKind::Camera => d.arch.camera_by_name(&self.key).is_some(),
+            ProjectKind::Camera => d.arch.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(&self.key)),
             ProjectKind::Sheet => d.arch.sheet(&self.key).is_some(),
             ProjectKind::Layout => d.layouts.iter().any(|l| l.name.eq_ignore_ascii_case(&self.key)),
             ProjectKind::Schedule => d.arch.schedule_by_ref(&self.key).is_some(),
@@ -710,6 +710,7 @@ mod tests {
         // A new metric drawing has a default level and default plan views. Clear them to test truly empty.
         d.arch.levels.clear();
         d.arch.plan_views.clear();
+        d.layouts.clear();
         let items = project_items(&d, &Space::Model);
         assert!(items.is_empty(), "items: {:?}", items);
         assert!(group_of(&d, ProjectGroup::Floors).is_empty());
@@ -948,8 +949,50 @@ mod tests {
         // A new metric drawing has a default level and default plan views. Clear them to test truly empty.
         d.arch.levels.clear();
         d.arch.plan_views.clear();
+        d.layouts.clear();
         let items = project_items(&d, &Space::Model);
         assert!(items.is_empty(), "items: {:?}", items);
         assert!(group_of(&d, ProjectGroup::Floors).is_empty());
+    }
+
+    #[test]
+    fn camera_lookup_is_case_insensitive() {
+        let mut d = drawing();
+        d.arch.cameras.clear();
+        d.arch.set_camera(Camera3d { name: "Front".into(), ..Default::default() }).expect("camera");
+
+        assert!(ProjectRef::find(&d, "camera:Front").is_some());
+        assert!(ProjectRef::find(&d, "camera:front").is_some());
+        assert!(ProjectRef::find(&d, "camera:FRONT").is_some());
+        assert!(ProjectRef::find(&d, "camera:fRoNt").is_some());
+        assert!(ProjectRef::find(&d, "camera:Missing").is_none());
+    }
+
+    #[test]
+    fn pin_order_preserved_with_missing_items() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "A", false);
+        plan(&mut d, "B", false);
+
+        // Pin Missing, then B, then Missing2, then A
+        d.arch.project_pins = vec!["plan:Missing".into(), "plan:B".into(), "plan:Missing2".into(), "plan:A".into()];
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should be in pin order: B, A (Missing skipped)
+        assert_eq!(pinned, vec!["plan:B", "plan:A"]);
+    }
+
+    #[test]
+    fn empty_layout_list_is_empty() {
+        let mut d = drawing();
+        d.layouts.clear();
+        d.arch.sheets.clear();
+
+        let items = project_items(&d, &Space::Model);
+        let sheets = refs(&items, ProjectGroup::Sheets);
+        assert!(sheets.is_empty(), "sheets group should be empty when no sheets or layouts: {:?}", sheets);
     }
 }
