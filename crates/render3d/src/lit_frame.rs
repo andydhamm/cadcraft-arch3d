@@ -40,6 +40,23 @@ pub struct LitState {
     pub(crate) sky: Option<crate::lit::SkyMirror>,
     /// The rooms of the scene uploaded under this key, for this clip box.
     rooms: Option<((u64, Option<[[f32; 3]; 2]>), crate::indoors::Indoors)>,
+    /// The probe texture solved for this key (scene, sun, moon, look, environment).
+    probe_tex: Option<((u64, Option<[u32; 3]>, Option<([f64; 3], f32)>, bool, u64, bool, bool, Option<u64>), wgpu::Texture, wgpu::TextureView)>,
+}
+
+/// What a solved probe texture was made for: the grids depend on the scene and the light,
+/// not on the camera, so camera moves reuse them.
+fn probe_key(scene_key: u64, lighting: &Lighting) -> (u64, Option<[u32; 3]>, Option<([f64; 3], f32)>, bool, u64, bool, bool, Option<u64>) {
+    (
+        scene_key,
+        lighting.sun.map(|l| l.normalized().dir.map(f32::to_bits)),
+        lighting.moon,
+        lighting.look.sun.on,
+        lighting.look.sun.intensity.to_bits(),
+        lighting.look.sun.shadows,
+        lighting.look.sky.on,
+        lighting.environment.as_ref().map(|e| e.key),
+    )
 }
 
 /// A hash of every light's shadow key and intensity.
@@ -270,14 +287,30 @@ impl Offscreen {
         if self.lit_state.rooms.as_ref().is_none_or(|(k, _)| *k != (scene_key, clip)) {
             self.lit_state.rooms = Some(((scene_key, clip), crate::indoors::Indoors::of(scene, clip)));
         }
-        let rooms = &self.lit_state.rooms.as_ref()?.1;
+        let rooms = self.lit_state.rooms.as_ref()?.1.clone();
         let sun_map = self.lit_state.sun_map.as_ref();
+        // The probe grids, solved once per scene and light (not per camera move). The first
+        // frame of a new light waits for them; the window's live preview comes next.
+        let probe_view = if lighting.look.bounce_light {
+            let key = probe_key(scene_key, lighting);
+            if self.lit_state.probe_tex.as_ref().is_none_or(|(k, _, _)| *k != key) {
+                let (grids, _) = crate::probes::solve_grids(scene, lighting, &crate::probes::ProbeOptions::default(), 0);
+                let tex = crate::probes::pack_probe_texture(&grids, &rooms);
+                let texture = crate::lit::upload_probe_texture(&self.device, &self.queue, &tex);
+                let view = texture.create_view(&Default::default());
+                self.lit_state.probe_tex = Some((key, texture, view));
+            }
+            Some(&self.lit_state.probe_tex.as_ref()?.2)
+        } else {
+            None
+        };
         let params = crate::lit::LitParams {
             sh,
             sky: self.lit_state.sky.as_ref().map(crate::lit::SkyMirror::turn),
             sun_on: lighting.sun.is_some(),
             ambient: lighting.sun.map_or(crate::lights::NIGHT_AMBIENT, |l| l.ambient),
             exposure: lighting.exposure,
+            bounce: lighting.look.bounce_light,
             ..Default::default()
         };
         let layout = &self.lit_pipelines.as_ref()?.layout;
@@ -290,8 +323,9 @@ impl Offscreen {
             &crate::lights::pack_lights(&scene.lights, drawn, &slots),
             atlas.view(),
             &params,
-            rooms,
+            &rooms,
             self.lit_state.sky.as_ref(),
+            probe_view,
             (drawn.len(), slots.len()),
         );
         frame.lighting = lighting.clone();

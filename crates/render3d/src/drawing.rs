@@ -411,7 +411,7 @@ fn unlit_frame(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> LitFram
     let atlas = whole(&texture(device, "render3d drawing no lights", DEPTH_FORMAT, (1, 1), 2));
     let params = crate::lit::LitParams::default();
     let uniform = crate::lit::frame_uniform(None, &params, 1);
-    LitFrame::new(device, layout, &uniform, None, &crate::lights::pack_lights(&[], &[], &[]), &atlas, &params, &Default::default(), None, (0, 0))
+    LitFrame::new(device, layout, &uniform, None, &crate::lights::pack_lights(&[], &[], &[]), &atlas, &params, &Default::default(), None, None, (0, 0))
 }
 
 fn plain(format: wgpu::TextureFormat) -> Option<wgpu::ColorTargetState> {

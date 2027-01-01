@@ -31,6 +31,8 @@ pub struct LitParams {
     pub sh: Option<[[f32; 3]; 9]>,
     /// Where the texels of the sky's picture are, when the frame has one ([`SkyMirror::turn`]).
     pub sky: Option<[f32; 4]>,
+    /// The probe grids are on (the look's `bounceLight`): the shaded styles read binding 7.
+    pub bounce: bool,
 }
 
 impl Default for LitParams {
@@ -45,6 +47,7 @@ impl Default for LitParams {
             ambient_lux: 0.0,
             sh: None,
             sky: None,
+            bounce: false,
         }
     }
 }
@@ -93,8 +96,57 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
+            // The probe grids (probes.rs): non-filterable, read only with textureLoad.
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
         ],
     })
+}
+
+/// Upload `tex` as an `Rgba32Float` 2D texture for binding 7.
+pub fn upload_probe_texture(device: &wgpu::Device, queue: &wgpu::Queue, tex: &crate::probes::ProbeTexture) -> wgpu::Texture {
+    let bytes: Vec<u8> = tex.data.iter().flat_map(|t| t.iter().flat_map(|v| v.to_le_bytes())).collect();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("render3d probe grids"),
+        size: wgpu::Extent3d { width: tex.width, height: tex.height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        &bytes,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(tex.width * 16), rows_per_image: Some(tex.height) },
+        wgpu::Extent3d { width: tex.width, height: tex.height, depth_or_array_layers: 1 },
+    );
+    texture
+}
+
+/// A 1x1 `Rgba32Float` view standing in for an absent probe texture (bounce off).
+fn probe_stand_in(device: &wgpu::Device) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("render3d lit probe placeholder"),
+            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
 }
 
 /// The `FrameU` bytes: the sun map's matrix and bias when there is one, the sun flags and the
@@ -119,10 +171,10 @@ pub fn frame_uniform(sun: Option<&ShadowMap>, params: &LitParams, atlas_size: u3
         params.pcf_radius.min(8) as f32,
         atlas_size as f32,
     ]);
-    // ext: x ambient lux, y = 1 when the SH is valid; then nine SH vec4s: rgb, and the sky's picture in the
-    // w of the first four.
+    // ext: x ambient lux, y = 1 when the SH is valid, z = 1 when the probe grids are on; then
+    // nine SH vec4s: rgb, and the sky's picture in the w of the first four.
     let sh_valid = params.sh.is_some_and(|sh| sh.iter().flatten().all(|c| c.is_finite()));
-    words.extend_from_slice(&[finite(params.ambient_lux, 0.0).max(0.0), if sh_valid { 1.0 } else { 0.0 }, 0.0, 0.0]);
+    words.extend_from_slice(&[finite(params.ambient_lux, 0.0).max(0.0), if sh_valid { 1.0 } else { 0.0 }, if params.bounce { 1.0 } else { 0.0 }, 0.0]);
     let sh = if sh_valid { params.sh.unwrap_or([[0.0; 3]; 9]) } else { [[0.0; 3]; 9] };
     let sky = params.sky.filter(|s| sh_valid && s.iter().all(|v| v.is_finite())).unwrap_or_default();
     for (c, w) in sh.iter().zip(sky.into_iter().chain(std::iter::repeat(0.0))) {
@@ -152,6 +204,7 @@ impl LitFrame {
     /// Upload the uniforms and bind them with the fixture atlas view, the sun map (`None`: the atlas in its
     /// place, never read) and the sky's picture (`None`: a 1×1 placeholder).
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
@@ -162,6 +215,7 @@ impl LitFrame {
         params: &LitParams,
         rooms: &crate::indoors::Indoors,
         sky: Option<&SkyMirror>,
+        probes: Option<&wgpu::TextureView>,
         counts: (usize, usize),
     ) -> Self {
         use crate::faults::Filled;
@@ -176,6 +230,8 @@ impl LitFrame {
         let rooms_buf = buf("render3d lit rooms", &rooms, crate::indoors::ROOMS_UNIFORM_SIZE);
         let no_sky = sky.is_none().then(|| stand_in(device));
         let sky_view = sky.map(|s| &s.texture.view).or(no_sky.as_ref()).unwrap_or(atlas);
+        let no_probe = probes.is_none().then(|| probe_stand_in(device));
+        let probes_view = probes.or_else(|| no_probe.as_ref()).expect("a probe view or its stand-in");
         let sun_view = sun.unwrap_or(atlas);
         let sampler = crate::shadow::comparison_sampler(device);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -189,6 +245,7 @@ impl LitFrame {
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
                 wgpu::BindGroupEntry { binding: 5, resource: rooms_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(sky_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(probes_view) },
             ],
         });
         let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
@@ -371,7 +428,7 @@ mod tests {
             ..Default::default()
         });
         let frame_bytes = frame_uniform(None, params, 1);
-        let frame = LitFrame::new(device, layout, &frame_bytes, None, &packed, &atlas_view, params, &Default::default(), None, (1, 0));
+        let frame = LitFrame::new(device, layout, &frame_bytes, None, &packed, &atlas_view, params, &Default::default(), None, None, (1, 0));
         (frame, atlas)
     }
 
@@ -547,8 +604,19 @@ mod tests {
                 ..Default::default()
             });
             let frame_bytes = frame_uniform(None, &params, 1);
-            let frame =
-                LitFrame::new(&device, &pipelines.layout, &frame_bytes, None, &packed, &atlas_view, &params, &Default::default(), None, (1, 0));
+            let frame = LitFrame::new(
+                &device,
+                &pipelines.layout,
+                &frame_bytes,
+                None,
+                &packed,
+                &atlas_view,
+                &params,
+                &Default::default(),
+                None,
+                None,
+                (1, 0),
+            );
             (frame, atlas)
         };
         frame.lighting =

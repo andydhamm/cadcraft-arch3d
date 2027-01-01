@@ -339,9 +339,20 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             exposure: job.lighting.exposure,
             tonemap: true,
             pcf_radius: 2,
+            bounce: job.lighting.look.bounce_light,
             ..Default::default()
         };
         let layout = &job.target.lit_pipelines.as_ref().ok_or("the lit pipelines are not available")?.layout;
+        // The probe grids, worked out whole before the frame (a still draws at once).
+        let indoors = crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look));
+        let probe_view = if job.lighting.look.bounce_light && matches!(job.style, Style::Shaded | Style::ShadedEdges) {
+            let (grids, _) = crate::probes::solve_grids(&job.scene, &job.lighting, &crate::probes::ProbeOptions::default(), 0);
+            let tex = crate::probes::pack_probe_texture(&grids, &indoors);
+            let texture = crate::lit::upload_probe_texture(&job.target.device, &job.target.queue, &tex);
+            Some(texture.create_view(&Default::default()))
+        } else {
+            None
+        };
         let mut frame = crate::lit::LitFrame::new(
             &job.target.device,
             layout,
@@ -350,8 +361,9 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             &crate::lights::pack_lights(&job.scene.lights, &job.drawn, &job.slots),
             job.atlas.view(),
             &params,
-            &crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look)),
+            &indoors,
             sky.as_ref(),
+            probe_view.as_ref(),
             (job.drawn.len(), job.slots.len()),
         );
         // The frame's look (exposure, tone map, ambient) comes from the lighting, as in the pane.
