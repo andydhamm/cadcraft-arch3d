@@ -55,12 +55,32 @@ struct RoomsU {
 // The sky's picture, small, in the map's own frame (sky_map.rs).
 @group(2) @binding(6) var sky_tex: texture_2d<f32>;
 
+// The light of the rooms' probe grids (probe_grid.wgsl).
+@group(2) @binding(7) var probe_tex: texture_2d<f32>;
+
 // How far off a face the place lies that is looked up in the rooms: more than a room reaches above its
 // ceiling, so that the upper side of a ceiling is outdoors.
 const OFF_THE_FACE: f32 = 0.06;
 
 // How far a space reaches above its ceiling (`SLACK` in spaces.rs).
 const ABOVE_CEILING: f32 = 0.05;
+
+// How far off a face its light is read, towards the room (`HIT_STEP` in probes.rs).
+const GRID_STEP: f32 = 0.05;
+
+// The grid that lights the shaded styles in `room`, when the look's `bounceLight` is on. Clay keeps its grey, and
+// a drawing is drawn over the model as it was.
+fn grid_of(room: i32) -> ProbeGrid {
+    let on = fr.ext.z > 0.5 && (p.style == 0u || p.style == 1u) && !drawn();
+    return probe_grid(select(-1, room, on));
+}
+
+// Whether the grid's box holds `q`, or the walls and the floor just around it do. What `room_at` counts as the
+// room's beyond that, the outer skin of a wall or the side of a slab, is outdoors.
+fn grid_holds(grid: ProbeGrid, q: vec3<f32>) -> bool {
+    let high = grid.low + vec3<f32>(grid.counts) * grid.cell;
+    return grid.first >= 0 && all(q >= grid.low - 0.15) && all(q <= high + vec3<f32>(0.15, 0.15, ABOVE_CEILING));
+}
 
 // How far below a ceiling the place `room_at` looked up lies, where the camera looks down on that ceiling.
 var<private> sunk: f32 = 0.0;
@@ -179,7 +199,13 @@ fn to_ceiling(q: vec3<f32>, ceiling: vec4<f32>, climb: f32) -> f32 {
 // ceiling, where the same wall may go on in the sun. What is hardly nearer, for how far off it lies, may be a
 // lit face that meets this one and counts a quarter; what is no higher than `wpos` cannot shade it. In the rim of
 // the map, which holds only shadows of things the map was not fitted to (shadow.rs `FIT_MARGIN`), they fade.
-fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
+fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32, q: vec3<f32>) -> f32 {
+    // A sun map built only for the probe grids shadows the room's own faces: outdoors, and
+    // faces the 0.1 m reach claims but the grid box does not hold, the direct sun stays as it
+    // was without a map (`fr.ext.w`).
+    if (fr.ext.w > 0.5 && !grid_holds(probe_grid(room), q)) {
+        return 1.0;
+    }
     let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -360,9 +386,13 @@ fn or_ground(seen: vec3<f32>, r: vec3<f32>, rough: f32, sky: vec3<f32>) -> vec3<
 
 // The radiance a surface of roughness `rough` at `wpos` mirrors from direction `r`: its room's, or the sky's
 // and the ground's.
-fn surroundings(r: vec3<f32>, rough: f32, wpos: vec3<f32>, room: i32) -> vec3<f32> {
+fn surroundings(r: vec3<f32>, rough: f32, wpos: vec3<f32>, room: i32, n: vec3<f32>) -> vec3<f32> {
     let sky = fr.ext.y > 0.5;
     if (room >= 0) {
+        let grid = grid_of(room);
+        if (grid_holds(grid, wpos + n * GRID_STEP)) {
+            return grid_light(grid, wpos + n * GRID_STEP, r) / LIT_PI * room_shade(r, rough, wpos, room);
+        }
         return select(vec3<f32>(p.ambient_lux), room_light(r), sky) / LIT_PI * room_shade(r, rough, wpos, room);
     }
     if (!sky) {
@@ -416,11 +446,20 @@ fn drawn() -> bool {
     return (p.flags & 128u) != 0u;
 }
 
-// Hook [p19-env-raster]: the ambient term of the lit pipelines.
-fn lit_ambient(albedo: vec3<f32>, metallic: f32, n: vec3<f32>, inside: bool) -> vec3<f32> {
-    if (physical() && fr.ext.y > 0.5) {
-        let sky = select(max(sh_irradiance(n), vec3<f32>(0.0)), room_light(n), inside);
-        return albedo / LIT_PI * sky * (1.0 - metallic * 0.5);
+// Hook [p19-env-raster]: the ambient term of the lit pipelines. In a room with a probe grid the
+// grid is the irradiance (sky through the windows plus what bounced, worked out by the solver);
+// the sun and the lamps stay the direct terms of `fs`, so nothing is counted twice. The point is
+// stepped 5 cm along the normal first, and only the room's own probes are read.
+fn lit_ambient(albedo: vec3<f32>, metallic: f32, n: vec3<f32>, wpos: vec3<f32>, room: i32) -> vec3<f32> {
+    if (physical()) {
+        let grid = grid_of(room);
+        if (grid_holds(grid, wpos + n * GRID_STEP)) {
+            return albedo / LIT_PI * grid_light(grid, wpos + n * GRID_STEP, n) * (1.0 - metallic * 0.5);
+        }
+        if (fr.ext.y > 0.5) {
+            let sky = select(max(sh_irradiance(n), vec3<f32>(0.0)), room_light(n), room >= 0);
+            return albedo / LIT_PI * sky * (1.0 - metallic * 0.5);
+        }
     }
     return base_ambient(albedo, metallic, n);
 }
@@ -515,14 +554,18 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     // Just off the face, on the side that is seen; a pane sits deep in its wall. A glass house shows all
     // rooms at once.
     var room = -1;
+    var room_q = v.wpos;
     if (p.style != 3u) {
         // Fills are drawn a little farther off than they are, the ceiling at a slant most: of a wall that goes on
         // behind it a line of a pixel or two shows. It is on the camera's side of the ceiling.
         let line = select(0.0, 3.0 * (abs(across.z) + abs(along.z)), abs(face.z) < 0.5);
-        room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), min(line, 0.05), min(line, 0.3));
+        room_q = v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on());
+        room = room_at(room_q, min(line, 0.05), min(line, 0.3));
     }
     let inside = room >= 0;
-    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0))) {
+    // A sun map built only for the probe grids serves the shaded styles; the others (and the
+    // shaded model under a drawing) keep the unshadowed direct sun they had without a map.
+    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0)) && !(fr.ext.w > 0.5 && (drawn() || (p.style != 0u && p.style != 1u)))) {
         // Leaves and blades are smaller than a texel of the map, which says where one is and not where its
         // shadow ends.
         if (drawn() || (p.flags & (4u | 256u)) != 0u) {
@@ -530,7 +573,7 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         } else {
             // Of a wall that shows below the ceiling it stands on, what would be seen of it on the ceiling.
             let lift = select(0.0, sunk + 0.002, sunk > 0.0 && room < 0);
-            direct = direct * sun_share(v.wpos + vec3<f32>(0.0, 0.0, lift), face, room);
+            direct = direct * sun_share(v.wpos + vec3<f32>(0.0, 0.0, lift), face, room, room_q);
         }
     }
     if (glass_on()) {
@@ -541,11 +584,11 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     }
     let mirrors = s.metallic > 0.0 && physical() && !drawn();
     let to_eye = normalize(p.camera_pos - v.wpos);
-    var ambient = lit_ambient(albedo, s.metallic, s.n, inside);
+    var ambient = lit_ambient(albedo, s.metallic, s.n, v.wpos, room);
     if (mirrors) {
-        let around = surroundings(reflect(-to_eye, s.n), s.rough, v.wpos, room);
+        let around = surroundings(reflect(-to_eye, s.n), s.rough, v.wpos, room, s.n);
         let own = around * metal_mirror(albedo, s.rough, max(dot(s.n, to_eye), 0.0));
-        ambient = mix(lit_ambient(albedo, 0.0, s.n, inside), own, s.metallic);
+        ambient = mix(lit_ambient(albedo, 0.0, s.n, v.wpos, room), own, s.metallic);
     }
     var rgb = direct + ambient * s.occlusion;
 

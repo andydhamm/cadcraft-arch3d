@@ -295,7 +295,7 @@ fn furnishing_scene_light(model: &ArchModel, f: &cadcraft_doc::arch::Furnishing)
 }
 
 /// Whether mesh `m` is the furnishing `owner`'s own: a symbol (or missing-symbol box) mesh of that object.
-fn is_owned_by(m: &crate::Mesh, owner: ArchId) -> bool {
+pub fn is_owned_by(m: &crate::Mesh, owner: ArchId) -> bool {
     m.object == owner && m.material.starts_with("sym:")
 }
 

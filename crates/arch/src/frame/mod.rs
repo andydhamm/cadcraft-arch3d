@@ -32,6 +32,7 @@ mod roof_tests;
 mod slope_settings;
 mod storeys;
 mod truss;
+mod truss_plan;
 mod wall;
 #[cfg(test)]
 mod wall_tests;
@@ -528,7 +529,7 @@ impl HouseFrame {
     pub fn planes_shown(&self, model: &ArchModel, roof: &Roof) -> Vec<usize> {
         let Some(f) = settings(model).filter(|f| f.roofs) else { return Vec::new() };
         let Some(part) = self.roof_parts(roof.id) else { return Vec::new() };
-        let rafters = part.members().iter().zip(part.planes()).filter(|(m, _)| m.key.role == MemberRole::Rafter);
+        let rafters = part.members().iter().zip(part.planes()).filter(|(m, _)| matches!(m.key.role, MemberRole::Rafter | MemberRole::TopChord));
         let framed: BTreeSet<usize> = rafters.flat_map(|(_, on)| on.iter().copied()).collect();
         let shown = |(k, p): &(usize, &cadcraft_doc::arch::RoofPlane)| framed.contains(k) && f.shows(roof.level, crate::poly::centre(&p.ring));
         roof.planes.iter().enumerate().filter(shown).map(|(k, _)| k).collect()
@@ -555,7 +556,8 @@ impl HouseFrame {
     /// The size of the rafters in the plane `k` of the roof `id`, where it has some.
     pub fn rafter_in(&self, id: ArchId, k: usize) -> Option<&LumberSize> {
         let made = &self.roofs.get(&id)?.made;
-        let own = made.members.iter().zip(&made.planes).find(|(m, on)| m.key.role == MemberRole::Rafter && on.contains(&k));
+        let own =
+            made.members.iter().zip(&made.planes).find(|(m, on)| matches!(m.key.role, MemberRole::Rafter | MemberRole::TopChord) && on.contains(&k));
         own.map(|(m, _)| &m.size)
     }
 
