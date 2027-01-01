@@ -1975,7 +1975,7 @@ mod tests {
             crate::lit::PROBE_GRID_WGSL
         );
         let (device, queue) = (&gpu.device, &gpu.queue);
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let module = crate::shader_registry::of_a_test(device, source);
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: None,
             layout: None,

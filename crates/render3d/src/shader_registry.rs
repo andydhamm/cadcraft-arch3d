@@ -183,7 +183,7 @@ pub fn find(label: &str) -> Option<&'static PipelineShader> {
 }
 
 /// Compile the shader `label` on `device`; `None` when there is no such shader or its parts cannot
-/// be put together. The only call of `create_shader_module` in the 3D view.
+/// be put together. The only call of `create_shader_module` in the 3D view, but for the tests' own below.
 pub fn module(device: &wgpu::Device, label: &str) -> Option<wgpu::ShaderModule> {
     let shader = find(label)?;
     let source = (shader.source)();
@@ -191,6 +191,12 @@ pub fn module(device: &wgpu::Device, label: &str) -> Option<wgpu::ShaderModule> 
         return None;
     }
     Some(device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(shader.label), source: wgpu::ShaderSource::Wgsl(source.into()) }))
+}
+
+/// The module of a test that runs a part of a registered shader by itself.
+#[cfg(test)]
+pub(crate) fn of_a_test(device: &wgpu::Device, source: String) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("test"), source: wgpu::ShaderSource::Wgsl(source.into()) })
 }
 
 #[cfg(test)]

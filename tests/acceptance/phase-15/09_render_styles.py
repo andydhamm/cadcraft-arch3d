@@ -12,7 +12,8 @@ SCENE = ROOM64 + [cmd('paint.material', {"material": "#c04020", "target": "wall/
                   cmd('library.place', {"item": "sofa-futon", "at": [3.0, 2.0]})]
 CAM = {"kind": "full", "eye": [0.6, 0.5, 1.5], "target": [6, 4, 1.2], "fov": 75}   # inside, facing the painted w1/w2 corner
 sh, cl, te = (os.path.join(tmp, n) for n in ('shaded.png', 'clay.png', 'technical.png'))
-rc, rr, so, se = run(SCENE + [cmd('render', {"path": sh, "size": [240, 180], "camera": CAM}),
+rc, rr, so, se = run(SCENE + [# The room has neither a window nor a lamp: dark since phase 41, as path traced, but for bounceLight false.
+                              cmd('render', {"path": sh, "size": [240, 180], "camera": CAM, "bounceLight": False}),
                               cmd('render', {"path": cl, "size": [240, 180], "camera": CAM, "style": "clay"})])
 
 def saturated(path):
