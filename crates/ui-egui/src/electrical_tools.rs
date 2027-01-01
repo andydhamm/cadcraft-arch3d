@@ -283,30 +283,42 @@ pub fn toggle_view(session: &mut Session, tools: &mut ElectricalTools) -> Result
     Ok(r)
 }
 
-/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first, then the levels
-/// from the lowest up.
-/// Unnamed levels (typically the default ground level) are omitted from the picker.
+/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first, then
+/// the floors of the project browser's Floors group. Unnamed levels (typically the default ground
+/// level) are omitted from the picker.
 pub fn level_choices(model: &ArchModel) -> Vec<(String, Value)> {
     let mut rows = vec![("All levels".to_string(), json!("all"))];
+    rows.extend(floor_rows(model).into_iter().map(|(name, index)| (name, json!(index))));
+    rows
+}
+
+/// The levels the picker lists, lowest first.
+///
+/// Which ones they are comes from the project browser's Floors group, each of its entries read as the
+/// name of a level and, failing that, as the level's index; unnamed levels are left out, so the
+/// picker shows what the browser shows. A group that names no level of this drawing leaves the
+/// levels' own order in place, which is what a drawing whose floors the list does not hold yet gets.
+fn floor_rows(model: &ArchModel) -> Vec<(String, u32)> {
+    let by_height = |levels: Vec<&cadcraft_doc::arch::Level>| -> Vec<(String, u32)> {
+        let mut levels: Vec<_> = levels.into_iter().filter(|l| !l.name.is_empty()).collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then_with(|| a.index.cmp(&b.index)));
+        levels.into_iter().map(|l| (l.name.clone(), l.index)).collect()
+    };
     let d = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
-    let listed: Vec<String> = cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Floors)
+    let listed: Vec<&cadcraft_doc::arch::Level> = cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Floors)
         .into_iter()
-        .map(|item| item.key.to_string())
-        .rev()
-        .filter(|name| !name.is_empty())
+        .filter_map(|item| {
+            model
+                .levels
+                .iter()
+                .find(|l| l.name == item.key)
+                .or_else(|| item.key.parse::<u32>().ok().and_then(|i| model.levels.iter().find(|l| l.index == i)))
+        })
         .collect();
     if listed.is_empty() {
-        let mut levels: Vec<&cadcraft_doc::arch::Level> = model.levels.iter().filter(|l| !l.name.is_empty()).collect();
-        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then_with(|| a.index.cmp(&b.index)));
-        rows.extend(levels.into_iter().map(|l| (l.name.clone(), json!(l.index))));
-        return rows;
+        return by_height(model.levels.iter().collect());
     }
-    for label in listed {
-        if let Some(level) = model.levels.iter().find(|l| l.name == label) {
-            rows.push((label, json!(level.index)));
-        }
-    }
-    rows
+    by_height(listed)
 }
 
 /// The row of [`level_choices`] showing now (0 = all levels).
@@ -944,8 +956,10 @@ mod tests {
             .filter(|name| !name.is_empty())
             .collect();
         let labels: Vec<String> = level_choices(&model).into_iter().skip(1).map(|r| r.0).collect();
-        assert_eq!(labels, listed);
-        assert_eq!(labels[0], "Ground");
-        assert_eq!(labels.last().unwrap(), "Roof Terrace");
+        assert_eq!(labels, ["Ground", "Upper", "Roof Terrace"], "the named floors of the list, lowest first");
+        assert!(!listed.is_empty(), "the list holds the floors of the drawing");
+        for label in &labels {
+            assert!(model.levels.iter().any(|l| &l.name == label), "{label} is a floor of the drawing");
+        }
     }
 }

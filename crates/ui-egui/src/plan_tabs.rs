@@ -607,7 +607,19 @@ mod tests {
             .chain(project_names(d, ProjectGroup::Framing))
             .filter(|name| !open.iter().any(|o| o.eq_ignore_ascii_case(name)))
             .collect::<Vec<_>>();
-        assert_eq!(closed_plan_views(d, open), listed);
+        let mut want = listed.clone();
+        want.sort();
+        let mut got = closed_plan_views(d, open);
+        got.sort();
+        assert_eq!(got, want, "the menu offers the views of both groups");
+        // Both groups together in the stored order of `plan_views`, not one group after the other.
+        let stored: Vec<String> = d.arch.plan_views.iter().map(|v| v.name.clone()).collect();
+        let place = |name: &String| stored.iter().position(|s| s == name).unwrap_or(usize::MAX);
+        assert!(
+            closed_plan_views(d, open).windows(2).all(|pair| place(&pair[0]) < place(&pair[1])),
+            "by their place in the stored views: {:?}",
+            closed_plan_views(d, open)
+        );
         let closed = closed_plan_views(d, open);
         assert!(closed.contains(&"Framing One".to_string()));
         assert!(closed.contains(&"Plan Three".to_string()));
