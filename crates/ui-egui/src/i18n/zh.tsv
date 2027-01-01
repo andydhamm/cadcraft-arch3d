@@ -2196,6 +2196,8 @@ menu	View	视图
 	Width	宽度
 	Samples	采样数
 	Bounces	光线反弹次数
+	Bounce light	反射光
+	Bounce light on/off:	反射光开/关：
 	Save with Camera {name}	随相机 {name} 保存
 	Remove from Camera	从相机中移除
 	{name} was not downloaded.	{name} 未下载。

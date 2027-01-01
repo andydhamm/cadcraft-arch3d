@@ -2587,6 +2587,8 @@
 	Save a camera first. It keeps the size and quality of its picture.	Спочатку збережіть камеру. Вона зберігає розмір і якість свого зображення.
 	Samples	Вибірки
 	Bounces	Відбиття світла
+	Bounce light	Відбите світло
+	Bounce light on/off:	Відбите світло вкл/вимк:
 	Save with Camera {name}	Зберегти з камерою {name}
 	Remove from Camera	Видалити з камери
 	{name} was not downloaded.	{name} не завантажено.

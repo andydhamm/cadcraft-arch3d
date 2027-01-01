@@ -8092,6 +8092,7 @@ pub(crate) mod tests {
             "Sun angle",
             "Sky",
             "Cutaway",
+            "Bounce light",
             "Clip box",
             "Near clip",
             "Reset camera",
