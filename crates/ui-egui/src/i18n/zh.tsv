@@ -1500,6 +1500,9 @@ menu	View	视图
 	Close Plan View	关闭计划视图
 	Edit Plan View	编辑计划视图
 	Delete Plan View	删除计划视图
+	Open Project Item	打开项目条目
+	Rename Project Item	重命名项目条目
+	Delete Project Item	删除项目条目
 	List Plan Views	列出计划视图
 	Architecture>Stair	建筑>楼梯
 	Automatic	自动

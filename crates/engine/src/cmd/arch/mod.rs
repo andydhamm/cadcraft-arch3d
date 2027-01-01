@@ -88,6 +88,7 @@ pub mod plan_inspect;
 pub mod plant;
 pub mod planview;
 pub mod project;
+pub mod project_edit;
 pub mod project_seen;
 pub mod railing;
 pub mod render;
@@ -252,6 +253,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(project::specs());
     v.extend(cabinet_face::specs());
     v.extend(schedule::specs());
+    v.extend(project_edit::specs());
     v.extend(title_block::specs());
     v.extend(status::specs());
     v

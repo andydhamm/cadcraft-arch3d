@@ -382,20 +382,37 @@ fn run_camera_orbit(s: &mut Session, params: &Value) -> Result<Value, EngineErro
 fn run_camera_edit(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "camera.edit";
     let name = target_camera(CMD, s, params)?;
+    // A new name is the one change of a command that touches every sheet that shows this camera.
+    let renamed = params.get("rename").is_some();
     let viewed = POSE_KEYS.iter().chain(LOOK_KEYS).any(|k| params.get(*k).is_some());
-    if !viewed && !PICTURE_KEYS.iter().any(|k| params.get(*k).is_some()) {
+    if !viewed && !renamed && !PICTURE_KEYS.iter().any(|k| params.get(*k).is_some()) {
         return Err(bad(
             CMD,
-            "nothing to change: give pose keys (target, azimuth, elevation, distance, eye, eyeHeight, fov, level, lowerLevels), look keys or picture \
-             keys (size, spp, bounces, denoise)",
+            "nothing to change: give pose keys (target, azimuth, elevation, distance, eye, eyeHeight, fov, level, lowerLevels), a new name, look \
+             keys or picture keys (size, spp, bounces, denoise)",
         ));
     }
     let doc = s.doc()?;
     let Some(mut cam) = doc.arch.camera_by_name(&name).cloned() else {
         return Err(bad(CMD, format!("no camera named `{name}`")));
     };
+    // The new name, looked for before the first change: another camera may not have it.
+    let new_name = match params.get("rename").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => {
+            let text = v.as_str().ok_or_else(|| bad(CMD, format!("`rename` must be a camera name, not {v}")))?;
+            let text = text.trim();
+            if text.is_empty() {
+                return Err(bad(CMD, "`rename` must be a non-empty camera name"));
+            }
+            if doc.arch.cameras.iter().any(|c| c.name == text) {
+                return Err(bad(CMD, format!("there is a camera `{text}` already")));
+            }
+            Some(text.to_string())
+        }
+    };
     apply_picture_params(CMD, params, &mut cam.picture)?;
-    if !viewed {
+    if !viewed && new_name.is_none() {
         // The picture settings alone: a view that was turned and not saved stays that way.
         if let Some(saved) = cam.saved.as_mut() {
             saved.picture = cam.picture;
@@ -464,7 +481,39 @@ fn run_camera_edit(s: &mut Session, params: &Value) -> Result<Value, EngineError
     cam.look = Some(look);
     cam.saved = None;
     cam.saved = Some(Box::new(cam.clone()));
-    store_camera(s, cam)
+    let Some(new_name) = new_name else {
+        return store_camera(s, cam);
+    };
+    // The 3D pane loads its camera by name, so the camera keeps its place in the list and its pose
+    // field for field, and only the name moves — with the active camera, every sheet that shows it
+    // and the camera a picture was taken with.
+    let old = cam.name.clone();
+    cam.name = new_name.clone();
+    if let Some(saved) = cam.saved.as_mut() {
+        saved.name = new_name.clone();
+    }
+    let doc = s.doc_mut()?;
+    let Some(slot) = doc.arch.cameras.iter_mut().find(|c| c.name == old) else {
+        return Err(bad(CMD, format!("no camera named `{old}`")));
+    };
+    *slot = cam;
+    doc.arch.active_camera = Some(new_name.clone());
+    for sheet in doc.arch.sheets.iter_mut() {
+        for view in sheet.views.iter_mut() {
+            if let Some(cadcraft_doc::arch::SheetSource::Camera { name }) = view.source.as_mut() {
+                if name == &old {
+                    *name = new_name.clone();
+                }
+            }
+            if let Some(taken) = view.taken.as_mut() {
+                if taken.name == old {
+                    taken.name = new_name.clone();
+                }
+            }
+        }
+    }
+    doc.touch_arch();
+    cameras_json(s)
 }
 
 /// What the running `camera` tool is asking for.
