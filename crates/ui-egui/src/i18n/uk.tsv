@@ -1738,6 +1738,14 @@
 	Architecture>Edit Molding Line	Архітектура>Редагувати лінію молдинга
 	Architecture>Delete Molding Line	Архітектура>Видалити лінію молдинга
 	Architecture>Split Wall	Архітектура>Розділити стіну
+	Add Framing Piece	Додати елемент каркаса
+	Change Framing Piece	Змінити елемент каркаса
+	Delete Framing Piece	Видалити елемент каркаса
+	Reset Framing Changes	Скинути зміни каркаса
+	Architecture>Framing>Add Framing Piece	Архітектура>Каркас>Додати елемент каркаса
+	Architecture>Framing>Change Framing Piece	Архітектура>Каркас>Змінити елемент каркаса
+	Architecture>Framing>Delete Framing Piece	Архітектура>Каркас>Видалити елемент каркаса
+	Architecture>Framing>Reset Framing Changes	Архітектура>Каркас>Скинути зміни каркаса
 	Sheet	Аркуш
 	Edit Sheet	Редагувати аркуш
 	Delete Sheet	Видалити аркуш
