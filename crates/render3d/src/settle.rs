@@ -264,6 +264,8 @@ pub(crate) struct Beside {
     settled: Option<((u64, bool), Settled)>,
     /// The probe grids being solved, and what of them has been shown.
     grids: Option<GridsState>,
+    /// The last scene asked about for grids, and its content key: the key is hashed once per scene.
+    grids_of: Option<((u64, usize), u64)>,
     /// The key the grids job was begun for, while it runs or has finished.
     grids_key: Option<GridKey>,
     /// Bumped when a new key takes the grids job's place; the job checks it each step.
@@ -385,6 +387,7 @@ impl Beside {
             too_full: None,
             settled: None,
             grids: None,
+            grids_of: None,
             grids_key: None,
             grids_gen: Arc::new(AtomicUsize::new(0)),
             grids_version: 0,
@@ -950,7 +953,13 @@ impl Offscreen {
         if beside.refused.contains(&Kind::Grids) {
             return;
         }
-        let key = (crate::probes::scene_key(scene), crate::probes::light_key(lighting));
+        let of = (scene.revision, scene.meshes.len());
+        let content = match beside.grids_of {
+            Some((known, content)) if known == of => content,
+            _ => crate::probes::scene_key(scene),
+        };
+        beside.grids_of = Some((of, content));
+        let key = (content, crate::probes::light_key(lighting));
         if beside.grids_key == Some(key) {
             return;
         }
@@ -1022,6 +1031,11 @@ impl Offscreen {
     /// The grids of the last whole scene are done.
     pub(crate) fn grids_done(&self) -> bool {
         self.beside.as_ref().is_some_and(|b| b.grids.as_ref().is_some_and(|g| g.done))
+    }
+
+    /// The kinds of the jobs still queued.
+    pub(crate) fn job_kinds(&self) -> Vec<Kind> {
+        self.beside.as_ref().map_or(Vec::new(), |b| b.jobs.iter().map(Job::kind).collect())
     }
 
     /// The next grids job that is begun in the frames panics on its first step.

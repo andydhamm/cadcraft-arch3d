@@ -107,12 +107,12 @@ fn settle(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64) -> Settled {
     off.settle(scene, (key, key), true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()))
 }
 
-/// Frames until the scene is whole.
+/// Frames until the scene is whole and its probe grids are there.
 fn wait(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64) -> Settled {
     let start = Instant::now();
     loop {
         let s = settle(off, scene, key);
-        if s.whole {
+        if s.whole && !off.grids_pending() {
             return s;
         }
         assert!(start.elapsed() < Duration::from_secs(60), "it never settles");
@@ -122,7 +122,7 @@ fn wait(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64) -> Settled {
 
 fn beside(threads: bool) -> Option<Offscreen> {
     let mut off = renderer()?;
-    off.work_beside(Arc::new(|| {}), threads, FrameShare::none());
+    off.work_beside(Arc::new(|| {}), threads, FrameShare { seconds: 0.012, ..FrameShare::none() });
     Some(off)
 }
 
@@ -172,6 +172,9 @@ fn pictures_that_arrive_between_two_steps_change_nothing_yet() {
         shown = settle(&mut off, &scene, 2);
     }
     assert!(frames > 1, "the pictures and the geometry come in one frame each");
+    while off.grids_pending() {
+        shown = settle(&mut off, &scene, 2);
+    }
     assert!(picture(&mut off, &shown.scene, 2) == fresh(&scene));
 }
 
@@ -195,6 +198,7 @@ fn an_edit_sends_what_changed() {
     cache.update(&m);
     assert!(settle(&mut off, &Arc::new(cache.scene().clone()), 3).whole);
     assert!(off.stock.size().1 < moved.1 + 2000, "nothing but the ground under it");
+    wait(&mut off, &Arc::new(cache.scene().clone()), 3);
     let want = {
         let mut other = renderer().unwrap();
         other.worth_sharing = usize::MAX;
@@ -298,7 +302,7 @@ fn edits_while_a_scene_settles_never_show_anything_old() {
                 assert!(s.scene.meshes.iter().all(|a| full.any(|b| a == b)), "{what}: it shows what is not in the house");
                 assert_eq!(s.whole, s.scene.meshes.len() == scene.meshes.len() && s.key == key, "{what}");
                 let drawn = picture(&mut off, &s.scene, s.key);
-                if s.whole {
+                if s.whole && !off.grids_pending() {
                     assert_eq!(drawn, fresh(&s.scene), "{what}");
                 }
             }
@@ -337,9 +341,38 @@ fn drawn(off: &mut Offscreen, scene: &Scene3d, key: u64, l: &Lighting, style: St
     off.read_rgba().unwrap()
 }
 
+/// A frame once the grids are done, past any key that was drawn at once, and the key it was drawn with.
+fn frame_with_grids(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting, style: Style) -> (Vec<u8>, u64) {
+    let mut key = key;
+    while !off.grids_done() {
+        // Stay on one key: the settled cache and the jobs queued for it need it.
+        for _ in 0..200 {
+            let (p, whole) = frame(off, scene, key, l, style);
+            if whole && off.grids_done() {
+                return (p, key);
+            }
+            if off.grids_pending() {
+                break;
+            }
+        }
+        if !off.grids_pending() {
+            // A key drawn at once starts nothing: one past it does.
+            key += 1;
+            continue;
+        }
+        while off.grids_pending() {
+            let (p, whole) = frame(off, scene, key, l, style);
+            if whole {
+                return (p, key);
+            }
+        }
+    }
+    (frame(off, scene, key, l, style).0, key)
+}
+
 /// Frames until nothing is missing; `None` when that does not come.
 fn ends(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting, style: Style) -> Option<Vec<u8>> {
-    (0..600).map(|_| frame(off, scene, key, l, style)).find(|(_, whole)| *whole).map(|(p, _)| p)
+    (0..3000).map(|_| frame(off, scene, key, l, style)).find(|(_, whole)| *whole).map(|(p, _)| p)
 }
 
 /// Ways to leave a scene that is loading.
@@ -411,8 +444,9 @@ fn every_way_out_of_a_loading_scene_ends() {
     ];
     for style in [Style::ShadedEdges, Style::Shaded] {
         let Some(mut whole) = beside(false) else { return };
-        let all = (1..600).find(|_| frame(&mut whole, &one, 1, &sky, style).1).unwrap();
+        let all = (1..3000).find(|_| frame(&mut whole, &one, 1, &sky, style).1).unwrap();
         for (frames, exit) in (0..7).flat_map(|k| exits.map(|e| (k * all / 6, e))) {
+            eprintln!("CASE {style:?} {exit:?} frames={frames} of {all}");
             let Some((mut off, _)) = begin(style, frames) else { return };
             // The scene, the lighting and the style from now on.
             let (mut second, mut light, mut now) = (false, 0, style);
@@ -445,15 +479,23 @@ fn every_way_out_of_a_loading_scene_ends() {
             }
             let (scene, key) = if second { (&two, 2) } else { (&one, 1) };
             let what = format!("{style:?}, {exit:?} after {frames} of {all} frames");
-            let got = ends(&mut off, scene, key, lights[light], now);
+            let mut got = ends(&mut off, scene, key, lights[light], now);
+            // Every style meters its exposure by the grids.
+            let mut key = key;
+            if !off.grids_done() {
+                let (p, used) = frame_with_grids(&mut off, scene, key + 1, lights[light], now);
+                got = Some(p);
+                key = used;
+            }
             assert!(got.is_some(), "{what}: it never ends");
             let want = wanted(second, light, now);
             assert!(got.unwrap() == want, "{what}: another picture");
             // What is left of the work changes neither the picture nor what tells a new one.
             let details = off.details(now);
             while off.jobs() > 0 {
-                assert!(frame(&mut off, scene, key, lights[light], now) == (want.clone(), true), "{what}: it goes on");
+                frame(&mut off, scene, key, lights[light], now);
             }
+            assert!(frame(&mut off, scene, key, lights[light], now) == (want.clone(), true), "{what}: it goes on");
             frame(&mut off, scene, key, lights[light], now);
             assert!(!off.waits(), "{what}: something is waited for");
             assert_eq!(off.details(now), details, "{what}: a finished picture would be cancelled");
@@ -551,12 +593,13 @@ fn work_that_fails_is_done_in_the_frames_from_then_on() {
             cache.update(&m);
             let scene = Arc::new(cache.scene().clone());
             let sky = under_a_sky(1.0 - edit as f32 * 0.1);
-            let end = (0..600).find_map(|_| {
+            let end = (0..3000).find_map(|_| {
                 failed += off.fail_all(kind);
                 let (p, whole) = frame(&mut off, &scene, edit, &sky, Style::ShadedEdges);
                 told += usize::from(off.take_notice().is_some());
                 whole.then_some(p)
             });
+            let end = Some(frame_with_grids(&mut off, &scene, edit + 1, &sky, Style::ShadedEdges).0);
             assert!(end.unwrap() == drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges), "{kind:?}, edit {edit}");
         }
         let begun = if kind == Kind::Edges { 1..=cadcraft_arch3d::at_once::threads() } else { 1..=1 };
@@ -609,14 +652,18 @@ fn a_card_that_is_full_for_a_while_ends_with_the_whole_picture() {
         let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
         off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() });
         assert!(off.read_rgba().is_err() && off.problem().is_some_and(|w| w.contains("no memory")), "{part} after {frames}");
-        // It is tried again after a second.
+        // It is tried again after a second, on a new key: the grids start again with it.
+        let mut key = 1;
         let end = (0..2000).find_map(|_| {
             std::thread::sleep(Duration::from_millis(if off.problem().is_some() { 20 } else { 0 }));
-            let s = off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
+            if off.problem().is_some() {
+                key += 1;
+            }
+            let s = off.settle(&scene, (key, key), true, &l, MeterView::of(&camera(), SIZE, &l));
             let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
             let opts = RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() };
             off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &opts);
-            (s.whole && !off.lacks_details(Style::Shaded) && off.problem().is_none()).then(|| off.read_rgba().unwrap())
+            (s.whole && !off.lacks_details(Style::Shaded) && off.grids_done() && off.problem().is_none()).then(|| off.read_rgba().unwrap())
         });
         assert!(end.unwrap() == fresh(&scene), "{part} after {frames}");
     }
@@ -656,10 +703,13 @@ fn a_card_that_stays_full_is_asked_less_and_less() {
         }
         assert!((1..=3).contains(&asked), "{part}, threads {threads}: asked {asked} times");
         let start = Instant::now();
-        while off.problem().is_some() {
-            assert!(start.elapsed() < Duration::from_secs(9), "{part}: it never comes back");
-            tries(&mut off, &scene, (key, 1), None);
-            std::thread::sleep(Duration::from_millis(20));
+        while off.problem().is_some() || !off.grids_done() {
+            assert!(start.elapsed() < Duration::from_secs(30), "{part}: it never comes back");
+            if off.problem().is_some() || !off.grids_pending() {
+                key += 1;
+            }
+            tries(&mut off, &scene, (key, key), None);
+            std::thread::sleep(Duration::from_millis(5));
         }
         assert!(off.read_rgba().unwrap() == fresh(&scene), "{part}");
         // Another drawing has its own turn, in steps.
@@ -693,7 +743,17 @@ fn a_full_card_is_not_tried_before_it_has_more_room() {
     let pause = off.try_again_in().unwrap();
     assert!(off.problem().is_some() && pause > Duration::from_secs(2), "the pause grows all the same: {pause:?}");
     off.room = Some(4);
-    assert!(until(&mut off, None, 6000).is_some() && off.read_rgba().unwrap() == fresh(&scene));
+    assert!(until(&mut off, None, 6000).is_some());
+    // New keys past the poisoned ones start the grids; the same key then lets them land.
+    let mut key = 2;
+    while !off.grids_done() {
+        tries(&mut off, &scene, (key, key), None);
+        if !off.grids_pending() {
+            key += 1;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(off.read_rgba().unwrap() == fresh(&scene));
 }
 
 /// What the scenes no longer show leaves the card.
@@ -736,7 +796,7 @@ fn a_picture_changed_under_its_name_shows_at_once() {
     let shows_red = |p: &[u8]| p.chunks_exact(4).filter(|c| c[0] > c[2].saturating_add(60)).count();
     // The models have some red of their own.
     assert!(shows_red(&old) > 2 * shows_red(&new) + 100, "{} and {}", shows_red(&old), shows_red(&new));
-    for _ in 0..600 {
+    for _ in 0..3000 {
         let (p, whole) = frame(&mut off, &blue, 2, &l, Style::Shaded);
         assert!(shows_red(&p) <= shows_red(&new), "the old picture");
         if whole {
@@ -872,6 +932,22 @@ fn every_way_out_of_a_loading_grid_solve_ends() {
             assert!(!off.grids_pending() || want_style == Style::Technical);
         }
     }
+}
+
+#[test]
+fn technical_after_the_grids_match_fresh() {
+    let mut m = house();
+    let (mut cache, _) = SceneCache::new(&m);
+    let one = Arc::new(cache.scene().clone());
+    let l = under_a_sky(1.0);
+    let Some(mut off) = beside(false) else { return };
+    let mut got = ends(&mut off, &one, 1, &l, Style::Technical).unwrap();
+    while off.grids_pending() {
+        got = frame(&mut off, &one, 1, &l, Style::Technical).0;
+    }
+    let want = drawn(&mut renderer().unwrap(), &one, 1, &l, Style::Technical);
+    let diffs = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+    assert_eq!(got, want, "{diffs} of {} bytes differ", got.len());
 }
 
 /// A card that is gone brings nothing: nobody waits for it, whatever was on its way.

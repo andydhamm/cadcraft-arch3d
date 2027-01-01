@@ -1491,14 +1491,17 @@ mod tests {
     fn finish_reply_says_whether_the_grids_light_the_reply() {
         let d = Drawing::new_metric();
         let mut reply = json!({});
-        finish_reply(&mut reply, &build_request(&d, &json!({})).unwrap());
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
         assert_eq!(reply["bounceLight"], "done", "shaded with bounce light on");
         let mut reply = json!({});
-        finish_reply(&mut reply, &build_request(&d, &json!({"bounceLight": false})).unwrap());
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster", "bounceLight": false})).unwrap());
         assert_eq!(reply["bounceLight"], "off", "bounce light off");
         let mut reply = json!({});
-        finish_reply(&mut reply, &build_request(&d, &json!({"style": "technical"})).unwrap());
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster", "style": "technical"})).unwrap());
         assert_eq!(reply["bounceLight"], "off", "a style that takes no grids");
+        let mut reply = json!({});
+        finish_reply(&mut reply, &build_request(&d, &json!({})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "the path tracer reads no grids");
     }
 
     #[test]
