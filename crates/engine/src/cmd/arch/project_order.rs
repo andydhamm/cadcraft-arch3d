@@ -575,8 +575,11 @@ mod tests {
         assert_eq!(names, ["Beta", "Alpha"]);
     }
 
+    /// Two layouts of the test's own, since a fresh drawing already holds the paper space ones: the
+    /// swap is told by their names and their orders, not by a place in a list.
     #[test]
     fn layouts_keep_their_place_behind_the_sheets() {
+        let (first, second) = ("Own One", "Own Two");
         let mut s = session();
         {
             let d = s.doc_mut().unwrap();
@@ -590,17 +593,17 @@ mod tests {
                 }],
                 ..Default::default()
             });
-            let mut a = Layout::new("Layout1", 0);
+            let mut a = Layout::new(first, 0);
             a.tab_order = 5;
-            let mut b = Layout::new("Layout2", 0);
+            let mut b = Layout::new(second, 0);
             b.tab_order = 9;
             d.layouts.push(a);
             d.layouts.push(b);
         }
-        s.execute(ORDER, &json!({"item": "layout:Layout2", "before": "layout:Layout1"})).unwrap();
+        s.execute(ORDER, &json!({"item": format!("layout:{second}"), "before": format!("layout:{first}")})).unwrap();
         let d = s.doc().unwrap();
-        let a = d.layouts.iter().find(|l| l.name == "Layout1").unwrap();
-        let b = d.layouts.iter().find(|l| l.name == "Layout2").unwrap();
+        let a = d.layouts.iter().find(|l| l.name == first).unwrap();
+        let b = d.layouts.iter().find(|l| l.name == second).unwrap();
         assert_eq!(a.tab_order, 9);
         assert_eq!(b.tab_order, 5);
         assert_eq!(d.arch.sheets[0].name, "A1");
