@@ -32,6 +32,7 @@ pub(crate) const LOOK_KEYS: &[&str] = &[
     "focus",
     "film",
     "windowStops",
+    "bounceLight",
 ];
 
 /// `look` command spec.
@@ -499,6 +500,11 @@ pub(crate) fn describe_look(l: &Look) -> Value {
     if let Some(o) = out.as_object_mut().filter(|_| l.window_stops != 0.0) {
         o.insert("windowStops".into(), json!(l.window_stops));
     }
+    if !l.bounce_light {
+        if let Some(o) = out.as_object_mut() {
+            o.insert("bounceLight".into(), json!(false));
+        }
+    }
     if !l.sky.picture_sun {
         out["sky"]["pictureSun"] = json!(false);
     }
@@ -813,6 +819,7 @@ pub(crate) fn apply_look_params_with(
             "focus" => parse_focus(cmd, v, allow_pick, &mut work)?,
             "film" => parse_film(cmd, v, &mut work)?,
             "windowStops" => work.window_stops = num_of(cmd, "windowStops", v)?,
+            "bounceLight" => work.bounce_light = bool_of(cmd, "bounceLight", v)?,
             "nearClip" => match v {
                 Value::Null => work.near_clip = None,
                 _ => work.near_clip = Some(num_of(cmd, "nearClip", v)?),
@@ -1203,6 +1210,24 @@ mod tests {
         assert!(s.execute("look", &json!({"film": {"bloom": 0.1, "glow": 0.5}})).is_err());
         let r = s.execute("look", &json!({"film": {"bloom": 0.1}})).unwrap();
         assert_eq!(r["look"]["film"]["bloom"], json!(0.1));
+    }
+
+    #[test]
+    fn bounce_light_is_on_by_default_and_one_undo_step() {
+        let mut s = Session::new();
+        assert!(s.execute("look", &json!({})).unwrap()["look"].get("bounceLight").is_none(), "told only where it is off");
+        assert!(s.doc().unwrap().arch.look.bounce_light);
+        assert_eq!(s.execute("look", &json!({"bounceLight": false})).unwrap()["look"]["bounceLight"], json!(false));
+        assert!(!s.doc().unwrap().arch.look.bounce_light);
+        for bad in [json!("off"), json!(0), json!(null)] {
+            let e = s.execute("look", &json!({"bounceLight": bad})).unwrap_err().to_string();
+            assert!(e.contains("bounceLight"), "{e}");
+            assert!(!s.doc().unwrap().arch.look.bounce_light, "a refused call changes nothing");
+        }
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.look.bounce_light, "one undo step back to on");
+        s.redo().unwrap();
+        assert!(!s.doc().unwrap().arch.look.bounce_light);
     }
 
     #[test]

@@ -73,7 +73,10 @@ impl Shot {
 }
 
 fn sunny(dir: [f32; 3]) -> Lighting {
-    Lighting { sun: Some(Light { dir, ..Light::DEFAULT }), sun_shadow: true, ..Default::default() }
+    // These tests pin `sun_share` and `room_light` alone: the probe grids are off.
+    let mut look = cadcraft_doc::arch::Look::default();
+    look.bounce_light = false;
+    Lighting { sun: Some(Light { dir, ..Light::DEFAULT }), sun_shadow: true, look, ..Default::default() }
 }
 
 /// Bounds of a wide yard: a texel of the sun's map is about 6 cm there.
@@ -464,9 +467,11 @@ fn metal(roughness: f32) -> MaterialDef {
     MaterialDef { base_color: [0.9, 0.9, 0.9, 1.0], metallic: 1.0, roughness, ..Default::default() }
 }
 
-/// Lit by `sky` alone, exposed so that 4915 nits are white.
+/// Lit by `sky` alone, exposed so that 4915 nits are white. The probe grids are off: these
+/// tests pin `room_light` mirroring, not the grids.
 fn under(sky: Arc<Environment>) -> Lighting {
     let mut l = Lighting { sun: None, environment: Some(sky), ..Default::default() };
+    l.look.bounce_light = false;
     l.look.exposure = cadcraft_doc::arch::ExposureSetting::Manual { ev100: 12.0 };
     l.look.tone_map = cadcraft_doc::arch::ToneMap::None;
     l
