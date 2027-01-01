@@ -190,7 +190,7 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
         let one = |m: &cadcraft_arch::frame::Member| {
             let mut row = json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length });
             if let Some(truss) = &m.truss {
-                row["truss"] = json!(truss);
+                row["truss"] = json!(truss.to_string());
             }
             row
         };
@@ -199,7 +199,7 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
         let mut trusses: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
         for m in frame.members() {
             if let Some(truss) = &m.truss {
-                trusses.entry(truss.clone()).or_default().push(m.key.to_string());
+                trusses.entry(truss.to_string()).or_default().push(m.key.to_string());
             }
         }
         let truss_rows: Vec<Value> = trusses

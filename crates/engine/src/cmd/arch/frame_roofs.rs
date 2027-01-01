@@ -74,7 +74,7 @@ fn system(cmd: &str, p: &Value, key: &str, slot: &mut Option<RoofSystem>) -> Res
         Some(v) if v.is_null() || v.as_str() == Some("rafters") => *slot = None,
         Some(v) => {
             let text = v.as_str().ok_or_else(|| bad(cmd, format!("`{key}` must be rafters or trusses")))?;
-            *slot = Some(RoofSystem::parse(text).map_err(|e| bad(cmd, format!("`{key}`: {e}")))?);
+            *slot = Some(RoofSystem::parse(text).ok_or_else(|| bad(cmd, format!("`{key}` must be rafters or trusses")))?);
         }
     }
     Ok(())
@@ -87,7 +87,7 @@ fn truss_kind(cmd: &str, p: &Value, key: &str, slot: &mut Option<TrussKind>) -> 
         Some(v) if v.is_null() || v.as_str() == Some("auto") => *slot = None,
         Some(v) => {
             let text = v.as_str().ok_or_else(|| bad(cmd, format!("`{key}` must be auto, kingPost, fink, howe, scissor or mono")))?;
-            *slot = Some(TrussKind::parse(text).map_err(|e| bad(cmd, format!("`{key}`: {e}")))?);
+            *slot = Some(TrussKind::parse(text).ok_or_else(|| bad(cmd, format!("`{key}` must be auto, kingPost, fink, howe, scissor or mono")))?);
         }
     }
     Ok(())
@@ -157,13 +157,9 @@ fn roof_row(model: &ArchModel, frame: &HouseFrame, r: &Roof) -> Value {
         }))
     };
     let planes: Vec<Value> = r.planes.iter().enumerate().filter_map(of_plane).collect();
-    let trusses = frame
-        .roof_in(r.id, &every)
-        .iter()
-        .filter(|m| m.truss.is_some())
-        .map(|m| m.truss.as_ref().unwrap())
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
+    let truss_ids: std::collections::BTreeSet<String> =
+        frame.roof_in(r.id, &every).iter().filter_map(|m| m.truss.as_ref().map(|t| t.to_string())).collect();
+    let trusses = truss_ids.len();
     json!({
         "id": roof_label(r.id),
         "rafterSize": frame.usual_rafter(r).unwrap_or(own.rafter.as_ref().unwrap_or(&layout.rafter)).to_string(),
@@ -194,15 +190,17 @@ pub(super) fn notes(frame: &HouseFrame, about: impl Fn(&RoofNote) -> bool) -> Ve
 }
 
 /// What a click of the tool sets on the roof under it.
-const WORDS: [(&str, &str, Value); 7] = [
-    ("Lookouts", "lookouts", json!(true)),
-    ("NOLookouts", "lookouts", json!(false)),
-    ("Ties", "ties", json!(true)),
-    ("NOTies", "ties", json!(false)),
-    ("TRusses", "system", json!("trusses")),
-    ("RAfters", "system", json!("rafters")),
-    ("House", "", Value::Null),
-];
+fn words() -> [(&'static str, &'static str, Value); 7] {
+    [
+        ("Lookouts", "lookouts", json!(true)),
+        ("NOLookouts", "lookouts", json!(false)),
+        ("Ties", "ties", json!(true)),
+        ("NOTies", "ties", json!(false)),
+        ("TRusses", "system", json!("trusses")),
+        ("RAfters", "system", json!("rafters")),
+        ("House", "", Value::Null),
+    ]
+}
 
 /// Says that what a tool has set shows once the house has a frame.
 pub(super) fn say_without_a_frame(s: &mut Session) {
@@ -234,7 +232,8 @@ impl Interactive for RoofsM {
 
     fn prompt(&self, _s: &Session) -> Prompt {
         let message = if self.picked == 0 { "Pick a roof" } else { "Pick the next roof, or press Enter to end" };
-        Prompt::new(message, Accept::POINT).kw(&WORDS.map(|w| w.0)).default(WORDS[self.chosen].0.to_string())
+        let w = words();
+        Prompt::new(message, Accept::POINT).kw(&w.map(|w| w.0)).default(w[self.chosen].0.to_string())
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -247,13 +246,15 @@ impl Interactive for RoofsM {
             Input::Cancel => return Ok(Step::Cancel),
             Input::Enter => return Ok(Step::Done),
             Input::Keyword(k) => {
-                let chosen = WORDS.iter().position(|w| w.0.eq_ignore_ascii_case(&k));
+                let w = words();
+                let chosen = w.iter().position(|w| w.0.eq_ignore_ascii_case(&k));
                 self.chosen = chosen.ok_or_else(|| EngineError::Other("Choose one of the listed settings.".into()))?;
             }
             Input::Point(p) if p.is_finite() => {
                 let id = under(&s.doc()?.arch, p).ok_or_else(|| EngineError::Other("No roof is there. Pick again.".into()))?.id;
                 let mut params = json!({ "ids": [roof_label(id)] });
-                match WORDS[self.chosen] {
+                let w = words();
+                match w[self.chosen] {
                     (_, key, Value::Null) => KEYS.iter().for_each(|k| params[*k] = Value::Null),
                     (_, key, value) => params[key] = value,
                 }
