@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use cadcraft_doc::arch::{ArchId, ProjectRef};
+use cadcraft_doc::arch::{ArchId, ProjectKind, ProjectRef};
 use cadcraft_doc::{Drawing, Space};
 use cadcraft_geom::{Bounds2, Vec2};
 
@@ -22,8 +22,9 @@ pub struct Seen<'a> {
 
 /// What `item` shows, or why it shows nothing (English, a sentence without a full stop).
 pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
-    match item {
-        ProjectRef::PlanView(name) => {
+    match item.kind {
+        ProjectKind::PlanView => {
+            let name = item.name.as_deref().ok_or("no plan view name")?;
             let view = d.arch.plan_view(name).ok_or_else(|| format!("no plan view `{name}`"))?;
             let mut doc = d.clone();
             apply_plan_view(&mut doc, view);
@@ -31,9 +32,10 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             check_window(&window)?;
             Ok(Seen { doc: Cow::Owned(doc), space: Space::Model, window })
         }
-        ProjectRef::Floor(level) => {
+        ProjectKind::Floor => {
+            let level = item.level.ok_or("no floor level")?;
             let mut doc = d.clone();
-            let name = level_name(&doc, *level);
+            let name = level_name(&doc, level);
             let view = doc
                 .arch
                 .plan_view(&name)
@@ -41,26 +43,28 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
                 .or_else(|| doc.arch.plan_views.first())
                 .ok_or("no plan view for this level")?;
             apply_plan_view(&mut doc, view);
-            doc.arch.plan_level = Some(*level);
-            let window = plan_frame(&doc, &view.name, Some(*level));
+            doc.arch.plan_level = Some(level);
+            let window = plan_frame(&doc, &view.name, Some(level));
             check_window(&window)?;
             Ok(Seen { doc: Cow::Owned(doc), space: Space::Model, window })
         }
-        ProjectRef::View(id) | ProjectRef::Schedule(id) => {
+        ProjectKind::View | ProjectKind::Schedule => {
             let window = bounds_of(d, item).ok_or("There is nothing to show yet")?;
             check_window(&window)?;
             Ok(Seen { doc: Cow::Borrowed(d), space: Space::Model, window })
         }
-        ProjectRef::Sheet(name) | ProjectRef::Layout(name) => {
+        ProjectKind::Sheet | ProjectKind::Layout => {
+            let name = item.name.as_deref().ok_or("no sheet or layout name")?;
             let window = cadcraft_render::paper::sheet(d, name).map(|s| s.bounds()).ok_or_else(|| format!("no layout `{name}`"))?;
-            if matches!(item, ProjectRef::Layout(_)) && d.layout(name).map_or(true, |l| l.entities.is_empty()) {
+            if item.kind == ProjectKind::Layout && d.layout(name).map_or(true, |l| l.entities.is_empty()) {
                 return Err("This layout is empty".into());
             }
             check_window(&window)?;
-            Ok(Seen { doc: Cow::Borrowed(d), space: Space::Paper(name.clone()), window })
+            Ok(Seen { doc: Cow::Borrowed(d), space: Space::Paper(name.to_string()), window })
         }
-        ProjectRef::SavedView(name) => {
-            let sv = d.arch.saved_view(name).ok_or_else(|| format!("no saved view `{name}`"))?;
+        ProjectKind::SavedView => {
+            let name = item.name.as_deref().ok_or("no saved view name")?;
+            let sv = d.arch.saved_views.iter().find(|sv| sv.name == name).ok_or_else(|| format!("no saved view `{name}`"))?;
             let window = Bounds2::new(
                 Vec2::new(sv.center[0] - sv.width / 2.0, sv.center[1] - sv.height / 2.0),
                 Vec2::new(sv.center[0] + sv.width / 2.0, sv.center[1] + sv.height / 2.0),
@@ -68,8 +72,9 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             check_window(&window)?;
             Ok(Seen { doc: Cow::Borrowed(d), space: sv.space.clone(), window })
         }
-        ProjectRef::Camera(_) => Err("A camera has a picture of its own".into()),
-        ProjectRef::Framing(name) => {
+        ProjectKind::Camera => Err("A camera has a picture of its own".into()),
+        ProjectKind::Framing => {
+            let name = item.name.as_deref().ok_or("no framing name")?;
             let view = d.arch.plan_view(name).ok_or_else(|| format!("no plan view `{name}`"))?;
             let mut doc = d.clone();
             apply_plan_view(&mut doc, view);
@@ -101,14 +106,16 @@ pub fn same_to_see(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
 
 /// Where a view or a schedule is drawn in the model.
 pub(crate) fn bounds_of(d: &Drawing, item: &ProjectRef) -> Option<Bounds2> {
-    match item {
-        ProjectRef::View(id) => {
-            let v = d.arch.view(*id)?;
+    match item.kind {
+        ProjectKind::View => {
+            let id = item.id?;
+            let v = d.arch.view(id)?;
             let [x0, y0, x1, y1] = v.bounds()?;
             Some(Bounds2::from_points([Vec2::new(x0, y0), Vec2::new(x1, y1)]).expand(1.5))
         }
-        ProjectRef::Schedule(id) => {
-            let b = schedule_extents(d, *id);
+        ProjectKind::Schedule => {
+            let id = item.id?;
+            let b = schedule_extents(d, id);
             if b.is_empty() { None } else { Some(b.expand(0.2)) }
         }
         _ => None,
@@ -145,8 +152,8 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
     nb.arch.active_plan_view = None;
     na.arch.active_camera = None;
     nb.arch.active_camera = None;
-    match item {
-        ProjectRef::PlanView(_) | ProjectRef::Floor(_) | ProjectRef::Framing(_) => {}
+    match item.kind {
+        ProjectKind::PlanView | ProjectKind::Floor | ProjectKind::Framing => {}
         _ => {
             na.arch.plan_level = None;
             nb.arch.plan_level = None;
@@ -158,8 +165,8 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
     nb.arch.plan_layers_kept = false;
     na.arch.project_pins = Vec::new();
     nb.arch.project_pins = Vec::new();
-    na.arch.arch_revision = 0;
-    nb.arch.arch_revision = 0;
+    na.arch_revision = 0;
+    nb.arch_revision = 0;
     na.header = b.header.clone();
     nb.header = b.header.clone();
     na.handseed = 0;
@@ -176,7 +183,7 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
     for v in &mut nb.arch.plan_views {
         v.zoom = None;
     }
-    if !matches!(item, ProjectRef::Camera(_)) {
+    if item.kind != ProjectKind::Camera {
         na.arch.cameras = Vec::new();
         nb.arch.cameras = Vec::new();
     }

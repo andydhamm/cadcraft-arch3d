@@ -68,6 +68,7 @@ pub use cmd::arch::archdetect::propose as archdetect_proposals;
 pub use cmd::arch::level::next_level;
 pub use cmd::arch::look::{effective_look, effective_sun_dir};
 pub use cmd::arch::project_seen::{Seen, same_to_see, seen};
+pub use cmd::arch::project_seen::{Seen, same_to_see, seen};
 /// The app's 3D renderer behind `render` and `sunstudy` (phase 10): the CLI and the desktop app install it.
 pub use cmd::arch::render::{
     FinalMode, IlluminanceRequest, LinearStageParam, MAX_CAMERA_SPP, PathParams, PictureError, PictureFn, PictureStep, RenderHooks, RenderRequest,
