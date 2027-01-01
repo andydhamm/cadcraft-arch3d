@@ -30,8 +30,14 @@ def ill(at, normal=None, **k):
 def path(at, normal=None, **k):
     return ill(at, normal, method='path', spp=1024, bounces=8, **k)
 
+def path4096(at, normal=None, **k):
+    return ill(at, normal, method='path', spp=4096, bounces=8, **k)
+
 def probes_q(at, normal=None, **k):
     return ill(at, normal, method='probes', **k)
+
+def rgb_luminance(rgb):
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 
 def p41_go(cmds, what, **kw):
     rc, rr, so, se = run(cmds, expect_ok=False, **kw)

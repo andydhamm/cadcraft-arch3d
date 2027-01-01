@@ -623,8 +623,9 @@ impl<'a> Solver<'a> {
         let mut weight = [1.0; 3];
         let mut remaining = max_t;
         let mut glass = 0;
-        /// Cosine at the entry face of the pane the ray is inside, or `None` between panes.
-        let mut pane_entry: Option<f64> = None;
+        /// Cosine and normal at the entry face of the pane the ray is inside, or `None` between
+        /// panes. A side face of the thin pane box is passed through untouched.
+        let mut pane_entry: Option<(f64, Vec3)> = None;
         loop {
             count += 1;
             let Some(hit) = self.field.ray_hit(from, dir, remaining) else {
@@ -645,14 +646,26 @@ impl<'a> Solver<'a> {
             if mat.flags & MAT_GLASS != 0 && glass < GLASS_MAX {
                 glass += 1;
                 let cos_i = dir.dot(normal).abs();
+                // A side face of the thin pane box: the ray goes straight on through the pane,
+                // as `bsdf_sample_pane` does for a thin sheet, with no second Fresnel loss.
+                if let Some((_, entry_normal)) = pane_entry {
+                    if entry_normal.dot(normal).abs() < 0.7 {
+                        from = hit.point + dir * OFFSET;
+                        remaining = (remaining - hit.distance - OFFSET).max(0.0);
+                        if remaining <= 0.0 {
+                            return (Traced::Escape { weight }, count);
+                        }
+                        continue;
+                    }
+                }
                 let cos = match pane_entry.take() {
                     // The second face of the pane the ray entered: the refracted cosine.
-                    Some(entry) if hit.distance <= 0.03 => {
+                    Some((entry, _)) if hit.distance <= 0.03 => {
                         let ior = if mat.ior >= 1.0 { f64::from(mat.ior) } else { 1.5 };
                         (1.0 - (1.0 - entry * entry).max(0.0) / (ior * ior)).max(0.0).sqrt()
                     }
                     _ => {
-                        pane_entry = Some(cos_i);
+                        pane_entry = Some((cos_i, normal));
                         cos_i
                     }
                 };
@@ -675,11 +688,17 @@ impl<'a> Solver<'a> {
             let albedo = [f64::from(mat.albedo[0]), f64::from(mat.albedo[1]), f64::from(mat.albedo[2])];
             // The room is on the side the ray came from: along the normal, in growing steps.
             // A face in the wall plane (a header's underside) never leaves the wall that way, so
-            // only then step back along the ray, which came from the room.
-            let room = ROOM_STEPS
-                .iter()
-                .find_map(|step| self.room_at(hit.point + normal * *step))
-                .or_else(|| ROOM_STEPS.iter().find_map(|step| self.room_at(hit.point - dir * *step)));
+            // only then step back along the ray, which came from the room. A hit beyond glass
+            // (through a window) is outside: one small step along the normal only, so the outer
+            // face of the wall is not mistaken for the room behind it.
+            let room = if glass > 0 {
+                self.room_at(hit.point + normal * ROOM_STEPS[0])
+            } else {
+                ROOM_STEPS
+                    .iter()
+                    .find_map(|step| self.room_at(hit.point + normal * *step))
+                    .or_else(|| ROOM_STEPS.iter().find_map(|step| self.room_at(hit.point - dir * *step)))
+            };
             let (direct, albedo) = match self.options.hit_light {
                 Some(hook) => hook(albedo),
                 None => {

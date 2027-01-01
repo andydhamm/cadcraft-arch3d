@@ -15,14 +15,25 @@ def quotient(rows, method):
         fail(f"{method} reply gives rgb with blue > 0: {r}")
     return rgb[0] / rgb[2], r
 
-rr = p41_go(R_SETUP + WHITE + [path([0.6, 3.8, 1.2], [0, -1, 0], seed=1), probes_q([0.6, 3.8, 1.2], [0, -1, 0])], "white walls")
+def whole_light(r, what):
+    rgb = r.get('rgb')
+    if not isinstance(rgb, list) or len(rgb) != 3:
+        fail(f"{what}: rgb is the whole light: {r}")
+    if abs(rgb_luminance(rgb) - num(r.get('lux'), what + ' lux')) > 0.01 * num(r.get('lux'), what + ' lux'):
+        fail(f"{what}: rgb's luminance equals lux: {rgb_luminance(rgb)} vs {r['lux']}")
+
+rr = p41_go(R_SETUP + WHITE + [path([0.6, 3.8, 1.2], [0, -1, 0], seed=1), probes_q([0.6, 3.8, 1.2], [0, -1, 0], bounces=8)], "white walls")
 qw, rw = quotient(rr, 'path')
 qbw, pbw = quotient(rr, 'probes')
+whole_light(pbw, "probes white")
 if not (2.8 <= qw <= 3.8):
     fail(f"white walls: path red over blue is 3.3 (tried): {rw}")
-rr = p41_go(R_SETUP + WHITE + [RED, path([0.6, 3.8, 1.2], [0, -1, 0], seed=1), probes_q([0.6, 3.8, 1.2], [0, -1, 0])], "w3 red")
+if abs(qbw - qw) > 0.25 * qw:
+    fail(f"white walls: probes red over blue {qbw:.3f} is within 25 % of path's {qw:.3f}")
+rr = p41_go(R_SETUP + WHITE + [RED, path([0.6, 3.8, 1.2], [0, -1, 0], seed=1), probes_q([0.6, 3.8, 1.2], [0, -1, 0], bounces=8)], "w3 red")
 qr, rr_ = quotient(rr, 'path')
 qbr, pbr = quotient(rr, 'probes')
+whole_light(pbr, "probes red")
 if not (3.9 <= qr <= 5.0):
     fail(f"w3 red: path red over blue is 4.4 (tried): {rr_}")
 if qbr < 1.15 * qbw:
