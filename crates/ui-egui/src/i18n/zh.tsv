@@ -2309,3 +2309,7 @@ menu	View	视图
 	Not a number.	不是一个数字。
 	Enter x, y.	输入 x、y。
 	List Project Items	列出项目条目
+	Open Project Item	打开项目条目
+	Rename Project Item	重命名项目条目
+	Delete Project Item	删除项目条目
+	Place on Sheet	放置到图纸
