@@ -5064,6 +5064,90 @@ pub(crate) mod tests {
         }
     }
 
+    /// The kitchen sample's first frame and the time until its light is there, release only:
+    /// `CADCRAFT_C3_MEASURE=1 cargo test --release -p cadcraft-ui-egui --lib kitchen_c3_measure -- --nocapture`.
+    /// Before is the flat first frame the window showed before the grids came beside it; after is the
+    /// same first frame with the grids solving beside the window.
+    #[test]
+    fn kitchen_c3_measure() {
+        if std::env::var_os("CADCRAFT_C3_MEASURE").is_none() {
+            return;
+        }
+        let Some((device, queue)) = test_device() else { return };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/arch3d/samples/kitchen/kitchen.json");
+        let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut session = Session::empty();
+        session.new_drawing(true);
+        for step in steps.as_array().unwrap() {
+            let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+            if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                continue;
+            }
+            let _ = session.execute(cmd, params);
+        }
+        let m = session.state().expect("session state").doc.arch.clone();
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v[v.len() / 2]
+        };
+        let mut before = Vec::new();
+        let mut first = Vec::new();
+        let mut until = Vec::new();
+        for _ in 0..5 {
+            let mut rig = Rig::new(device.clone(), queue.clone(), SMALL);
+            let mut pane = Pane3d::new();
+            pane.available = true;
+            pane.sync_doc(1, 1, Some(&m));
+            let scene = std::sync::Arc::new(pane.scene().expect("a scene").clone());
+            let mut flat = cadcraft_render3d::Lighting::default();
+            flat.look.bounce_light = false;
+            let key = pane.scene_key();
+            let start = std::time::Instant::now();
+            rig.frame(&pane.callback(scene.clone(), key, SMALL, flat));
+            before.push(start.elapsed().as_secs_f64());
+
+            let mut rig = Rig::new(device.clone(), queue.clone(), SMALL);
+            let mut pane = slow_pane(true);
+            let start = std::time::Instant::now();
+            step(&mut pane, &mut rig, (1, 1), &m);
+            first.push(start.elapsed().as_secs_f64());
+            while pane.loading().is_some() {
+                step(&mut pane, &mut rig, (1, 1), &m);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            until.push(start.elapsed().as_secs_f64());
+        }
+        let scene = cadcraft_arch3d::Scene3d::build(&m);
+        let lighting = cadcraft_render3d::Lighting::default();
+        let mut one = Vec::new();
+        let mut eight = Vec::new();
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            let _ = cadcraft_render3d::probes::solve_grids(&scene, &lighting, &cadcraft_render3d::probes::ProbeOptions { threads: 1, ..Default::default() }, 1);
+            one.push(start.elapsed().as_secs_f64());
+            let start = std::time::Instant::now();
+            let _ = cadcraft_render3d::probes::solve_grids(&scene, &lighting, &cadcraft_render3d::probes::ProbeOptions { threads: 8, ..Default::default() }, 8);
+            eight.push(start.elapsed().as_secs_f64());
+        }
+        eprintln!("C3 kitchen first frame before (flat) median {:.3}s; after (grids beside) median {:.3}s", median(before), median(first));
+        eprintln!("C3 kitchen until light beside the window median {:.3}s", median(until));
+        eprintln!("C3 kitchen grids solve 1 thread median {:.3}s; 8 threads median {:.3}s", median(one), median(eight));
+        // Without threads the frames do the grids work themselves: the longest one.
+        let mut worst: f64 = 0.0;
+        for _ in 0..5 {
+            let mut rig = Rig::new(device.clone(), queue.clone(), SMALL);
+            let mut pane = slow_pane(false);
+            step(&mut pane, &mut rig, (1, 1), &m);
+            while pane.loading().is_some() {
+                let start = std::time::Instant::now();
+                step(&mut pane, &mut rig, (1, 1), &m);
+                worst = worst.max(start.elapsed().as_secs_f64());
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        eprintln!("C3 kitchen longest frame without threads (grids progressing) {:.3}s", worst);
+    }
+
     /// An edit takes back what nobody has begun: what waits in the queue is what the house needs now, once.
     #[test]
     fn orders_of_earlier_edits_do_not_pile_up() {

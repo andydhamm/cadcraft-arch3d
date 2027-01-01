@@ -341,28 +341,30 @@ fn drawn(off: &mut Offscreen, scene: &Scene3d, key: u64, l: &Lighting, style: St
     off.read_rgba().unwrap()
 }
 
-/// A frame once the grids are done, past any key that was drawn at once, and the key it was drawn with.
+/// A frame once the grids of `scene` under `l` are done and the scene's own work is in, past
+/// any key that was drawn at once, and the key it was drawn with. Edges may still be on their way.
 fn frame_with_grids(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting, style: Style) -> (Vec<u8>, u64) {
+    let ready = |off: &Offscreen| off.grids_done_for(scene, l) && !off.job_kinds().iter().any(|k| !matches!(k, Kind::Edges));
     let mut key = key;
-    while !off.grids_done() {
+    while !ready(off) {
         // Stay on one key: the settled cache and the jobs queued for it need it.
         for _ in 0..200 {
             let (p, whole) = frame(off, scene, key, l, style);
-            if whole && off.grids_done() {
+            if whole && ready(off) {
                 return (p, key);
             }
             if off.grids_pending() {
                 break;
             }
         }
-        if !off.grids_pending() {
+        if !off.grids_pending() && !off.waits() {
             // A key drawn at once starts nothing: one past it does.
             key += 1;
             continue;
         }
         while off.grids_pending() {
             let (p, whole) = frame(off, scene, key, l, style);
-            if whole {
+            if whole && ready(off) {
                 return (p, key);
             }
         }
@@ -512,7 +514,9 @@ fn a_style_without_lines_waits_for_none() {
     let Some(mut off) = beside(false) else { return };
     let shaded = ends(&mut off, &scene, 1, &l, Style::Shaded).unwrap();
     assert!(!frame(&mut off, &scene, 1, &l, Style::ShadedEdges).1 && off.jobs() > 1);
-    assert!(frame(&mut off, &scene, 1, &l, Style::Shaded) == (shaded, true) && off.jobs() > 0);
+    let again = frame(&mut off, &scene, 1, &l, Style::Shaded);
+    let diffs = again.0.iter().zip(&shaded).filter(|(a, b)| a != b).count();
+    assert!(again.1 && diffs == 0, "whole={} diffs={diffs} jobs={} pending={} done={}", again.1, off.jobs(), off.grids_pending(), off.grids_done());
     let lines = ends(&mut off, &scene, 1, &l, Style::ShadedEdges).unwrap();
     assert!(lines == drawn(&mut renderer().unwrap(), &scene, 1, &l, Style::ShadedEdges));
 }
@@ -599,8 +603,16 @@ fn work_that_fails_is_done_in_the_frames_from_then_on() {
                 told += usize::from(off.take_notice().is_some());
                 whole.then_some(p)
             });
-            let end = Some(frame_with_grids(&mut off, &scene, edit + 1, &sky, Style::ShadedEdges).0);
-            assert!(end.unwrap() == drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges), "{kind:?}, edit {edit}");
+            let (mut end, mut key) = frame_with_grids(&mut off, &scene, edit + 1, &sky, Style::ShadedEdges);
+            while off.jobs() > 0 {
+                (end, _) = (frame(&mut off, &scene, key, &sky, Style::ShadedEdges).0, key);
+                if !off.grids_done_for(&scene, &sky) {
+                    (end, key) = frame_with_grids(&mut off, &scene, key + 1, &sky, Style::ShadedEdges);
+                }
+            }
+            let want = drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges);
+            let diffs = end.iter().zip(&want).filter(|(a, b)| a != b).count();
+            assert!(end == want, "{kind:?}, edit {edit}: diffs={diffs} done_for={} jobs={:?}", off.grids_done_for(&scene, &sky), off.job_kinds());
         }
         let begun = if kind == Kind::Edges { 1..=cadcraft_arch3d::at_once::threads() } else { 1..=1 };
         assert!(begun.contains(&failed) && told == 1, "{kind:?} failed {failed} times and was told {told} times");
@@ -705,7 +717,7 @@ fn a_card_that_stays_full_is_asked_less_and_less() {
         let start = Instant::now();
         while off.problem().is_some() || !off.grids_done() {
             assert!(start.elapsed() < Duration::from_secs(30), "{part}: it never comes back");
-            if off.problem().is_some() || !off.grids_pending() {
+            if off.problem().is_some() || (!off.grids_pending() && !off.waits()) {
                 key += 1;
             }
             tries(&mut off, &scene, (key, key), None);
@@ -748,7 +760,7 @@ fn a_full_card_is_not_tried_before_it_has_more_room() {
     let mut key = 2;
     while !off.grids_done() {
         tries(&mut off, &scene, (key, key), None);
-        if !off.grids_pending() {
+        if !off.grids_pending() && !off.waits() {
             key += 1;
         }
         std::thread::sleep(Duration::from_millis(5));

@@ -265,7 +265,7 @@ pub(crate) struct Beside {
     /// The probe grids being solved, and what of them has been shown.
     grids: Option<GridsState>,
     /// The last scene asked about for grids, and its content key: the key is hashed once per scene.
-    grids_of: Option<((u64, usize), u64)>,
+    grids_of: Option<((u64, u64, usize), u64)>,
     /// The key the grids job was begun for, while it runs or has finished.
     grids_key: Option<GridKey>,
     /// Bumped when a new key takes the grids job's place; the job checks it each step.
@@ -655,7 +655,7 @@ impl Offscreen {
             let settled = self.settle_with(&mut beside, scene, (key, drawing), ground, metered);
             // The grids start only when the scene is whole: the meter's field has landed with it.
             if settled.whole && lighting.look.bounce_light && beside.failed.is_none() {
-                self.start_grids(&mut beside, scene, lighting);
+                self.start_grids(&mut beside, scene, key, lighting);
             }
             settled
         };
@@ -949,11 +949,11 @@ impl Offscreen {
 
     /// Begin solving the probe grids of a whole `scene` beside the window, when they are wanted
     /// and not already begun for this scene and light. A new key stops the old job at once.
-    fn start_grids(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, lighting: &Lighting) {
+    fn start_grids(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, key: u64, lighting: &Lighting) {
         if beside.refused.contains(&Kind::Grids) {
             return;
         }
-        let of = (scene.revision, scene.meshes.len());
+        let of = (key, scene.revision, scene.meshes.len());
         let content = match beside.grids_of {
             Some((known, content)) if known == of => content,
             _ => crate::probes::scene_key(scene),
@@ -1031,6 +1031,12 @@ impl Offscreen {
     /// The grids of the last whole scene are done.
     pub(crate) fn grids_done(&self) -> bool {
         self.beside.as_ref().is_some_and(|b| b.grids.as_ref().is_some_and(|g| g.done))
+    }
+
+    /// The grids that are done are for `scene` under `lighting`.
+    pub(crate) fn grids_done_for(&self, scene: &Scene3d, lighting: &Lighting) -> bool {
+        let key = (crate::probes::scene_key(scene), crate::probes::light_key(lighting));
+        self.beside.as_ref().is_some_and(|b| b.grids.as_ref().is_some_and(|g| g.done && g.key == key))
     }
 
     /// The kinds of the jobs still queued.
