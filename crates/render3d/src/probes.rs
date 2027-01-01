@@ -202,13 +202,17 @@ pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions,
     solver.run(threads)
 }
 
+/// What probe grids were solved for: `scene_key` and `light_key`.
+pub(crate) type GridKey = (u64, u64);
+
 /// What a step of a [`GridJob`] finished: one room's grid after one pass, the rooms' joining
-/// (computed once the traces are in), or the end.
+/// (computed once the traces are in), or the end. The key drops a parcel of a scene that is no
+/// longer the one asked for.
 #[derive(Clone, Debug)]
 pub(crate) enum GridParcel {
-    Room(usize, u32, RoomGrid),
-    Shape(Vec<Vec<usize>>),
-    Done,
+    Room(GridKey, usize, u32, RoomGrid),
+    Shape(GridKey, Vec<Vec<usize>>),
+    Done(GridKey),
 }
 
 /// A hash of what of `scene` the grids depend on: the geometry, what every material sends back and lets
@@ -1411,6 +1415,7 @@ impl Solver {
 /// pass is sent as its own parcel. The finished grids are the same numbers as `solve_grids` to the
 /// bit: a pass reads only the traces and the pass before it, whatever the order of the steps.
 pub(crate) struct GridJob {
+    key: GridKey,
     scene: Arc<Scene3d>,
     lighting: Arc<Lighting>,
     options: ProbeOptions,
@@ -1446,13 +1451,14 @@ enum GridPhase {
 
 impl GridJob {
     pub(crate) fn new(
+        key: GridKey,
         scene: Arc<Scene3d>,
         lighting: Arc<Lighting>,
         options: ProbeOptions,
         generation: Arc<AtomicUsize>,
         own: usize,
     ) -> Self {
-        GridJob { scene, lighting, options, generation, own, panic_next: false, state: None }
+        GridJob { key, scene, lighting, options, generation, own, panic_next: false, state: None }
     }
 
     /// Whether a newer job has taken this one's place.
@@ -1472,7 +1478,7 @@ impl GridJob {
         }
         if self.state.is_none() {
             let Some(mut solver) = Solver::build_arc(self.scene.clone(), self.lighting.clone(), self.options.clone()) else {
-                return (Some(GridParcel::Done), false);
+                return (Some(GridParcel::Done(self.key)), false);
             };
             if self.options.hit_light.is_none() {
                 let (patches, rays) = solver.patches();
@@ -1529,7 +1535,7 @@ impl GridJob {
                     let shape = joining(&state.traces);
                     state.next = state.solver.grids.clone();
                     state.phase = GridPhase::Pass;
-                    return (Some(GridParcel::Shape(shape)), true);
+                    return (Some(GridParcel::Shape(self.key, shape)), true);
                 };
                 state.next_job += 1;
                 let (trace, rays) = state.solver.trace_probe(grid_index, centre);
@@ -1544,7 +1550,7 @@ impl GridJob {
                     // The pass is complete: on to the next, or done, as `run` does.
                     let settled = state.pass > 0 && state.current.iter().zip(&state.next).all(|(a, b)| a.settled(b));
                     if settled || state.pass >= state.solver.options.bounces {
-                        return (Some(GridParcel::Done), false);
+                        return (Some(GridParcel::Done(self.key)), false);
                     }
                     state.current = std::mem::replace(&mut state.next, state.solver.grids.clone());
                     state.pass += 1;
@@ -1558,7 +1564,7 @@ impl GridJob {
                 }
                 if state.probe >= state.solver.grids[state.room].usable.len() {
                     state.next[state.room].fill();
-                    let parcel = GridParcel::Room(state.room, state.pass, state.next[state.room].clone());
+                    let parcel = GridParcel::Room(self.key, state.room, state.pass, state.next[state.room].clone());
                     state.room += 1;
                     state.probe = 0;
                     return (Some(parcel), true);
@@ -2156,7 +2162,7 @@ mod tests {
         let options = ProbeOptions { bounces: 4, threads: 1, hit_light: Some(hook) };
         let (want, _) = solve_grids(&scene, &lighting, &options, 1);
         assert!(!want.is_empty(), "the box has a grid");
-        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0);
+        let mut job = GridJob::new((0, 0), Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0);
         let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
         let (mut steps, mut parcels, mut shaped) = (0, 0, false);
         loop {
@@ -2164,11 +2170,11 @@ mod tests {
             steps += 1;
             assert!(steps < 10_000, "the job never ends");
             match parcel {
-                Some(GridParcel::Shape(_)) => {
+                Some(GridParcel::Shape(_, _)) => {
                     shaped = true;
                     parcels += 1;
                 }
-                Some(GridParcel::Room(room, pass, grid)) => {
+                Some(GridParcel::Room(_, room, pass, grid)) => {
                     parcels += 1;
                     if let Some(slot) = got.iter_mut().find(|(r, _, _)| *r == room) {
                         assert!(pass > slot.1, "a room's passes come in order");
@@ -2177,7 +2183,7 @@ mod tests {
                         got.push((room, pass, grid));
                     }
                 }
-                Some(GridParcel::Done) => break,
+                Some(GridParcel::Done(_)) => break,
                 None => {}
             }
             assert!(more, "more was said false before the end");
