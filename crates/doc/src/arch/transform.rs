@@ -68,7 +68,7 @@ impl Placing {
     /// Turn `o`'s hand to a wall that ran along `was` and now runs along `now`: the hinge stays at
     /// the jamb and the swing on the side the transform takes them to.
     pub fn opening(&self, o: &mut Opening, was: Vec2, now: Vec2) {
-        if self.runs_back(was, now) {
+        if self.mirror || self.runs_back(was, now) {
             o.hinge = if o.hinge == Hinge::Left { Hinge::Right } else { Hinge::Left };
         }
         if self.changes_side(was, now) {
@@ -766,7 +766,7 @@ mod tests {
             Opening::new(ArchId(0), 1.0, 0.9, 2.1, OpeningKind::Door),
             Opening::new(ArchId(0), 2.0, 0.9, 2.1, OpeningKind::Door),
         ])));
-        o.corner = Some(Box::new(CornerWindow { other: ArchId(3), end: WallEnd::Start, post: 0.0 }));
+        o.corner = Some(Box::new(CornerWindow { other: ArchId(3), end: WallEnd::Start, ..CornerWindow::default() }));
         let placing = Placing::new(&Mat3::scale(-1.0, 1.0)).expect("placing");
         placing.opening(&mut o, Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
         assert!(o.joined.is_none());
