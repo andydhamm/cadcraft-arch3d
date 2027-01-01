@@ -4095,4 +4095,147 @@ mod tests {
             assert!(elapsed.as_secs_f64() * 1000.0 <= 12.0, "room_groups took {elapsed:?}");
         }
     }
+
+    /// A partition house: two rooms side by side, a partition wall from
+    /// `partition.0` to `partition.1` along y, of `height`, with an
+    /// optional opening (kind, sill, height) in it.
+    fn partition_house(partition: (f64, f64), height: f64, opening: Option<(cadcraft_doc::arch::OpeningKind, f64, f64)>) -> Scene3d {
+        use cadcraft_doc::ArchModel;
+        use cadcraft_doc::arch::{Level, Opening, Room, Wall};
+        let mut m = ArchModel::default();
+        let corners = [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]];
+        for i in 0..4 {
+            let mut w = Wall::new(Vec2::new(corners[i][0], corners[i][1]), Vec2::new(corners[(i + 1) % 4][0], corners[(i + 1) % 4][1]), 0.2);
+            w.height = 2.4;
+            m.push_wall(w);
+        }
+        let mut partition = Wall::new(Vec2::new(3.0, partition.0), Vec2::new(3.0, partition.1), 0.2);
+        partition.height = height;
+        m.push_wall(partition);
+        m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        if let Some((kind, sill, height)) = opening {
+            let mut o = Opening::new(ArchId(4), 1.4, 0.9, height, kind);
+            o.sill = sill;
+            m.push_opening(o);
+        }
+        for (id, (x0, x1)) in [(10u32, (0.1, 2.9)), (11, (3.1, 5.9))] {
+            let poly = [[x0, 0.1], [x1, 0.1], [x1, 3.9], [x0, 3.9]].map(|p| Vec2::new(p[0], p[1])).to_vec();
+            m.rooms.push(Room { id: ArchId(id), polygon: poly, ..Default::default() });
+        }
+        Scene3d::build(&m)
+    }
+
+    /// The partition of `scene` is `expected`, and what the probes see
+    /// joins only rooms of one group.
+    fn assert_partition(scene: &Scene3d, expected: Vec<Vec<u32>>) {
+        let got: Vec<Vec<u32>> = room_groups(scene).iter().map(|g| g.iter().map(|r| r.0).collect()).collect();
+        assert_eq!(got, expected, "partition");
+        let lighting = sun_lighting([0.0, -0.5, 0.866]);
+        let solver = Solver::build(scene, &lighting, &ProbeOptions::default()).expect("a solver for the joining check");
+        let (traces, _) = solver.trace_all(1);
+        let joined: Vec<Vec<u32>> = joining(&traces).into_iter().map(|g| g.into_iter().map(|i| solver.grids[i].room.0).collect()).collect();
+        for j in &joined {
+            assert!(expected.iter().any(|g| j.iter().all(|r| g.contains(r))), "probes join {j:?} across drawing groups {expected:?}");
+        }
+    }
+
+    #[test]
+    fn groups_by_what_joins_them() {
+        use cadcraft_doc::arch::OpeningKind;
+        // A cased opening: a hole with no frame, leaf or glass.
+        assert_partition(&partition_house((0.0, 4.0), 2.4, Some((OpeningKind::CasedOpening, 0.0, 2.1))), vec![vec![10, 11]]);
+        // A pass-through: the hole starts above a counter.
+        assert_partition(&partition_house((0.0, 4.0), 2.4, Some((OpeningKind::CasedOpening, 1.0, 1.1))), vec![vec![10, 11]]);
+        // A half wall: open above it.
+        assert_partition(&partition_house((0.0, 4.0), 1.0, None), vec![vec![10, 11]]);
+        // A wall shorter than the room: open beside its end.
+        assert_partition(&partition_house((0.0, 2.0), 2.4, None), vec![vec![10, 11]]);
+        // A solid wall separates.
+        assert_partition(&partition_house((0.0, 4.0), 2.4, None), vec![vec![10], vec![11]]);
+    }
+
+    /// A box mesh from (x0, y0, z0) to (x1, y1, z1).
+    fn box_mesh(material: &str, object: u32, from: [f64; 3], to: [f64; 3]) -> crate::types::Mesh {
+        let mut mesh = crate::types::Mesh::new(material, ArchId(object));
+        mesh.positions = [
+            [from[0], from[1], from[2]],
+            [to[0], from[1], from[2]],
+            [to[0], to[1], from[2]],
+            [from[0], to[1], from[2]],
+            [from[0], from[1], to[2]],
+            [to[0], from[1], to[2]],
+            [to[0], to[1], to[2]],
+            [from[0], to[1], to[2]],
+        ]
+        .iter()
+        .map(|p| p.map(|v| v as f32))
+        .collect();
+        mesh.indices = [[0, 1, 5, 0, 5, 4], [1, 2, 6, 1, 6, 5], [2, 3, 7, 2, 7, 6], [3, 0, 4, 3, 4, 7], [4, 5, 6, 4, 6, 7], [0, 3, 2, 0, 2, 1]]
+            .iter()
+            .flat_map(|t| t.iter().copied())
+            .collect();
+        mesh
+    }
+
+    fn rect_space(id: u32, x0: f64, y0: f64, x1: f64, y1: f64, low: f64, ceiling: f64) -> Space {
+        Space {
+            room: ArchId(id),
+            edges: vec![[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]],
+            low,
+            ceiling: [0.0, 0.0, ceiling],
+        }
+    }
+
+    /// Two storeys over one plan, with a stair when `stair` is set.
+    fn stacked_scene(stair: bool) -> Scene3d {
+        let mut scene = Scene3d { ..Default::default() };
+        scene.spaces = vec![
+            rect_space(10, 0.1, 0.1, 5.9, 3.9, 0.0, 2.4),
+            rect_space(11, 0.1, 0.1, 5.9, 3.9, 2.4, 4.8),
+        ];
+        scene.meshes = vec![
+            box_mesh("floor-wood", 10, [0.0, 0.0, -0.15], [6.0, 4.0, 0.0]),
+            box_mesh("floor-wood", 11, [0.0, 0.0, 2.4], [6.0, 4.0, 2.55]),
+            box_mesh("ceiling", 11, [0.0, 0.0, 4.8], [6.0, 4.0, 4.95]),
+            box_mesh("wall", 0, [0.0, -0.1, 0.0], [6.0, 0.1, 4.8]),
+            box_mesh("wall", 1, [5.9, 0.0, 0.0], [6.1, 4.0, 4.8]),
+            box_mesh("wall", 2, [0.0, 3.9, 0.0], [6.0, 4.1, 4.8]),
+            box_mesh("wall", 3, [-0.1, 0.0, 0.0], [0.1, 4.0, 4.8]),
+        ];
+        if stair {
+            scene.meshes.push(box_mesh("stair", 12, [4.0, 0.0, 0.0], [5.5, 2.0, 2.4]));
+        }
+        scene
+    }
+
+    /// Two rooms at different levels, a partition wall of `wall_height`.
+    fn split_level_scene(wall_height: f64) -> Scene3d {
+        let mut scene = Scene3d { ..Default::default() };
+        scene.spaces = vec![
+            rect_space(10, 0.1, 0.1, 2.9, 3.9, 0.0, 2.4),
+            rect_space(11, 3.1, 0.1, 5.9, 3.9, 1.2, 3.6),
+        ];
+        scene.meshes = vec![
+            box_mesh("floor-wood", 10, [0.0, 0.0, -0.15], [6.0, 4.0, 0.0]),
+            box_mesh("floor-wood", 11, [0.0, 0.0, 1.05], [6.0, 4.0, 1.2]),
+            box_mesh("wall", 0, [0.0, -0.1, 0.0], [6.0, 0.1, 3.6]),
+            box_mesh("wall", 1, [5.9, 0.0, 0.0], [6.1, 4.0, 3.6]),
+            box_mesh("wall", 2, [0.0, 3.9, 0.0], [6.0, 4.1, 3.6]),
+            box_mesh("wall", 3, [-0.1, 0.0, 0.0], [0.1, 4.0, 3.6]),
+            box_mesh("wall", 4, [2.9, 0.0, 0.0], [3.1, 4.0, wall_height]),
+        ];
+        scene
+    }
+
+    #[test]
+    fn groups_by_stairs_storeys_and_split_levels() {
+        // A stair through a hole in the floor.
+        assert_partition(&stacked_scene(true), vec![vec![10, 11]]);
+        // A room open to the one above, no stair.
+        assert_partition(&stacked_scene(false), vec![vec![10, 11]]);
+        // A split level with the wall below the upper room's floor: open.
+        assert_partition(&split_level_scene(1.8), vec![vec![10, 11]]);
+        // A split level with a wall to the upper ceiling: separate.
+        assert_partition(&split_level_scene(3.6), vec![vec![10], vec![11]]);
+    }
 }
