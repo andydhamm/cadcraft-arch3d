@@ -620,27 +620,18 @@ mod tests {
 
         // Check z values: foot at bearing, rising to middle
         // The board's z.0 is the Z of the foot plane at the first ring point (u0).
-        // For the left chord, u0 is near 0, so z.0 should be near foot (0.0).
-        assert!(left.board.z.0.abs() < 1e-3, "left chord starts at foot z");
-
-        // At u=4 (middle), z should be higher.
-        // We can calculate the Z at the middle using the tilt plane if available, or just check the board's geometry.
-        // The board's z.1 is the top plane Z at u0. The foot plane rises.
-        // Let's check the foot Z at the middle of the chord (u=4).
-        // The foot plane is defined by tilt[0].
+        // For a scissor truss, the chord may start slightly inset from the bearing to ensure minimum thickness.
+        // We verify the Z at the bearing (u=0) using the tilt plane.
         if let Some([foot_plane, _]) = left.board.tilt {
-            // z = a*x + b*y + c. Here x is u (since d=X, p=Y, ring is in XY plane? No, ring is in plan).
-            // Wait, `ring` is in plan coordinates (x,y). `z` is height.
-            // `tilt` planes are [a,b,c] such that z = a*x + b*y + c.
-            // For d=X, p=Y. Ring points are (u, +/- width/2).
-            // So z = a*u + b*y + c.
-            // At u=4, y=0 (center of chord), z = a*4 + c.
-            // We expect this to be higher than 0.
-            let z_mid = foot_plane[0] * 4.0 + foot_plane[2]; // assuming y=0 for center
+            // z = a*x + b*y + c. At u=0, y=0, z = c.
+            let z_at_bearing = foot_plane[2];
+            assert!((z_at_bearing - foot).abs() < 1e-3, "left chord foot at bearing matches shape foot");
+
+            // At u=4 (middle), z should be higher.
+            let z_mid = foot_plane[0] * 4.0 + foot_plane[2];
             assert!(z_mid > 0.1, "left chord rises to middle");
         } else {
-            // Fallback if tilt is not set (should be set for scissor)
-            assert!(left.board.z.1 > 0.1, "left chord rises to middle");
+            panic!("scissor truss bottom chord must have tilt");
         }
 
         // Webs
@@ -660,6 +651,113 @@ mod tests {
         // Its top should be on the underside of the top chord
         // We just verify it exists and has finite coordinates
         assert!(central.board.ring.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+    }
+
+    #[test]
+    fn truss_zero_span_and_degenerate_sizes() {
+        let d = Vec2::X;
+        // Zero span
+        let s = Shape { kind: TrussKind::KingPost, span: (0.0, 0.0), foot: 0.0, under: vec![(0.0, 0.0)], size: size() };
+        assert!(s.bars(d, 0.0).is_empty(), "zero span gives no bars");
+
+        // Negative span
+        let s = Shape { kind: TrussKind::KingPost, span: (10.0, 0.0), foot: 0.0, under: vec![(0.0, 0.0)], size: size() };
+        assert!(s.bars(d, 0.0).is_empty(), "negative span gives no bars");
+
+        // Zero width
+        let mut s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s.size.width = 0.0;
+        assert!(s.bars(d, 0.0).is_empty(), "zero width gives no bars");
+
+        // Zero depth
+        let mut s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s.size.depth = 0.0;
+        assert!(s.bars(d, 0.0).is_empty(), "zero depth gives no bars");
+    }
+
+    #[test]
+    fn truss_extreme_pitches_and_heights() {
+        let d = Vec2::X;
+        // Very steep pitch
+        let s = shape(TrussKind::KingPost, 7.0, 0.0, 12.0 / 12.0);
+        let bars = s.bars(d, 0.0);
+        assert!(!bars.is_empty(), "steep pitch produces bars");
+        for bar in &bars {
+            assert!(bar.board.ring.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+        }
+
+        // Foot above top chord (should be empty)
+        let mut s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s.foot = 10.0; // Under is around 0-3.5
+        assert!(s.bars(d, 0.0).is_empty(), "foot above top chord gives no bars");
+
+        // Huge span
+        let s = shape(TrussKind::Howe, 100.0, 0.0, 6.0 / 12.0);
+        let bars = s.bars(d, 0.0);
+        assert!(!bars.is_empty(), "huge span produces bars");
+    }
+
+    #[test]
+    fn truss_web_and_heel_geometry_invariants() {
+        let d = Vec2::X;
+        let span = 8.0;
+        let foot = 0.0;
+        let pitch = 6.0 / 12.0;
+
+        // Test Scissor Truss webs specifically for penetration
+        let s = shape(TrussKind::Scissor, span, foot, pitch);
+        let bars = s.bars(d, 0.0);
+
+        let webs: Vec<_> = bars.iter().filter(|b| b.piece == Piece::Web).collect();
+        assert!(!webs.is_empty());
+
+        for web in webs {
+            let board = &web.board;
+            for p in &board.ring {
+                let u = p.x;
+                let bottom_top = s.bottom_top(u);
+                let under = s.under_at(u);
+
+                let web_foot = foot_z(board, *p, u);
+                let web_top = top_z(board, *p, u);
+
+                // Web must be between bottom chord top and top chord underside
+                assert!(web_foot >= bottom_top - 1e-3, "web foot below bottom chord top at u={u}");
+                assert!(web_top <= under + 1e-3, "web top above top chord underside at u={u}");
+            }
+        }
+
+        // Test King Post Heel
+        let s_kp = shape(TrussKind::KingPost, span, foot, pitch);
+        let bars_kp = s_kp.bars(d, 0.0);
+        let heels: Vec<_> = bars_kp.iter().filter(|b| b.piece == Piece::Heel).collect();
+
+        // With standard shape, under at bearing is foot, bottom top is foot+depth.
+        // So heel is skipped.
+        assert!(heels.is_empty(), "standard king post heel skipped due to lack of space");
+
+        // Raise under to create space for heel
+        let mut s_raised = shape(TrussKind::KingPost, span, foot, pitch);
+        s_raised.under[0].0 += 0.5;
+        s_raised.under[1].0 += 0.5;
+        let bars_raised = s_raised.bars(d, 0.0);
+        let heels_raised: Vec<_> = bars_raised.iter().filter(|b| b.piece == Piece::Heel).collect();
+        assert_eq!(heels_raised.len(), 2, "raised king post has heels");
+
+        for heel in heels_raised {
+            let board = &heel.board;
+            for p in &board.ring {
+                let u = p.x;
+                let bottom_top = s_raised.bottom_top(u);
+                let under = s_raised.under_at(u);
+
+                let heel_foot = foot_z(board, *p, u);
+                let heel_top = top_z(board, *p, u);
+
+                assert!(heel_foot >= bottom_top - 1e-3, "heel foot below bottom chord top");
+                assert!(heel_top <= under + 1e-3, "heel top above top chord underside");
+            }
+        }
     }
 
     #[test]
