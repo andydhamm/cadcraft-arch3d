@@ -592,7 +592,7 @@ mod tests {
         {
             let d = app.session.doc_mut().unwrap();
             if let Some(view) = d.arch.plan_view_mut("Framing Plan") {
-                view.framing = true;
+                view.kind = cadcraft_doc::arch::PlanKind::Framing;
             }
             d.arch.plan_views.rotate_left(1);
         }

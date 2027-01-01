@@ -930,9 +930,10 @@ mod tests {
             doc.arch.levels.push(Level { index: 3, name: "Roof Terrace".into(), elevation: 9.0, ..Default::default() });
         }
         let model = s.doc().expect("doc").arch.clone();
-        let listed: Vec<String> = cadcraft_doc::arch::project::group_of(&model, cadcraft_doc::arch::project::ProjectGroup::Floors)
+        let drawing = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
+        let listed: Vec<String> = cadcraft_doc::arch::project::group_of(&drawing, cadcraft_doc::arch::project::ProjectGroup::Floors)
             .into_iter()
-            .map(|item| item.name)
+            .map(|item| item.key.to_string())
             .rev()
             .filter(|name| !name.is_empty())
             .collect();
