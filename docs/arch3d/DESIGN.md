@@ -1407,7 +1407,7 @@ in a test, a render, an export and Render This Picture build and draw the comple
   the group has that pass, so no room flashes a pass behind its neighbour. Passes run to the same settled-or-maximum
   count as `solve_grids`, so the finished grids are the same numbers to the bit, whatever the steps. Without threads
   a frame does at most `FrameShare::seconds` (12 ms) of it, one probe at a time. A frame before the grids are there
-  shows today's light and is not whole (`lacks_details` counts grids in flight for the styles that take them); when a
+  shows the flat light and is not whole (`lacks_details` counts grids in flight for the styles that take them); when a
   group is published the picture's key changes (`details` counts publications), so the frame is drawn again. The
   exposure meter still reads no grids until every group is done, then moves once. A failed or panicked grids thread
   is refused like any other kind: the view keeps the flat light and says so once (`take_notice`).
@@ -1473,7 +1473,7 @@ in a test, a render, an export and Render This Picture build and draw the comple
   named from the room (west wall between the windows, north wall above the right cabinets,
   island front, base cabinet front, floor tiles, ceiling, island counter top, east wall far
   from the windows) against the path tracer at 128 samples (three seeds, noise 0.25–1.5 %).
-  Seven are within 25 % and nearer than today's flat light at each. The island front is held
+  Seven are within 25 % and nearer than the flat light at each. The island front is held
   at its measured −31.3 % (off: +187.9 %): the probe light at its face agrees with the path
   tracer to +3.6 % at three heights (`illuminance` method probes against method path at
   4096 samples), and the raster front is uniformly about 0.62× the path value across the whole
