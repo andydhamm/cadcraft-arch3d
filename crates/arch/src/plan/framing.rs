@@ -148,7 +148,7 @@ pub fn bears(house: &HouseFrame, w: &Wall) -> bool {
 }
 
 /// How a role is drawn in the plan.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Look {
     /// Cut through: filled.
     Cut,
@@ -1028,6 +1028,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::frame::{Host, MemberKey, Place};
     use cadcraft_doc::arch::{FrameSettings, Room};
 
     /// A joist of a room, to put other boards in its place.
@@ -1047,7 +1048,7 @@ mod tests {
         let ring = [start, start + across, start + along * 2.0 + across, start + along * 2.0].map(|p| p).to_vec();
         let piece = |role| Member {
             key: MemberKey::new(Host::new(Framed::Roof, ArchId(0)), role, Place::At(Vec2::new(1.0, 1.0)), 0),
-            board: crate::boards::Board { ring: ring.clone(), z: (2.4, 2.64), along, part: role.part(Framed::Roof), ..Default::default() },
+            board: crate::boards::Board { ring: ring.clone(), z: (2.4, 2.64), along, part: part_word(role, Framed::Roof), ..Default::default() },
             ..base.clone()
         };
 
