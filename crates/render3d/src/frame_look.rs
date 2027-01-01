@@ -108,7 +108,7 @@ impl MeterView {
     /// depend on what it sees.
     pub fn of(camera: &Camera, size: (u32, u32), lighting: &Lighting) -> Option<Self> {
         let sun = lighting.sun.filter(|_| lighting.sun_shadow).map(|l| l.normalized().dir);
-        meters(lighting).then_some(MeterView { camera: *camera, size, sun })
+        metered(lighting).then_some(MeterView { camera: *camera, size, sun })
     }
 
     fn rays(self) -> impl Iterator<Item = (Vec3, Vec3)> {
@@ -135,8 +135,9 @@ impl MeterView {
     }
 }
 
-/// Whether a frame lit by `lighting` sets its exposure by the geometry it sees.
-fn meters(lighting: &Lighting) -> bool {
+/// Whether a frame lit by `lighting` sets its exposure by the geometry it sees: [`MeterView::of`]
+/// is `Some` for exactly these lightings.
+pub(crate) fn metered(lighting: &Lighting) -> bool {
     legacy_exposure(lighting).is_none() && lighting.look.exposure == ExposureSetting::Auto && (daylight(lighting) || lighting.meter_night)
 }
 
@@ -416,7 +417,7 @@ pub fn exposure_look(f: &mut FrameLook, scene: &Scene3d, camera: &Camera, size: 
     // Meter the geometry once, exactly when an automatic exposure would meter today (no
     // legacy number, daylight or night metering); the stored result feeds both the regular
     // auto scale and the backdrop fallback, so no ray is cast twice.
-    let geometry = if meters(lighting) { meter.log_average(scene, camera, size, lighting, ground, f) } else { None };
+    let geometry = if metered(lighting) { meter.log_average(scene, camera, size, lighting, ground, f) } else { None };
     let (scale, mode) = {
         // A backdrop-only frame (no geometry in view) meters the visible environment instead
         // of falling to the day exposure: auto, no legacy number, daylight, a visible and
