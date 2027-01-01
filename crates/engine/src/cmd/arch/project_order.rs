@@ -45,7 +45,7 @@ pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>) {
             out.push(pin);
             continue;
         }
-        match before.and_then(|old| renamed(old, &item)) {
+        match before.and_then(|old| s.doc().ok().and_then(|now| renamed(old, now, &item))) {
             Some(new) => {
                 out.push(new.to_string());
                 changed = true;
@@ -67,7 +67,7 @@ fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
     };
     {
         let d = s.doc()?;
-        let row = find_item(d, &item)?;
+        find_item(d, &item)?;
         if item.kind == ProjectKind::Level {
             return Err(bad(ORDER, "`item`: floors stand in the order of their height"));
         }
@@ -118,7 +118,7 @@ fn run_pin(s: &mut Session, p: &Value) -> Result<Value> {
     };
     {
         let d = s.doc()?;
-        let row = find_item(d, &item)?;
+        find_item(d, &item)?;
         if item.kind == ProjectKind::Level {
             return Err(bad(PIN, "`item`: floors are at the top anyway: they are not pinned"));
         }
@@ -161,13 +161,13 @@ fn is_pinned(d: &Drawing, item: &ProjectRef) -> bool {
 }
 
 fn check_place(item: &ProjectItem, before: &ProjectItem) -> Result<()> {
-    if item.group == ProjectGroup::Sheets && before.group == ProjectGroup::Sheets && item.kind != before.kind {
+    if item.group == ProjectGroup::Sheets && before.group == ProjectGroup::Sheets && item.item.kind != before.item.kind {
         return Err(bad(ORDER, format!("`before`: sheets stand before layouts: {} cannot go before {}", item.item, before.item)));
     }
     if item.group != before.group {
         return Err(bad(ORDER, format!("`before`: {} is in another group than {}", item.item, before.item)));
     }
-    if item.kind != before.kind {
+    if item.item.kind != before.item.kind {
         return Err(bad(ORDER, format!("`before`: {} is in another kind than {}", item.item, before.item)));
     }
     Ok(())
@@ -197,36 +197,44 @@ fn order_pins(pins: &mut Vec<String>, item: &ProjectRef, before: Option<&Project
 fn order_same_kind(s: &mut Session, item: &ProjectRef, before: Option<&ProjectRef>) -> Result<()> {
     let d = s.doc_mut()?;
     match item.kind {
-        ProjectKind::Plan => move_key(
-            &mut d.arch.plan_views,
-            |v: &cadcraft_doc::arch::PlanView| v.name.clone(),
-            |v| if v.kind == PlanKind::Framing { ProjectGroup::Framing } else { ProjectGroup::Plans },
-            &item.key,
-            before.map(|b| b.key.as_str()),
-        ),
-        ProjectKind::View => move_key(
-            &mut d.arch.views,
-            |v: &cadcraft_doc::arch::ArchView| view_label(v.id),
-            |v| if v.framing { ProjectGroup::Framing } else { ProjectGroup::Views },
-            &item.key,
-            before.map(|b| b.key.as_str()),
-        ),
-        ProjectKind::Camera => move_key(
-            &mut d.arch.cameras,
-            |c: &cadcraft_doc::arch::Camera3d| c.name.clone(),
-            |_| ProjectGroup::Cameras,
-            &item.key,
-            before.map(|b| b.key.as_str()),
-        ),
-        ProjectKind::Schedule => move_key(
-            &mut d.arch.schedules,
-            |x: &Schedule| schedule_label(x.id),
-            |_| ProjectGroup::Schedules,
-            &item.key,
-            before.map(|b| b.key.as_str()),
-        ),
+        ProjectKind::Plan => {
+            move_key(
+                &mut d.arch.plan_views,
+                |v: &cadcraft_doc::arch::PlanView| v.name.clone(),
+                |v| if v.kind == PlanKind::Framing { ProjectGroup::Framing } else { ProjectGroup::Plans },
+                &item.key,
+                before.map(|b| b.key.as_str()),
+            );
+        }
+        ProjectKind::View => {
+            move_key(
+                &mut d.arch.views,
+                |v: &cadcraft_doc::arch::ArchView| view_label(v.id),
+                |v| if v.framing { ProjectGroup::Framing } else { ProjectGroup::Views },
+                &item.key,
+                before.map(|b| b.key.as_str()),
+            );
+        }
+        ProjectKind::Camera => {
+            move_key(
+                &mut d.arch.cameras,
+                |c: &cadcraft_doc::arch::Camera3d| c.name.clone(),
+                |_| ProjectGroup::Cameras,
+                &item.key,
+                before.map(|b| b.key.as_str()),
+            );
+        }
+        ProjectKind::Schedule => {
+            move_key(
+                &mut d.arch.schedules,
+                |x: &Schedule| schedule_label(x.id),
+                |_| ProjectGroup::Schedules,
+                &item.key,
+                before.map(|b| b.key.as_str()),
+            );
+        }
         ProjectKind::Saved => {
-            move_key(&mut d.views, |v: &cadcraft_doc::SavedView| v.name.clone(), |_| ProjectGroup::Saved, &item.key, before.map(|b| b.key.as_str()))
+            move_key(&mut d.views, |v: &cadcraft_doc::NamedView| v.name.clone(), |_| ProjectGroup::Saved, &item.key, before.map(|b| b.key.as_str()));
         }
         ProjectKind::Sheet | ProjectKind::Layout | ProjectKind::Level => {}
     }
@@ -326,9 +334,9 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
     }
     let moved = places.remove(old);
     places.insert(new, moved);
-    let values: Vec<f64> = {
-        let mut values: Vec<f64> = places.iter().map(|i| d.layouts[*i].tab_order).collect();
-        values.sort_by(|a, b| a.total_cmp(b));
+    let values: Vec<u32> = {
+        let mut values: Vec<u32> = places.iter().map(|i| d.layouts[*i].tab_order).collect();
+        values.sort_unstable();
         values
     };
     for (place, i) in places.into_iter().enumerate() {
@@ -345,79 +353,54 @@ fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
     Ok(project::row_of(d, &row))
 }
 
-fn renamed(before: &Drawing, missing: &ProjectRef) -> Option<ProjectRef> {
+fn renamed(before: &Drawing, now: &Drawing, missing: &ProjectRef) -> Option<ProjectRef> {
     let kind = missing.kind;
+    let same_place = |old_len: usize, new_len: usize, old: usize| old_len == new_len && now_placeholder(old_len, old, new_len);
+
+    fn now_placeholder(len: usize, old: usize, new_len: usize) -> bool {
+        len == new_len && old < new_len
+    }
+
+    let renamed_name =
+        |old_len: usize, old: usize, key: String| same_place(old_len, old_len, old).then(|| ProjectRef { kind, key }).filter(|p| p.exists(now));
+
     match kind {
         ProjectKind::Plan => {
-            if before.arch.plan_views.len() == 0 {
-                return None;
-            }
-            let mut seen = 0usize;
-            for v in &before.arch.plan_views {
-                if seen == 0 && v.name.eq_ignore_ascii_case(&missing.key) {
-                    return Some(ProjectRef { kind, key: v.name.clone() });
-                }
-                seen += 1;
-            }
-            None
+            let old = before.arch.plan_views.iter().position(|v| v.name.eq_ignore_ascii_case(&missing.key))?;
+            renamed_name(before.arch.plan_views.len(), old, before.arch.plan_views[old].name.clone())
+                .or_else(|| now.arch.plan_views.get(old).map(|v| ProjectRef { kind, key: v.name.clone() }).filter(|p| p.exists(now)))
         }
-        ProjectKind::View | ProjectKind::Schedule => {
-            let id = missing.key.parse::<u32>().ok()?;
-            let len = if kind == ProjectKind::View { before.arch.views.len() } else { before.arch.schedules.len() };
-            if len == 0 {
-                return None;
-            }
-            if kind == ProjectKind::View {
-                let (i, v) = before.arch.views.iter().enumerate().find(|(_, v)| view_label(v.id).eq_ignore_ascii_case(&missing.key))?;
-                (i == 0 && v.id == id).then(|| ProjectRef { kind, key: view_label(v.id) })
-            } else {
-                let (i, x) = before.arch.schedules.iter().enumerate().find(|(_, x)| schedule_label(x.id).eq_ignore_ascii_case(&missing.key))?;
-                (i == 0 && x.id == id).then(|| ProjectRef { kind, key: schedule_label(x.id) })
-            }
+        ProjectKind::View => {
+            let old = before.arch.views.iter().position(|v| view_label(v.id).eq_ignore_ascii_case(&missing.key))?;
+            now.arch.views.get(old).map(|v| ProjectRef { kind, key: view_label(v.id) }).filter(|p| p.exists(now))
+        }
+        ProjectKind::Schedule => {
+            let old = before.arch.schedules.iter().position(|x| schedule_label(x.id).eq_ignore_ascii_case(&missing.key))?;
+            now.arch.schedules.get(old).map(|x| ProjectRef { kind, key: schedule_label(x.id) }).filter(|p| p.exists(now))
         }
         ProjectKind::Camera => {
-            let mut seen = 0usize;
-            for c in &before.arch.cameras {
-                if seen == 0 && c.name.eq_ignore_ascii_case(&missing.key) {
-                    return Some(ProjectRef { kind, key: c.name.clone() });
-                }
-                seen += 1;
-            }
-            None
+            let old = before.arch.cameras.iter().position(|c| c.name.eq_ignore_ascii_case(&missing.key))?;
+            now.arch.cameras.get(old).map(|c| ProjectRef { kind, key: c.name.clone() }).filter(|p| p.exists(now))
         }
         ProjectKind::Sheet => {
-            let mut seen = 0usize;
-            for x in &before.arch.sheets {
-                if seen == 0 && x.name.eq_ignore_ascii_case(&missing.key) {
-                    return Some(ProjectRef { kind, key: x.name.clone() });
-                }
-                seen += 1;
-            }
-            None
+            let old = before.arch.sheets.iter().position(|x| x.name.eq_ignore_ascii_case(&missing.key))?;
+            now.arch.sheets.get(old).map(|x| ProjectRef { kind, key: x.name.clone() }).filter(|p| p.exists(now))
         }
-        ProjectKind::Layout | ProjectKind::Saved => {
-            let layouts = kind == ProjectKind::Layout;
-            let names: Vec<String> = if layouts {
-                let sheets: Vec<String> = before.arch.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect();
-                before.layouts.iter().filter(|l| !sheets.contains(&l.name.to_ascii_lowercase())).map(|l| l.name.clone()).collect()
-            } else {
-                before.views.iter().map(|v| v.name.clone()).collect()
+        ProjectKind::Layout => {
+            let names = |d: &Drawing| {
+                let sheets: Vec<String> = d.arch.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect();
+                d.layouts.iter().filter(|l| !sheets.contains(&l.name.to_ascii_lowercase())).map(|l| l.name.clone()).collect::<Vec<_>>()
             };
-            let mut seen = 0usize;
-            for name in names {
-                if seen == 0 && name.eq_ignore_ascii_case(&missing.key) {
-                    return Some(ProjectRef { kind, key: name });
-                }
-                seen += 1;
-            }
-            None
+            let (old_names, new_names) = (names(before), names(now));
+            let old = old_names.iter().position(|name| name.eq_ignore_ascii_case(&missing.key))?;
+            new_names.get(old).cloned().map(|key| ProjectRef { kind, key }).filter(|p| p.exists(now))
+        }
+        ProjectKind::Saved => {
+            let old = before.views.iter().position(|v| v.name.eq_ignore_ascii_case(&missing.key))?;
+            now.views.get(old).map(|v| ProjectRef { kind, key: v.name.clone() }).filter(|p| p.exists(now))
         }
         ProjectKind::Level => None,
     }
-}
-
-fn key_id(s: &str) -> Option<&str> {
-    s.strip_prefix('v')
 }
 
 #[cfg(test)]
