@@ -718,7 +718,7 @@ mod tests {
         }));
         let id = model.push_opening(joined);
 
-        let m = Mat3::translation(3.0, 4.0);
+        let m = Mat3::translate(Vec2::new(3.0, 4.0));
         let placed = model.transform_objects(&[("wall", wall), ("opening", id)], &Placing::new(&m).expect("placing"), false);
         let now_wall = model.wall(placed.of("wall", wall).expect("new wall")).expect("moved wall");
         assert_eq!((now_wall.start, now_wall.end), (Vec2::new(3.0, 4.0), Vec2::new(13.0, 4.0)));
