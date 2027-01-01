@@ -1594,8 +1594,12 @@ impl Pane3d {
 
     /// What draws `scene` under `key` at `size` device pixels into the window.
     fn callback(&self, scene: Arc<cadcraft_render3d::Scene3d>, key: u64, size: (u32, u32), lighting: cadcraft_render3d::Lighting) -> Pane3dCallback {
+        // A cutaway (or overview) draws a part of `base`: the grids solve on the
+        // whole of it, not on what is left in view.
+        let probe_scene = self.base.as_ref().filter(|b| !std::sync::Arc::ptr_eq(b, &scene)).cloned();
         Pane3dCallback {
             scene,
+            probe_scene,
             beside: self.loader.as_ref().filter(|_| !self.blank).map(|l| l.beside.clone()),
             drawing: self.drawing,
             given_up: self.given_up,
@@ -2792,6 +2796,8 @@ const BLANK_KEY: u64 = 0x9E37_79B9_7F4A_7C15;
 /// One frame's request: draw `scene` from `camera` at `size` device pixels.
 struct Pane3dCallback {
     scene: Arc<cadcraft_render3d::Scene3d>,
+    /// The unfiltered scene the probe grids solve on, when `scene` is a part of it.
+    probe_scene: Option<Arc<cadcraft_render3d::Scene3d>>,
     /// How to bring the scene onto the card beside the window; `None` waits for all of it.
     beside: Option<Beside>,
     /// Counts the drawings shown: what the card has of another one is given up.
@@ -2904,11 +2910,11 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         // What of the scene is on the card; the rest is on its way. The blank frame has nothing to wait for.
         let metered = cadcraft_render3d::frame_look::MeterView::of(&self.camera, (w, h), &lighting);
         let settled = match self.beside {
-            Some(_) => off.settle(&self.scene, (self.key, self.drawing_key), false, &lighting, metered),
+            Some(_) => off.settle_with_probes(&self.scene, (self.key, self.drawing_key), false, &lighting, metered, self.probe_scene.as_ref()),
             None => cadcraft_render3d::settle::Settled::whole(&self.scene, self.key),
         };
         let (scene, key) = (&settled.scene, settled.key);
-        let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &lighting, false);
+        let frame = off.lit_frame_with_probes(scene, key, [eye.x, eye.y, eye.z], &lighting, false, self.probe_scene.as_deref());
         // The frame of a scene that fits by now shows it.
         if refused && off.problem().is_none() {
             res.drawn = None;

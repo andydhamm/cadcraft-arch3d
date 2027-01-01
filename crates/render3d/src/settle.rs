@@ -688,6 +688,20 @@ impl Offscreen {
         lighting: &Lighting,
         metered: Option<MeterView>,
     ) -> Settled {
+        self.settle_with_probes(scene, (key, drawing), ground, lighting, metered, None)
+    }
+
+    /// [`settle`], but the probe grids are solved on `probe_scene` when given (the unfiltered
+    /// scene a cutaway hides walls from): light does not come in through hidden walls.
+    pub fn settle_with_probes(
+        &mut self,
+        scene: &Arc<Scene3d>,
+        (key, drawing): (u64, u64),
+        ground: bool,
+        lighting: &Lighting,
+        metered: Option<MeterView>,
+        probe_scene: Option<&Arc<Scene3d>>,
+    ) -> Settled {
         let (asked, whole) = ((key, ground), Settled::whole(scene, key));
         self.take_in();
         let Some(mut beside) = self.beside.take() else { return whole };
@@ -704,7 +718,7 @@ impl Offscreen {
         // landed with it either way. A lost card starts nothing.
         let settled = if beside.failed == Some(asked) {
             if lighting.look.bounce_light {
-                self.start_grids(&mut beside, scene, key, lighting);
+                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), key, lighting);
             }
             whole
         } else if crate::faults::lost(&self.device).is_some() {
@@ -714,7 +728,7 @@ impl Offscreen {
             self.settle_sky(&mut beside, lighting.environment.as_ref());
             let settled = self.settle_with(&mut beside, scene, (key, drawing), ground, metered);
             if settled.whole && lighting.look.bounce_light {
-                self.start_grids(&mut beside, scene, key, lighting);
+                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), key, lighting);
             }
             settled
         };

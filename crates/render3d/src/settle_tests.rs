@@ -945,6 +945,33 @@ fn a_new_scene_key_for_the_same_content_solves_nothing() {
     assert_eq!(off.details(Style::Shaded), version, "nothing was shown anew");
 }
 
+/// A wall hidden by a cutaway: the grids solve on the whole scene, so the room
+/// with the hidden wall has the same grids as without the cutaway.
+#[test]
+fn a_cutaway_solves_on_the_whole_scene() {
+    let whole = Arc::new(Scene3d::build(&lit_house()));
+    // The cutaway hides the south wall (w0), the one with the window.
+    let cut = Arc::new(whole.with_meshes_of(|_, m| m.object != ArchId(0)));
+    assert!(cut.meshes.len() < whole.meshes.len());
+    let Some(mut off) = beside_with(FrameShare::default()) else { return };
+    let l = lighting();
+    let start = Instant::now();
+    loop {
+        let s = off.settle_with_probes(&cut, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l), Some(&whole));
+        let eye = camera().eye();
+        let frame = off.lit_frame_with_probes(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true, Some(&whole));
+        off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+        if off.grids_done_for(&whole, &l) {
+            let mut fresh_off = renderer().unwrap();
+            let frame = fresh_off.lit_frame_with_probes(&cut, 1, [eye.x, eye.y, eye.z], &l, true, Some(&whole));
+            fresh_off.render_with(&cut, 1, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+            assert_eq!(off.read_rgba().unwrap(), fresh_off.read_rgba().unwrap(), "the cutaway picture differs from a whole-scene solve");
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+    }
+}
+
 /// An edit in the middle: until the edited scene's grids are there, the grids of the
 /// scene before stay in use, so no frame is the flat picture.
 #[test]
