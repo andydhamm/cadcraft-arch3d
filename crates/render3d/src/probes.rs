@@ -221,12 +221,21 @@ pub fn solve_group(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions,
     solver.run(threads)
 }
 
-/// The groups of rooms, from the drawing before any trace: two rooms are joined by
-/// an opening part standing in the gap between their outlines (a closed door and an
-/// inner window count), by a stair bridging their storeys, or by outlines that
-/// overlap in plan with their heights touching (a floor hole). Rooms come out
-/// sorted by id, groups by their first room, so the partition does not depend on
-/// the order of `scene.spaces` or `scene.meshes`.
+/// The groups of rooms, from the drawing before any trace: two rooms are
+/// joined by a hole in the wall between them (a closed door, an inner
+/// window, a cased opening or a pass-through all count, and so does a gap
+/// above a half wall), by an exit whose rectangle straddles both
+/// outlines, by a stair bridging their storeys, or by outlines that
+/// overlap in plan with their heights touching (a floor hole). The hole
+/// is read from the wall mesh, not from the names of the parts drawn in
+/// it: a wall that covers the facing line at every height separates the
+/// rooms, anything less joins them. Rooms come out sorted by id, groups
+/// by their first room, so the partition does not depend on the order of
+/// `scene.spaces` or `scene.meshes`.
+///
+/// No pair of rooms is looked at unless their outlines can face each
+/// other: rooms are bucketed by plan cell, and a pair is tested only
+/// when their boxes come within a wall's thickness of one another.
 pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
     let mut rooms: Vec<ArchId> = scene.spaces.iter().map(|s| s.room).collect();
     rooms.sort_by_key(|r| r.0);
@@ -245,21 +254,48 @@ pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
             parent[a] = b;
         }
     };
-    // An opening part standing on the wall between two rooms joins them: its
-    // centre lies on the line of the wall, midway between the closest points
-    // of the two outlines, not merely near both rooms in plan (a window in
-    // the south wall stands near the east room's corner too).
-    for a in 0..rooms.len() {
-        for b in (a + 1)..rooms.len() {
-            if pair_has_opening(scene, rooms[a], rooms[b]) {
-                join(&mut parent, a, b);
+    // Per room: its spaces and its plan box, when every edge is finite.
+    let room_spaces: Vec<Vec<&Space>> = rooms.iter().map(|room| scene.spaces.iter().filter(|s| &s.room == room).collect()).collect();
+    let room_box: Vec<Option<(f64, f64, f64, f64)>> = room_spaces
+        .iter()
+        .map(|spaces| {
+            let mut b = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for space in spaces {
+                if space.edges.is_empty() || space.edges.iter().any(|e| !e.iter().all(|v| v.is_finite())) {
+                    return None;
+                }
+                for e in &space.edges {
+                    b = (b.0.min(e[0]).min(e[2]), b.1.min(e[1]).min(e[3]), b.2.max(e[0]).max(e[2]), b.3.max(e[1]).max(e[3]));
+                }
             }
-        }
-    }
+            if b.0.is_finite() && b.2 >= b.0 && b.3 >= b.1 { Some(b) } else { None }
+        })
+        .collect();
+    let room_z: Vec<Option<(f64, f64)>> = room_spaces
+        .iter()
+        .map(|spaces| {
+            let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+            for space in spaces {
+                if !space.low.is_finite() || space.edges.is_empty() {
+                    return None;
+                }
+                let top = ceiling_max(space);
+                if !top.is_finite() {
+                    return None;
+                }
+                lo = lo.min(space.low);
+                hi = hi.max(top);
+            }
+            if lo.is_finite() && hi >= lo { Some((lo, hi)) } else { None }
+        })
+        .collect();
     // An exit whose rectangle straddles two rooms' outlines serves both:
     // the window is in the wall between them, and light through it enters
     // either room.
     for exit in &scene.exits {
+        if !exit.corner.iter().chain(&exit.along).chain(&exit.up).all(|v| v.is_finite()) {
+            continue;
+        }
         let rect = [
             [exit.corner[0], exit.corner[1]],
             [exit.corner[0] + exit.along[0], exit.corner[1] + exit.along[1]],
@@ -273,26 +309,10 @@ pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
             exit.corner[2].max(exit.corner[2] + exit.along[2]).max(exit.corner[2] + exit.up[2]).max(exit.corner[2] + exit.along[2] + exit.up[2]),
         );
         let mut touched: Vec<usize> = Vec::new();
-        for (i, &room) in rooms.iter().enumerate() {
-            for space in scene.spaces.iter().filter(|s| s.room == room) {
-                let (sx0, sx1) = (
-                    space.edges.iter().flat_map(|e| [e[0], e[2]]).fold(f64::INFINITY, f64::min),
-                    space.edges.iter().flat_map(|e| [e[0], e[2]]).fold(f64::NEG_INFINITY, f64::max),
-                );
-                let (sy0, sy1) = (
-                    space.edges.iter().flat_map(|e| [e[1], e[3]]).fold(f64::INFINITY, f64::min),
-                    space.edges.iter().flat_map(|e| [e[1], e[3]]).fold(f64::NEG_INFINITY, f64::max),
-                );
-                if sx1 >= ex0 - 0.25
-                    && sx0 <= ex1 + 0.25
-                    && sy1 >= ey0 - 0.25
-                    && sy0 <= ey1 + 0.25
-                    && ceiling_max(space) >= ez0 - 0.05
-                    && space.low <= ez1 + 0.05
-                {
-                    touched.push(i);
-                    break;
-                }
+        for (i, (b, z)) in room_box.iter().zip(&room_z).enumerate() {
+            let (Some((x0, y0, x1, y1)), Some((lo, hi))) = (*b, *z) else { continue };
+            if x1 >= ex0 - 0.25 && x0 <= ex1 + 0.25 && y1 >= ey0 - 0.25 && y0 <= ey1 + 0.25 && hi >= ez0 - 0.05 && lo <= ez1 + 0.05 {
+                touched.push(i);
             }
         }
         for pair in touched.windows(2) {
@@ -300,18 +320,20 @@ pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
         }
     }
     // A stair whose box meets two rooms' outlines and bridges their heights.
-    for mesh in &scene.meshes {
-        if cadcraft_arch3d::probe::part_of(mesh) != "stair" {
+    for mesh in scene.meshes.iter().filter(|m| cadcraft_arch3d::probe::part_of(m) == "stair") {
+        let bounds = mesh.bounds();
+        if !bounds.min.iter().chain(&bounds.max).all(|v| v.is_finite()) {
             continue;
         }
-        let bounds = mesh.bounds();
         let mut touched: Vec<usize> = Vec::new();
-        for (i, &room) in rooms.iter().enumerate() {
-            if scene
-                .spaces
-                .iter()
-                .filter(|s| s.room == room)
-                .any(|s| outline_gap(&bounds, s) <= 0.05 && bounds.max[2] >= s.low - 0.05 && bounds.min[2] <= ceiling_max(s) + 0.05)
+        for (i, (b, z)) in room_box.iter().zip(&room_z).enumerate() {
+            let (Some((x0, y0, x1, y1)), Some((lo, hi))) = (*b, *z) else { continue };
+            if bounds.max[0] >= x0 - 0.05
+                && bounds.min[0] <= x1 + 0.05
+                && bounds.max[1] >= y0 - 0.05
+                && bounds.min[1] <= y1 + 0.05
+                && bounds.max[2] >= lo - 0.05
+                && bounds.min[2] <= hi + 0.05
             {
                 touched.push(i);
             }
@@ -320,14 +342,86 @@ pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
             join(&mut parent, pair[0], pair[1]);
         }
     }
+    // Rooms close enough in plan to face one another, bucketed by cell:
+    // a pair is tested when their boxes come within `reach` of a cell.
+    let candidates = |reach: f64| -> Vec<(usize, usize)> {
+        let cell = 2.0;
+        let mut cells: std::collections::BTreeMap<(i64, i64), Vec<usize>> = std::collections::BTreeMap::new();
+        for (i, b) in room_box.iter().enumerate() {
+            let Some((x0, y0, x1, y1)) = b else { continue };
+            for cx in ((x0 - reach) / cell).floor() as i64..=((x1 + reach) / cell).floor() as i64 {
+                for cy in ((y0 - reach) / cell).floor() as i64..=((y1 + reach) / cell).floor() as i64 {
+                    cells.entry((cx, cy)).or_default().push(i);
+                }
+            }
+        }
+        let mut pairs: std::collections::BTreeSet<(usize, usize)> = std::collections::BTreeSet::new();
+        for members in cells.values() {
+            for (n, &a) in members.iter().enumerate() {
+                for &b in &members[n + 1..] {
+                    let (a, b) = (a.min(b), a.max(b));
+                    if a == b {
+                        continue;
+                    }
+                    // Facing needs overlap in one plan axis and a gap of
+                    // at most `reach` in the other: diagonal neighbours
+                    // share neither.
+                    let (Some((ax0, ay0, ax1, ay1)), Some((bx0, by0, bx1, by1))) = (room_box[a], room_box[b]) else {
+                        continue;
+                    };
+                    let (x_gap, y_gap) = (
+                        (bx0 - ax1).max(ax0 - bx1).max(0.0),
+                        (by0 - ay1).max(ay0 - by1).max(0.0),
+                    );
+                    let (x_overlap, y_overlap) = (ax1 >= bx0 && bx1 >= ax0, ay1 >= by0 && by1 >= ay0);
+                    if (x_gap <= reach && y_overlap) || (y_gap <= reach && x_overlap) {
+                        pairs.insert((a, b));
+                    }
+                }
+            }
+        }
+        pairs.into_iter().collect()
+    };
+    // A hole in the wall between facing outlines joins the rooms. The
+    // wall meshes are bucketed by plan cell so a sample looks at the few
+    // walls near it, not at every wall of the scene.
+    let walls: Vec<(&cadcraft_arch3d::Mesh, cadcraft_arch3d::Bounds3)> = scene
+        .meshes
+        .iter()
+        .filter(|m| cadcraft_arch3d::probe::part_of(m) == "wall")
+        .map(|m| (m, m.bounds()))
+        .filter(|(_, b)| b.min.iter().chain(&b.max).all(|v| v.is_finite()))
+        .collect();
+    let wall_cells: std::collections::BTreeMap<(i64, i64), Vec<usize>> = {
+        let mut cells: std::collections::BTreeMap<(i64, i64), Vec<usize>> = std::collections::BTreeMap::new();
+        for (i, (_, b)) in walls.iter().enumerate() {
+            for cx in (b.min[0] / 1.0).floor() as i64..=(b.max[0] / 1.0).floor() as i64 {
+                for cy in (b.min[1] / 1.0).floor() as i64..=(b.max[1] / 1.0).floor() as i64 {
+                    cells.entry((cx, cy)).or_default().push(i);
+                }
+            }
+        }
+        cells
+    };
+    for (a, b) in candidates(0.45) {
+        if find(&mut parent, a) == find(&mut parent, b) {
+            continue;
+        }
+        if facing_hole(&room_spaces[a], &room_spaces[b], &walls, &wall_cells) {
+            join(&mut parent, a, b);
+        }
+    }
     // Stacked rooms with overlapping outlines and heights that touch: a floor hole.
-    for a in 0..rooms.len() {
-        for b in (a + 1)..rooms.len() {
-            let (Some(sa), Some(sb)) = (scene.spaces.iter().find(|s| s.room == rooms[a]), scene.spaces.iter().find(|s| s.room == rooms[b])) else {
-                continue;
-            };
-            if ((ceiling_max(sa) - sb.low).abs() <= 0.3 || (ceiling_max(sb) - sa.low).abs() <= 0.3) && outlines_overlap(sa, sb) {
-                join(&mut parent, a, b);
+    for (a, b) in candidates(0.0) {
+        if find(&mut parent, a) == find(&mut parent, b) {
+            continue;
+        }
+        for sa in &room_spaces[a] {
+            for sb in &room_spaces[b] {
+                if ((ceiling_max(sa) - sb.low).abs() <= 0.3 || (ceiling_max(sb) - sa.low).abs() <= 0.3) && outlines_overlap(sa, sb) {
+                    join(&mut parent, a, b);
+                    break;
+                }
             }
         }
     }
@@ -344,54 +438,18 @@ pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
     groups
 }
 
-/// Whether an opening part stands on the wall between rooms `ra` and `rb`.
-fn pair_has_opening(scene: &Scene3d, ra: ArchId, rb: ArchId) -> bool {
-    for space_a in scene.spaces.iter().filter(|s| s.room == ra) {
-        for space_b in scene.spaces.iter().filter(|s| s.room == rb) {
-            for edge_a in &space_a.edges {
-                for edge_b in &space_b.edges {
-                    let (pa, pb, gap) =
-                        closest_pair_segments([edge_a[0], edge_a[1]], [edge_a[2], edge_a[3]], [edge_b[0], edge_b[1]], [edge_b[2], edge_b[3]]);
-                    if gap > 0.45 {
-                        continue;
-                    }
-                    // The gap must run across the wall, not along it: two
-                    // collinear edges of one wall meet at a corner.
-                    let edge_dir = [edge_a[2] - edge_a[0], edge_a[3] - edge_a[1]];
-                    let edge_len = (edge_dir[0].powi(2) + edge_dir[1].powi(2)).sqrt();
-                    if edge_len > 0.0 && ((pb[0] - pa[0]) * edge_dir[0] + (pb[1] - pa[1]) * edge_dir[1]).abs() > 0.5 * gap * edge_len {
-                        continue;
-                    }
-                    let mid = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
-                    let dir = [edge_a[2] - edge_a[0], edge_a[3] - edge_a[1]];
-                    let len = (dir[0].powi(2) + dir[1].powi(2)).sqrt();
-                    if !(len > 0.0) {
-                        continue;
-                    }
-                    let dir = [dir[0] / len, dir[1] / len];
-                    for mesh in scene.meshes.iter().filter(|m| is_opening_part(m)) {
-                        if !z_overlaps(mesh, space_a) || !z_overlaps(mesh, space_b) {
-                            continue;
-                        }
-                        let bounds = mesh.bounds();
-                        let centre = [(bounds.min[0] + bounds.max[0]) * 0.5, (bounds.min[1] + bounds.max[1]) * 0.5];
-                        let to = [centre[0] - mid[0], centre[1] - mid[1]];
-                        if (to[0] * dir[1] - to[1] * dir[0]).abs() > 0.12 {
-                            continue;
-                        }
-                        let along = (centre[0] - edge_a[0]) * dir[0] + (centre[1] - edge_a[1]) * dir[1];
-                        if along < -0.15 || along > len + 0.15 {
-                            continue;
-                        }
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    false
-}
-
+/// Whether the wall between facing outlines of two spaces has a hole: the
+/// closest points of the two outlines lie across a gap of at most 0.45 m,
+/// and a point on the line between them is not covered by a wall triangle
+/// at some height the two rooms share. A wall that covers every sampled
+/// height separates them; a door, a window, a cased opening, a pass-through
+/// or a gap above a half wall does not.
+/// Whether the wall between facing outlines of two spaces has a hole: the
+/// outlines face one another across a gap of at most 0.45 m at some point
+/// along their span, and a point on the line between them is not covered
+/// by a wall triangle at some height the two rooms share. A wall that
+/// covers every sampled height separates them; a door, a window, a cased
+/// opening, a pass-through or a gap above a half wall does not.
 /// The closest pair of points of two segments, and their distance.
 fn closest_pair_segments(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> ([f64; 2], [f64; 2], f64) {
     let project = |p: [f64; 2], s: [f64; 2], e: [f64; 2]| -> [f64; 2] {
@@ -410,19 +468,174 @@ fn closest_pair_segments(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> 
     (best.1, best.2, best.0)
 }
 
-/// Whether `mesh` is a part of an opening: glass, leaf, sash, frame, casing, sill,
-/// header, post, mullion, grille, hardware or shutter, by what the probe calls it
-/// or by the opening's own material words. A wall, floor, ceiling, roof or
-/// furnishing mesh is never one.
-fn is_opening_part(mesh: &cadcraft_arch3d::Mesh) -> bool {
-    matches!(
-        cadcraft_arch3d::probe::part_of(mesh),
-        "glass" | "leaf" | "sash" | "frame" | "casing" | "sill" | "header" | "post" | "mullion" | "grille" | "hardware" | "shutter"
-    ) || ["window-", "door-", "garage-"].iter().any(|p| mesh.material.to_lowercase().starts_with(p))
+fn facing_hole(
+    spaces_a: &[&Space],
+    spaces_b: &[&Space],
+    walls: &[(&cadcraft_arch3d::Mesh, cadcraft_arch3d::Bounds3)],
+    wall_cells: &std::collections::BTreeMap<(i64, i64), Vec<usize>>,
+) -> bool {
+    for space_a in spaces_a {
+        for space_b in spaces_b {
+            for edge_a in &space_a.edges {
+                for edge_b in &space_b.edges {
+                    // Segments whose boxes are over a gap apart cannot face.
+                    let (ax0, ax1) = (edge_a[0].min(edge_a[2]), edge_a[0].max(edge_a[2]));
+                    let (ay0, ay1) = (edge_a[1].min(edge_a[3]), edge_a[1].max(edge_a[3]));
+                    let (bx0, bx1) = (edge_b[0].min(edge_b[2]), edge_b[0].max(edge_b[2]));
+                    let (by0, by1) = (edge_b[1].min(edge_b[3]), edge_b[1].max(edge_b[3]));
+                    if (bx0 - ax1).max(ax0 - bx1) > 0.45 || (by0 - ay1).max(ay0 - by1) > 0.45 {
+                        continue;
+                    }
+                    let (pa, pb, gap) =
+                        closest_pair_segments([edge_a[0], edge_a[1]], [edge_a[2], edge_a[3]], [edge_b[0], edge_b[1]], [edge_b[2], edge_b[3]]);
+                    if !(gap <= 0.45) || !gap.is_finite() {
+                        continue;
+                    }
+                    // The gap must run across the wall, not along it: two
+                    // collinear edges of one wall meet at a corner.
+                    let edge_dir = [edge_a[2] - edge_a[0], edge_a[3] - edge_a[1]];
+                    let edge_len = (edge_dir[0].powi(2) + edge_dir[1].powi(2)).sqrt();
+                    if !(edge_len > 0.0) || ((pb[0] - pa[0]) * edge_dir[0] + (pb[1] - pa[1]) * edge_dir[1]).abs() > 0.5 * gap * edge_len {
+                        continue;
+                    }
+                    // Sample along the span, not only at the closest pair:
+                    // the opening sits where it sits along the wall.
+                    for frac in [0.1, 0.3, 0.5, 0.7, 0.9] {
+                        let pa = [edge_a[0] + frac * edge_dir[0], edge_a[1] + frac * edge_dir[1]];
+                        let pb = project_point_segment(pa, [edge_b[0], edge_b[1]], [edge_b[2], edge_b[3]]);
+                        let gap = ((pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2)).sqrt();
+                        if !(gap <= 0.45) || !gap.is_finite() {
+                            continue;
+                        }
+                        if ((pb[0] - pa[0]) * edge_dir[0] + (pb[1] - pa[1]) * edge_dir[1]).abs() > 0.5 * gap * edge_len {
+                            continue;
+                        }
+                        let mid = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
+                        // `low` is the underside of the floor slab: sample
+                        // from above a slab's thickness, so a sample below
+                        // the wall does not count as a hole in it.
+                        let lo = space_a.low.max(space_b.low) + 0.5;
+                        let hi = ceiling_at(space_a, mid).min(ceiling_at(space_b, mid));
+                        if !(hi - lo > 0.1) || !lo.is_finite() || !hi.is_finite() {
+                            continue;
+                        }
+                        let mut z = lo;
+                        let mut samples = 0;
+                        while z < hi - 0.1 && samples < 8 {
+                            if !wall_covers(walls, wall_cells, [mid[0], mid[1], z]) {
+                                return true;
+                            }
+                            samples += 1;
+                            z += 0.2;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn project_point_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let denom = ab[0].powi(2) + ab[1].powi(2);
+    let t = if denom > 0.0 { ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / denom } else { 0.0 };
+    let t = t.clamp(0.0, 1.0);
+    [a[0] + t * ab[0], a[1] + t * ab[1]]
+}
+
+fn ceiling_at(space: &Space, p: [f64; 2]) -> f64 {
+    space.ceiling[0] * p[0] + space.ceiling[1] * p[1] + space.ceiling[2]
+}
+
+/// Whether a wall triangle lies within half a wall's thickness of `p`,
+/// looking only at the wall meshes bucketed near `p`.
+fn wall_covers(
+    walls: &[(&cadcraft_arch3d::Mesh, cadcraft_arch3d::Bounds3)],
+    wall_cells: &std::collections::BTreeMap<(i64, i64), Vec<usize>>,
+    p: [f64; 3],
+) -> bool {
+    let (cx, cy) = ((p[0] / 1.0).floor() as i64, (p[1] / 1.0).floor() as i64);
+    (-1..=1).any(|dx| {
+        (-1..=1).any(|dy| {
+            wall_cells.get(&(cx + dx, cy + dy)).is_some_and(|near| {
+                near.iter().any(|&i| {
+                    let (mesh, bounds) = &walls[i];
+                    wall_covers_mesh(mesh, bounds, p)
+                })
+            })
+        })
+    })
+}
+
+fn wall_covers_mesh(mesh: &cadcraft_arch3d::Mesh, bounds: &cadcraft_arch3d::Bounds3, p: [f64; 3]) -> bool {
+    if p[0] < bounds.min[0] - 0.12
+        || p[0] > bounds.max[0] + 0.12
+        || p[1] < bounds.min[1] - 0.12
+        || p[1] > bounds.max[1] + 0.12
+        || p[2] < bounds.min[2] - 0.12
+        || p[2] > bounds.max[2] + 0.12
+    {
+        return false;
+    }
+    mesh.indices.chunks_exact(3).any(|tri| {
+        let corners: Option<[[f64; 3]; 3]> = tri
+            .iter()
+            .map(|&i| mesh.positions.get(i as usize).map(|v| v.map(f64::from)))
+            .collect::<Option<Vec<_>>>()
+            .map(|v| [v[0], v[1], v[2]]);
+        corners.is_some_and(|corners| point_triangle_distance(p, &corners) <= 0.11)
+    })
+}
+
+fn point_triangle_distance(p: [f64; 3], tri: &[[f64; 3]; 3]) -> f64 {
+    // Closest point on the triangle, Ericson, Real-Time Collision Detection.
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (ab, ac, ap) = (sub(tri[1], tri[0]), sub(tri[2], tri[0]), sub(p, tri[0]));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (sub(p, tri[0])).into_iter().map(|v| v * v).sum::<f64>().sqrt();
+    }
+    let bp = sub(p, tri[1]);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return (sub(p, tri[1])).into_iter().map(|v| v * v).sum::<f64>().sqrt();
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        let q = [tri[0][0] + v * ab[0], tri[0][1] + v * ab[1], tri[0][2] + v * ab[2]];
+        return sub(p, q).into_iter().map(|x| x * x).sum::<f64>().sqrt();
+    }
+    let cp = sub(p, tri[2]);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return (sub(p, tri[2])).into_iter().map(|v| v * v).sum::<f64>().sqrt();
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        let q = [tri[1][0] + w * sub(tri[2], tri[1])[0], tri[1][1] + w * sub(tri[2], tri[1])[1], tri[1][2] + w * sub(tri[2], tri[1])[2]];
+        return sub(p, q).into_iter().map(|x| x * x).sum::<f64>().sqrt();
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        let q = [tri[0][0] + w * ac[0], tri[0][1] + w * ac[1], tri[0][2] + w * ac[2]];
+        return sub(p, q).into_iter().map(|x| x * x).sum::<f64>().sqrt();
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let (v, w) = (vb * denom, vc * denom);
+    let q = [tri[0][0] + ab[0] * v + ac[0] * w, tri[0][1] + ab[1] * v + ac[1] * w, tri[0][2] + ab[2] * v + ac[2] * w];
+    sub(p, q).into_iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
 /// The highest ceiling plane of `space` over its outline's corners.
 fn ceiling_max(space: &Space) -> f64 {
+    if space.edges.is_empty() || space.edges.iter().any(|e| !e.iter().all(|v| v.is_finite())) || !space.ceiling.iter().all(|v| v.is_finite()) {
+        return f64::NEG_INFINITY;
+    }
     space.edges.iter().map(|e| space.ceiling[0] * e[0] + space.ceiling[1] * e[1] + space.ceiling[2]).fold(f64::NEG_INFINITY, f64::max)
 }
 
@@ -455,7 +668,15 @@ fn outline_gap(bounds: &cadcraft_arch3d::Bounds3, space: &Space) -> f64 {
 
 /// Whether `p` lies inside the outline made of `edges` (even-odd, as [`Space`]).
 fn point_in_outline(edges: &[[f64; 4]], p: [f64; 2]) -> bool {
-    edges.iter().filter(|e| (e[1] > p[1]) != (e[3] > p[1]) && p[0] < e[0] + (p[1] - e[1]) / (e[3] - e[1]) * (e[2] - e[0])).count() % 2 == 1
+    if !p.iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    edges
+        .iter()
+        .filter(|e| e.iter().all(|v| v.is_finite()) && (e[1] > p[1]) != (e[3] > p[1]) && p[0] < e[0] + (p[1] - e[1]) / (e[3] - e[1]) * (e[2] - e[0]))
+        .count()
+        % 2
+        == 1
 }
 
 fn segment_distance(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> f64 {
@@ -485,6 +706,9 @@ fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
 /// Whether the outlines of `a` and `b` overlap in plan: a corner of one inside
 /// the other, or a shared edge.
 fn outlines_overlap(a: &Space, b: &Space) -> bool {
+    if a.edges.iter().chain(&b.edges).any(|e| !e.iter().all(|v| v.is_finite())) {
+        return false;
+    }
     a.edges.iter().any(|e| point_in_outline(&b.edges, [e[0], e[1]]) || point_in_outline(&b.edges, [e[2], e[3]]))
         || b.edges.iter().any(|e| point_in_outline(&a.edges, [e[0], e[1]]) || point_in_outline(&a.edges, [e[2], e[3]]))
         || a.edges.iter().any(|ea| b.edges.iter().any(|eb| segments_cross([ea[0], ea[1]], [ea[2], ea[3]], [eb[0], eb[1]], [eb[2], eb[3]])))
@@ -3771,5 +3995,104 @@ mod tests {
             eprintln!("two houses room {}: max face diff {diff:.4} on a scale of {scale:.1} ({:.3}%)", want.room.0, 100.0 * diff / scale);
         }
         assert!(worst <= 0.05 * scale, "group solves differ from the whole scene by {worst} on a scale of {scale}");
+    }
+
+    /// Hostile rooms: no edges, three corners, a thousand, zero height,
+    /// NaN. `room_groups` and the key must not panic, and a room with no
+    /// usable outline stays alone.
+    #[test]
+    fn room_groups_tolerates_hostile_spaces() {
+        let space = |id: u32, edges: Vec<[f64; 4]>, low: f64, ceiling: [f64; 3]| Space {
+            room: ArchId(id),
+            edges,
+            low,
+            ceiling,
+        };
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| -> Vec<[f64; 4]> {
+            vec![[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]]
+        };
+        let mut scene = Scene3d { ..Default::default() };
+        scene.spaces = vec![
+            space(1, Vec::new(), 0.0, [0.0, 0.0, 2.4]),
+            space(2, vec![[0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 1.0, 1.0], [1.0, 1.0, 0.0, 1.0]], 0.0, [0.0, 0.0, 2.4]),
+            space(3, (0..1000).map(|i| [i as f64, 0.0, i as f64 + 1.0, 1.0]).collect(), 0.0, [0.0, 0.0, 2.4]),
+            space(4, rect(10.0, 0.0, 12.0, 2.0), 2.4, [0.0, 0.0, 2.4]),
+            space(5, rect(20.0, 0.0, 22.0, 2.0), 0.0, [0.0, 0.0, f64::NAN]),
+            space(6, rect(f64::NAN, 0.0, 32.0, 2.0), 0.0, [0.0, 0.0, 2.4]),
+            space(7, rect(40.0, 0.0, 42.0, 2.0), 0.0, [0.0, 0.0, 2.4]),
+        ];
+        let groups = room_groups(&scene);
+        let ids: Vec<Vec<u32>> = groups.iter().map(|g| g.iter().map(|r| r.0).collect()).collect();
+        for alone in [1u32, 2, 5, 6, 7] {
+            assert!(ids.contains(&vec![alone]), "room {alone} stays alone: {ids:?}");
+        }
+        assert!(ids.contains(&vec![3, 4]), "the strip and the room at its ceiling join as a floor hole: {ids:?}");
+        let lighting = sun_lighting([0.0, 0.5, 0.866]);
+        for group in &groups {
+            let _ = group_key(&scene, &lighting, group);
+            let (cut, _) = group_scene_parts(&scene, group);
+            assert!(cut.spaces.iter().all(|s| group.contains(&s.room)));
+            // Solving a hostile room must not panic; a room with no usable
+            // outline gets no grid, a triangle or a strip gets one.
+            let (grids, _) = solve_group(&scene, &lighting, &ProbeOptions { threads: 1, ..ProbeOptions::default() }, 1, group);
+            assert!(grids.len() <= 1);
+        }
+    }
+
+    /// Five hundred rooms and five thousand meshes: the groups come out in
+    /// release in 12 ms, in steps beside the window otherwise.
+    #[test]
+    fn room_groups_of_five_hundred_rooms_is_fast() {
+        let mut scene = Scene3d { ..Default::default() };
+        // Rooms inset from wall centrelines, with a wall mesh between
+        // neighbours: no hole, so no two rooms join.
+        let wall = |x0: f64, y0: f64, x1: f64, y1: f64, i: u32| {
+            let mut mesh = crate::types::Mesh::new("wall", ArchId(10_000 + i));
+            mesh.positions = [[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0], [x0, y0, 2.4], [x1, y0, 2.4], [x1, y1, 2.4], [x0, y1, 2.4]]
+                .iter()
+                .map(|p| p.map(|v| v as f32))
+                .collect();
+            mesh.indices = [[0, 1, 5, 0, 5, 4], [1, 2, 6, 1, 6, 5], [2, 3, 7, 2, 7, 6], [3, 0, 4, 3, 4, 7], [4, 5, 6, 4, 6, 7], [0, 3, 2, 0, 2, 1]]
+                .iter()
+                .flat_map(|t| t.iter().copied())
+                .collect();
+            mesh
+        };
+        let mut wi = 0u32;
+        for row in 0..20u32 {
+            for col in 0..25u32 {
+                let (x0, y0) = (col as f64 * 4.4 + 0.1, row as f64 * 4.4 + 0.1);
+                scene.spaces.push(Space {
+                    room: ArchId(row * 25 + col + 1),
+                    edges: vec![
+                        [x0, y0, x0 + 4.2, y0],
+                        [x0 + 4.2, y0, x0 + 4.2, y0 + 4.2],
+                        [x0 + 4.2, y0 + 4.2, x0, y0 + 4.2],
+                        [x0, y0 + 4.2, x0, y0],
+                    ],
+                    low: 0.0,
+                    ceiling: [0.0, 0.0, 2.4],
+                });
+                scene.meshes.push(wall(col as f64 * 4.4 - 0.1, row as f64 * 4.4, col as f64 * 4.4 + 4.4, row as f64 * 4.4 + 0.2, wi));
+                wi += 1;
+                scene.meshes.push(wall(col as f64 * 4.4, row as f64 * 4.4 - 0.1, col as f64 * 4.4 + 0.2, row as f64 * 4.4 + 4.4, wi));
+                wi += 1;
+            }
+        }
+        for i in 0..5000u32 {
+            let mut mesh = crate::types::Mesh::new("wall", ArchId(i));
+            let (x, y) = ((i % 100) as f64 * 1.0, (i / 100) as f64 * 1.0);
+            mesh.positions = [[x, y, 0.0], [x + 1.0, y, 0.0], [x + 1.0, y, 2.4], [x, y, 2.4]].iter().map(|p| p.map(|v| v as f32)).collect();
+            mesh.indices = [0, 1, 2, 0, 2, 3].iter().copied().collect();
+            scene.meshes.push(mesh);
+        }
+        let start = std::time::Instant::now();
+        let groups = room_groups(&scene);
+        let elapsed = start.elapsed();
+        eprintln!("room_groups of 500 rooms and 5000 meshes: {:?}, {} groups", elapsed, groups.len());
+        assert_eq!(groups.len(), 500, "no wall joins two of the bare rooms");
+        if !cfg!(debug_assertions) {
+            assert!(elapsed.as_secs_f64() * 1000.0 <= 12.0, "room_groups took {elapsed:?}");
+        }
     }
 }
