@@ -1301,7 +1301,10 @@ fn undo_takes_the_light_from_the_stock() {
     let before = draw(&mut off, &scene, 1);
     let solved_before = off.rooms_worked_out();
     let mut edited_model = c4_house(0.0, 1.5, [1.0, 1.0]);
-    edited_model.furnishings[0].at[0] += 0.3;
+    edited_model.paints.insert(
+        "wall/w4/left".into(),
+        Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() },
+    );
     let edited = Arc::new(Scene3d::build(&edited_model));
     grids_until(&mut off, &edited, 2, &lighting());
     assert!(off.rooms_worked_out() > solved_before, "the edit solved something");
@@ -1467,4 +1470,53 @@ fn a_tree_behind_the_house_is_worked_out_again() {
     grids_until(&mut off2, &treed, 1, &lighting());
     grids_until(&mut off2, &plain, 2, &lighting());
     assert_eq!(off2.rooms_worked_out(), 2, "taken away is worked out again too");
+}
+
+/// With a fixed exposure an edit never flashes: every frame of the edit,
+/// one step at a time, stays within 5% of both the first and the last frame.
+/// A pass 0 shown over a group that had light would be darker than the
+/// finished light of before.
+#[test]
+fn an_edit_with_a_fixed_exposure_never_shows_a_darker_frame() {
+    let mut l = lighting();
+    l.look.exposure = ExposureSetting::Manual { ev100: 9.0 };
+    l.environment = None;
+    let scene = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])));
+    let Some(mut off) = beside_with(FrameShare { seconds: 0.0, pause: 0.0, ..FrameShare::default() }) else { return };
+    let start = Instant::now();
+    while !off.grids_done_for(1, &scene, &l) {
+        off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
+        assert!(start.elapsed() < Duration::from_secs(60), "the first solve never arrives");
+    }
+    let mut edited_model = c4_house(0.0, 1.5, [1.0, 1.0]);
+    edited_model.furnishings[0].at[0] += 0.3;
+    let edited = Arc::new(Scene3d::build(&edited_model));
+    // From inside the west room: the frame is the room, so a pass shown
+    // without its bounces is darker by the whole bounce.
+    let cam = Camera::Full(FullCamera::new(Vec3::new(1.5, 2.0, 1.2), Vec3::new(1.5, -0.5, 1.2), 55.0));
+    let mean = |off: &mut Offscreen| -> f64 {
+        let s = off.settle(&edited, (2, 2), true, &l, MeterView::of(&cam, SIZE, &l));
+        let eye = cam.eye();
+        let frame = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
+        off.render_with(&s.scene, s.key, &cam, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+        let p = off.read_rgba().unwrap();
+        p.chunks_exact(4).map(|px| 0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2])).sum::<f64>() / (p.len() / 4) as f64
+    };
+    let mut frames = Vec::new();
+    let start = Instant::now();
+    loop {
+        frames.push(mean(&mut off));
+        if off.grids_done_for(2, &edited, &l) {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the edited grids never arrive");
+    }
+    let (first, last) = (*frames.first().unwrap(), *frames.last().unwrap());
+    for (i, m) in frames.iter().enumerate() {
+        assert!(
+            !(*m < 0.95 * first && *m < 0.95 * last),
+            "frame {i} is darker than both the first ({first:.2}) and the last ({last:.2}): {m:.2}"
+        );
+    }
+    assert!(frames.len() > 2, "the edit came in whole, not in steps");
 }

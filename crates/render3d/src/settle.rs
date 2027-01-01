@@ -312,10 +312,15 @@ pub(crate) struct Beside {
 }
 
 /// One group's grids as far as they have been shown: a pass shows only when
-/// every room of the group has that pass.
+/// every room of the group has that pass. A room that had light before the
+/// edit keeps the light it had until the group is done: pass 0 is darker
+/// than the finished light, and showing it would flash. A room that had
+/// none shows its passes as they come.
 struct GroupProgress {
     key: u64,
     rooms: Vec<ArchId>,
+    /// Whether `previous` had a grid for each room when the solve began.
+    had_light: Vec<bool>,
     /// What has arrived for each room, the last two passes only.
     pending: Vec<Vec<(u32, RoomGrid)>>,
     /// What the frame shows for each room, when it has a pass.
@@ -325,9 +330,10 @@ struct GroupProgress {
 }
 
 impl GroupProgress {
-    fn new(key: u64, rooms: Vec<ArchId>) -> Self {
+    fn new(key: u64, rooms: Vec<ArchId>, previous: Option<&Vec<RoomGrid>>) -> Self {
         let n = rooms.len();
-        GroupProgress { key, rooms, pending: vec![Vec::new(); n], shown: vec![None; n], shown_pass: vec![0; n] }
+        let had_light = rooms.iter().map(|room| previous.is_some_and(|p| p.iter().any(|g| &g.room == room))).collect();
+        GroupProgress { key, rooms, had_light, pending: vec![Vec::new(); n], shown: vec![None; n], shown_pass: vec![0; n] }
     }
 
     /// Put away one room's pass; whether the whole group now shows it.
@@ -338,25 +344,37 @@ impl GroupProgress {
         if slot.len() > 2 {
             slot.remove(0);
         }
+        // The common pass of the rooms that had no light: those gate the
+        // showing, the others keep what they had until the group is done.
+        let fresh = |i: usize| !self.had_light[i];
         let Some(pass) = self
             .pending
             .iter()
-            .filter_map(|s| s.last().map(|(p, _)| *p))
+            .enumerate()
+            .filter(|(i, _)| fresh(*i))
+            .filter_map(|(_, s)| s.last().map(|(p, _)| *p))
             .min()
-            .filter(|p| self.pending.iter().all(|s| s.iter().any(|(q, _)| q == p)))
+            .filter(|p| self.pending.iter().enumerate().filter(|(i, _)| fresh(*i)).all(|(_, s)| s.iter().any(|(q, _)| q == p)))
         else {
             return false;
         };
-        if self.shown_pass.iter().any(|shown| *shown >= pass) {
+        if self.shown_pass.iter().enumerate().filter(|(i, _)| fresh(*i)).any(|(_, shown)| *shown >= pass) {
             return false;
         }
         for (i, slot) in self.pending.iter().enumerate() {
-            if let Some((_, grid)) = slot.iter().find(|(q, _)| *q == pass) {
-                self.shown[i] = Some(grid.clone());
-                self.shown_pass[i] = pass;
+            if fresh(i) {
+                if let Some((_, grid)) = slot.iter().find(|(q, _)| *q == pass) {
+                    self.shown[i] = Some(grid.clone());
+                    self.shown_pass[i] = pass;
+                }
             }
         }
         true
+    }
+
+    /// The finished grids, one per room: the last pass that arrived.
+    fn final_grids(&self) -> Vec<RoomGrid> {
+        self.pending.iter().filter_map(|slot| slot.last().map(|(_, grid)| grid.clone())).collect()
     }
 }
 
@@ -648,7 +666,15 @@ impl Offscreen {
             }
             done = false;
             if let Some(progress) = b.in_progress.as_ref().filter(|p| p.key == *key) {
-                shown.extend(progress.shown.iter().flatten().cloned());
+                for (i, room) in progress.rooms.iter().enumerate() {
+                    if let Some(grid) = &progress.shown[i] {
+                        shown.push(grid.clone());
+                    } else if progress.had_light[i] {
+                        if let Some(previous) = &b.previous {
+                            shown.extend(previous.iter().filter(|g| &g.room == room).cloned());
+                        }
+                    }
+                }
                 continue;
             }
             if let Some(previous) = &b.previous {
@@ -886,7 +912,7 @@ impl Offscreen {
             let rooms = beside.wanted.iter().find(|(k, _)| k == key).map(|(_, rooms)| rooms.clone());
             let Some(rooms) = rooms else { return Ok(()) };
             if !beside.in_progress.as_ref().is_some_and(|p| p.key == *key) {
-                beside.in_progress = Some(GroupProgress::new(*key, rooms));
+                beside.in_progress = Some(GroupProgress::new(*key, rooms, beside.previous.as_ref()));
             }
             if let Some(progress) = &mut beside.in_progress {
                 if progress.arrive(*room, *pass, grid.clone()) {
@@ -900,7 +926,7 @@ impl Offscreen {
                 return Ok(());
             }
             let rooms = beside.wanted.iter().find(|(k, _)| k == key).map(|(_, rooms)| rooms.clone()).unwrap_or_default();
-            let grids = beside.in_progress.take_if(|p| p.key == *key).map(|p| p.shown.into_iter().flatten().collect::<Vec<_>>()).unwrap_or_default();
+            let grids = beside.in_progress.take_if(|p| p.key == *key).map(|p| p.final_grids()).unwrap_or_default();
             if !beside.done_groups.contains_key(key) {
                 beside.rooms_solved += rooms.len() as u64;
             }
@@ -914,7 +940,7 @@ impl Offscreen {
                 beside.job_groups.clear();
             } else if let Some(next) = beside.job_groups.iter().find(|k| **k != *key && !beside.done_groups.contains_key(k)).copied() {
                 if let Some((_, rooms)) = beside.wanted.iter().find(|(k, _)| k == &next) {
-                    beside.in_progress = Some(GroupProgress::new(next, rooms.clone()));
+                    beside.in_progress = Some(GroupProgress::new(next, rooms.clone(), beside.previous.as_ref()));
                 }
             }
             return Ok(());
@@ -1222,7 +1248,7 @@ impl Offscreen {
         beside.wanted = groups;
         beside.grids_own = Some(own);
         beside.job_groups = to_solve.iter().map(|(k, _)| *k).collect();
-        beside.in_progress = Some(GroupProgress::new(to_solve[0].0, to_solve[0].1.clone()));
+        beside.in_progress = Some(GroupProgress::new(to_solve[0].0, to_solve[0].1.clone(), beside.previous.as_ref()));
         let mut job = GridJob::new(scene.clone(), Arc::new(lighting.clone()), ProbeOptions::default(), beside.grids_gen.clone(), own, to_solve);
         #[cfg(test)]
         if std::mem::take(&mut beside.panic_next_grids) {
