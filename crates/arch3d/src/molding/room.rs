@@ -101,4 +101,58 @@ mod tests {
         assert_eq!(meshes.len(), 1);
         assert!(meshes[0].material.starts_with("molding-room-crown"));
     }
+
+    #[test]
+    fn room_molding_runs_with_bad_paths_build_nothing() {
+        let short = MoldingRun {
+            kind: MoldingKind::Base,
+            index: 0,
+            profile: cadcraft_arch::molding_profile::default_profile(MoldingKind::Base),
+            path: vec![Vec2::new(0.0, 0.0)],
+            z: vec![0.0],
+            closed: false,
+            side: 1.0,
+            ..Default::default()
+        };
+        assert!(room_molding_meshes(ArchId(0), 0.0, &[short]).is_empty());
+
+        let mismatched = MoldingRun {
+            kind: MoldingKind::Base,
+            index: 0,
+            profile: cadcraft_arch::molding_profile::default_profile(MoldingKind::Base),
+            path: vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)],
+            z: vec![0.0],
+            closed: false,
+            side: 1.0,
+            ..Default::default()
+        };
+        assert!(room_molding_meshes(ArchId(0), 0.0, &[mismatched]).is_empty());
+    }
+
+    #[test]
+    fn a_bad_room_molding_run_does_not_drop_the_valid_one_beside_it() {
+        let bad = MoldingRun {
+            kind: MoldingKind::Base,
+            index: 0,
+            profile: cadcraft_arch::molding_profile::default_profile(MoldingKind::Base),
+            path: vec![Vec2::new(0.0, 0.0)],
+            z: vec![0.0],
+            closed: false,
+            side: 1.0,
+            ..Default::default()
+        };
+        let good = MoldingRun {
+            kind: MoldingKind::Base,
+            index: 0,
+            profile: cadcraft_arch::molding_profile::default_profile(MoldingKind::Base),
+            path: vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)],
+            z: vec![2.4, 2.4],
+            closed: false,
+            side: 1.0,
+            ..Default::default()
+        };
+        let meshes = room_molding_meshes(ArchId(0), 0.0, &[bad, good]);
+        assert_eq!(meshes.len(), 1);
+        assert!(meshes[0].material.starts_with("molding-room-base"));
+    }
 }

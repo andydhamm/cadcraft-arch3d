@@ -243,3 +243,19 @@ fn cabinet_neighbours_are_projections() {
     assert_eq!(cache.update(&m).rebuilt, level);
     check(&cache, &m, "claimed cabinet");
 }
+
+#[test]
+fn degenerate_phase18_objects_keep_the_cache_equal_to_the_full_build() {
+    let mut model = with_phase18(kitchen());
+    model.countertops[0].polygon[1] = model.countertops[0].polygon[0];
+    model.countertops[0].top = -1.0;
+    model.backsplashes[0].height = 0.0;
+    model.molding_lines[0].elevation = 0.2;
+
+    let (mut cache, _) = SceneCache::new(&model);
+    assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+
+    model.backsplashes[0].thickness = -0.01;
+    let _ = cache.update(&model);
+    assert_eq!(cache.scene().digest(), Scene3d::build(&model).digest());
+}
