@@ -65,6 +65,38 @@ fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => None,
         Some(v) => Some(ref_param(ORDER, "before", v)?),
     };
+    if item.kind == ProjectKind::Layout {
+        if let Some(before) = &before {
+            if before.kind != ProjectKind::Layout {
+                return Err(bad(ORDER, format!("`before`: {} is in another kind than layout", before)));
+            }
+        }
+        {
+            let d = s.doc()?;
+            let pinned_item = is_pinned(d, &item);
+            if let Some(before) = &before {
+                if !layout_names(d).iter().any(|n| n.eq_ignore_ascii_case(before.key.as_str())) {
+                    return Err(bad(ORDER, format!("`before`: no layout `{}`", before.key)));
+                }
+                let pinned_target = is_pinned(d, before);
+                if pinned_item || pinned_target {
+                    if !pinned_target {
+                        return Err(bad(ORDER, format!("`before`: {} is not pinned", before)));
+                    }
+                    if !pinned_item {
+                        return Err(bad(ORDER, format!("`item`: {} is not pinned", item)));
+                    }
+                    order_pins(&mut s.doc_mut()?.arch.project_pins, &item, Some(before));
+                    return row_of(s, &item);
+                }
+            } else if pinned_item {
+                order_pins(&mut s.doc_mut()?.arch.project_pins, &item, None);
+                return row_of(s, &item);
+            }
+        }
+        order_layouts(s, &item.key, before.map(|b| b.key.as_str()))?;
+        return row_of(s, &item);
+    }
     {
         let d = s.doc()?;
         let current = find_item(d, &item)?;
@@ -116,6 +148,31 @@ fn run_pin(s: &mut Session, p: &Value) -> Result<Value> {
         None | Some(Value::Null) => true,
         Some(v) => v.as_bool().ok_or_else(|| bad(PIN, "`on` must be true or false"))?,
     };
+    if item.kind == ProjectKind::Layout {
+        if !layout_names(s.doc()?).iter().any(|n| n.eq_ignore_ascii_case(item.key.as_str())) {
+            return Err(bad(PIN, format!("`item`: no layout `{}`", item.key)));
+        }
+        {
+            let d = s.doc()?;
+            let has = is_pinned(d, &item);
+            if on == has {
+                return row_of(s, &item);
+            }
+            if on && d.arch.project_pins.len() >= cadcraft_doc::arch::ArchModel::MAX_PINS {
+                return Err(bad(PIN, format!("a drawing holds at most {} pins", cadcraft_doc::arch::ArchModel::MAX_PINS)));
+            }
+        }
+        {
+            let d = s.doc_mut()?;
+            let pin = item.to_string();
+            if on {
+                d.arch.project_pins.push(pin);
+            } else {
+                d.arch.project_pins.retain(|p| p != &pin);
+            }
+        }
+        return row_of(s, &item);
+    }
     {
         let d = s.doc()?;
         find_item(d, &item)?;
@@ -353,9 +410,10 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
 }
 
 fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
-    let _row = find_item(s.doc()?, item)?;
-    let named = project::item_param(ORDER, s.doc()?, &json!({"item": item.to_string()}))?;
-    Ok(project::row_of(s, &named))
+    match find_item(s.doc()?, item) {
+        Ok(named) => Ok(project::row_of(s, &named)),
+        Err(_) => Ok(json!({"item": item.to_string()})),
+    }
 }
 
 fn project_ref_for(kind: ProjectKind, key: &str) -> Option<ProjectRef> {
