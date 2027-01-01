@@ -288,9 +288,10 @@ pub fn toggle_view(session: &mut Session, tools: &mut ElectricalTools) -> Result
 /// Unnamed levels (typically the default ground level) are omitted from the picker.
 pub fn level_choices(model: &ArchModel) -> Vec<(String, Value)> {
     let mut rows = vec![("All levels".to_string(), json!("all"))];
-    let names: Vec<String> = cadcraft_doc::arch::project::group_of(model, cadcraft_doc::arch::project::ProjectGroup::Floors)
+    let d = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
+    let names: Vec<String> = cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Floors)
         .into_iter()
-        .map(|item| item.name)
+        .map(|item| item.key.to_string())
         .rev()
         .filter(|name| !name.is_empty())
         .collect();

@@ -617,7 +617,11 @@ fn layout_mode_width() -> f32 {
 }
 
 fn layout_names(model: &cadcraft_doc::ArchModel) -> Vec<String> {
-    cadcraft_doc::arch::project::group_of(model, cadcraft_doc::arch::project::ProjectGroup::Sheets).into_iter().map(|item| item.name).collect()
+    let d = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
+    cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Sheets)
+        .into_iter()
+        .map(|item| item.key.to_string())
+        .collect()
 }
 
 /// The status bar's Layout Mode toggle, its right edge at `right`: it shows the model area of every

@@ -292,7 +292,11 @@ fn lock_final(m: &std::sync::Mutex<FinalUi>) -> std::sync::MutexGuard<'_, FinalU
 
 /// The camera names of the project list's Cameras group, in the order the project browser stores.
 fn saved_camera_names(model: &cadcraft_doc::ArchModel) -> Vec<String> {
-    cadcraft_doc::arch::project::group_of(model, cadcraft_doc::arch::project::ProjectGroup::Cameras).into_iter().map(|item| item.name).collect()
+    let d = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
+    cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Cameras)
+        .into_iter()
+        .map(|item| item.key.to_string())
+        .collect()
 }
 
 /// The active view look of `model`: the active camera's own look, else the global one (the body

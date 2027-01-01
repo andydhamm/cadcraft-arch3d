@@ -6,6 +6,7 @@
 //! right-click menu ([`crate::shortcut_menus::plan_tab_entries`]) duplicates, renames, deletes and
 //! sets the view's room labels and reference level.
 
+use cadcraft_doc::arch::project::{ProjectGroup, group_of};
 use egui::{Rect, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 
@@ -49,19 +50,19 @@ pub fn copy_name(app: &CadApp, name: &str) -> String {
     (2..=MAX_NAME_TRIES).map(|n| format!("{base} {n}")).find(|n| !taken(app, n)).unwrap_or(base)
 }
 
-fn project_names(model: &cadcraft_doc::ArchModel, group: ProjectGroup) -> Vec<String> {
-    group_of(model, group).into_iter().map(|item| item.name).collect()
+fn project_names(d: &cadcraft_doc::Drawing, group: ProjectGroup) -> Vec<String> {
+    group_of(d, group).into_iter().map(|item| item.key.to_string()).collect()
 }
 
 /// Closed plan views offered by the "+": the project list's Plans and Framing groups, put back in
 /// their place in `plan_views` so the two groups stay together as the stored views are stored.
-fn closed_plan_views(model: &cadcraft_doc::ArchModel, open: &[String]) -> Vec<String> {
-    let listed = project_names(model, ProjectGroup::Plans)
+fn closed_plan_views(d: &cadcraft_doc::Drawing, open: &[String]) -> Vec<String> {
+    let listed = project_names(d, ProjectGroup::Plans)
         .into_iter()
-        .chain(project_names(model, ProjectGroup::Framing))
+        .chain(project_names(d, ProjectGroup::Framing))
         .filter(|name| !open.iter().any(|o| o.eq_ignore_ascii_case(name)))
         .collect::<Vec<_>>();
-    let rank = |name: &str| model.plan_views.iter().position(|v| v.name.eq_ignore_ascii_case(name)).unwrap_or(usize::MAX);
+    let rank = |name: &str| d.arch.plan_views.iter().position(|v| v.name.eq_ignore_ascii_case(name)).unwrap_or(usize::MAX);
     let mut names: Vec<_> = listed.into_iter().collect();
     names.sort_by_key(|name| rank(name));
     names
@@ -167,13 +168,11 @@ pub fn plan_tabs(app: &mut CadApp, ui: &mut egui::Ui) {
         return;
     }
     let t = Tokens::get();
-    let (open, active) = match app.session.doc() {
-        Ok(d) => (d.arch.open_plan_views.clone(), d.arch.active_plan_view.clone()),
-        Err(_) => return,
-    };
-    let closed: Vec<String> = app.session.doc().map(|d| closed_plan_views(&d.arch, &open)).unwrap_or_default();
-    let levels: Vec<Option<u32>> =
-        app.session.doc().map(|d| open.iter().map(|n| d.arch.plan_view(n).and_then(|v| v.level)).collect()).unwrap_or_default();
+    let Ok(d) = app.session.doc() else { return };
+    let open = d.arch.open_plan_views.clone();
+    let active = d.arch.active_plan_view.clone();
+    let closed = closed_plan_views(d, &open);
+    let levels: Vec<Option<u32>> = open.iter().map(|n| d.arch.plan_view(n).and_then(|v| v.level)).collect();
     let mut drawn: Vec<DrawnTab> = Vec::new();
     let mut picks: Vec<Pick> = Vec::new();
     egui::Panel::top("cc_plan_tabs").exact_size(STRIP_HEIGHT).frame(egui::Frame::NONE.fill(t.chrome_dark)).show(ui, |ui| {
@@ -603,13 +602,13 @@ mod tests {
 
         let d = app.session.doc().unwrap();
         let open = &d.arch.open_plan_views;
-        let listed = project_names(&d.arch, ProjectGroup::Plans)
+        let listed = project_names(d, ProjectGroup::Plans)
             .into_iter()
-            .chain(project_names(&d.arch, ProjectGroup::Framing))
+            .chain(project_names(d, ProjectGroup::Framing))
             .filter(|name| !open.iter().any(|o| o.eq_ignore_ascii_case(name)))
             .collect::<Vec<_>>();
-        assert_eq!(closed_plan_views(&d.arch, open), listed);
-        assert!(closed_plan_views(&d.arch, open).contains(&"Framing Plan".to_string()));
-        assert!(!closed_plan_views(&d.arch, open).iter().any(|n| n == "Working" || n == "Roof"));
+        assert_eq!(closed_plan_views(d, open), listed);
+        assert!(closed_plan_views(d, open).contains(&"Framing Plan".to_string()));
+        assert!(!closed_plan_views(d, open).iter().any(|n| n == "Working" || n == "Roof"));
     }
 }
