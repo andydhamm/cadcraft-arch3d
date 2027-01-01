@@ -615,17 +615,14 @@ mod tests {
         assert_eq!(got, want, "the menu offers the views of both groups");
         // Both groups together in the stored order of `plan_views`, not one group after the other.
         let stored: Vec<String> = d.arch.plan_views.iter().map(|v| v.name.clone()).collect();
-        let place = |name: &String| stored.iter().position(|s| s == name).unwrap_or(usize::MAX);
-        assert!(
-            closed_plan_views(d, open).windows(2).all(|pair| place(&pair[0]) < place(&pair[1])),
-            "by their place in the stored views: {:?}",
-            closed_plan_views(d, open)
-        );
+        let place = |name: &str| stored.iter().position(|s| s == name).unwrap_or(usize::MAX);
         let closed = closed_plan_views(d, open);
-        assert!(closed.contains(&"Framing One".to_string()));
-        assert!(closed.contains(&"Plan Three".to_string()));
-        assert!(closed.contains(&"Renamed Plan".to_string()));
-        assert!(!closed.iter().any(|n| n == "Plan One"));
-        assert!(!closed.iter().any(|n| n == "Plan Four"));
+        assert!(closed.windows(2).all(|pair| place(&pair[0]) < place(&pair[1])), "by their place in the stored views: {closed:?}");
+        // Every name it offers is a view of this drawing, and none is the one that is open or the
+        // one that was deleted.
+        assert!(closed.iter().all(|name| stored.iter().any(|s| s == name)), "an offered view is not of the drawing: {closed:?}");
+        assert!(closed.iter().all(|name| !open.iter().any(|o| o.eq_ignore_ascii_case(name))), "an open view is offered: {closed:?}");
+        assert!(!closed.iter().any(|n| n == "Plan One"), "the open view is not offered: {closed:?}");
+        assert!(!closed.iter().any(|n| n == "Plan Four"), "the deleted view is not offered: {closed:?}");
     }
 }
