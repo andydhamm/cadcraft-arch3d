@@ -842,13 +842,15 @@ fn parse_albedo(v: Option<&Value>) -> Result<Option<f64>, EngineError> {
 pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderRequest) {
     if let Value::Object(m) = reply {
         m.insert("look".to_string(), describe_look(&request.look));
-        // A still solves its probe grids at once: "done" when the style shows them and the
-        // look asks for them, "off" otherwise (the path tracer reads no grids).
+        // A still solves its probe grids at once: "done" when the style shows them and
+        // the look asks for them, "off" otherwise. Read what was drawn from the reply,
+        // not the request: a path-traced picture that fell back to the raster
+        // (finalMode "raster", "fallback" given) has the grids, and the path tracer
+        // (finalMode "path") does not.
         let takes_grids = matches!(request.style.as_str(), "shaded" | "shaded-edges");
-        m.insert(
-            "bounceLight".to_string(),
-            json!(if request.look.bounce_light && takes_grids && request.final_mode != FinalMode::Path { "done" } else { "off" }),
-        );
+        let drawn_as_path = m.get("finalMode").is_some_and(|mode| mode == "path");
+        let drawn_as_path = if m.contains_key("finalMode") { drawn_as_path } else { request.final_mode == FinalMode::Path };
+        m.insert("bounceLight".to_string(), json!(if request.look.bounce_light && takes_grids && !drawn_as_path { "done" } else { "off" }));
         m.insert("sunDir".to_string(), request.sun_dir.map_or(Value::Null, |d| json!(d)));
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
         let arch = &request.drawing.arch;
@@ -1502,6 +1504,14 @@ mod tests {
         let mut reply = json!({});
         finish_reply(&mut reply, &build_request(&d, &json!({})).unwrap());
         assert_eq!(reply["bounceLight"], "off", "the path tracer reads no grids");
+        // Read from the reply, not the request: a path request that fell back to
+        // the raster has the grids; the same request drawn as path does not.
+        let mut reply = json!({"finalMode": "raster", "fallback": "no compute shaders"});
+        finish_reply(&mut reply, &build_request(&d, &json!({})).unwrap());
+        assert_eq!(reply["bounceLight"], "done", "a path picture fallen back to the raster");
+        let mut reply = json!({"finalMode": "path"});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "drawn as path, whatever was asked");
     }
 
     #[test]
