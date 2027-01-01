@@ -543,8 +543,24 @@ impl Offscreen {
     }
 
     /// Wait for nothing any more: the next scene is drawn at once, as without [`Offscreen::work_beside`]. That
-    /// does all that is missing, or says what is wrong and when it is tried again.
+    /// does all that is missing, or says what is wrong and when it is tried again. When the grids were what was
+    /// waited for, they are refused for this drawing: the flat light stays, and the word is said once.
     pub fn draw_at_once(&mut self) {
+        let Some(mut beside) = self.beside.take() else { return };
+        let waiting_for_grids = beside.grids_key.is_some() && beside.grids.as_ref().is_none_or(|g| !g.done) && !beside.refused.contains(&Kind::Grids);
+        self.give_up(&mut beside);
+        if waiting_for_grids {
+            beside.refused.push(Kind::Grids);
+            if self.notice.is_none() {
+                self.notice = Some(String::new());
+            }
+        }
+        self.beside = Some(beside);
+    }
+
+    /// Give up what is being made beside the window, without refusing the grids: a whole scene
+    /// drawn at once starts them again under its own key.
+    fn draw_at_once_quiet(&mut self) {
         if let Some(mut beside) = self.beside.take() {
             self.give_up(&mut beside);
             self.beside = Some(beside);
@@ -634,7 +650,12 @@ impl Offscreen {
             Some(refused) if beside.too_full == Some(beside.drawing) => (refused.key, beside.failed) = (asked, Some(asked)),
             _ => beside.too_full = None,
         }
+        // Every whole scene starts its grids, drawn at once or in steps: the meter's field has
+        // landed with it either way. A lost card starts nothing.
         let settled = if beside.failed == Some(asked) {
+            if lighting.look.bounce_light {
+                self.start_grids(&mut beside, scene, key, lighting);
+            }
             whole
         } else if crate::faults::lost(&self.device).is_some() {
             beside = beside.anew();
@@ -642,8 +663,7 @@ impl Offscreen {
         } else {
             self.settle_sky(&mut beside, lighting.environment.as_ref());
             let settled = self.settle_with(&mut beside, scene, (key, drawing), ground, metered);
-            // The grids start only when the scene is whole: the meter's field has landed with it.
-            if settled.whole && lighting.look.bounce_light && beside.failed.is_none() {
+            if settled.whole && lighting.look.bounce_light {
                 self.start_grids(&mut beside, scene, key, lighting);
             }
             settled
@@ -664,7 +684,7 @@ impl Offscreen {
             if let Err((kind, why)) = self.put_away(parcel) {
                 self.refuse_beside(kind, why);
                 // What else arrived was for a scene that is now drawn at once.
-                return self.draw_at_once();
+                return self.draw_at_once_quiet();
             }
         }
     }

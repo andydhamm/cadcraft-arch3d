@@ -341,35 +341,22 @@ fn drawn(off: &mut Offscreen, scene: &Scene3d, key: u64, l: &Lighting, style: St
     off.read_rgba().unwrap()
 }
 
-/// A frame once the grids of `scene` under `l` are done and the scene's own work is in, past
-/// any key that was drawn at once, and the key it was drawn with. Edges may still be on their way.
+/// A frame once the grids of `scene` under `l` are done and the scene's own work is in, on the
+/// same `key` all the way: a whole scene drawn at once starts its grids under that key too.
+/// Edges may still be on their way.
 fn frame_with_grids(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting, style: Style) -> (Vec<u8>, u64) {
     let ready = |off: &Offscreen| off.grids_done_for(scene, l) && !off.job_kinds().iter().any(|k| !matches!(k, Kind::Edges));
-    let mut key = key;
-    while !ready(off) {
-        // Stay on one key: the settled cache and the jobs queued for it need it.
-        for _ in 0..200 {
-            let (p, whole) = frame(off, scene, key, l, style);
-            if whole && ready(off) {
-                return (p, key);
-            }
-            if off.grids_pending() {
-                break;
-            }
+    let start = Instant::now();
+    loop {
+        let (p, whole) = frame(off, scene, key, l, style);
+        if whole && ready(off) {
+            return (p, key);
         }
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids of key {key} never arrive");
         if !off.grids_pending() && !off.waits() {
-            // A key drawn at once starts nothing: one past it does.
-            key += 1;
-            continue;
-        }
-        while off.grids_pending() {
-            let (p, whole) = frame(off, scene, key, l, style);
-            if whole && ready(off) {
-                return (p, key);
-            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
-    (frame(off, scene, key, l, style).0, key)
 }
 
 /// Frames until nothing is missing; `None` when that does not come.
@@ -448,10 +435,9 @@ fn every_way_out_of_a_loading_scene_ends() {
         let Some(mut whole) = beside(false) else { return };
         let all = (1..3000).find(|_| frame(&mut whole, &one, 1, &sky, style).1).unwrap();
         for (frames, exit) in (0..7).flat_map(|k| exits.map(|e| (k * all / 6, e))) {
-            eprintln!("CASE {style:?} {exit:?} frames={frames} of {all}");
             let Some((mut off, _)) = begin(style, frames) else { return };
             // The scene, the lighting and the style from now on.
-            let (mut second, mut light, mut now) = (false, 0, style);
+            let (mut second, mut light, mut now, mut silence_pending) = (false, 0, style, false);
             match exit {
                 Stay => {}
                 Exit::Style(s) => now = s,
@@ -475,6 +461,7 @@ fn every_way_out_of_a_loading_scene_ends() {
                     second = true;
                 }
                 Silence => {
+                    silence_pending = off.grids_pending();
                     off.lose_all_jobs();
                     off.draw_at_once();
                 }
@@ -482,14 +469,26 @@ fn every_way_out_of_a_loading_scene_ends() {
             let (scene, key) = if second { (&two, 2) } else { (&one, 1) };
             let what = format!("{style:?}, {exit:?} after {frames} of {all} frames");
             let mut got = ends(&mut off, scene, key, lights[light], now);
+            assert!(got.is_some(), "{what}: it never ends");
+            if matches!(exit, Exit::Silence) && silence_pending {
+                // Given up while the grids were waited for: they are refused for this drawing,
+                // the flat light stays, and the word is said once. Same key throughout.
+                let mut flat = lights[light].clone();
+                flat.look.bounce_light = false;
+                let want = drawn(&mut renderer().unwrap(), scene, 1, &flat, now);
+                assert_eq!(got.unwrap(), want, "{what}: not the flat light");
+                assert!(!off.grids_pending() && !off.grids_done(), "{what}: the grids came back");
+                assert!(off.take_notice().is_some() && off.take_notice().is_none(), "{what}: told more than once");
+                assert!(!off.waits(), "{what}: something is waited for");
+                continue;
+            }
             // Every style meters its exposure by the grids.
             let mut key = key;
             if !off.grids_done() {
-                let (p, used) = frame_with_grids(&mut off, scene, key + 1, lights[light], now);
+                let (p, used) = frame_with_grids(&mut off, scene, key, lights[light], now);
                 got = Some(p);
                 key = used;
             }
-            assert!(got.is_some(), "{what}: it never ends");
             let want = wanted(second, light, now);
             assert!(got.unwrap() == want, "{what}: another picture");
             // What is left of the work changes neither the picture nor what tells a new one.
@@ -603,12 +602,10 @@ fn work_that_fails_is_done_in_the_frames_from_then_on() {
                 told += usize::from(off.take_notice().is_some());
                 whole.then_some(p)
             });
-            let (mut end, mut key) = frame_with_grids(&mut off, &scene, edit + 1, &sky, Style::ShadedEdges);
+            let (mut end, key) = frame_with_grids(&mut off, &scene, edit, &sky, Style::ShadedEdges);
             while off.jobs() > 0 {
-                (end, _) = (frame(&mut off, &scene, key, &sky, Style::ShadedEdges).0, key);
-                if !off.grids_done_for(&scene, &sky) {
-                    (end, key) = frame_with_grids(&mut off, &scene, key + 1, &sky, Style::ShadedEdges);
-                }
+                end = frame(&mut off, &scene, key, &sky, Style::ShadedEdges).0;
+                assert!(off.grids_done_for(&scene, &sky), "{kind:?}, edit {edit}: the grids went away");
             }
             let want = drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges);
             let diffs = end.iter().zip(&want).filter(|(a, b)| a != b).count();
@@ -664,14 +661,10 @@ fn a_card_that_is_full_for_a_while_ends_with_the_whole_picture() {
         let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
         off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() });
         assert!(off.read_rgba().is_err() && off.problem().is_some_and(|w| w.contains("no memory")), "{part} after {frames}");
-        // It is tried again after a second, on a new key: the grids start again with it.
-        let mut key = 1;
+        // It is tried again after a second, on the same key: the grids start again with it.
         let end = (0..2000).find_map(|_| {
             std::thread::sleep(Duration::from_millis(if off.problem().is_some() { 20 } else { 0 }));
-            if off.problem().is_some() {
-                key += 1;
-            }
-            let s = off.settle(&scene, (key, key), true, &l, MeterView::of(&camera(), SIZE, &l));
+            let s = off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
             let lit = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
             let opts = RenderOptions { lit: lit.as_ref(), ground: true, ..Default::default() };
             off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &opts);
@@ -717,10 +710,7 @@ fn a_card_that_stays_full_is_asked_less_and_less() {
         let start = Instant::now();
         while off.problem().is_some() || !off.grids_done() {
             assert!(start.elapsed() < Duration::from_secs(30), "{part}: it never comes back");
-            if off.problem().is_some() || (!off.grids_pending() && !off.waits()) {
-                key += 1;
-            }
-            tries(&mut off, &scene, (key, key), None);
+            tries(&mut off, &scene, (1, 1), None);
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(off.read_rgba().unwrap() == fresh(&scene), "{part}");
@@ -756,13 +746,9 @@ fn a_full_card_is_not_tried_before_it_has_more_room() {
     assert!(off.problem().is_some() && pause > Duration::from_secs(2), "the pause grows all the same: {pause:?}");
     off.room = Some(4);
     assert!(until(&mut off, None, 6000).is_some());
-    // New keys past the poisoned ones start the grids; the same key then lets them land.
-    let mut key = 2;
+    // The same key starts the grids once the card has room, and lets them land.
     while !off.grids_done() {
-        tries(&mut off, &scene, (key, key), None);
-        if !off.grids_pending() && !off.waits() {
-            key += 1;
-        }
+        tries(&mut off, &scene, (1, 1), None);
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(off.read_rgba().unwrap() == fresh(&scene));
@@ -930,18 +916,12 @@ fn every_way_out_of_a_loading_grid_solve_ends() {
             assert!(off.take_notice().is_some() && off.take_notice().is_none(), "{exit}: told more than once");
             assert!(!off.grids_pending());
         } else if exit == "silence" {
-            // The whole-at-once frame is flat; two new keys past the poisoned one start the grids again.
-            let start = Instant::now();
-            let mut key = 2;
-            loop {
-                let s = settle(&mut off, &scene, key);
-                key += 1;
-                if off.grids_done() {
-                    assert_eq!(drawn(&mut off, &s.scene, s.key, &lighting(), Style::Shaded), fresh(&scene), "silence: another picture");
-                    break;
-                }
-                assert!(start.elapsed() < Duration::from_secs(60), "silence: the grids never restart");
-            }
+            // Given up while the grids were waited for, on the same key: the flat light
+            // stays, the grids are refused for this drawing, and the word is said once.
+            let got = ends(&mut off, &scene, 1, &lighting(), Style::Shaded).expect("it never ends");
+            assert_eq!(got, drawn(&mut renderer().unwrap(), &scene, 1, &flat_lighting(), Style::Shaded), "silence: not the flat light");
+            assert!(off.take_notice().is_some() && off.take_notice().is_none(), "silence: told more than once");
+            assert!(!off.grids_pending() && !off.waits());
         } else {
             let got = ends(&mut off, final_scene, final_key, &lighting(), want_style).expect("it never ends");
             assert_eq!(got, drawn(&mut renderer().unwrap(), final_scene, 1, &lighting(), want_style), "{exit}: another picture");
