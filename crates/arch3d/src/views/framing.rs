@@ -446,7 +446,7 @@ pub fn piece_in_view(model: &ArchModel, house: &HouseFrame, view: &ArchView, p: 
     let look = if n.dot(Vec2::new(view.look[0], view.look[1])) < 0.0 { -n } else { n };
     let ov = OrthoView::elevation([look.x, look.y])?;
     let mut best: Option<(u8, f64, f64, MemberKey)> = None;
-    for m in members {
+    for m in members.iter() {
         let hull = outline(m, &ov);
         if hull.len() < 3 {
             continue;
