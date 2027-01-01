@@ -31,6 +31,9 @@ pub struct Indoors {
     /// The outlines, `[ax, ay, bx, by]`, in no order: a place is inside where a line from it crosses an
     /// odd number of them.
     edges: Vec<[f32; 4]>,
+    /// The room of each space, in the order of `rooms`: the probe texture's first row maps a
+    /// space index (`room_at` in lit.wgsl) to its room's grid by this.
+    room_of: Vec<ArchId>,
 }
 
 impl Indoors {
@@ -70,6 +73,7 @@ impl Indoors {
                 of_room.0 = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
                 of_room.1.push(out.rooms.len());
                 out.rooms.push([s.low as f32, out.edges.len() as f32, s.edges.len() as f32, out.rooms.len() as f32]);
+                out.room_of.push(s.room);
                 out.boxes.push(plan.map(|v| v as f32));
                 out.ceilings.push(ceiling.map(|v| v as f32));
                 out.edges.extend(s.edges.iter().map(|e| e.map(|v| v as f32)));
@@ -107,6 +111,11 @@ impl Indoors {
             }
             inside
         })
+    }
+
+    /// The room of space `index` (the index `room_at` in lit.wgsl returns), or `None`.
+    pub fn room_of(&self, index: usize) -> Option<ArchId> {
+        self.room_of.get(index).copied()
     }
 
     /// The `RoomsU` block: how many spaces, then the arrays of spaces, boxes, ceilings and edges.

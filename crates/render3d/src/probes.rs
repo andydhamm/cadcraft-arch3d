@@ -1,6 +1,7 @@
 //! Irradiance probes: the light that comes back from walls, floors and ceilings, worked out on a
-//! grid per room (phase 41, C1). Numbers only: the shaded picture still takes its flat room light
-//! until C2.
+//! grid per room (phase 41, C1). The shaded picture reads the same grids through
+//! [`pack_probe_texture`] (C2); [`probe_illuminance`] and the picture share [`solve_grids`], the
+//! one solver.
 //!
 //! One grid per room (a room with a sloping ceiling has several [`Space`]s, one grid covers them
 //! all): cells no larger than 0.8 m, one probe in the middle of each, at most 512 probes, the cells
@@ -125,14 +126,7 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
             ..ProbeAnswer::default()
         };
     }
-    let Some(solver) = Solver::build(scene, lighting, options) else {
-        return ProbeAnswer {
-            in_room: true,
-            stats: ProbeStats { seconds: start.elapsed().as_secs_f64(), rooms: rooms.len(), threads, ..ProbeStats::default() },
-            ..ProbeAnswer::default()
-        };
-    };
-    let (grids, mut rays) = solver.run(threads);
+    let (grids, mut rays) = solve_grids(scene, lighting, options, threads);
     let Some(faces) =
         grids.iter().find(|g| g.spaces.iter().any(|s| s.holds(Vec2::new(point.x, point.y), point.z))).and_then(|g| g.interpolate(point))
     else {
@@ -168,7 +162,7 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
     }
     let n = normal * (1.0 / len);
     let mut rgb = weighted_faces(&faces, n);
-    let (direct, direct_rays) = solver.direct(point, n);
+    let (direct, direct_rays) = direct_light(scene, lighting, point, n);
     rays += direct_rays;
     for k in 0..3 {
         rgb[k] += direct[k];
@@ -186,6 +180,114 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
         },
         ..ProbeAnswer::default()
     }
+}
+
+/// Solve every room's grid of `scene` under `lighting`, the finished faces of the last pass.
+/// The one solver: [`probe_illuminance`] and the shaded picture's texture both call it, so the
+/// numbers cannot drift apart. Empty when no room has a grid.
+pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions, threads: usize) -> (Vec<RoomGrid>, u64) {
+    let Some(solver) = Solver::build(scene, lighting, options) else {
+        return (Vec::new(), 0);
+    };
+    solver.run(threads)
+}
+
+/// The direct light (sun, moon, lamps, shadows through glass) at `point` facing `normal`, with
+/// the ray count it cost. The solver's own `direct`, without solving any grid.
+pub fn direct_light(scene: &Scene3d, lighting: &Lighting, point: Vec3, normal: Vec3) -> ([f64; 3], u64) {
+    let options = ProbeOptions::default();
+    let solver = Solver::parts(scene, lighting, &options);
+    solver.direct(point, normal)
+}
+
+/// Width of the probe texture, texels. The grids' headers live in its first rows, so the
+/// `RoomsU` uniform (14,352 of the 16,384 bytes every adapter gives) does not grow.
+pub const PROBE_TEX_W: u32 = 1024;
+/// Rows the headers take: row 0 the grids, row 1 the space-to-grid map.
+pub const PROBE_HEADER_ROWS: u32 = 2;
+
+/// The solved grids as the lit shader reads them: an `Rgba32Float` 2D texture, `textureLoad`
+/// only (non-filterable). Row 0, texel 0: `[grid count, 1.0, width, first data row]`; then three
+/// texels per grid, in order: `[min.xyz, cell.x]`, `[cell.y, cell.z, counts.x, counts.y]`,
+/// `[counts.z, first texel x, first texel y, 0]`. Row 1, texel `x`: the grid of space `x`, or
+/// -1 when that space's room has no grid. From row 2, six texels per probe (one per face:
+/// `[r, g, b, 0]`, irradiance in lux), in probe order per grid. An unusable probe is stored as
+/// six `[-1, -1, -1, -1]` texels: real faces are never negative, so the sentinel is the
+/// usable flag, and the shader's blend sees exactly what [`RoomGrid::interpolate`] sees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbeTexture {
+    pub width: u32,
+    pub height: u32,
+    /// RGBA texels, row-major.
+    pub data: Vec<[f32; 4]>,
+}
+
+impl ProbeTexture {
+    /// The empty texture: no grids, headers only.
+    fn empty() -> Self {
+        let mut data = vec![[0.0f32; 4]; (PROBE_TEX_W * PROBE_HEADER_ROWS) as usize];
+        data[0] = [0.0, 0.0, PROBE_TEX_W as f32, PROBE_HEADER_ROWS as f32];
+        ProbeTexture { width: PROBE_TEX_W, height: PROBE_HEADER_ROWS, data }
+    }
+}
+
+/// Pack `grids` for the frame whose spaces are `indoors` (the `RoomsU` of the same scene):
+/// only grids of rooms those spaces belong to, at most one per room, in first-seen order.
+pub fn pack_probe_texture(grids: &[RoomGrid], indoors: &crate::indoors::Indoors) -> ProbeTexture {
+    let mut kept: Vec<&RoomGrid> = Vec::new();
+    for grid in grids {
+        if !kept.iter().any(|g| g.room == grid.room) && (0..128).any(|i| indoors.room_of(i) == Some(grid.room)) {
+            kept.push(grid);
+        }
+    }
+    if kept.is_empty() {
+        return ProbeTexture::empty();
+    }
+    let w = PROBE_TEX_W as usize;
+    let total: usize = kept.iter().map(|g| g.usable.len() * 6).sum();
+    let height = PROBE_HEADER_ROWS as usize + total.div_ceil(w);
+    let mut data = vec![[0.0f32; 4]; w * height];
+    data[0] = [kept.len() as f32, 1.0, PROBE_TEX_W as f32, PROBE_HEADER_ROWS as f32];
+    let mut offset = 0usize;
+    let mut firsts = Vec::with_capacity(kept.len());
+    for (gi, grid) in kept.iter().enumerate() {
+        let at = 1 + gi * 3;
+        data[at] = [grid.min[0] as f32, grid.min[1] as f32, grid.min[2] as f32, grid.cell[0] as f32];
+        data[at + 1] = [grid.cell[1] as f32, grid.cell[2] as f32, grid.counts[0] as f32, grid.counts[1] as f32];
+        data[at + 2] = [
+            grid.counts[2] as f32,
+            (offset % w) as f32,
+            (PROBE_HEADER_ROWS as usize + offset / w) as f32,
+            0.0,
+        ];
+        firsts.push(offset);
+        for (pi, usable) in grid.usable.iter().enumerate() {
+            let base = PROBE_HEADER_ROWS as usize * w + (offset + pi * 6);
+            if *usable {
+                for face in 0..6 {
+                    data[base + face] = [grid.faces[pi][face][0] as f32, grid.faces[pi][face][1] as f32, grid.faces[pi][face][2] as f32, 0.0];
+                }
+            } else {
+                for face in 0..6 {
+                    data[base + face] = [-1.0; 4];
+                }
+            }
+        }
+        offset += grid.usable.len() * 6;
+    }
+    // Row 1: space index -> grid index, or -1.
+    for i in 0..128 {
+        data[w + i] = [
+            indoors
+                .room_of(i)
+                .and_then(|room| kept.iter().position(|g| g.room == room))
+                .map_or(-1.0, |gi| gi as f32),
+            0.0,
+            0.0,
+            0.0,
+        ];
+    }
+    ProbeTexture { width: PROBE_TEX_W, height: height as u32, data }
 }
 
 fn luminance(c: [f64; 3]) -> f64 {
@@ -255,18 +357,25 @@ fn glass_face(m: &GpuMaterial, c: f64) -> [f64; 3] {
 }
 
 /// A room's grid: its box, its cells, which probes are usable, and the light of the last pass.
+/// Public because the shaded picture packs the solved grids into a texture (see
+/// [`pack_probe_texture`]) and reads them back with [`RoomGrid::interpolate`].
 #[derive(Clone, Debug)]
-struct RoomGrid {
-    room: ArchId,
-    min: [f64; 3],
-    cell: [f64; 3],
-    counts: [usize; 3],
-    usable: Vec<bool>,
-    exits: Vec<OwnedExit>,
+pub struct RoomGrid {
+    /// The room this grid covers.
+    pub room: ArchId,
+    /// The box's first corner.
+    pub min: [f64; 3],
+    /// Cell size, metres.
+    pub cell: [f64; 3],
+    /// Cell counts per axis.
+    pub counts: [usize; 3],
+    /// Which probes stand in the room.
+    pub usable: Vec<bool>,
+    pub(crate) exits: Vec<OwnedExit>,
     /// The spaces of this room.
-    spaces: Vec<Space>,
+    pub spaces: Vec<Space>,
     /// Per probe, the six faces, RGB irradiance in lux.
-    faces: Vec<[[f64; 3]; 6]>,
+    pub faces: Vec<[[f64; 3]; 6]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -276,7 +385,8 @@ struct OwnedExit {
 }
 
 impl RoomGrid {
-    fn centre(&self, index: usize) -> Vec3 {
+    /// The centre of probe `index`.
+    pub fn centre(&self, index: usize) -> Vec3 {
         let (k, j, i) = (index % self.counts[2], index / self.counts[2] % self.counts[1], index / (self.counts[1] * self.counts[2]));
         Vec3::new(
             self.min[0] + (i as f64 + 0.5) * self.cell[0],
@@ -288,7 +398,7 @@ impl RoomGrid {
     /// The faces at `p`, trilinearly between the eight probe centres around it. Past the outer
     /// centres the trend of the two nearest centres continues (a wall hit reads less than the
     /// row beside it, not the row itself), never below zero.
-    fn interpolate(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
+    pub fn interpolate(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
         let pairs: [(usize, usize, f64, f64); 3] = [0, 1, 2].map(|k| {
             let u = ([p.x, p.y, p.z][k] - self.min[k]) / self.cell[k] - 0.5;
             axis_pair(self.counts[k], u)
@@ -381,7 +491,8 @@ fn axis_weight(pair: (usize, usize, f64, f64), a: usize) -> f64 {
 }
 
 /// The light of a face-weighted normal: the faces it looks at, weighted by squared components.
-fn weighted_faces(faces: &[[f64; 3]; 6], n: Vec3) -> [f64; 3] {
+/// The shader's `grid_irradiance` is this, over the faces [`RoomGrid::interpolate`] gives.
+pub fn weighted_faces(faces: &[[f64; 3]; 6], n: Vec3) -> [f64; 3] {
     let mut out = [0.0; 3];
     for (axis, face) in [(0usize, 0usize), (0, 1), (1, 2), (1, 3), (2, 4), (2, 5)] {
         let c = [n.x, n.y, n.z][axis];
@@ -593,6 +704,32 @@ struct Solver<'a> {
 }
 
 impl<'a> Solver<'a> {
+    /// The solver without its grids: field, materials, directionals and lamps. [`build`] adds
+    /// the grids and their exits; [`direct_light`] uses this alone.
+    fn parts(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Solver<'a> {
+        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect();
+        Solver {
+            scene,
+            reflectance: reflectances(&materials),
+            field: Trees::default().over(scene, &Copies::of(scene, WORTH_SHARING)),
+            materials,
+            lighting,
+            options,
+            grids: Vec::new(),
+            directions: sphere_directions(),
+            directionals: directionals(lighting),
+            lamps: scene
+                .lights
+                .iter()
+                .map(|light| {
+                    let lum = luminance(light.color);
+                    let tint = if lum.is_finite() && lum > 0.0 { light.color.map(|c| c / lum) } else { [0.0; 3] };
+                    (tint, light.position)
+                })
+                .collect(),
+        }
+    }
+
     fn build(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Option<Solver<'a>> {
         let mut grids: Vec<RoomGrid> = Vec::new();
         for room in room_ids(scene) {
@@ -605,27 +742,8 @@ impl<'a> Solver<'a> {
         if grids.is_empty() {
             return None;
         }
-        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect();
-        let mut solver = Solver {
-            scene,
-            reflectance: reflectances(&materials),
-            field: Trees::default().over(scene, &Copies::of(scene, WORTH_SHARING)),
-            materials,
-            lighting,
-            options,
-            grids,
-            directions: sphere_directions(),
-            directionals: directionals(lighting),
-            lamps: scene
-                .lights
-                .iter()
-                .map(|light| {
-                    let lum = luminance(light.color);
-                    let tint = if lum.is_finite() && lum > 0.0 { light.color.map(|c| c / lum) } else { [0.0; 3] };
-                    (tint, light.position)
-                })
-                .collect(),
-        };
+        let mut solver = Self::parts(scene, lighting, options);
+        solver.grids = grids;
         for exit in &scene.exits {
             if !exit.corner.iter().chain(&exit.along).chain(&exit.up).all(|v| v.is_finite()) {
                 continue;
@@ -1358,5 +1476,177 @@ mod tests {
     fn outside_a_room_says_so() {
         let answer = probe_illuminance(&Scene3d::default(), &Lighting::default(), Vec3::new(1.0, 1.0, 1.0), Vec3::Z, &ProbeOptions::default());
         assert!(!answer.in_room && answer.rgb.is_none() && answer.lux == 0.0);
+    }
+
+    // The shader's read of the packed texture, in f32, exactly as lit.wgsl `grid_faces` does:
+    // header rows, the -1 sentinel for an unusable probe, the same axis pairs, the same clamp
+    // when one of the eight is missing, the same nearest-usable fallback. The test compares it
+    // with `RoomGrid::interpolate`, the Rust function the solver itself uses.
+    fn from_texture(tex: &ProbeTexture, space: usize, p: Vec3) -> Option<[[f32; 3]; 6]> {
+        let w = tex.width as usize;
+        let load = |x: usize, y: usize| tex.data.get(y * w + x).copied().unwrap_or([0.0; 4]);
+        let head = load(0, 0);
+        if head[0] < 1.0 || head[1] < 0.5 {
+            return None;
+        }
+        let gi = load(space, 1)[0];
+        if gi < 0.0 {
+            return None;
+        }
+        let gi = gi as usize;
+        let d0 = load(1 + gi * 3, 0);
+        let d1 = load(2 + gi * 3, 0);
+        let d2 = load(3 + gi * 3, 0);
+        let (mn, cell, counts) = (
+            [d0[0], d0[1], d0[2]],
+            [d0[3], d1[0], d1[1]],
+            [d1[2] as usize, d1[3] as usize, d2[0] as usize],
+        );
+        let first = d2[1] as usize + (d2[2] as usize) * w;
+        let face_at = |idx: usize, face: usize| {
+            let lin = first + idx * 6 + face;
+            load(lin % w, lin / w)
+        };
+        let usable = |idx: usize| face_at(idx, 0)[0] >= 0.0;
+        let axis = |count: usize, u: f32| -> (usize, usize, f32, f32) {
+            if count <= 1 || !u.is_finite() {
+                return (0, 0, 1.0, 0.0);
+            }
+            let last = count - 1;
+            if u <= 0.0 {
+                (0, 1, 1.0 - u, u)
+            } else if u >= last as f32 {
+                (last - 1, last, last as f32 - u, u - (last - 1) as f32)
+            } else {
+                let i0 = u.floor() as usize;
+                (i0, i0 + 1, 1.0 - (u - i0 as f32), u - i0 as f32)
+            }
+        };
+        let mut pairs = [0, 1, 2].map(|k| axis(counts[k], ([p.x, p.y, p.z][k] as f32 - mn[k]) / cell[k] - 0.5));
+        let whole = (0..8).all(|n| {
+            let [i, j, kk] = [
+                if n & 1 == 0 { pairs[0].0 } else { pairs[0].1 },
+                if n & 2 == 0 { pairs[1].0 } else { pairs[1].1 },
+                if n & 4 == 0 { pairs[2].0 } else { pairs[2].1 },
+            ];
+            usable((i * counts[1] + j) * counts[2] + kk)
+        });
+        if !whole {
+            pairs = pairs.map(|(a, b, x, y)| (a, b, x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)));
+        }
+        let mut faces = [[0.0f32; 3]; 6];
+        let mut weight_sum = 0.0f32;
+        for a in 0..2 {
+            for b in 0..2 {
+                for c in 0..2 {
+                    let [i, j, kk] = [
+                        if a == 0 { pairs[0].0 } else { pairs[0].1 },
+                        if b == 0 { pairs[1].0 } else { pairs[1].1 },
+                        if c == 0 { pairs[2].0 } else { pairs[2].1 },
+                    ];
+                    let idx = (i * counts[1] + j) * counts[2] + kk;
+                    if !usable(idx) {
+                        continue;
+                    }
+                    let wgt = [if a == 0 { pairs[0].2 } else { pairs[0].3 }, if b == 0 { pairs[1].2 } else { pairs[1].3 }, if c == 0 { pairs[2].2 } else { pairs[2].3 }]
+                        .iter()
+                        .product::<f32>();
+                    weight_sum += wgt;
+                    for face in 0..6 {
+                        let t = face_at(idx, face);
+                        for ch in 0..3 {
+                            faces[face][ch] += wgt * t[ch];
+                        }
+                    }
+                }
+            }
+        }
+        if weight_sum > 1e-9 {
+            return Some(faces.map(|f| f.map(|v| (v / weight_sum).max(0.0))));
+        }
+        let mut best: Option<(f32, usize)> = None;
+        for idx in 0..counts[0] * counts[1] * counts[2] {
+            if !usable(idx) {
+                continue;
+            }
+            let (i, j, kk) = (idx / (counts[1] * counts[2]), idx / counts[2] % counts[1], idx % counts[2]);
+            let centre = [0, 1, 2].map(|k| mn[k] + (if k == 0 { i } else if k == 1 { j } else { kk } as f32 + 0.5) * cell[k]);
+            let d = centre.iter().zip([p.x as f32, p.y as f32, p.z as f32]).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, idx));
+            }
+        }
+        best.map(|(_, idx)| std::array::from_fn(|face| face_at(idx, face)[..3].try_into().unwrap()))
+    }
+
+    /// The packed texture reads the same 50 places as `RoomGrid::interpolate`, to 1 %, in a box,
+    /// an L-shaped room, a vaulted (sloping-ceiling) room and both storeys of a two-storey house:
+    /// the same pairs, the same no-extrapolation rule beside a missing probe, the same fallback.
+    #[test]
+    fn the_packed_texture_reads_as_the_rust_function() {
+        let space = |id: u32, ring: &[(f64, f64)], low: f64, ceiling: [f64; 3]| {
+            Space::new(ArchId(id), &[&ring.iter().map(|(x, y)| Vec2::new(*x, *y)).collect::<Vec<_>>()[..]], low, ceiling).unwrap()
+        };
+        let ceiling_mesh = |id: u32| crate::types::Mesh::new("ceiling", ArchId(id));
+        // (spaces, ceiling room ids, places inside the boxes)
+        let scenarios: Vec<(Vec<Space>, Vec<u32>, Vec<Vec3>)> = {
+            let box_space = space(1, &[(0.1, 0.1), (4.9, 0.1), (4.9, 3.9), (0.1, 3.9)], 0.0, [0.0, 0.0, 2.4]);
+            let l_space = space(2, &[(0.1, 0.1), (4.9, 0.1), (4.9, 1.9), (1.9, 1.9), (1.9, 3.9), (0.1, 3.9)], 0.0, [0.0, 0.0, 2.4]);
+            let vault_left = space(3, &[(0.1, 0.1), (4.9, 0.1), (4.9, 3.9), (0.1, 3.9)], 0.0, [0.0, 0.5, 2.4]);
+            let vault_right = space(3, &[(4.9, 0.1), (9.9, 0.1), (9.9, 3.9), (4.9, 3.9)], 0.0, [0.0, -0.5, 4.4]);
+            let ground = space(4, &[(0.1, 0.1), (4.9, 0.1), (4.9, 3.9), (0.1, 3.9)], 0.0, [0.0, 0.0, 2.4]);
+            let upper = space(5, &[(0.1, 0.1), (4.9, 0.1), (4.9, 3.9), (0.1, 3.9)], 2.7, [0.0, 0.0, 5.1]);
+            let places = |x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64| {
+                (0..50).map(|n| Vec3::new(x + (n % 5) as f64 * dx, y + ((n / 5) % 5) as f64 * dy, z + (n / 25) as f64 * dz)).collect::<Vec<_>>()
+            };
+            vec![
+                (vec![box_space], vec![1], places(0.5, 0.5, 0.3, 0.85, 0.65, 0.9)),
+                (vec![l_space], vec![2], places(0.5, 0.5, 0.3, 0.7, 0.65, 0.9)),
+                (vec![vault_left, vault_right], vec![3], places(0.5, 0.5, 0.3, 0.85, 0.65, 0.9)),
+                (vec![ground, upper], vec![4, 5], places(0.5, 0.5, 0.3, 0.85, 0.65, 0.9)),
+            ]
+        };
+        for (spaces, rooms, places) in scenarios {
+            let scene = Scene3d { meshes: rooms.iter().map(|&id| ceiling_mesh(id)).collect(), spaces: spaces.clone(), ..Default::default() };
+            let indoors = crate::indoors::Indoors::of(&scene, None);
+            let mut grids = Vec::new();
+            for room in rooms {
+                let rs: Vec<Space> = spaces.iter().filter(|s| s.room == ArchId(room)).cloned().collect();
+                let mut grid = room_grid(&rs, None).unwrap();
+                // Synthetic light: a linear field per grid, different faces, so the blend is
+                // exercised (the solver's own faces are covered by the phase-41 checks).
+                let seed = room as f64;
+                for i in 0..grid.usable.len() {
+                    let c = grid.centre(i);
+                    for face in 0..6 {
+                        grid.faces[i][face] = [0, 1, 2].map(|k| 40.0 + seed * 7.0 + face as f64 * 3.1 + [c.x * 11.0, c.y * 13.0, c.z * 17.0][k]);
+                    }
+                }
+                // One missing probe, so the no-extrapolation rule and the fallback are read too.
+                if let Some(idx) = (0..grid.usable.len()).find(|&i| grid.usable[i] && i > 0) {
+                    grid.usable[idx] = false;
+                }
+                grids.push(grid);
+            }
+            let tex = pack_probe_texture(&grids, &indoors);
+            assert_eq!(tex.data[0][0] as usize, grids.len());
+            let mut checked = 0;
+            for p in &places {
+                let Some(grid) = grids.iter().find(|g| g.spaces.iter().any(|s| s.holds(Vec2::new(p.x, p.y), p.z))) else {
+                    continue;
+                };
+                let Some(want) = grid.interpolate(*p) else { continue };
+                let space = (0..128).find(|&i| indoors.room_of(i) == Some(grid.room)).unwrap();
+                let got = from_texture(&tex, space, *p).unwrap_or_else(|| panic!("{p:?}: the texture has no grid"));
+                for face in 0..6 {
+                    for ch in 0..3 {
+                        let (g, w) = (got[face][ch] as f64, want[face][ch]);
+                        assert!((g - w).abs() <= 0.01 * w.abs().max(1.0), "{p:?} face {face} ch {ch}: texture {g} vs rust {w}");
+                    }
+                }
+                checked += 1;
+            }
+            assert!(checked >= 25, "only {checked} of 50 places were in a space");
+        }
     }
 }
