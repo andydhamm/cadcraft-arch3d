@@ -67,7 +67,7 @@ fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
     };
     {
         let d = s.doc()?;
-        find_item(d, &item)?;
+        let current = find_item(d, &item)?;
         if item.kind == ProjectKind::Level {
             return Err(bad(ORDER, "`item`: floors stand in the order of their height"));
         }
@@ -87,7 +87,7 @@ fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
                 order_pins(&mut s.doc_mut()?.arch.project_pins, &item, Some(before));
                 return row_of(s, &item);
             }
-            check_place(&item, &target)?;
+            check_place(&current, &target)?;
         } else if pinned_item {
             order_pins(&mut s.doc_mut()?.arch.project_pins, &item, None);
             return row_of(s, &item);
@@ -354,7 +354,7 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
 
 fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
     let _row = find_item(s.doc()?, item)?;
-    Ok(project::row_of(s, item))
+    Ok(project::row_of(s, &project::ProjectRef { kind: item.kind, key: item.key.clone() }))
 }
 
 fn renamed(before: &Drawing, now: &Drawing, missing: &ProjectRef) -> Option<ProjectRef> {
