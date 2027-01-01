@@ -52,11 +52,22 @@ fn target_of(item: &project::Item) -> &str {
     item.key.split_once(':').map_or(item.key.as_str(), |(_, rest)| rest)
 }
 
+/// The kind part of a project item key: everything before the first `:`. A bare key has no kind.
+fn kind_of(item: &project::Item) -> &str {
+    item.key.split_once(':').map_or("", |(kind, _)| kind)
+}
+
+/// Whether a project item is a saved view. Saved views are the one project kind whose key may be
+/// bare in older lists; newer lists spell it `"saved:<name>"`.
+fn is_saved(item: &project::Item) -> bool {
+    kind_of(item).is_empty() || kind_of(item) == "saved"
+}
+
 /// The item of the project under a name of its own, after it was renamed.
-fn under(item: &project::Item, prefix: &str, name: &str) -> Value {
+fn under(item: &project::Item, _prefix: &str, name: &str) -> Value {
     match item.key.split_once(':') {
         // A view and a schedule are found by their id, which does not change.
-        Some(_) if matches!(item.kind, project::ItemKind::View | project::ItemKind::Schedule) => json!({ "item": item.key }),
+        Some((kind, _)) if kind == "view" || kind == "schedule" => json!({ "item": item.key }),
         Some((kind, _)) => json!({ "item": format!("{kind}:{name}") }),
         None => json!({ "item": name }),
     }
@@ -69,8 +80,8 @@ fn level_index(cmd: &str, doc: &Drawing, item: &project::Item) -> Result<usize, 
 
 /// Whether a sheet or layout that is open is left before this kind is shown. A saved view that
 /// belongs to a layout goes there as `view restore` does itself, so it is left out of the list.
-fn leaves_the_sheet(kind: &project::ItemKind) -> bool {
-    matches!(kind, project::ItemKind::Level | project::ItemKind::PlanView | project::ItemKind::View | project::ItemKind::Schedule)
+fn leaves_the_sheet(item: &project::Item) -> bool {
+    matches!(kind_of(item), "level" | "plan" | "view" | "schedule")
 }
 
 /// Whether the drawing is shown in a sheet or a layout of its own.
@@ -100,7 +111,7 @@ fn run_open(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let item = project::item_param(CMD, params)?;
     // The item is read before the first change, so a view or a schedule is looked at for what it
     // shows before the sheet that is open is left.
-    if matches!(item.kind, project::ItemKind::View | project::ItemKind::Schedule) {
+    if matches!(kind_of(&item), "view" | "schedule") {
         let (first, second) = {
             let doc = s.doc()?;
             corners(CMD, &doc, &item)?
@@ -111,23 +122,24 @@ fn run_open(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         let doc = s.doc()?;
         return Ok(project::row_of(&doc, &item));
     }
-    if leaves_the_sheet(&item.kind) {
+    if leaves_the_sheet(&item) {
         leave_sheet(s)?;
     }
-    let (command, own) = match &item.kind {
-        project::ItemKind::Level => {
+    let (command, own) = match kind_of(&item) {
+        "level" => {
             let index = {
                 let doc = s.doc()?;
                 level_index(CMD, &doc, &item)?
             };
             ("level.show", json!({ "level": index }))
         }
-        project::ItemKind::PlanView => ("planview.open", json!({ "name": item.name })),
-        project::ItemKind::Camera => ("camera.use", json!({ "name": item.name })),
-        project::ItemKind::Sheet => ("sheet.open", json!({ "name": item.name })),
-        project::ItemKind::Layout => ("layout.set", json!({ "name": item.name })),
+        "plan" => ("planview.open", json!({ "name": item.name })),
+        "camera" => ("camera.use", json!({ "name": item.name })),
+        "sheet" => ("sheet.open", json!({ "name": item.name })),
+        "layout" => ("layout.set", json!({ "name": item.name })),
         // A saved view is restored by the command that restores it, which goes to its own layout.
-        project::ItemKind::Saved => ("view", json!({ "option": "restore", "name": item.name })),
+        "saved" | "" => ("view", json!({ "option": "restore", "name": item.name })),
+        other => return Err(bad(CMD, format!("`item`: unknown project item kind `{other}`"))),
     };
     run(s, command, &own)?;
     let doc = s.doc()?;
@@ -139,30 +151,30 @@ fn run_rename(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "project.rename";
     let item = project::item_param(CMD, params)?;
     let name = checked_name(CMD, params)?;
-    if matches!(item.kind, project::ItemKind::Saved) {
+    if is_saved(&item) {
         return Err(bad(CMD, "a saved view cannot be renamed: save it again under the new name"));
     }
     // A view, a schedule and a floor are looked for before the first change: their own commands do
     // not look for a name another of the kind already has.
     let taken = {
         let doc = s.doc()?;
-        match &item.kind {
-            project::ItemKind::View => doc.arch.views.iter().any(|v| v.name == name),
-            project::ItemKind::Schedule => doc.arch.schedules.iter().any(|s| s.name == name),
-            project::ItemKind::Level => doc.arch.levels.iter().any(|l| l.name == name),
+        match kind_of(&item) {
+            "view" => doc.arch.views.iter().any(|v| v.name == name),
+            "schedule" => doc.arch.schedules.iter().any(|s| s.name == name),
+            "level" => doc.arch.levels.iter().any(|l| l.name == name),
             _ => false,
         }
     };
     if taken {
         return Err(bad(CMD, format!("`name`: another of these is called `{name}`")));
     }
-    let (command, own) = match &item.kind {
-        project::ItemKind::PlanView => ("planview.edit", json!({ "name": item.name, "rename": name })),
-        project::ItemKind::Sheet => ("sheet.edit", json!({ "name": item.name, "rename": name })),
-        project::ItemKind::Layout => ("layout.rename", json!({ "from": item.name, "to": name })),
-        project::ItemKind::View => ("view.edit", json!({ "id": target_of(&item), "name": name })),
-        project::ItemKind::Schedule => ("schedule.edit", json!({ "id": target_of(&item), "name": name })),
-        project::ItemKind::Level => {
+    let (command, own) = match kind_of(&item) {
+        "plan" => ("planview.edit", json!({ "name": item.name, "rename": name })),
+        "sheet" => ("sheet.edit", json!({ "name": item.name, "rename": name })),
+        "layout" => ("layout.rename", json!({ "from": item.name, "to": name })),
+        "view" => ("view.edit", json!({ "id": target_of(&item), "name": name })),
+        "schedule" => ("schedule.edit", json!({ "id": target_of(&item), "name": name })),
+        "level" => {
             let index = {
                 let doc = s.doc()?;
                 level_index(CMD, &doc, &item)?
@@ -171,8 +183,8 @@ fn run_rename(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         }
         // The camera's own command does the renaming, so the sheets that show it and the active
         // camera follow its name.
-        project::ItemKind::Camera => ("camera.edit", json!({ "name": item.name, "rename": name })),
-        project::ItemKind::Saved => return Err(bad(CMD, "a saved view cannot be renamed: save it again under the new name")),
+        "camera" => ("camera.edit", json!({ "name": item.name, "rename": name })),
+        other => return Err(bad(CMD, format!("`item`: unknown project item kind `{other}`"))),
     };
     run(s, command, &own)?;
     // The pin follows the name, also when the command that ran did the renaming itself.
@@ -191,21 +203,22 @@ fn run_delete(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "project.delete";
     let item = project::item_param(CMD, params)?;
     let name = item.name.clone();
-    let (command, own) = match &item.kind {
-        project::ItemKind::Level => {
+    let (command, own) = match kind_of(&item) {
+        "level" => {
             let index = {
                 let doc = s.doc()?;
                 level_index(CMD, &doc, &item)?
             };
             ("level.delete", json!({ "level": index }))
         }
-        project::ItemKind::PlanView => ("planview.delete", json!({ "name": item.name })),
-        project::ItemKind::View => ("view.delete", json!({ "id": target_of(&item) })),
-        project::ItemKind::Camera => ("camera.delete", json!({ "name": item.name })),
-        project::ItemKind::Sheet => ("sheet.delete", json!({ "name": item.name })),
-        project::ItemKind::Layout => ("layout.delete", json!({ "name": item.name })),
-        project::ItemKind::Schedule => ("schedule.delete", json!({ "id": target_of(&item) })),
-        project::ItemKind::Saved => ("view", json!({ "option": "delete", "names": [name] })),
+        "plan" => ("planview.delete", json!({ "name": item.name })),
+        "view" => ("view.delete", json!({ "id": target_of(&item) })),
+        "camera" => ("camera.delete", json!({ "name": item.name })),
+        "sheet" => ("sheet.delete", json!({ "name": item.name })),
+        "layout" => ("layout.delete", json!({ "name": item.name })),
+        "schedule" => ("schedule.delete", json!({ "id": target_of(&item) })),
+        "saved" | "" => ("view", json!({ "option": "delete", "names": [name] })),
+        other => return Err(bad(CMD, format!("`item`: unknown project item kind `{other}`"))),
     };
     // A refusal of the command of its own kind is passed on as it is.
     run(s, command, &own)?;
