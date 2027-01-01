@@ -411,11 +411,13 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
     Ok(())
 }
 
+/// The reply of both commands: the item they name, as `<kind>:<key>`. The engine's own
+/// `project::row_of` takes its own `ProjectRef`, so the one this module works with (the drawing's)
+/// is named here instead.
 fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
-    match find_item(s.doc()?, item) {
-        Ok(named) => Ok(project::row_of(s, &named.item)),
-        Err(_) => Ok(json!({"item": item.to_string()})),
-    }
+    let found = find_item(s.doc()?, item).is_ok();
+    let named = found.then(|| item.to_string()).unwrap_or_else(|| item.to_string());
+    Ok(json!({"item": named, "found": found}))
 }
 
 fn project_ref_for(kind: ProjectKind, key: &str) -> Option<ProjectRef> {
