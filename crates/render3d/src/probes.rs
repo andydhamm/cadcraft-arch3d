@@ -971,13 +971,13 @@ impl SolverBuild {
                 None
             }
             BuildPhase::Field => {
-                if self.field.is_none() {
+                let Some(field) = self.field.as_ref() else {
                     self.field = Some(Trees::default().over(&self.scene, &Copies::of(&self.scene, WORTH_SHARING)));
                     return None;
-                }
-                let next = self.field.as_ref().expect("field").grow(self.field_next, GROWN_AT_A_TIME);
+                };
+                let next = field.grow(self.field_next, GROWN_AT_A_TIME);
                 self.field_next = next;
-                if next < self.field.as_ref().expect("field").len() {
+                if next < field.len() {
                     return None;
                 }
                 self.rooms = room_ids(&self.scene);
@@ -1036,7 +1036,7 @@ impl SolverBuild {
                 if self.solver.is_none() {
                     self.solver = Some(Solver {
                         scene: self.scene.clone(),
-                        field: self.field.take().expect("field"),
+                        field: self.field.take().unwrap_or_default(),
                         materials: std::mem::take(&mut self.materials),
                         reflectance: std::mem::take(&mut self.reflectance),
                         lighting: self.lighting.clone(),
@@ -1050,14 +1050,14 @@ impl SolverBuild {
                         env_ok: self.env_ok,
                     });
                 }
-                let solver = self.solver.as_ref().expect("solver");
+                let Some(solver) = self.solver.as_ref() else { return None };
                 let Some(grid) = solver.grids.get(self.shut_index) else {
-                    let mut solver = self.solver.take().expect("solver");
+                    let Some(mut solver) = self.solver.take() else { return None };
                     solver.exits = solver.grids.iter().flat_map(|g| &g.exits).copied().collect();
                     return Some(solver);
                 };
                 let shut = solver.shut_in(grid);
-                if let Some(g) = self.solver.as_mut().expect("solver").grids.get_mut(self.shut_index) {
+                if let Some(g) = self.solver.as_mut().and_then(|s| s.grids.get_mut(self.shut_index)) {
                     for i in shut {
                         if let Some(u) = g.usable.get_mut(i) {
                             *u = false;
@@ -1732,8 +1732,9 @@ impl GridJob {
         }
     }
 
+    /// The content key, hashed in the first step; `(0, 0)` before it.
     fn key(&self) -> GridKey {
-        self.content.expect("the content key is hashed in the first step")
+        self.content.unwrap_or_default()
     }
 
     /// The generation this job was begun under, so a parcel it computed before a
@@ -1822,7 +1823,7 @@ impl GridJob {
             }
             GridPhase::Patches => {
                 let Some(&(di, ei)) = state.patch_targets.get(state.patch_index) else {
-                    let solver = state.solver.as_ref().expect("solver");
+                    let Some(solver) = state.solver.as_ref() else { return (None, false) };
                     let (traces, jobs) = trace_work(solver);
                     state.traces = traces;
                     state.jobs = jobs;
@@ -1830,7 +1831,7 @@ impl GridJob {
                     return (None, true);
                 };
                 state.patch_index += 1;
-                let solver = state.solver.as_mut().expect("solver");
+                let Some(solver) = state.solver.as_mut() else { return (None, false) };
                 let (more, counted) = solver.patch_for(&solver.directionals[di].clone(), &solver.exits[ei].clone());
                 solver.patches.extend(more);
                 state.rays += counted;
@@ -1840,12 +1841,14 @@ impl GridJob {
                 let Some(&(grid_index, i, centre)) = state.jobs.get(state.next_job) else {
                     // All traces in: tell who is joined to whom, then pass 0.
                     let shape = joining(&state.traces);
-                    state.next = state.solver.as_ref().expect("solver").grids.clone();
+                    let Some(solver) = state.solver.as_ref() else { return (None, false) };
+                    state.next = solver.grids.clone();
                     state.phase = GridPhase::Pass;
                     return (Some(GridParcel::Shape(key, shape)), true);
                 };
                 state.next_job += 1;
-                let (trace, rays) = state.solver.as_ref().expect("solver").trace_probe(grid_index, centre);
+                let Some(solver) = state.solver.as_ref() else { return (None, false) };
+                let (trace, rays) = solver.trace_probe(grid_index, centre);
                 state.rays += rays;
                 if let Some(slot) = state.traces.get_mut(grid_index).and_then(|v| v.get_mut(i)) {
                     *slot = Some(trace);
@@ -1857,38 +1860,43 @@ impl GridJob {
                 (None, true)
             }
             GridPhase::Pass => {
-                if state.room >= state.solver.as_ref().expect("solver").grids.len() {
-                    // The pass is complete: on to the next, or done, as `run` does.
-                    let settled = state.pass > 0 && state.current.iter().zip(&state.next).all(|(a, b)| a.settled(b));
-                    if settled || state.pass >= state.solver.as_ref().expect("solver").options.bounces {
-                        return (Some(GridParcel::Done(key)), false);
+                let Some(solver) = state.solver.take() else { return (None, false) };
+                let result = {
+                    if state.room >= solver.grids.len() {
+                        // The pass is complete: on to the next, or done, as `run` does.
+                        let settled = state.pass > 0 && state.current.iter().zip(&state.next).all(|(a, b)| a.settled(b));
+                        if settled || state.pass >= solver.options.bounces {
+                            (Some(GridParcel::Done(key)), false)
+                        } else {
+                            state.current = std::mem::replace(&mut state.next, solver.grids.clone());
+                            state.pass += 1;
+                            state.room = 0;
+                            state.probe = 0;
+                            (None, true)
+                        }
+                    } else {
+                        // The next usable probe of this room.
+                        while state.probe < solver.grids[state.room].usable.len() && !solver.grids[state.room].usable[state.probe] {
+                            state.probe += 1;
+                        }
+                        if state.probe >= solver.grids[state.room].usable.len() {
+                            state.next[state.room].fill();
+                            let parcel = GridParcel::Room(key, state.room, state.pass, state.next[state.room].clone());
+                            state.room += 1;
+                            state.probe = 0;
+                            (Some(parcel), true)
+                        } else {
+                            let i = state.probe;
+                            state.probe += 1;
+                            let prev: Option<&[RoomGrid]> = (state.pass > 0).then(|| &state.current[..]);
+                            let faces = state.traces[state.room][i].as_ref().map_or([[0.0; 3]; 6], |t| solver.faces_from_trace(t, prev));
+                            state.next[state.room].faces[i] = faces;
+                            (None, true)
+                        }
                     }
-                    state.current = std::mem::replace(&mut state.next, state.solver.as_ref().expect("solver").grids.clone());
-                    state.pass += 1;
-                    state.room = 0;
-                    state.probe = 0;
-                    return (None, true);
-                }
-                // The next usable probe of this room.
-                while state.probe < state.solver.as_ref().expect("solver").grids[state.room].usable.len()
-                    && !state.solver.as_ref().expect("solver").grids[state.room].usable[state.probe]
-                {
-                    state.probe += 1;
-                }
-                if state.probe >= state.solver.as_ref().expect("solver").grids[state.room].usable.len() {
-                    state.next[state.room].fill();
-                    let parcel = GridParcel::Room(key, state.room, state.pass, state.next[state.room].clone());
-                    state.room += 1;
-                    state.probe = 0;
-                    return (Some(parcel), true);
-                }
-                let i = state.probe;
-                state.probe += 1;
-                let prev: Option<&[RoomGrid]> = (state.pass > 0).then(|| &state.current[..]);
-                let faces =
-                    state.traces[state.room][i].as_ref().map_or([[0.0; 3]; 6], |t| state.solver.as_ref().expect("solver").faces_from_trace(t, prev));
-                state.next[state.room].faces[i] = faces;
-                (None, true)
+                };
+                state.solver = Some(solver);
+                result
             }
         }
     }

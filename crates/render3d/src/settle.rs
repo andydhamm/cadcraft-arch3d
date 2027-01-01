@@ -1081,11 +1081,14 @@ impl Offscreen {
             return;
         }
         let pending = (key, scene.revision, scene.meshes.len(), crate::probes::light_key(lighting));
-        // A job for this content is already begun (or done): the scene key alone
-        // changes as models arrive, and restarting on every arrival would keep
-        // superseding it before it finishes. Revision, mesh count and light are
-        // what the job depends on.
-        if beside.pending.is_some_and(|p| (p.1, p.2, p.3) == (pending.1, pending.2, pending.3)) {
+        // A job for this content is already running: the scene key alone
+        // changes as models arrive, and restarting on every arrival would
+        // keep superseding it before it finishes. Once it is done, a new
+        // pending key starts a job, whose first step ends at once when the
+        // content is the grids already there.
+        let running = beside.pending.is_some_and(|p| (p.1, p.2, p.3) == (pending.1, pending.2, pending.3))
+            && !beside.grids.as_ref().is_some_and(|g| g.done && beside.grids_key == Some(g.key));
+        if running || beside.pending == Some(pending) {
             return;
         }
         let already_done = beside.grids.as_ref().filter(|g| g.done).or_else(|| beside.grids_before.as_ref().filter(|g| g.done)).map(|g| g.key);
