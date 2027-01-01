@@ -211,6 +211,18 @@ mod tests {
             .collect()
     }
 
+    /// The names the project browser lists in one group, in its order. The sheets are those of
+    /// their own group: a layout of the drawing is in the group of the layouts.
+    fn in_group(s: &mut Session, group: &str) -> Vec<String> {
+        s.execute("project.list", &json!({})).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["group"].as_str() == Some(group))
+            .map(|r| r["name"].as_str().unwrap_or_default().to_string())
+            .collect()
+    }
+
     /// The names a group's own list command gives, in its order.
     fn own(s: &mut Session, cmd: &str) -> Vec<String> {
         let r = s.execute(cmd, &json!({})).unwrap();
@@ -242,7 +254,7 @@ mod tests {
             .map(|r| r["name"].as_str().unwrap_or_default().to_string())
             .collect();
         assert_eq!(plans, own(&mut s, "planview.list"), "the plan views are the same, in the same order");
-        assert_eq!(listed(&mut s, "sheet:"), own(&mut s, "sheet.list"), "the sheets are the same, in the same order");
+        assert_eq!(in_group(&mut s, "sheets"), own(&mut s, "sheet.list"), "the sheets are the same, in the same order");
         assert_eq!(listed(&mut s, "camera:"), own(&mut s, "camera.list"), "the cameras are the same, in the same order");
     }
 
