@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use cadcraft_arch3d::SceneCache;
 use cadcraft_arch3d::arrivals::Order;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ExposureSetting, Furnishing, ImageRgba, MaterialRef, Paint, Room, SymbolMesh, SymbolPart, Wall};
+use cadcraft_doc::arch::{ExposureSetting, Furnishing, ImageRgba, MaterialRef, Opening, OpeningKind, Paint, Room, SymbolMesh, SymbolPart, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
 use crate::camera::{Camera, FullCamera};
@@ -763,6 +763,115 @@ fn the_exposure_here_follows_the_meter() {
     picture(&mut off, &Scene3d::build(&m), 2);
     let two = off.last_frame_look().exposure;
     assert!((one / two - 1.0).abs() > 0.05, "{one} and {two}");
+}
+
+/// The house with a window: its room has light the probe grids can find.
+fn lit_house() -> ArchModel {
+    let mut m = house();
+    let mut window = Opening::new(ArchId(0), 2.5, 1.4, 1.3, OpeningKind::Window);
+    window.sill = 0.9;
+    m.push_opening(window);
+    m
+}
+
+fn beside_with(share: FrameShare) -> Option<Offscreen> {
+    let mut off = renderer()?;
+    off.work_beside(Arc::new(|| {}), false, share);
+    Some(off)
+}
+
+fn flat_lighting() -> Lighting {
+    let mut l = lighting();
+    l.look.bounce_light = false;
+    l
+}
+
+/// The first frame is the flat light, and the picture is the one of a fresh renderer once the grids are there.
+#[test]
+fn grids_arrive_beside_the_window_and_end_as_fresh() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let Some(mut off) = beside_with(FrameShare::default()) else { return };
+    let first = settle(&mut off, &scene, 7);
+    assert!(first.whole && off.grids_pending() && off.lacks_details(Style::Shaded), "the scene is whole, the grids are not");
+    let (bounce_on, flat) = (drawn(&mut off, &first.scene, first.key, &lighting(), Style::Shaded), drawn(&mut off, &first.scene, first.key, &flat_lighting(), Style::Shaded));
+    assert_eq!(bounce_on, flat, "before the grids arrive the frame shows today's light");
+    let start = Instant::now();
+    loop {
+        let s = settle(&mut off, &scene, 7);
+        if off.grids_done() {
+            assert_eq!(drawn(&mut off, &s.scene, s.key, &lighting(), Style::Shaded), fresh(&scene));
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+    }
+}
+
+/// A frame with no time for grids does one step of them and no more: the job stays queued.
+#[test]
+fn a_frame_does_one_grid_step_at_a_zero_budget() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let Some(mut off) = beside_with(FrameShare { seconds: 0.0, ..FrameShare::default() }) else { return };
+    let s = settle(&mut off, &scene, 7);
+    assert!(s.whole && off.grids_pending());
+    assert_eq!(off.jobs(), 1, "only the grids job is queued, and it has not run to the end");
+    assert!(!off.grids_done());
+}
+
+/// Whatever is left of a grid solve and whenever the scene is left: it ends, as the picture of a fresh
+/// renderer, or with the flat light when the solve could not be made beside the window.
+#[test]
+fn every_way_out_of_a_loading_grid_solve_ends() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let mut edited = lit_house();
+    edited.furnishings[0].at[0] += 0.4;
+    let edited = Arc::new(Scene3d::build(&edited));
+    let other = Arc::new(Scene3d::build(&house()));
+    for exit in ["stay", "other", "edit", "failed", "panic", "silence"] {
+        let Some(mut off) = beside_with(if exit == "panic" { FrameShare { seconds: 0.0, ..FrameShare::default() } } else { FrameShare::default() }) else {
+            return;
+        };
+        let first = settle(&mut off, &scene, 1);
+        assert!(first.whole && off.grids_pending(), "{exit}: the solve should have begun");
+        let (mut final_scene, mut final_key, mut want_style) = (&scene, 1u64, Style::Shaded);
+        match exit {
+            "other" => {
+                off.forget_scene();
+                (final_scene, final_key) = (&other, 2);
+            }
+            "edit" => (final_scene, final_key) = (&edited, 2),
+            "failed" => off.lose_a_thread(Kind::Grids),
+            "panic" => off.panic_grids(),
+            "silence" => {
+                off.lose_all_jobs();
+                off.draw_at_once();
+            }
+            _ => {}
+        }
+        if matches!(exit, "failed" | "panic") {
+            // The flat light, and the word once.
+            let got = ends(&mut off, &scene, 1, &lighting(), Style::Shaded).expect("it never ends");
+            assert_eq!(got, drawn(&mut renderer().unwrap(), &scene, 1, &flat_lighting(), Style::Shaded), "{exit}: not the flat light");
+            assert!(off.take_notice().is_some() && off.take_notice().is_none(), "{exit}: told more than once");
+            assert!(!off.grids_pending());
+        } else if exit == "silence" {
+            // The whole-at-once frame is flat; two new keys past the poisoned one start the grids again.
+            let start = Instant::now();
+            let mut key = 2;
+            loop {
+                let s = settle(&mut off, &scene, key);
+                key += 1;
+                if off.grids_done() {
+                    assert_eq!(drawn(&mut off, &s.scene, s.key, &lighting(), Style::Shaded), fresh(&scene), "silence: another picture");
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(60), "silence: the grids never restart");
+            }
+        } else {
+            let got = ends(&mut off, final_scene, final_key, &lighting(), want_style).expect("it never ends");
+            assert_eq!(got, drawn(&mut renderer().unwrap(), final_scene, 1, &lighting(), want_style), "{exit}: another picture");
+            assert!(!off.grids_pending() || want_style == Style::Technical);
+        }
+    }
 }
 
 /// A card that is gone brings nothing: nobody waits for it, whatever was on its way.

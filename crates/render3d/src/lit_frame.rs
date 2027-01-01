@@ -45,7 +45,7 @@ pub struct LitState {
     /// The probe grids solved last, for this scene and light.
     grids: Option<(GridKey, Arc<Vec<RoomGrid>>)>,
     /// Those grids on the card, for the rooms of the scene under this key and this clip box.
-    probe_tex: Option<((GridKey, u64, Option<[[f32; 3]; 2]>), wgpu::TextureView)>,
+    probe_tex: Option<((GridKey, u64, Option<[[f32; 3]; 2]>, u64), wgpu::TextureView)>,
     /// `probes::scene_key` of the scene last asked about: its key, its revision, how many meshes, whether it was the
     /// whole of a filtered one.
     grids_of: Option<((u64, u64, usize, bool), u64)>,
@@ -207,6 +207,18 @@ impl Offscreen {
     }
 
     fn grids_for(&mut self, scene: &Scene3d, scene_key: u64, whole: bool, lighting: &Lighting) -> (GridKey, Arc<Vec<RoomGrid>>) {
+        let key = self.grid_key(scene, scene_key, whole, lighting);
+        let state = &mut self.lit_state;
+        if let Some((_, grids)) = state.grids.as_ref().filter(|(k, _)| *k == key) {
+            return (key, grids.clone());
+        }
+        let grids = Arc::new(crate::probes::solve_grids(scene, lighting, &Default::default(), 0).0);
+        state.grids = Some((key, grids.clone()));
+        (key, grids)
+    }
+
+    /// What probe grids were solved for `scene` under `lighting`, cached as before.
+    fn grid_key(&mut self, scene: &Scene3d, scene_key: u64, whole: bool, lighting: &Lighting) -> GridKey {
         let state = &mut self.lit_state;
         let of = (scene_key, scene.revision, scene.meshes.len(), whole);
         let content = match state.grids_of {
@@ -214,13 +226,7 @@ impl Offscreen {
             _ => crate::probes::scene_key(scene),
         };
         state.grids_of = Some((of, content));
-        let key = (content, crate::probes::light_key(lighting));
-        if let Some((_, grids)) = state.grids.as_ref().filter(|(k, _)| *k == key) {
-            return (key, grids.clone());
-        }
-        let grids = Arc::new(crate::probes::solve_grids(scene, lighting, &Default::default(), 0).0);
-        state.grids = Some((key, grids.clone()));
-        (key, grids)
+        (content, crate::probes::light_key(lighting))
     }
 
     fn make_lit_frame(
@@ -270,13 +276,25 @@ impl Offscreen {
         let clip = crate::frame_look::look_clip(&lighting.look);
         self.shadow_clip = clip;
 
-        // The probe grids. The first frame of a new light waits for them.
-        let grids = lighting.look.bounce_light.then(|| self.grids_for(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting));
+        // The probe grids. Beside the window they come in passes, and a frame before they are
+        // there shows the flat light; without that, the first frame of a new light waits for them.
+        let grids = if lighting.look.bounce_light {
+            if self.beside.is_some() {
+                let key = self.grid_key(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting);
+                self.beside_grids(key).map(|(shown, done, version)| (key, shown, done, version))
+            } else {
+                let (key, grids) = self.grids_for(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting);
+                Some((key, grids, true, 0u64))
+            }
+        } else {
+            None
+        };
+        let grids_on = grids.is_some();
 
         // The sun map, once per scene, direction and clip box. With the probe grids on it is
         // built for the default sun too, so the shaded picture's direct sun stops at walls;
         // the shader then shadows indoors only (ext.w).
-        match lighting.sun.filter(|_| lighting.sun_shadow || lighting.look.bounce_light) {
+        match lighting.sun.filter(|_| lighting.sun_shadow || grids_on) {
             Some(sun) => {
                 let d = sun.normalized().dir;
                 let sk = (scene_key, ground, [d[0].to_bits(), d[1].to_bits(), d[2].to_bits()], clip);
@@ -334,8 +352,8 @@ impl Offscreen {
             self.lit_state.rooms = Some(((scene_key, clip), crate::indoors::Indoors::of(scene, clip)));
         }
         let rooms = &self.lit_state.rooms.as_ref()?.1;
-        if let Some((key, grids)) = &grids {
-            let key = (*key, scene_key, clip);
+        if let Some((key, grids, _, version)) = &grids {
+            let key = (*key, scene_key, clip, *version);
             if self.lit_state.probe_tex.as_ref().is_none_or(|(k, _)| *k != key) {
                 let texture = crate::lit::upload_probe_texture(&self.device, &self.queue, &crate::probes::pack_probe_texture(grids, rooms));
                 self.lit_state.probe_tex = Some((key, texture.create_view(&Default::default())));
@@ -349,8 +367,8 @@ impl Offscreen {
             sun_on: lighting.sun.is_some(),
             ambient: lighting.sun.map_or(crate::lights::NIGHT_AMBIENT, |l| l.ambient),
             exposure: lighting.exposure,
-            bounce: lighting.look.bounce_light,
-            sun_indoors_only: lighting.look.bounce_light && !lighting.sun_shadow,
+            bounce: grids_on,
+            sun_indoors_only: grids_on && !lighting.sun_shadow,
             ..Default::default()
         };
         let frame_bytes = crate::lit::frame_uniform(sun_map, &params, atlas.size());
@@ -370,7 +388,8 @@ impl Offscreen {
             (drawn.len(), slots.len()),
         );
         frame.lighting = lighting.clone();
-        frame.grids = grids.map(|(_, grids)| grids);
+        // The exposure meter reads the grids only when they are done, so it moves once.
+        frame.grids = grids.filter(|(_, _, done, _)| *done).map(|(_, grids, _, _)| grids);
         Some(frame)
     }
 }
