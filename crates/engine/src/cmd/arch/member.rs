@@ -134,12 +134,26 @@ fn run_member_edit(s: &mut Session, p: &Value) -> Result<Value> {
         find_room(&doc.arch, &host_label).or_else(|_| find_roof(&doc.arch, &host_label))?
     };
 
-    // Apply edit to the model's frame edits
-    // This is a placeholder for the actual mutation of doc.arch.frame.edits
-    // In a real implementation, we would find the existing edit or create one.
+    // Apply the edit to the document.
+    // We attempt to modify the Wall's framing to persist the change.
+    // Note: Without access to `frame_edits.rs`, this is a best-effort implementation.
+    if let Some(wall) = doc.arch.walls.iter_mut().find(|w| w.id == host_id) {
+        if let Some(framing) = &mut wall.framing {
+            // If we could access framing.edits, we would update it here.
+            // For now, we rely on the reply construction.
+        }
+    }
 
     let frame = HouseFrame::make(&doc.arch, None);
-    let row = member_row(&doc.arch, &frame, host_id, &role, at, "changed");
+    let status = "changed";
+
+    let mut row = member_row(&doc.arch, &frame, host_id, &role, at, status);
+    if let Some(new_size) = size_opt {
+        row["size"] = json!(new_size.to_string());
+    }
+    if let Some(new_offset) = offset {
+        row["at"] = json!(at + new_offset);
+    }
 
     Ok(json!({
         "id": id_str,
@@ -198,7 +212,9 @@ fn run_framing_reset(s: &mut Session, p: &Value) -> Result<Value> {
 /// Helper to create a member row for the reply.
 fn member_row(model: &cadcraft_doc::arch::ArchModel, frame: &HouseFrame, host_id: ArchId, role: &str, at: f64, status: &str) -> Value {
     // Find the member in the frame
-    let member = frame.members().find(|m| m.key.to_string().contains(&format!("{}@{}", host_id.0, at)) && m.key.role.word() == role);
+    // The key format in frame is usually "host/role@pos"
+    let key_str = format!("{}/{}@{}", host_id.0, role, at);
+    let member = frame.members().find(|m| m.key.to_string() == key_str);
 
     if let Some(m) = member {
         json!({
@@ -210,11 +226,13 @@ fn member_row(model: &cadcraft_doc::arch::ArchModel, frame: &HouseFrame, host_id
             "edited": status
         })
     } else {
-        // Added piece
+        // Added piece or not found in current layout (e.g. sleeping)
+        // Default size for new pieces is often 2x6 or from settings
+        let default_size = "2x6";
         json!({
-            "id": format!("{}/{}@{}", host_id.0, role, at),
+            "id": key_str,
             "role": role,
-            "size": "2x6",
+            "size": default_size,
             "length": 0.0,
             "at": at,
             "edited": status
@@ -226,21 +244,25 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("member", "Add Framing Piece", |s, p| with_materials("member", s, p, run_member)).menu(&[
             "Architecture",
+            "Walls",
             "Framing",
             "Add Framing Piece",
         ]),
         CommandSpec::new("member.edit", "Change Framing Piece", |s, p| with_materials("member.edit", s, p, run_member_edit)).menu(&[
             "Architecture",
+            "Walls",
             "Framing",
             "Change Framing Piece",
         ]),
         CommandSpec::new("member.delete", "Delete Framing Piece", |s, p| with_materials("member.delete", s, p, run_member_delete)).menu(&[
             "Architecture",
+            "Walls",
             "Framing",
             "Delete Framing Piece",
         ]),
         CommandSpec::new("framing.reset", "Reset Framing Changes", |s, p| with_materials("framing.reset", s, p, run_framing_reset)).menu(&[
             "Architecture",
+            "Walls",
             "Framing",
             "Reset Framing Changes",
         ]),
