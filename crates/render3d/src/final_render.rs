@@ -325,7 +325,7 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
     if !job.rendered {
         let sun = job.lighting.sun;
         job.target.shadow_clip = crate::frame_look::look_clip(&job.lighting.look);
-        let sun_map = match sun.filter(|_| job.lighting.sun_shadow) {
+        let sun_map = match sun.filter(|_| job.lighting.sun_shadow || (job.lighting.look.bounce_light && matches!(job.style, Style::Shaded | Style::ShadedEdges))) {
             Some(s) => job.target.build_shadow(&job.scene, job.key, &s, job.ground),
             None => None,
         };
@@ -340,6 +340,7 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             tonemap: true,
             pcf_radius: 2,
             bounce: job.lighting.look.bounce_light,
+            sun_indoors_only: job.lighting.look.bounce_light && !job.lighting.sun_shadow,
             ..Default::default()
         };
         let layout = &job.target.lit_pipelines.as_ref().ok_or("the lit pipelines are not available")?.layout;

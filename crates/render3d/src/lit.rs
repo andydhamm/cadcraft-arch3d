@@ -33,6 +33,9 @@ pub struct LitParams {
     pub sky: Option<[f32; 4]>,
     /// The probe grids are on (the look's `bounceLight`): the shaded styles read binding 7.
     pub bounce: bool,
+    /// The sun map was built only for the probe grids (no `sun_shadow`): the shader shadows
+    /// indoors only, and only the shaded styles.
+    pub sun_indoors_only: bool,
 }
 
 impl Default for LitParams {
@@ -48,6 +51,7 @@ impl Default for LitParams {
             sh: None,
             sky: None,
             bounce: false,
+            sun_indoors_only: false,
         }
     }
 }
@@ -171,10 +175,15 @@ pub fn frame_uniform(sun: Option<&ShadowMap>, params: &LitParams, atlas_size: u3
         params.pcf_radius.min(8) as f32,
         atlas_size as f32,
     ]);
-    // ext: x ambient lux, y = 1 when the SH is valid, z = 1 when the probe grids are on; then
-    // nine SH vec4s: rgb, and the sky's picture in the w of the first four.
+    // ext: x ambient lux, y = 1 when the SH is valid, z = 1 when the probe grids are on,
+    // w = 1 when the sun map shadows indoors only; then nine SH vec4s.
     let sh_valid = params.sh.is_some_and(|sh| sh.iter().flatten().all(|c| c.is_finite()));
-    words.extend_from_slice(&[finite(params.ambient_lux, 0.0).max(0.0), if sh_valid { 1.0 } else { 0.0 }, if params.bounce { 1.0 } else { 0.0 }, 0.0]);
+    words.extend_from_slice(&[
+        finite(params.ambient_lux, 0.0).max(0.0),
+        if sh_valid { 1.0 } else { 0.0 },
+        if params.bounce { 1.0 } else { 0.0 },
+        if params.sun_indoors_only { 1.0 } else { 0.0 },
+    ]);
     let sh = if sh_valid { params.sh.unwrap_or([[0.0; 3]; 9]) } else { [[0.0; 3]; 9] };
     let sky = params.sky.filter(|s| sh_valid && s.iter().all(|v| v.is_finite())).unwrap_or_default();
     for (c, w) in sh.iter().zip(sky.into_iter().chain(std::iter::repeat(0.0))) {

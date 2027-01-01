@@ -344,6 +344,11 @@ fn to_ceiling(q: vec3<f32>, ceiling: vec4<f32>, climb: f32) -> f32 {
 // lit face that meets this one and counts a quarter; what is no higher than `wpos` cannot shade it. In the rim of
 // the map, which holds only shadows of things the map was not fitted to (shadow.rs `FIT_MARGIN`), they fade.
 fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
+    // A sun map built only for the probe grids shadows indoors only: outdoors the direct sun
+    // stays as it was without a map (`fr.ext.w`).
+    if (room < 0 && fr.ext.w > 0.5) {
+        return 1.0;
+    }
     let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -591,15 +596,17 @@ fn drawn() -> bool {
 // the sun and the lamps stay the direct terms of `fs`, so nothing is counted twice. The point is
 // stepped 5 cm along the normal first, and only the room's own probes are read.
 fn lit_ambient(albedo: vec3<f32>, metallic: f32, n: vec3<f32>, wpos: vec3<f32>, room: i32) -> vec3<f32> {
-    if (physical() && fr.ext.y > 0.5) {
+    if (physical()) {
         if (room >= 0 && grid_on(room)) {
             let faces = grid_faces(wpos + n * 0.05, room);
             if (grid_has) {
                 return albedo / LIT_PI * grid_weighted(faces, n) * (1.0 - metallic * 0.5);
             }
         }
-        let sky = select(max(sh_irradiance(n), vec3<f32>(0.0)), room_light(n), room >= 0);
-        return albedo / LIT_PI * sky * (1.0 - metallic * 0.5);
+        if (fr.ext.y > 0.5) {
+            let sky = select(max(sh_irradiance(n), vec3<f32>(0.0)), room_light(n), room >= 0);
+            return albedo / LIT_PI * sky * (1.0 - metallic * 0.5);
+        }
     }
     return base_ambient(albedo, metallic, n);
 }
@@ -701,7 +708,9 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), min(line, 0.05), min(line, 0.3));
     }
     let inside = room >= 0;
-    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0))) {
+    // A sun map built only for the probe grids serves the shaded styles; the others keep the
+    // unshadowed direct sun they had without a map.
+    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0)) && !(fr.ext.w > 0.5 && p.style != 0u && p.style != 1u)) {
         // Leaves and blades are smaller than a texel of the map, which says where one is and not where its
         // shadow ends.
         if (drawn() || (p.flags & (4u | 256u)) != 0u) {

@@ -229,8 +229,10 @@ impl Offscreen {
         let clip = crate::frame_look::look_clip(&lighting.look);
         self.shadow_clip = clip;
 
-        // The sun map, once per scene, direction and clip box.
-        match lighting.sun.filter(|_| lighting.sun_shadow) {
+        // The sun map, once per scene, direction and clip box. With the probe grids on it is
+        // built for the default sun too, so the shaded picture's direct sun stops at walls;
+        // the shader then shadows indoors only (ext.w).
+        match lighting.sun.filter(|_| lighting.sun_shadow || lighting.look.bounce_light) {
             Some(sun) => {
                 let d = sun.normalized().dir;
                 let sk = (scene_key, ground, [d[0].to_bits(), d[1].to_bits(), d[2].to_bits()], clip);
@@ -311,6 +313,7 @@ impl Offscreen {
             ambient: lighting.sun.map_or(crate::lights::NIGHT_AMBIENT, |l| l.ambient),
             exposure: lighting.exposure,
             bounce: lighting.look.bounce_light,
+            sun_indoors_only: lighting.look.bounce_light && !lighting.sun_shadow,
             ..Default::default()
         };
         let layout = &self.lit_pipelines.as_ref()?.layout;
