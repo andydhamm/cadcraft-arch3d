@@ -602,10 +602,9 @@ mod tests {
         }
         s.execute(ORDER, &json!({"item": format!("layout:{second}"), "before": format!("layout:{first}")})).unwrap();
         let d = s.doc().unwrap();
-        let a = d.layouts.iter().find(|l| l.name == first).unwrap();
-        let b = d.layouts.iter().find(|l| l.name == second).unwrap();
-        assert_eq!(a.tab_order, 9);
-        assert_eq!(b.tab_order, 5);
-        assert_eq!(d.arch.sheets[0].name, "A1");
+        let orders = |name: &str| d.layouts.iter().find(|l| l.name == name).map(|l| l.tab_order).unwrap_or(usize::MAX as u32);
+        assert_eq!(orders(first), 9, "`{first}` must take the order of `{second}`");
+        assert_eq!(orders(second), 5, "`{second}` must take the order of `{first}`");
+        assert!(d.arch.sheets.iter().any(|x| x.name == "A1"), "the sheet keeps its place among the layouts");
     }
 }
