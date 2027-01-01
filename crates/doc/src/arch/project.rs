@@ -326,6 +326,8 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
         });
     }
 
+    // Group by group, each in its own order: framing plans and framing views come from two places.
+    items.sort_by_key(|i| i.group);
     apply_pins(d, items)
 }
 
