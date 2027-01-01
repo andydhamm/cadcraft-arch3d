@@ -1147,67 +1147,36 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
         by_handle.entry(s.handle).or_default().push(s);
     }
 
-    for (handle, mut list) in by_handle {
+    for (handle, list) in by_handle {
         if list.len() < 2 {
             continue;
         }
 
-        // Group chords into trusses.
-        // A truss consists of two top chords meeting at the ridge.
-        // We group by the position along the ridge.
-        // For a gable roof, the ridge is horizontal. The chords slope down from it.
-        // The "position along the ridge" can be approximated by the coordinate perpendicular to the slope direction.
-        // However, since chords from opposite sides have different directions, we use the midpoint's projection.
-        // A simpler heuristic: sort by `along.0` (start of chord) and group close ones.
-        // But chords from the same truss might have different `along.0`.
-        // Let's use the midpoint of the chord.
-
-        // Calculate midpoints and sort by the coordinate along the ridge.
-        // We need a common axis. The ridge direction is perpendicular to the slope.
-        // Let's assume the roof is aligned such that we can use `across` or `along` of one side?
-        // No, `across` is perpendicular to the chord.
-
-        // Let's try grouping by the midpoint's distance from the origin along the ridge line.
-        // We can estimate the ridge line from the chords.
-        // The chords meet at the ridge.
-
-        // Simpler approach:
-        // 1. Sort all chords by their midpoint's projection onto a dominant axis (e.g. X or Y).
-        // 2. Group chords that are close in this projection.
-
-        // Determine a dominant axis for the ridge.
-        // The ridge is the line of symmetry.
-        // Let's use the average direction of the chords? No, they are opposite.
-        // Let's use the perpendicular to the average direction?
-
-        // Let's just use the X coordinate of the midpoint, or Y, whichever varies more?
-        // Or better: project onto the direction perpendicular to the slope.
-        // Since we have two slopes, we can take the direction of one slope, and project onto its perpendicular.
-        // This works for gable roofs.
+        // Group chords into trusses by their position along the ridge.
+        // We project the midpoint of each chord onto the ridge direction (perpendicular to the slope).
+        // Chords close to each other in this projection belong to the same truss.
 
         let slope_dir = list[0].dir;
         let ridge_dir = slope_dir.perp();
 
-        let mut trusses: Vec<(f64, Vec<Stick>)> = Vec::new();
-        for s in list {
-            let mid = s.middle();
-            let pos = mid.dot(ridge_dir);
+        // Collect (position, index) pairs
+        let mut positions: Vec<(f64, usize)> = list.iter().enumerate().map(|(i, s)| (s.middle().dot(ridge_dir), i)).collect();
+        positions.sort_by(|a, b| a.0.total_cmp(&b.0));
 
+        let mut trusses: Vec<(f64, Vec<usize>)> = Vec::new();
+        for (pos, idx) in positions {
             let mut found = false;
             for t in trusses.iter_mut() {
                 if (t.0 - pos).abs() < 0.1 {
-                    t.1.push(s);
+                    t.1.push(idx);
                     found = true;
                     break;
                 }
             }
             if !found {
-                trusses.push((pos, vec![s]));
+                trusses.push((pos, vec![idx]));
             }
         }
-
-        // Sort trusses by position along the ridge
-        trusses.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         if trusses.len() < 2 {
             continue;
@@ -1222,18 +1191,11 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
             let gap = b.0 - a.0;
             if gap > 0.1 && gap < 5.0 {
                 spacings.push(gap);
-                // Spot between them
-                let mid = (a.0 + b.0) / 2.0;
-                // Use the first stick of the first truss for position
-                if let Some(s) = a.1.first() {
-                    // Place the spot along the ridge, at the midpoint between trusses
-                    // We need a 2D position.
-                    // Use the midpoint of the chord of the first truss, projected to the ridge?
-                    // Or just use the midpoint of the two chords' midpoints?
-                    let m1 = a.1.first().map(|s| s.middle()).unwrap_or(Vec2::ZERO);
-                    let m2 = b.1.first().map(|s| s.middle()).unwrap_or(Vec2::ZERO);
+                // Spot between them: midpoint of the midpoints of the first chords of each truss
+                if let (Some(&i1), Some(&i2)) = (a.1.first(), b.1.first()) {
+                    let m1 = list[i1].middle();
+                    let m2 = list[i2].middle();
                     let spot_at = m1.lerp(m2, 0.5);
-                    // Orient the label along the ridge
                     spots.push(Spot::new(spot_at, ridge_dir, (1.0, 1.0)));
                 }
             }
@@ -1261,13 +1223,8 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
         }
 
         // Determine truss kind from span.
-        // Estimate span from the roof.
         let roof = model.roofs.iter().find(|r| roof_handle(r.id) == handle);
         let span = roof.map_or(7.0, |r| {
-            // Estimate span from roof planes?
-            // For now, use a default or calculate from planes.
-            // The planes have rings. The span is the distance between the eaves.
-            // We can approximate it.
             r.planes
                 .first()
                 .map(|p| {
