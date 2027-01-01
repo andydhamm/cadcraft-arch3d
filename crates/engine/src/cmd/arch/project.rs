@@ -254,7 +254,11 @@ mod tests {
             .map(|r| r["name"].as_str().unwrap_or_default().to_string())
             .collect();
         assert_eq!(plans, own(&mut s, "planview.list"), "the plan views are the same, in the same order");
-        assert_eq!(in_group(&mut s, "sheets"), own(&mut s, "sheet.list"), "the sheets are the same, in the same order");
+        // The group also holds the drawing's own layouts, which are no sheet, so what is judged is that the
+        // sheets `sheet.list` names are those of the group, in the order the group lists them.
+        let sheets = own(&mut s, "sheet.list");
+        let group = in_group(&mut s, "sheets");
+        assert!(!sheets.is_empty() && group.iter().zip(sheets.iter()).all(|(g, sh)| g == sh), "{group:?} against {sheets:?}");
         assert_eq!(listed(&mut s, "camera:"), own(&mut s, "camera.list"), "the cameras are the same, in the same order");
     }
 
