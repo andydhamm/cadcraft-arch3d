@@ -22,6 +22,8 @@
 //! `shaders/pt/bsdf.wgsl` does, the same for sun, lamps and sky.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
@@ -200,6 +202,23 @@ pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions,
     solver.run(threads)
 }
 
+/// What probe grids were solved for: `scene_key` and `light_key`.
+pub(crate) type GridKey = (u64, u64);
+
+/// What a step of a [`GridJob`] finished: one room's grid after one pass, the rooms' joining
+/// (computed once the traces are in), or the end. The key drops a parcel of a scene that is no
+/// longer the one asked for.
+#[derive(Clone, Debug)]
+pub enum GridParcel {
+    Room(GridKey, usize, u32, RoomGrid),
+    Shape(GridKey, Vec<Vec<usize>>),
+    Done(GridKey),
+    /// Sixty-four traces are in: news for the watcher, not a new picture.
+    Progress(GridKey),
+    /// The content key the job hashed for itself in its first step.
+    Key(GridKey),
+}
+
 /// A hash of what of `scene` the grids depend on: the geometry, what every material sends back and lets
 /// through, the rooms, the exits and the lamps with all that says where they shine. The look, the camera and
 /// notes do not change it.
@@ -247,8 +266,7 @@ pub fn light_key(lighting: &Lighting) -> u64 {
 /// The direct light (sun, moon, lamps, shadows through glass) at `point` facing `normal`, with
 /// the ray count it cost. The solver's own `direct`, without solving any grid.
 pub fn direct_light(scene: &Scene3d, lighting: &Lighting, point: Vec3, normal: Vec3) -> ([f64; 3], u64) {
-    let options = ProbeOptions::default();
-    let solver = Solver::parts(scene, lighting, &options);
+    let solver = Solver::parts(Arc::new(scene.clone()), Arc::new(lighting.clone()), ProbeOptions::default());
     solver.direct(point, normal)
 }
 
@@ -438,6 +456,13 @@ struct Patch {
 }
 
 impl RoomGrid {
+    /// The light on a middling place in the room: half of all there is less than this (lux).
+    pub fn middling_light(&self) -> f64 {
+        let mut lux: Vec<f64> = self.faces.iter().flatten().map(|f| luminance(*f)).collect();
+        let half = lux.len() / 2;
+        if lux.is_empty() { 0.0 } else { *lux.select_nth_unstable_by(half, f64::total_cmp).1 }
+    }
+
     /// The centre of probe `index`.
     pub fn centre(&self, index: usize) -> Vec3 {
         let (k, j, i) = (index % self.counts[2], index / self.counts[2] % self.counts[1], index / (self.counts[1] * self.counts[2]));
@@ -695,36 +720,35 @@ fn raster_place(i: usize, j: usize) -> [f64; 2] {
     [shifted(i, j), shifted(j, i)]
 }
 
-/// What each material sends back of the light that falls on it from all round: its own colour and the gloss over it,
-/// as `shaders/pt/bsdf.wgsl` `bsdf_lobes` shares them out. A painted wall sends back some 5 % more than
-/// its paint, a black one those 5 %, which over the bounces is a sixth of the light of a room.
-fn reflectances(materials: &[GpuMaterial]) -> Vec<[f64; 3]> {
-    // Per roughness, the two coefficients of the gloss over the hemisphere, weighted by the cosine: the middle of
-    // equal parts of the squared cosine. The coefficients are slow to work out and a house has few roughnesses.
+/// What one material sends back of the light that falls on it from all round: its own colour and
+/// the gloss over it, as `shaders/pt/bsdf.wgsl` `bsdf_lobes` shares them out. A painted wall sends
+/// back some 5 % more than its paint, a black one those 5 %, which over the bounces is a sixth of
+/// the light of a room. `gloss` caches the coefficients per roughness: they are slow to work out
+/// (a 64 x 64 quadrature), and a house has few roughnesses.
+fn reflectance_of(m: &GpuMaterial, gloss: &mut BTreeMap<u32, (f64, f64)>) -> [f64; 3] {
     const PARTS: usize = 4;
-    let mut gloss: BTreeMap<u32, (f64, f64)> = BTreeMap::new();
     let finite = |v: f32| if v.is_finite() { f64::from(v).clamp(0.0, 1.0) } else { 0.0 };
-    materials
-        .iter()
-        .map(|m| {
-            let (albedo, metal) = (m.albedo.map(finite), finite(m.metallic));
-            let dielectric = if m.ior > 0.0 { if m.ior > 1.0 { f64::from((m.ior - 1.0) / (m.ior + 1.0)).powi(2) } else { 0.0 } } else { 0.04 };
-            let (a, b) = if dielectric > 0.0 || metal > 0.0 {
-                let rough = finite(m.roughness);
-                *gloss.entry((rough as f32).to_bits()).or_insert_with(|| {
-                    let at = |i: usize| spec_albedo_terms(rough, ((i as f64 + 0.5) / PARTS as f64).sqrt());
-                    (0..PARTS).map(at).fold((0.0, 0.0), |sum, (a, b)| (sum.0 + a / PARTS as f64, sum.1 + b / PARTS as f64))
-                })
-            } else {
-                (0.0, 0.0)
-            };
-            albedo.map(|c| {
-                let f0 = dielectric + (c - dielectric) * metal;
-                let e = f0 * a + (1.0 - f0) * b;
-                (c * (1.0 - metal) * (1.0 - e) + e).clamp(0.0, RHO_MAX)
-            })
+    let (albedo, metal) = (m.albedo.map(finite), finite(m.metallic));
+    let dielectric = if m.ior > 0.0 { if m.ior > 1.0 { f64::from((m.ior - 1.0) / (m.ior + 1.0)).powi(2) } else { 0.0 } } else { 0.04 };
+    let (a, b) = if dielectric > 0.0 || metal > 0.0 {
+        let rough = finite(m.roughness);
+        *gloss.entry((rough as f32).to_bits()).or_insert_with(|| {
+            let at = |i: usize| spec_albedo_terms(rough, ((i as f64 + 0.5) / PARTS as f64).sqrt());
+            (0..PARTS).map(at).fold((0.0, 0.0), |sum, (a, b)| (sum.0 + a / PARTS as f64, sum.1 + b / PARTS as f64))
         })
-        .collect()
+    } else {
+        (0.0, 0.0)
+    };
+    albedo.map(|c| {
+        let f0 = dielectric + (c - dielectric) * metal;
+        let e = f0 * a + (1.0 - f0) * b;
+        (c * (1.0 - metal) * (1.0 - e) + e).clamp(0.0, RHO_MAX)
+    })
+}
+
+fn reflectances(materials: &[GpuMaterial]) -> Vec<[f64; 3]> {
+    let mut gloss: BTreeMap<u32, (f64, f64)> = BTreeMap::new();
+    materials.iter().map(|m| reflectance_of(m, &mut gloss)).collect()
 }
 
 /// The radiance a hit sends back: reflectance over pi times the light that falls on it.
@@ -776,14 +800,14 @@ struct ProbeTrace {
     sun: [[f64; 3]; 6],
 }
 
-struct Solver<'a> {
-    scene: &'a Scene3d,
+struct Solver {
+    scene: Arc<Scene3d>,
     field: Field,
     materials: Vec<GpuMaterial>,
     /// Per mesh, the part of the light from all round that its material sends back ([`reflectances`]).
     reflectance: Vec<[f64; 3]>,
-    lighting: &'a Lighting,
-    options: &'a ProbeOptions,
+    lighting: Arc<Lighting>,
+    options: ProbeOptions,
     grids: Vec<RoomGrid>,
     directions: Vec<Vec3>,
     directionals: Vec<Directional>,
@@ -797,84 +821,302 @@ struct Solver<'a> {
     env_ok: bool,
 }
 
-impl<'a> Solver<'a> {
-    /// The solver without its grids: field, materials, directionals and lamps. [`build`] adds
-    /// the grids and their exits; [`direct_light`] uses this alone.
-    fn parts(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Solver<'a> {
-        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect();
-        Solver {
+/// The material of every mesh, read once per distinct name: a material's value depends only on
+/// the scene and its name, and a house has many meshes of one material.
+fn materials_for(scene: &Scene3d) -> Vec<GpuMaterial> {
+    let mut cache: std::collections::HashMap<&str, GpuMaterial> = std::collections::HashMap::new();
+    scene.meshes.iter().map(|m| *cache.entry(m.material.as_str()).or_insert_with(|| material_for_scene(scene, &m.material))).collect()
+}
+
+/// Materials, reflectances, directionals, lamps and directions of a solver: the first piece of
+/// every build. The field and the grids come in steps after it ([`SolverBuild`]).
+fn materials_of(scene: &Scene3d, lighting: &Lighting) -> (Vec<GpuMaterial>, Vec<[f64; 3]>, Vec<Vec3>, Vec<Directional>, Vec<([f64; 3], Vec3)>, bool) {
+    let materials = materials_for(scene);
+    (
+        materials.clone(),
+        reflectances(&materials),
+        sphere_directions(),
+        directionals(lighting),
+        scene
+            .lights
+            .iter()
+            .map(|light| {
+                let lum = luminance(light.color);
+                let tint = if lum.is_finite() && lum > 0.0 { light.color.map(|c| c / lum) } else { [0.0; 3] };
+                (tint, light.position)
+            })
+            .collect(),
+        lighting.environment.as_deref().is_none_or(|e| e.is_valid()),
+    )
+}
+
+/// The index of the grid whose room holds `p`, or `None`.
+fn grid_at(scene: &Scene3d, grids: &[RoomGrid], p: Vec3) -> Option<usize> {
+    scene.spaces.iter().find(|s| s.holds(Vec2::new(p.x, p.y), p.z)).and_then(|s| grids.iter().position(|g| g.room == s.room))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildPhase {
+    Materials,
+    Reflectances,
+    Field,
+    Rooms,
+    Exits,
+    ShutIn,
+}
+
+/// Builds a [`Solver`] one piece at a time: materials, then the field's trees a
+/// [`GROWN_AT_A_TIME`] of corners at a time, then one room, one exit and one shut-in check at
+/// a time. [`Solver::build`] runs it to the end; a [`GridJob`] steps it beside the window, so
+/// neither copies the other's build.
+struct SolverBuild {
+    scene: Arc<Scene3d>,
+    lighting: Arc<Lighting>,
+    options: ProbeOptions,
+    phase: BuildPhase,
+    field: Option<Field>,
+    field_next: usize,
+    materials: Vec<GpuMaterial>,
+    reflectance: Vec<[f64; 3]>,
+    directions: Vec<Vec3>,
+    directionals: Vec<Directional>,
+    lamps: Vec<([f64; 3], Vec3)>,
+    env_ok: bool,
+    rooms: Vec<ArchId>,
+    room_index: usize,
+    /// Meshes whose material has been read in the Materials phase.
+    material_index: usize,
+    material_cache: std::collections::HashMap<String, GpuMaterial>,
+    reflectance_index: usize,
+    gloss: BTreeMap<u32, (f64, f64)>,
+    grids: Vec<RoomGrid>,
+    exit_index: usize,
+    shut_index: usize,
+    solver: Option<Solver>,
+}
+
+/// Corners whose trees are made in one step of the field.
+const GROWN_AT_A_TIME: usize = 100_000;
+
+impl SolverBuild {
+    fn new(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions) -> Self {
+        SolverBuild {
             scene,
-            reflectance: reflectances(&materials),
-            field: Trees::default().over(scene, &Copies::of(scene, WORTH_SHARING)),
+            lighting,
+            options,
+            phase: BuildPhase::Materials,
+            field: None,
+            field_next: 0,
+            materials: Vec::new(),
+            reflectance: Vec::new(),
+            directions: Vec::new(),
+            directionals: Vec::new(),
+            lamps: Vec::new(),
+            env_ok: false,
+            rooms: Vec::new(),
+            room_index: 0,
+            material_index: 0,
+            material_cache: Default::default(),
+            reflectance_index: 0,
+            gloss: BTreeMap::new(),
+            grids: Vec::new(),
+            exit_index: 0,
+            shut_index: 0,
+            solver: None,
+        }
+    }
+
+    fn phase_name(&self) -> &'static str {
+        match self.phase {
+            BuildPhase::Materials => "materials",
+            BuildPhase::Reflectances => "reflectances",
+            BuildPhase::Field => "field",
+            BuildPhase::Rooms => "rooms",
+            BuildPhase::Exits => "exits",
+            BuildPhase::ShutIn => "shut-in",
+        }
+    }
+
+    /// Do one piece. `Some` is the finished solver.
+    fn step(&mut self) -> Option<Solver> {
+        match self.phase {
+            BuildPhase::Materials => {
+                // A batch of meshes at a time, then the reflectances and the rest.
+                let end = (self.material_index + 8).min(self.scene.meshes.len());
+                self.materials.extend(
+                    self.scene.meshes[self.material_index..end]
+                        .iter()
+                        .map(|m| *self.material_cache.entry(m.material.clone()).or_insert_with(|| material_for_scene(&self.scene, &m.material))),
+                );
+                self.material_index = end;
+                if self.material_index < self.scene.meshes.len() {
+                    return None;
+                }
+                self.phase = BuildPhase::Reflectances;
+                None
+            }
+            BuildPhase::Reflectances => {
+                let Some(m) = self.materials.get(self.reflectance_index).copied() else {
+                    self.directions = sphere_directions();
+                    self.directionals = directionals(&self.lighting);
+                    self.lamps = self
+                        .scene
+                        .lights
+                        .iter()
+                        .map(|light| {
+                            let lum = luminance(light.color);
+                            let tint = if lum.is_finite() && lum > 0.0 { light.color.map(|c| c / lum) } else { [0.0; 3] };
+                            (tint, light.position)
+                        })
+                        .collect();
+                    self.env_ok = self.lighting.environment.as_deref().is_none_or(|e| e.is_valid());
+                    self.phase = BuildPhase::Field;
+                    return None;
+                };
+                self.reflectance_index += 1;
+                self.reflectance.push(reflectance_of(&m, &mut self.gloss));
+                None
+            }
+            BuildPhase::Field => {
+                let Some(field) = self.field.as_ref() else {
+                    self.field = Some(Trees::default().over(&self.scene, &Copies::of(&self.scene, WORTH_SHARING)));
+                    return None;
+                };
+                let next = field.grow(self.field_next, GROWN_AT_A_TIME);
+                self.field_next = next;
+                if next < field.len() {
+                    return None;
+                }
+                self.rooms = room_ids(&self.scene);
+                self.phase = BuildPhase::Rooms;
+                None
+            }
+            BuildPhase::Rooms => {
+                let Some(room) = self.rooms.get(self.room_index).copied() else {
+                    if self.grids.is_empty() {
+                        return Some(Solver::empty(self.scene.clone(), self.lighting.clone(), self.options.clone()));
+                    }
+                    self.phase = BuildPhase::Exits;
+                    return None;
+                };
+                self.room_index += 1;
+                let spaces: Vec<Space> = self.scene.spaces.iter().filter(|s| s.room == room).cloned().collect();
+                let floor = floor_top(&self.scene, &spaces);
+                if let Some(grid) = room_grid(&spaces, floor) {
+                    self.grids.push(grid);
+                }
+                None
+            }
+            BuildPhase::Exits => {
+                let Some(exit) = self.scene.exits.get(self.exit_index).copied() else {
+                    self.phase = BuildPhase::ShutIn;
+                    return None;
+                };
+                self.exit_index += 1;
+                if !exit.corner.iter().chain(&exit.along).chain(&exit.up).all(|v| v.is_finite()) {
+                    return None;
+                }
+                let outward = Vec3::new(exit.along[0], exit.along[1], exit.along[2]).cross(Vec3::new(exit.up[0], exit.up[1], exit.up[2]));
+                let len = outward.len();
+                if !(len > 0.0) || !len.is_finite() {
+                    return None;
+                }
+                let outward = outward * (1.0 / len);
+                let centre = Vec3::new(
+                    exit.corner[0] + exit.along[0] * 0.5 + exit.up[0] * 0.5,
+                    exit.corner[1] + exit.along[1] * 0.5 + exit.up[1] * 0.5,
+                    exit.corner[2] + exit.along[2] * 0.5 + exit.up[2] * 0.5,
+                );
+                // The exit plane stands in the wall's thickness; step in past it, in growing amounts,
+                // until a room's outline holds the place.
+                for step in [0.08, 0.15, 0.25, 0.4] {
+                    if let Some(room) = grid_at(&self.scene, &self.grids, centre - outward * step) {
+                        if let Some(grid) = self.grids.get_mut(room) {
+                            grid.exits.push(OwnedExit { exit, outward });
+                        }
+                        break;
+                    }
+                }
+                None
+            }
+            BuildPhase::ShutIn => {
+                if self.solver.is_none() {
+                    self.solver = Some(Solver {
+                        scene: self.scene.clone(),
+                        field: self.field.take().unwrap_or_default(),
+                        materials: std::mem::take(&mut self.materials),
+                        reflectance: std::mem::take(&mut self.reflectance),
+                        lighting: self.lighting.clone(),
+                        options: self.options.clone(),
+                        grids: std::mem::take(&mut self.grids),
+                        directions: std::mem::take(&mut self.directions),
+                        directionals: std::mem::take(&mut self.directionals),
+                        lamps: std::mem::take(&mut self.lamps),
+                        exits: Vec::new(),
+                        patches: Vec::new(),
+                        env_ok: self.env_ok,
+                    });
+                }
+                let Some(solver) = self.solver.as_ref() else { return None };
+                let Some(grid) = solver.grids.get(self.shut_index) else {
+                    let Some(mut solver) = self.solver.take() else { return None };
+                    solver.exits = solver.grids.iter().flat_map(|g| &g.exits).copied().collect();
+                    return Some(solver);
+                };
+                let shut = solver.shut_in(grid);
+                if let Some(g) = self.solver.as_mut().and_then(|s| s.grids.get_mut(self.shut_index)) {
+                    for i in shut {
+                        if let Some(u) = g.usable.get_mut(i) {
+                            *u = false;
+                        }
+                    }
+                }
+                self.shut_index += 1;
+                None
+            }
+        }
+    }
+}
+
+impl Solver {
+    /// A solver with no grids, for a scene whose rooms have no box.
+    fn empty(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions) -> Solver {
+        let (materials, reflectance, directions, directionals, lamps, env_ok) = materials_of(&scene, &lighting);
+        Solver {
+            field: Trees::default().over(&scene, &Copies::of(&scene, WORTH_SHARING)),
             materials,
+            reflectance,
             lighting,
             options,
             grids: Vec::new(),
             exits: Vec::new(),
             patches: Vec::new(),
-            directions: sphere_directions(),
-            directionals: directionals(lighting),
-            lamps: scene
-                .lights
-                .iter()
-                .map(|light| {
-                    let lum = luminance(light.color);
-                    let tint = if lum.is_finite() && lum > 0.0 { light.color.map(|c| c / lum) } else { [0.0; 3] };
-                    (tint, light.position)
-                })
-                .collect(),
-            env_ok: lighting.environment.as_deref().is_none_or(|e| e.is_valid()),
+            directions,
+            directionals,
+            lamps,
+            env_ok,
+            scene,
         }
     }
 
-    fn build(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Option<Solver<'a>> {
-        let mut grids: Vec<RoomGrid> = Vec::new();
-        for room in room_ids(scene) {
-            let spaces: Vec<Space> = scene.spaces.iter().filter(|s| s.room == room).cloned().collect();
-            let floor = floor_top(scene, &spaces);
-            if let Some(grid) = room_grid(&spaces, floor) {
-                grids.push(grid);
+    /// The solver without its grids: field, materials, directionals and lamps. [`build`] adds
+    /// the grids and their exits; [`direct_light`] uses this alone.
+    fn parts(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions) -> Solver {
+        Self::empty(scene, lighting, options)
+    }
+
+    fn build(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions) -> Option<Solver> {
+        Self::build_arc(Arc::new(scene.clone()), Arc::new(lighting.clone()), options.clone())
+    }
+
+    /// The same pieces a [`GridJob`] steps, run to the end. `None` when no room has a box.
+    fn build_arc(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions) -> Option<Solver> {
+        let mut build = SolverBuild::new(scene, lighting, options);
+        loop {
+            if let Some(solver) = build.step() {
+                return (!solver.grids.is_empty()).then_some(solver);
             }
         }
-        if grids.is_empty() {
-            return None;
-        }
-        let mut solver = Self::parts(scene, lighting, options);
-        solver.grids = grids;
-        for exit in &scene.exits {
-            if !exit.corner.iter().chain(&exit.along).chain(&exit.up).all(|v| v.is_finite()) {
-                continue;
-            }
-            let outward = Vec3::new(exit.along[0], exit.along[1], exit.along[2]).cross(Vec3::new(exit.up[0], exit.up[1], exit.up[2]));
-            let len = outward.len();
-            if !(len > 0.0) || !len.is_finite() {
-                continue;
-            }
-            let outward = outward * (1.0 / len);
-            let centre = Vec3::new(
-                exit.corner[0] + exit.along[0] * 0.5 + exit.up[0] * 0.5,
-                exit.corner[1] + exit.along[1] * 0.5 + exit.up[1] * 0.5,
-                exit.corner[2] + exit.along[2] * 0.5 + exit.up[2] * 0.5,
-            );
-            // The exit plane stands in the wall's thickness; step in past it, in growing amounts,
-            // until a room's outline holds the place.
-            for step in [0.08, 0.15, 0.25, 0.4] {
-                if let Some(room) = solver.room_at(centre - outward * step) {
-                    if let Some(grid) = solver.grids.get_mut(room) {
-                        grid.exits.push(OwnedExit { exit: *exit, outward });
-                    }
-                    break;
-                }
-            }
-        }
-        for g in 0..solver.grids.len() {
-            let shut = solver.shut_in(&solver.grids[g]);
-            for i in shut {
-                solver.grids[g].usable[i] = false;
-            }
-        }
-        solver.exits = solver.grids.iter().flat_map(|g| &g.exits).copied().collect();
-        Some(solver)
     }
 
     /// The probes of `grid` that are shut in, in a cupboard or a refrigerator: it is dark there, and a probe there
@@ -1130,35 +1372,55 @@ impl<'a> Solver<'a> {
 
     /// Where the sun and the moon fall in through the exits. A patch of sun is small and bright: of a probe's
     /// directions one or none meets it, so it is sought from the window, and lights the probes like a lamp.
+    /// One exit of one directional light at a time: a [`GridJob`] steps it, [`Solver::patches`] runs it to the end.
+    fn patch_for(&self, light: &Directional, owned: &OwnedExit) -> (Vec<Patch>, u64) {
+        let mut out = Vec::new();
+        let mut rays = 0u64;
+        let across = light.dir.dot(owned.outward);
+        if !(across > 0.0) {
+            return (out, rays);
+        }
+        let area = len3(owned.exit.along) * len3(owned.exit.up) / (RASTER * RASTER) as f64;
+        for n in 0..RASTER * RASTER {
+            let q = owned.at(raster_place(n / RASTER, n % RASTER));
+            let (outside, counted) = self.clear(q, q + light.dir * 1e6);
+            rays += counted;
+            if outside == [0.0; 3] {
+                continue;
+            }
+            let (traced, counted) = self.trace(q, -light.dir, 1e6);
+            rays += counted;
+            let Traced::Hit(hit) = traced else { continue };
+            let cos = hit.normal.dot(light.dir);
+            if !(cos > 0.0) {
+                continue;
+            }
+            let sent = [0, 1, 2].map(|k| light.lux * area * across * outside[k] * hit.weight[k] * hit.albedo[k] / std::f64::consts::PI);
+            out.push(Patch { point: hit.point, normal: hit.normal, sent, spread: area * across / cos / std::f64::consts::PI });
+        }
+        (out, rays)
+    }
+
     fn patches(&self) -> (Vec<Patch>, u64) {
         let (mut out, mut rays) = (Vec::new(), 0u64);
         for light in self.directionals.iter().filter(|l| l.shadows && l.lux.is_finite() && l.lux > 0.0) {
             for owned in &self.exits {
-                let across = light.dir.dot(owned.outward);
-                if !(across > 0.0) {
-                    continue;
-                }
-                let area = len3(owned.exit.along) * len3(owned.exit.up) / (RASTER * RASTER) as f64;
-                for n in 0..RASTER * RASTER {
-                    let q = owned.at(raster_place(n / RASTER, n % RASTER));
-                    let (outside, counted) = self.clear(q, q + light.dir * 1e6);
-                    rays += counted;
-                    if outside == [0.0; 3] {
-                        continue;
-                    }
-                    let (traced, counted) = self.trace(q, -light.dir, 1e6);
-                    rays += counted;
-                    let Traced::Hit(hit) = traced else { continue };
-                    let cos = hit.normal.dot(light.dir);
-                    if !(cos > 0.0) {
-                        continue;
-                    }
-                    let sent = [0, 1, 2].map(|k| light.lux * area * across * outside[k] * hit.weight[k] * hit.albedo[k] / std::f64::consts::PI);
-                    out.push(Patch { point: hit.point, normal: hit.normal, sent, spread: area * across / cos / std::f64::consts::PI });
-                }
+                let (more, counted) = self.patch_for(light, owned);
+                out.extend(more);
+                rays += counted;
             }
         }
         (out, rays)
+    }
+
+    /// The `(directional, exit)` pairs [`Solver::patches`] works, in order.
+    fn patch_targets(&self) -> Vec<(usize, usize)> {
+        self.directionals
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.shadows && l.lux.is_finite() && l.lux > 0.0)
+            .flat_map(|(di, _)| (0..self.exits.len()).map(move |ei| (di, ei)))
+            .collect()
     }
 
     /// The open sky's irradiance on a surface facing `normal`: the sky of every direction of the
@@ -1170,7 +1432,7 @@ impl<'a> Solver<'a> {
             if c <= 0.0 {
                 continue;
             }
-            let radiance = sky_radiance(self.lighting, d, self.env_ok);
+            let radiance = sky_radiance(&self.lighting, d, self.env_ok);
             for k in 0..3 {
                 out[k] += radiance[k] * c * 4.0 * std::f64::consts::PI / DIRECTIONS as f64;
             }
@@ -1260,7 +1522,7 @@ impl<'a> Solver<'a> {
                     rays += counted;
                     match traced {
                         Traced::Escape { weight } => {
-                            let radiance = sky_radiance(self.lighting, dir, self.env_ok);
+                            let radiance = sky_radiance(&self.lighting, dir, self.env_ok);
                             trace.raster.push((
                                 dir,
                                 solid,
@@ -1390,6 +1652,301 @@ impl<'a> Solver<'a> {
         }
         (current, rays)
     }
+}
+
+/// One probe grid solve beside the window: the same work as [`Solver::run`], but a step at a time.
+/// The build comes first, one piece at a time ([`SolverBuild`]); then one exit's sun patches at a
+/// time, one probe's trace, and a pass one room at a time. The finished grids are the same
+/// numbers as `solve_grids` to the bit: a pass reads only the traces and the pass before it,
+/// whatever the order of the steps.
+pub struct GridJob {
+    /// The content key, hashed in the first step beside the window.
+    content: Option<GridKey>,
+    /// The done grids this job was begun beside: if its first step hashes to one of
+    /// them, the job ends without solving.
+    already_done: Option<GridKey>,
+    scene: Arc<Scene3d>,
+    lighting: Arc<Lighting>,
+    options: ProbeOptions,
+    /// Bumped when the scene this job was begun for is no longer the one asked for.
+    generation: Arc<AtomicUsize>,
+    own: usize,
+    /// Test hook: panic on the first step, as a thread that dies mid-solve.
+    #[cfg(test)]
+    pub(crate) panic_next: bool,
+    state: Option<GridState>,
+}
+
+struct GridState {
+    build: Option<SolverBuild>,
+    solver: Option<Solver>,
+    phase: GridPhase,
+    patch_targets: Vec<(usize, usize)>,
+    patch_index: usize,
+    traces: Vec<Vec<Option<ProbeTrace>>>,
+    jobs: Vec<(usize, usize, Vec3)>,
+    next_job: usize,
+    /// Traces done in this solve, for the progress parcels.
+    traces_done: usize,
+    /// The pass before the one being worked out.
+    current: Vec<RoomGrid>,
+    /// The pass being worked out, one room at a time.
+    next: Vec<RoomGrid>,
+    pass: u32,
+    room: usize,
+    probe: usize,
+    rays: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GridPhase {
+    Build,
+    Patches,
+    Trace,
+    Pass,
+}
+
+fn trace_work(solver: &Solver) -> (Vec<Vec<Option<ProbeTrace>>>, Vec<(usize, usize, Vec3)>) {
+    let jobs: Vec<(usize, usize, Vec3)> = solver
+        .grids
+        .iter()
+        .enumerate()
+        .flat_map(|(g, grid)| grid.usable.iter().enumerate().filter(|(_, u)| **u).map(move |(i, _)| (g, i, grid.centre(i))))
+        .collect();
+    (solver.grids.iter().map(|g| vec![None; g.usable.len()]).collect(), jobs)
+}
+
+impl GridJob {
+    pub fn new(
+        scene: Arc<Scene3d>,
+        lighting: Arc<Lighting>,
+        options: ProbeOptions,
+        generation: Arc<AtomicUsize>,
+        own: usize,
+        already_done: Option<GridKey>,
+    ) -> Self {
+        GridJob {
+            content: None,
+            already_done,
+            scene,
+            lighting,
+            options,
+            generation,
+            own,
+            #[cfg(test)]
+            panic_next: false,
+            state: None,
+        }
+    }
+
+    /// The content key, hashed in the first step; `(0, 0)` before it.
+    fn key(&self) -> GridKey {
+        self.content.unwrap_or_default()
+    }
+
+    /// The generation this job was begun under, so a parcel it computed before a
+    /// newer job took its place can be dropped.
+    pub(crate) fn own(&self) -> usize {
+        self.own
+    }
+
+    /// Whether a newer job has taken this one's place.
+    fn stale(&self) -> bool {
+        self.generation.load(Ordering::Relaxed) != self.own
+    }
+
+    /// The kind of work the next step does, for timing it.
+    pub fn phase(&self) -> &'static str {
+        match &self.state {
+            None => "start",
+            Some(state) => match state.phase {
+                GridPhase::Build => state.build.as_ref().map_or("build", SolverBuild::phase_name),
+                GridPhase::Patches => "patches",
+                GridPhase::Trace => "trace",
+                GridPhase::Pass => "pass",
+            },
+        }
+    }
+
+    /// Do one step: what finished, and whether there is more. One piece of the build, one
+    /// exit's patches, one probe's trace, or one probe's faces is the most a step does.
+    pub fn step(&mut self) -> (Option<GridParcel>, bool) {
+        if self.stale() {
+            return (None, false);
+        }
+        #[cfg(test)]
+        if self.panic_next {
+            self.panic_next = false;
+            panic!("a grids thread died mid-solve (test hook)");
+        }
+        if self.state.is_none() {
+            // Hash the scene here, beside the window, once: if the content is the grids
+            // already there, they stay and the job ends without solving.
+            let key = (scene_key(&self.scene), light_key(&self.lighting));
+            if self.already_done == Some(key) {
+                return (Some(GridParcel::Done(key)), false);
+            }
+            self.content = Some(key);
+            self.state = Some(GridState {
+                build: Some(SolverBuild::new(self.scene.clone(), self.lighting.clone(), self.options.clone())),
+                solver: None,
+                phase: GridPhase::Build,
+                patch_targets: Vec::new(),
+                patch_index: 0,
+                traces: Vec::new(),
+                jobs: Vec::new(),
+                next_job: 0,
+                traces_done: 0,
+                current: Vec::new(),
+                next: Vec::new(),
+                pass: 0,
+                room: 0,
+                probe: 0,
+                rays: 0,
+            });
+            return (Some(GridParcel::Key(self.key())), true);
+        }
+        let key = self.key();
+        let Some(state) = &mut self.state else { return (None, false) };
+        match state.phase {
+            GridPhase::Build => {
+                let Some(build) = state.build.as_mut() else { return (None, false) };
+                let Some(solver) = build.step() else { return (None, true) };
+                state.build = None;
+                if solver.grids.is_empty() {
+                    return (Some(GridParcel::Done(key)), false);
+                }
+                if self.options.hit_light.is_none() {
+                    state.patch_targets = solver.patch_targets();
+                    state.phase = GridPhase::Patches;
+                } else {
+                    let (traces, jobs) = trace_work(&solver);
+                    state.traces = traces;
+                    state.jobs = jobs;
+                    state.phase = GridPhase::Trace;
+                }
+                state.solver = Some(solver);
+                (None, true)
+            }
+            GridPhase::Patches => {
+                let Some(&(di, ei)) = state.patch_targets.get(state.patch_index) else {
+                    let Some(solver) = state.solver.as_ref() else { return (None, false) };
+                    let (traces, jobs) = trace_work(solver);
+                    state.traces = traces;
+                    state.jobs = jobs;
+                    state.phase = GridPhase::Trace;
+                    return (None, true);
+                };
+                state.patch_index += 1;
+                let Some(solver) = state.solver.as_mut() else { return (None, false) };
+                let (more, counted) = solver.patch_for(&solver.directionals[di].clone(), &solver.exits[ei].clone());
+                solver.patches.extend(more);
+                state.rays += counted;
+                (None, true)
+            }
+            GridPhase::Trace => {
+                let Some(&(grid_index, i, centre)) = state.jobs.get(state.next_job) else {
+                    // All traces in: tell who is joined to whom, then pass 0.
+                    let shape = joining(&state.traces);
+                    let Some(solver) = state.solver.as_ref() else { return (None, false) };
+                    state.next = solver.grids.clone();
+                    state.phase = GridPhase::Pass;
+                    return (Some(GridParcel::Shape(key, shape)), true);
+                };
+                state.next_job += 1;
+                let Some(solver) = state.solver.as_ref() else { return (None, false) };
+                let (trace, rays) = solver.trace_probe(grid_index, centre);
+                state.rays += rays;
+                if let Some(slot) = state.traces.get_mut(grid_index).and_then(|v| v.get_mut(i)) {
+                    *slot = Some(trace);
+                }
+                state.traces_done += 1;
+                if state.traces_done % 64 == 0 {
+                    return (Some(GridParcel::Progress(key)), true);
+                }
+                (None, true)
+            }
+            GridPhase::Pass => {
+                let Some(solver) = state.solver.take() else { return (None, false) };
+                let result = {
+                    if state.room >= solver.grids.len() {
+                        // The pass is complete: on to the next, or done, as `run` does.
+                        let settled = state.pass > 0 && state.current.iter().zip(&state.next).all(|(a, b)| a.settled(b));
+                        if settled || state.pass >= solver.options.bounces {
+                            (Some(GridParcel::Done(key)), false)
+                        } else {
+                            state.current = std::mem::replace(&mut state.next, solver.grids.clone());
+                            state.pass += 1;
+                            state.room = 0;
+                            state.probe = 0;
+                            (None, true)
+                        }
+                    } else {
+                        // The next usable probe of this room.
+                        while state.probe < solver.grids[state.room].usable.len() && !solver.grids[state.room].usable[state.probe] {
+                            state.probe += 1;
+                        }
+                        if state.probe >= solver.grids[state.room].usable.len() {
+                            state.next[state.room].fill();
+                            let parcel = GridParcel::Room(key, state.room, state.pass, state.next[state.room].clone());
+                            state.room += 1;
+                            state.probe = 0;
+                            (Some(parcel), true)
+                        } else {
+                            let i = state.probe;
+                            state.probe += 1;
+                            let prev: Option<&[RoomGrid]> = (state.pass > 0).then(|| &state.current[..]);
+                            let faces = state.traces[state.room][i].as_ref().map_or([[0.0; 3]; 6], |t| solver.faces_from_trace(t, prev));
+                            state.next[state.room].faces[i] = faces;
+                            (None, true)
+                        }
+                    }
+                };
+                state.solver = Some(solver);
+                result
+            }
+        }
+    }
+}
+
+/// The rooms joined by a hit: probe traces of one room that meet a surface of another. Rooms in
+/// one group must show a pass together; groups are independent.
+fn joining(traces: &[Vec<Option<ProbeTrace>>]) -> Vec<Vec<usize>> {
+    let mut parent: Vec<usize> = (0..traces.len()).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    for (g, probes) in traces.iter().enumerate() {
+        for trace in probes.iter().flatten() {
+            let mut link = |h: Option<usize>| {
+                if let Some(h) = h.filter(|h| *h != g && *h < traces.len()) {
+                    let (a, b) = (find(&mut parent, g), find(&mut parent, h));
+                    if a != b {
+                        parent[a] = b;
+                    }
+                }
+            };
+            trace.sphere.iter().for_each(|(_, hit)| link(hit.room));
+            trace.raster.iter().for_each(|(_, _, light)| {
+                if let RasterLight::Surface(hit) = light {
+                    link(hit.room);
+                }
+            });
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for x in 0..traces.len() {
+        let root = find(&mut parent, x);
+        match groups.iter_mut().find(|g| find(&mut parent, g[0]) == root) {
+            Some(g) => g.push(x),
+            None => groups.push(vec![x]),
+        }
+    }
+    groups
 }
 
 /// The sun and the moon as the path tracer's frame takes them: the sun when it is on, above the
@@ -1891,6 +2448,191 @@ mod tests {
             let scene = cupboard(open);
             let solver = Solver::build(&scene, &lighting, &options).unwrap();
             assert_eq!(solver.grids[0].usable.iter().filter(|u| **u).count(), want, "open: {open}");
+        }
+    }
+
+    /// The grids worked out one probe at a time are the same numbers as `solve_grids` to the bit,
+    /// whatever the steps: a pass reads only the traces and the pass before it.
+    #[test]
+    fn incremental_grids_match_solve_grids_to_the_bit() {
+        let quad = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| -> Vec<[f32; 3]> {
+            [a, b, c, d].map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).to_vec()
+        };
+        let faces: [([f64; 3], [f64; 3], [f64; 3], [f64; 3]); 6] = [
+            ([-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]),
+            ([-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, -1.0, 1.0]),
+            ([-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, -1.0, -1.0]),
+            ([1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0], [1.0, -1.0, 1.0]),
+            ([-1.0, 1.0, -1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0]),
+            ([-1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]),
+        ];
+        let mut meshes = Vec::new();
+        for (i, (a, b, c, d)) in faces.iter().enumerate() {
+            let mut m = cadcraft_arch3d::Mesh::new("energy", ArchId(i as u32));
+            m.positions = quad(*a, *b, *c, *d).into();
+            m.indices = vec![0, 1, 2, 0, 2, 3].into();
+            meshes.push(m);
+        }
+        let ring = vec![Vec2::new(-1.1, -1.1), Vec2::new(1.1, -1.1), Vec2::new(1.1, 1.1), Vec2::new(-1.1, 1.1)];
+        let space = Space::new(ArchId(0), &[&ring[..]], -1.1, [0.0, 0.0, 1.1]).unwrap();
+        let scene = Scene3d {
+            meshes,
+            spaces: vec![space],
+            materials: BTreeMap::from([("energy".to_string(), MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], ..Default::default() })]),
+            ..Default::default()
+        };
+        let hook = |albedo: [f64; 3]| {
+            let direct = albedo.map(|a| std::f64::consts::PI / a);
+            (direct, albedo)
+        };
+        let lighting = Lighting { sun: None, ..Lighting::default() };
+        let options = ProbeOptions { bounces: 4, threads: 1, hit_light: Some(hook) };
+        let (want, _) = solve_grids(&scene, &lighting, &options, 1);
+        assert!(!want.is_empty(), "the box has a grid");
+        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, None);
+        let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
+        let (mut steps, mut parcels, mut shaped) = (0, 0, false);
+        loop {
+            let (parcel, more) = job.step();
+            steps += 1;
+            assert!(steps < 10_000, "the job never ends");
+            match parcel {
+                Some(GridParcel::Shape(_, _)) => {
+                    shaped = true;
+                    parcels += 1;
+                }
+                Some(GridParcel::Room(_, room, pass, grid)) => {
+                    parcels += 1;
+                    if let Some(slot) = got.iter_mut().find(|(r, _, _)| *r == room) {
+                        assert!(pass > slot.1, "a room's passes come in order");
+                        *slot = (room, pass, grid);
+                    } else {
+                        got.push((room, pass, grid));
+                    }
+                }
+                Some(GridParcel::Done(_)) => break,
+                Some(GridParcel::Progress(_)) | Some(GridParcel::Key(_)) => {}
+                None => {}
+            }
+            assert!(more, "more was said false before the end");
+        }
+        assert!(shaped, "the joining of the rooms was told");
+        assert!(steps > parcels, "most steps trace a probe and send nothing");
+        got.sort_by_key(|(room, _, _)| *room);
+        assert_eq!(got.len(), want.len());
+        for ((_, _, grid), want) in got.iter().zip(&want) {
+            assert_eq!(
+                (grid.room, grid.min, grid.cell, grid.counts, grid.usable.clone()),
+                (want.room, want.min, want.cell, want.counts, want.usable.clone())
+            );
+            assert_eq!(grid.faces, want.faces, "room {}: the incremental faces differ", grid.room.0);
+        }
+    }
+
+    /// The grids worked out one probe at a time are the same numbers as `solve_grids` to the
+    /// bit, in a house that reaches every branch: two rooms joined by a door, a window, a
+    /// sun, a lamp, and a cupboard that shuts a probe in.
+    #[test]
+    fn incremental_grids_match_solve_grids_in_a_lit_house() {
+        use cadcraft_doc::ArchModel;
+        use cadcraft_doc::arch::{Level, LightFixture, Opening, OpeningKind, Room, Wall};
+        let mut m = ArchModel::default();
+        let corners = [(-0.1, -0.1), (10.1, -0.1), (10.1, 4.1), (-0.1, 4.1)];
+        for k in 0..4 {
+            let mut w = Wall::new(Vec2::new(corners[k].0, corners[k].1), Vec2::new(corners[(k + 1) % 4].0, corners[(k + 1) % 4].1), 0.2);
+            w.height = 2.4;
+            m.push_wall(w);
+        }
+        let mut partition = Wall::new(Vec2::new(5.0, -0.1), Vec2::new(5.0, 4.1), 0.2);
+        partition.height = 2.4;
+        m.push_wall(partition);
+        let mut window = Opening::new(ArchId(0), 2.5, 1.4, 1.3, OpeningKind::Window);
+        window.sill = 0.9;
+        m.push_opening(window);
+        let mut door = Opening::new(ArchId(4), 1.5, 0.9, 2.1, OpeningKind::Door);
+        door.sill = 0.0;
+        m.push_opening(door);
+        let mut fixture = LightFixture::new(ArchId(1), "Recessed pot light", Vec2::new(2.5, 2.0));
+        if let Some(t) = cadcraft_arch::light::find_type("Recessed pot light") {
+            fixture = cadcraft_arch::light::fixture_from_type(fixture.id, &t, fixture.position);
+        }
+        m.lights.push(fixture);
+        m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        // The two halves of the house, by their own polygons: a door joins them for light,
+        // not for the room list.
+        m.rooms.push(Room {
+            id: ArchId(0),
+            polygon: [(-0.1, -0.1), (5.0, -0.1), (5.0, 4.1), (-0.1, 4.1)].map(|p| Vec2::new(p.0, p.1)).to_vec(),
+            ..Default::default()
+        });
+        m.rooms.push(Room {
+            id: ArchId(1),
+            polygon: [(5.0, -0.1), (10.1, -0.1), (10.1, 4.1), (5.0, 4.1)].map(|p| Vec2::new(p.0, p.1)).to_vec(),
+            ..Default::default()
+        });
+        let mut scene = Scene3d::build(&m);
+        // A closed cupboard in the first room: a probe inside it is shut in.
+        let (lo, hi) = ([0.1f32, 0.1, 0.9], [0.7f32, 0.7, 1.5]);
+        let mut cupboard = crate::types::Mesh::new("cabinet", ArchId(7));
+        cupboard.positions = (0..8).map(|n| [0, 1, 2].map(|k| if n >> k & 1 == 0 { lo[k] } else { hi[k] })).collect();
+        let sides: [[u32; 4]; 6] = [[0, 2, 6, 4], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6], [1, 3, 7, 5]];
+        cupboard.indices = sides.iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d]).collect();
+        scene.meshes.push(cupboard);
+        let mut lighting = Lighting {
+            sun: Some(crate::light::Light::from_sun(
+                &crate::light::Sun { dir: [0.0, -0.5, 0.866], ..crate::light::Sun::default() },
+                crate::light::Light::DEFAULT.ambient,
+            )),
+            ..Lighting::default()
+        };
+        lighting.look.sun.shadows = true;
+        let options = ProbeOptions { bounces: 4, threads: 1, ..ProbeOptions::default() };
+        let (want, _) = solve_grids(&scene, &lighting, &options, 1);
+        assert!(want.len() >= 2, "two rooms, two grids: {}", want.len());
+        assert!(want.iter().any(|g| g.usable.contains(&false)), "the cupboard shuts a probe in");
+        assert!(want.iter().any(|g| g.faces.iter().any(|f| f.iter().any(|v| v.iter().any(|x| *x != 0.0)))), "sun and lamp light some probe");
+        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, None);
+        let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
+        let (mut steps, mut shaped, mut progress, mut since_progress) = (0, false, 0, 0);
+        loop {
+            let tracing = job.phase() == "trace";
+            let (parcel, more) = job.step();
+            steps += 1;
+            assert!(steps < 100_000, "the job never ends");
+            if tracing {
+                since_progress += 1;
+            }
+            match parcel {
+                Some(GridParcel::Shape(_, _)) => shaped = true,
+                Some(GridParcel::Key(_)) => {}
+                Some(GridParcel::Progress(_)) => {
+                    progress += 1;
+                    assert!(since_progress > 0 && since_progress <= 64, "progress after {since_progress} trace steps");
+                    since_progress = 0;
+                }
+                Some(GridParcel::Room(_, room, pass, grid)) => {
+                    if let Some(slot) = got.iter_mut().find(|(r, _, _)| *r == room) {
+                        assert!(pass > slot.1, "a room's passes come in order");
+                        *slot = (room, pass, grid);
+                    } else {
+                        got.push((room, pass, grid));
+                    }
+                }
+                Some(GridParcel::Done(_)) => break,
+                None => {}
+            }
+            assert!(more, "more was said false before the end");
+        }
+        assert!(progress > 0, "a long trace sends no news");
+        assert!(shaped, "the joining of the rooms was told");
+        got.sort_by_key(|(room, _, _)| *room);
+        assert_eq!(got.len(), want.len());
+        for ((_, _, grid), want) in got.iter().zip(&want) {
+            assert_eq!(
+                (grid.room, grid.min, grid.cell, grid.counts, grid.usable.clone()),
+                (want.room, want.min, want.cell, want.counts, want.usable.clone())
+            );
+            assert_eq!(grid.faces, want.faces, "room {}: the incremental faces differ", grid.room.0);
         }
     }
 

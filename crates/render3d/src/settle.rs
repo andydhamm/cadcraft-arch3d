@@ -24,6 +24,7 @@ use crate::lit::SkyMirror;
 use crate::lit_frame::Lighting;
 use crate::offscreen::{NoRoom, Offscreen, Style, extra_meshes};
 use crate::pipeline::Plan;
+use crate::probes::{GridJob, GridKey, GridParcel, ProbeOptions, RoomGrid};
 use crate::sky_map::{self, SkyTexture};
 use crate::slabs::{self, Key, Lists, Spot};
 use crate::textures::{Making, MaterialLayers, MaterialTextures};
@@ -100,9 +101,16 @@ enum Job {
     Sky(Arc<Environment>),
     /// Portions of meshes, and those among them whose edges are still wanted.
     Edges(Vec<ToFind>, Wanted),
+    /// The probe grids of one whole scene, a probe at a time.
+    Grids(Box<GridJob>),
 }
 
 type Wanted = Arc<Mutex<HashSet<u64>>>;
+
+/// What a grids job was begun for, before the scene is hashed: (scene key, revision,
+/// number of meshes, light key). A camera renamed or a note moved changes the scene
+/// key but not the content the job's first step hashes, so the done grids stay.
+pub(crate) type PendingKey = (u64, u64, usize, u64);
 
 /// What a job makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +120,7 @@ pub(crate) enum Kind {
     Field,
     Sky,
     Edges,
+    Grids,
 }
 
 /// What came of it.
@@ -122,6 +131,16 @@ enum Parcel {
     /// The pictures of the environment of this key: what metal mirrors, and what is seen behind the model.
     Sky(u64, Option<SkyMirror>, Option<SkyTexture>),
     Edges(Vec<(u64, EdgeLines)>),
+    /// One room's probe grid after one pass, for the grids of `key` (job `gen`).
+    GridPass(GridKey, usize, u32, RoomGrid, usize),
+    /// The rooms of `key`, joined by what their probes see of one another (job `gen`).
+    GridsShape(GridKey, Vec<Vec<usize>>, usize),
+    /// The grids of `key` are all there (job `gen`).
+    GridsDone(GridKey, usize),
+    /// Traces of the grids of `key` are in: news, not a new picture (job `gen`).
+    GridsProgress(GridKey, usize),
+    /// The content key the running grids job hashed for itself (job `gen`).
+    GridsKey(GridKey, usize),
     /// The job that made it failed: why, when that is known.
     Lost(Kind, Option<Fault>),
 }
@@ -134,6 +153,7 @@ impl Job {
             Job::Field(..) => Kind::Field,
             Job::Sky(_) => Kind::Sky,
             Job::Edges(..) => Kind::Edges,
+            Job::Grids(_) => Kind::Grids,
         }
     }
 
@@ -168,6 +188,18 @@ impl Job {
                 let some = some.into_iter().filter(|(key, _)| wanted(key));
                 let found = some.map(|(key, meshes)| (key, EdgeLines::of(device, &meshes))).collect();
                 (Some(Parcel::Edges(found)), !left.is_empty())
+            }
+            Job::Grids(job) => {
+                let (parcel, more) = job.step();
+                let generation = job.own();
+                let parcel = parcel.map(|parcel| match parcel {
+                    GridParcel::Room(key, room, pass, grid) => Parcel::GridPass(key, room, pass, grid, generation),
+                    GridParcel::Shape(key, shape) => Parcel::GridsShape(key, shape, generation),
+                    GridParcel::Done(key) => Parcel::GridsDone(key, generation),
+                    GridParcel::Progress(key) => Parcel::GridsProgress(key, generation),
+                    GridParcel::Key(key) => Parcel::GridsKey(key, generation),
+                });
+                (parcel, more)
             }
             Job::Field(field, rows, next) => match rows.take() {
                 Some((view, row)) if row < crate::frame_look::METER_ROWS => {
@@ -242,6 +274,72 @@ pub(crate) struct Beside {
     drawing: (u64, bool),
     too_full: Option<(u64, bool)>,
     settled: Option<((u64, bool), Settled)>,
+    /// The probe grids being solved, and what of them has been shown.
+    grids: Option<GridsState>,
+    /// The done grids of the scene before, kept while a newer solve runs: rooms that
+    /// still exist by their id keep their light until the new grids are there.
+    grids_before: Option<GridsState>,
+    /// What the grids job was begun for, before its first step hashes the scene:
+    /// (scene key, revision, number of meshes, light key). The content key follows
+    /// in [`Beside::grids_key`], worked out beside the window, once.
+    pending: Option<PendingKey>,
+    /// The content key of the grids job that is running or has finished.
+    grids_key: Option<GridKey>,
+    /// Bumped when a new key takes the grids job's place; the job checks it each step.
+    grids_gen: Arc<AtomicUsize>,
+    /// The generation of the grids job now running: parcels of any other are dropped.
+    grids_own: Option<usize>,
+    /// Counts what has been shown of the grids, so a frame that shows more has a key of its own.
+    grids_version: u64,
+}
+
+/// The probe grids of one scene and light, as far as they have been shown.
+struct GridsState {
+    key: GridKey,
+    /// The rooms, joined by what their probes see of one another: a pass shows for a group only
+    /// when every room of it has that pass. `None` until the traces are in.
+    components: Option<Vec<Vec<usize>>>,
+    /// What has arrived for each room, the last two passes only.
+    pending: Vec<Vec<(u32, RoomGrid)>>,
+    /// What the frame shows for each room, when it has a pass.
+    shown: Vec<Option<RoomGrid>>,
+    /// The pass `shown` holds for each room.
+    shown_pass: Vec<u32>,
+    done: bool,
+}
+
+impl GridsState {
+    fn new(key: GridKey, rooms: usize) -> Self {
+        GridsState { key, components: None, pending: vec![Vec::new(); rooms], shown: vec![None; rooms], shown_pass: vec![0; rooms], done: false }
+    }
+
+    /// Put away one room's pass; whether a whole joined group now shows it.
+    fn arrive(&mut self, room: usize, pass: u32, grid: RoomGrid) -> bool {
+        let Some(slot) = self.pending.get_mut(room) else { return false };
+        slot.push((pass, grid));
+        if slot.len() > 2 {
+            slot.remove(0);
+        }
+        let Some(components) = &self.components else { return false };
+        let mut shown_any = false;
+        for group in components.iter().filter(|g| g.contains(&room)) {
+            let pass = group.iter().filter_map(|r| self.pending.get(*r)?.last().map(|(p, _)| *p)).min();
+            let Some(pass) = pass.filter(|p| group.iter().all(|r| self.pending.get(*r).is_some_and(|s| s.iter().any(|(q, _)| *q == *p)))) else {
+                continue;
+            };
+            if group.iter().any(|r| self.shown_pass[*r] >= pass) {
+                continue;
+            }
+            for r in group {
+                if let Some((_, grid)) = self.pending[*r].iter().find(|(q, _)| *q == pass) {
+                    self.shown[*r] = Some(grid.clone());
+                    self.shown_pass[*r] = pass;
+                    shown_any = true;
+                }
+            }
+        }
+        shown_any
+    }
 }
 
 /// A scene as far as it can be drawn.
@@ -271,6 +369,13 @@ impl Drop for Beside {
 }
 
 impl Beside {
+    /// What a frame shows of the grids is another than before: it is drawn again, with its own texture.
+    fn show_grids(&mut self) {
+        self.grids_version += 1;
+        self.news = true;
+        self.visible = true;
+    }
+
     fn new(wake: Wake, threads: bool, share: FrameShare) -> Self {
         let (sender, parcels) = channel();
         Beside {
@@ -300,11 +405,20 @@ impl Beside {
             drawing: Default::default(),
             too_full: None,
             settled: None,
+            grids: None,
+            grids_before: None,
+            pending: None,
+            grids_key: None,
+            grids_gen: Arc::new(AtomicUsize::new(0)),
+            grids_own: None,
+            grids_version: 0,
         }
     }
 
     /// One like this that waits for nothing. Dropped, this one gives up what is being made.
     fn anew(&self) -> Self {
+        // A grids job that is still going stops at its next step.
+        self.grids_gen.fetch_add(1, Ordering::Relaxed);
         let mut anew = Beside::new(self.wake.clone(), self.threads, self.share);
         (anew.redraw, anew.drawing) = (self.redraw, self.drawing);
         anew.refused.clone_from(&self.refused);
@@ -429,13 +543,57 @@ impl Offscreen {
     /// frames bring them. A card that draws no scene lacks nothing.
     pub fn lacks_details(&self, style: Style) -> bool {
         let edges = || style.has_lines() && self.edges.as_ref().is_some_and(EdgePass::lacks);
-        (self.shadows_behind() > 0 || edges()) && self.problem().is_none()
+        (self.shadows_behind() > 0 || edges() || (style.takes_grids() && self.grids_pending())) && self.problem().is_none()
+    }
+
+    /// Whether probe grids are on their way for a style that takes them, and not yet done.
+    pub fn grids_pending(&self) -> bool {
+        self.beside.as_ref().is_some_and(|b| {
+            b.pending.is_some() && !b.refused.contains(&Kind::Grids) && !b.grids.as_ref().is_some_and(|g| g.done && b.grids_key == Some(g.key))
+        })
+    }
+
+    /// The probe grids shown so far for the job begun under `pending`, with whether the
+    /// new grids are done and what has been shown. While a newer solve runs, rooms that
+    /// have no pass yet show the previous done grids of the same room id. The content
+    /// key is looked up, not hashed here.
+    pub(crate) fn beside_grids(&self, pending: PendingKey) -> Option<(Arc<Vec<RoomGrid>>, bool, u64)> {
+        let b = self.beside.as_ref()?;
+        let g = b.grids.as_ref().filter(|g| b.pending == Some(pending) || b.grids_key == Some(g.key))?;
+        let shown = if g.done {
+            g.shown.iter().flatten().cloned().collect()
+        } else {
+            let mut merged: Vec<RoomGrid> =
+                b.grids_before.as_ref().and_then(|prev| prev.done.then(|| prev.shown.iter().flatten().cloned().collect())).unwrap_or_default();
+            for grid in g.shown.iter().flatten() {
+                match merged.iter_mut().find(|m| m.room == grid.room) {
+                    Some(slot) => *slot = grid.clone(),
+                    None => merged.push(grid.clone()),
+                }
+            }
+            merged
+        };
+        Some((Arc::new(shown), g.done, b.grids_version))
+    }
+
+    /// The done grids of the scene before, for a metered frame whose newer grids are
+    /// not done yet: the old exposure stays until the new grids are done.
+    pub(crate) fn beside_previous_grids(&self) -> Option<Arc<Vec<RoomGrid>>> {
+        let b = self.beside.as_ref()?;
+        let shown = b
+            .grids_before
+            .as_ref()
+            .filter(|g| g.done)
+            .or_else(|| b.grids.as_ref().filter(|g| g.done))
+            .map(|g| g.shown.iter().flatten().cloned().collect::<Vec<_>>())?;
+        Some(Arc::new(shown))
     }
 
     /// Changes when a frame of the same scene in the same `style` would show more details than the last one.
     pub fn details(&self, style: Style) -> u64 {
         let edges = self.edges.as_ref().filter(|_| style.has_lines()).map_or(0, EdgePass::version);
-        self.shadows_behind() as u64 ^ edges << 16 ^ self.failures << 40
+        let grids = self.beside.as_ref().map_or(0, |b| b.grids_version.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        self.shadows_behind() as u64 ^ edges << 16 ^ self.failures << 40 ^ grids
     }
 
     /// Counts what arrived: while it changes, the view gets further.
@@ -444,8 +602,26 @@ impl Offscreen {
     }
 
     /// Wait for nothing any more: the next scene is drawn at once, as without [`Offscreen::work_beside`]. That
-    /// does all that is missing, or says what is wrong and when it is tried again.
+    /// does all that is missing, or says what is wrong and when it is tried again. When the grids were what was
+    /// waited for, they are refused for this drawing: the flat light stays, and the word is said once.
     pub fn draw_at_once(&mut self) {
+        let Some(mut beside) = self.beside.take() else { return };
+        let waiting_for_grids = beside.pending.is_some()
+            && !beside.grids.as_ref().is_some_and(|g| g.done && beside.grids_key == Some(g.key))
+            && !beside.refused.contains(&Kind::Grids);
+        self.give_up(&mut beside);
+        if waiting_for_grids {
+            beside.refused.push(Kind::Grids);
+            if self.notice.is_none() {
+                self.notice = Some(String::new());
+            }
+        }
+        self.beside = Some(beside);
+    }
+
+    /// Give up what is being made beside the window, without refusing the grids: a whole scene
+    /// drawn at once starts them again under its own key.
+    fn draw_at_once_quiet(&mut self) {
         if let Some(mut beside) = self.beside.take() {
             self.give_up(&mut beside);
             self.beside = Some(beside);
@@ -523,6 +699,20 @@ impl Offscreen {
         lighting: &Lighting,
         metered: Option<MeterView>,
     ) -> Settled {
+        self.settle_with_probes(scene, (key, drawing), ground, lighting, metered, None)
+    }
+
+    /// [`settle`], but the probe grids are solved on `probe_scene` when given (the unfiltered
+    /// scene a cutaway hides walls from): light does not come in through hidden walls.
+    pub fn settle_with_probes(
+        &mut self,
+        scene: &Arc<Scene3d>,
+        (key, drawing): (u64, u64),
+        ground: bool,
+        lighting: &Lighting,
+        metered: Option<MeterView>,
+        probe_scene: Option<&Arc<Scene3d>>,
+    ) -> Settled {
         let (asked, whole) = ((key, ground), Settled::whole(scene, key));
         self.take_in();
         let Some(mut beside) = self.beside.take() else { return whole };
@@ -535,14 +725,23 @@ impl Offscreen {
             Some(refused) if beside.too_full == Some(beside.drawing) => (refused.key, beside.failed) = (asked, Some(asked)),
             _ => beside.too_full = None,
         }
+        // Every whole scene starts its grids, drawn at once or in steps: the meter's field has
+        // landed with it either way. A lost card starts nothing.
         let settled = if beside.failed == Some(asked) {
+            if lighting.look.bounce_light {
+                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), key, lighting);
+            }
             whole
         } else if crate::faults::lost(&self.device).is_some() {
             beside = beside.anew();
             whole
         } else {
             self.settle_sky(&mut beside, lighting.environment.as_ref());
-            self.settle_with(&mut beside, scene, (key, drawing), ground, metered)
+            let settled = self.settle_with(&mut beside, scene, (key, drawing), ground, metered);
+            if settled.whole && lighting.look.bounce_light {
+                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), key, lighting);
+            }
+            settled
         };
         // Until the whole scene is there, the exposure is that of what the meter knows.
         self.meter.hold = !settled.whole;
@@ -560,7 +759,7 @@ impl Offscreen {
             if let Err((kind, why)) = self.put_away(parcel) {
                 self.refuse_beside(kind, why);
                 // What else arrived was for a scene that is now drawn at once.
-                return self.draw_at_once();
+                return self.draw_at_once_quiet();
             }
         }
     }
@@ -584,6 +783,90 @@ impl Offscreen {
     /// Put away what arrived; the work that failed and why when that arrived.
     fn put_away(&mut self, parcel: Parcel) -> Result<(), (Kind, Option<Fault>)> {
         let Some(beside) = &mut self.beside else { return Ok(()) };
+        // Grid parcels of a scene that is no longer asked for are dropped; a published pass
+        // is news, the rest is not.
+        if let Parcel::GridPass(key, room, pass, grid, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
+            if beside.grids_key != Some(*key) {
+                return Ok(());
+            }
+            if let Some(state) = &mut beside.grids {
+                if state.arrive(*room, *pass, grid.clone()) {
+                    beside.show_grids();
+                }
+            }
+            return Ok(());
+        }
+        if let Parcel::GridsShape(key, shape, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
+            if beside.grids_key == Some(*key) && beside.grids.as_ref().is_none_or(|g| g.key != *key) {
+                if let Some(old) = beside.grids.take() {
+                    if old.done {
+                        beside.grids_before = Some(old);
+                    }
+                }
+                let mut state = GridsState::new(*key, shape.iter().map(Vec::len).sum());
+                state.components = Some(shape.clone());
+                beside.grids = Some(state);
+            }
+            return Ok(());
+        }
+        if let Parcel::GridsDone(key, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
+            if beside.grids_before.as_ref().is_some_and(|g| g.done && g.key == *key) {
+                // The content is the grids of the scene before: bring them back.
+                beside.grids = beside.grids_before.take();
+                beside.grids_key = Some(*key);
+                beside.show_grids();
+                return Ok(());
+            }
+            if beside.grids.as_ref().is_some_and(|g| g.done && g.key == *key) {
+                // The content is the grids already there: the job ended without solving.
+                // Keep `pending`: the done check is what makes this not pending, and
+                // `start_grids` must not begin the job again on the next frame.
+                beside.grids_key = Some(*key);
+                return Ok(());
+            }
+            if beside.grids_key == Some(*key) {
+                match &mut beside.grids {
+                    // A state of another content (the job ended without a shape,
+                    // or the shape never came) must not keep its key: the grids
+                    // shown are the ones of `key`, done.
+                    Some(state) if state.key == *key => state.done = true,
+                    _ => {
+                        let mut state = GridsState::new(*key, 0);
+                        state.done = true;
+                        beside.grids = Some(state);
+                    }
+                }
+                beside.grids_before = None;
+                // A metered frame showed none of the passes: this is when it changes.
+                beside.show_grids();
+                // Keep `pending`, as above: `grids_pending` is false once done.
+            }
+            return Ok(());
+        }
+        if let Parcel::GridsKey(key, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
+            beside.grids_key = Some(*key);
+            return Ok(());
+        }
+        if let Parcel::GridsProgress(_key, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
+            // News that a long trace is not silence: it counts as arrived in `take_in`,
+            // but shows nothing and redraws nothing.
+            return Ok(());
+        }
         // Edges are no part of what is settled here.
         beside.news |= !matches!(parcel, Parcel::Edges(_));
         beside.visible |= !matches!(parcel, Parcel::Slab(..) | Parcel::Edges(_));
@@ -620,6 +903,8 @@ impl Offscreen {
                 beside.field = false;
                 self.meter.take_field(&field);
             }
+            // Handled above, before the match.
+            Parcel::GridPass(..) | Parcel::GridsShape(..) | Parcel::GridsDone(..) | Parcel::GridsProgress(..) | Parcel::GridsKey(..) => {}
         }
         Ok(())
     }
@@ -793,6 +1078,36 @@ impl Offscreen {
         self.beside.as_ref().is_some_and(|b| b.without_sky.as_ref().is_some_and(|sky| sky.key == key))
     }
 
+    /// Begin solving the probe grids of a whole `scene` beside the window, when they are wanted
+    /// and not already begun for this scene and light. The job is begun under a provisional
+    /// key (scene key, revision, mesh count, light key) and hashes the scene itself in its
+    /// first step, beside the window; if that content is the grids already there, it ends.
+    /// A new provisional key stops the old job at once. What is shown stays until the new
+    /// solve's own shape arrives.
+    fn start_grids(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, key: u64, lighting: &Lighting) {
+        if beside.refused.contains(&Kind::Grids) {
+            return;
+        }
+        let pending = (key, scene.revision, scene.meshes.len(), crate::probes::light_key(lighting));
+        // A job for this content is already running: the scene key alone
+        // changes as models arrive, and restarting on every arrival would
+        // keep superseding it before it finishes. Once it is done, a new
+        // pending key starts a job, whose first step ends at once when the
+        // content is the grids already there.
+        let running = beside.pending.is_some_and(|p| (p.1, p.2, p.3) == (pending.1, pending.2, pending.3))
+            && !beside.grids.as_ref().is_some_and(|g| g.done && beside.grids_key == Some(g.key));
+        if running || beside.pending == Some(pending) {
+            return;
+        }
+        let already_done = beside.grids.as_ref().filter(|g| g.done).or_else(|| beside.grids_before.as_ref().filter(|g| g.done)).map(|g| g.key);
+        let own = beside.grids_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        beside.pending = Some(pending);
+        beside.grids_own = Some(own);
+        beside.grids_key = None;
+        let job = GridJob::new(scene.clone(), Arc::new(lighting.clone()), ProbeOptions::default(), beside.grids_gen.clone(), own, already_done);
+        beside.begin(Job::Grids(Box::new(job)), &self.device, &self.queue);
+    }
+
     /// Whether the scene is drawn at once, because something went wrong beside the window.
     pub(crate) fn draws_at_once(&self) -> bool {
         self.beside.as_ref().is_some_and(|b| b.failed.is_some())
@@ -849,5 +1164,32 @@ impl Offscreen {
 
     pub(crate) fn waits(&self) -> bool {
         self.beside.as_ref().is_some_and(Beside::waits)
+    }
+
+    /// The grids of the last whole scene are done.
+    pub(crate) fn grids_done(&self) -> bool {
+        self.beside.as_ref().is_some_and(|b| b.grids.as_ref().is_some_and(|g| g.done))
+    }
+
+    /// The grids that are done are for `scene` under `lighting`.
+    pub(crate) fn grids_done_for(&self, scene: &Scene3d, lighting: &Lighting) -> bool {
+        let key = (crate::probes::scene_key(scene), crate::probes::light_key(lighting));
+        self.beside.as_ref().is_some_and(|b| b.grids.as_ref().is_some_and(|g| g.done && g.key == key))
+    }
+
+    /// The kinds of the jobs still queued.
+    pub(crate) fn job_kinds(&self) -> Vec<Kind> {
+        self.beside.as_ref().map_or(Vec::new(), |b| b.jobs.iter().map(Job::kind).collect())
+    }
+
+    /// The next grids job that is begun in the frames panics on its first step.
+    pub(crate) fn panic_grids(&mut self) {
+        if let Some(b) = &mut self.beside {
+            for job in &mut b.jobs {
+                if let Job::Grids(g) = job {
+                    g.panic_next = true;
+                }
+            }
+        }
     }
 }
