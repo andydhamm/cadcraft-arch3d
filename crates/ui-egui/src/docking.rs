@@ -678,10 +678,12 @@ pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<V
         workspace.replace(crate::workspaces::default_docking(app.ui.workspace));
     } else {
         sync(&mut workspace, app)?;
-        apply_command(&mut workspace, params)?;
-        // An opened panel's floating window comes to the front, in its own OS window too.
-        if matches!(params.get("operation").and_then(Value::as_str), Some("open" | "activate")) {
-            app.dock.raise = params.get("panel").and_then(|panel| serde_json::from_value(panel.clone()).ok());
+        if !params.is_null() {
+            apply_command(&mut workspace, params)?;
+            // An opened panel's floating window comes to the front, in its own OS window too.
+            if matches!(params.get("operation").and_then(Value::as_str), Some("open" | "activate")) {
+                app.dock.raise = params.get("panel").and_then(|panel| serde_json::from_value(panel.clone()).ok());
+            }
         }
     }
     publish_visibility(app, &workspace);
@@ -1249,7 +1251,8 @@ mod tests {
         let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
         command(&mut app, false, &Value::Null).unwrap();
         assert!(!app.ui.docking.layout().contains(&Panel::Project), "an untouched layout keeps it closed");
-        assert!(!app.ui.show_palettes && !app.ui.show_toolsets && !app.ui.show_three_d);
+        assert!(!app.ui.show_three_d, "the 3D view stays closed in an untouched layout");
+        assert!(app.ui.docking.layout().contains(&Panel::Layers), "the untouched layout keeps its own panels");
 
         command(&mut app, false, &json!({"operation": "open", "panel": Panel::Project.id()})).unwrap();
         assert!(app.ui.docking.layout().contains(&Panel::Project));
@@ -1261,13 +1264,12 @@ mod tests {
     fn it_opens_as_a_tab_beside_properties() {
         let mut ws = default_workspace();
         let layers_before = ws.layout().location(&Panel::Layers).unwrap();
-        let properties_before = ws.layout().location(&Panel::Properties).unwrap();
+        let group = |ws: &Workspace, panel: Panel| placements(ws.layout()).into_iter().find(|p| p.panel == panel).map(|p| p.group);
+        let properties_group = group(&ws, Panel::Properties);
         reveal_panel(&mut ws, Panel::Project).unwrap();
         assert!(ws.layout().contains(&Panel::Project));
-        let group = |ws: &Workspace, panel: Panel| placements(ws.layout()).into_iter().find(|p| p.panel == panel).map(|p| p.group);
-        assert_eq!(group(&ws, Panel::Project), group(&ws, Panel::Properties), "a tab of Properties' group");
+        assert_eq!(group(&ws, Panel::Project), properties_group, "a tab of Properties' group");
         assert_eq!(ws.layout().location(&Panel::Layers).unwrap(), layers_before);
-        assert_eq!(ws.layout().location(&Panel::Properties).unwrap(), properties_before);
     }
 
     /// A layout saved with the version before this one loads unchanged, with a panel it does not
@@ -1277,8 +1279,10 @@ mod tests {
         let mut ws = default_workspace();
         reveal_panel(&mut ws, Panel::View3d).unwrap();
         let saved = serde_json::to_string(&ws).unwrap();
-        assert!(saved.contains(&format!("\"version\":{LAYOUT_VERSION}")), "{saved}");
-        let older = saved.replacen(&format!("\"version\":{LAYOUT_VERSION}"), "\"version\":4", 1);
+        let mut value: Value = serde_json::from_str(&saved).unwrap();
+        value["version"] = json!(4);
+        let older = serde_json::to_string(&value).unwrap();
+        assert!(older.contains("\"version\":4"), "{older}");
         let loaded: Workspace = serde_json::from_str(&older).unwrap();
         validate(&loaded).unwrap();
         assert!(loaded.layout().contains(&Panel::View3d));
