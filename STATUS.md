@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2027-01-01 04:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2027-01-01 04:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 33 of 45: Framing: the count, and changes by hand — 8 of 18 segments merged · 2 of 11 acceptance checks**
+**Phase 33 of 45: Framing: the count, and changes by hand — 9 of 19 segments merged · 3 of 11 acceptance checks**
 
-25,418 workspace tests passing at the last merge · 2232 segments merged in all · 0 of 15 seats working
+25,474 workspace tests passing at the last merge · 2233 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,15 +43,15 @@ Updated 2027-01-01 04:00 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 2 / 11 | 41.2 h so far · expected done Jan 01 04:58–Feb 01 21:20 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 41.1 h so far · expected done Jan 03 18:24–Feb 11 23:13 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 27.9 h so far · expected done Jan 02 08:22–Jan 06 21:56 UTC |
-| 36 | The project browser and your own toolbars | building | 0 / 11 | 23.8 h so far · expected done Jan 05 04:00–Feb 20 17:13 UTC |
+| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 41.4 h so far · expected done Jan 03 04:15–Feb 08 05:28 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 41.4 h so far · expected done Jan 03 18:39–Feb 11 23:28 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 28.1 h so far · expected done Jan 02 08:36–Jan 06 22:11 UTC |
+| 36 | The project browser and your own toolbars | building | 0 / 11 | 24.1 h so far · expected done Jan 05 04:15–Feb 20 17:28 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
 | 40 | House details | done | 7 / 7 | — |
-| 41 | Light that bounces, indoors, in the live 3D view | planned | — | — |
+| 41 | Light that bounces, indoors, in the live 3D view | pending | 14 / 14 | — |
 | 42 | The estate house, furnished and landscaped | planned | — | — |
 | 43 | What the overview videos showed, part 1: seeing and typing | planned | — | — |
 | 44 | What the overview videos showed, part 2: rooms, cabinets and foundations | planned | — | — |
@@ -59,19 +59,20 @@ Updated 2027-01-01 04:00 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-8 merged, 6 queued, 4 merging, 1 replaced, 1 abandoned
+9 merged, 6 queued, 3 merging, 1 replaced, 1 abandoned, 1 working
 
 | Segment | What | State | Seat |
 |---|---|---|---|
 | `p33-apply-edits` | Changes by hand laid on the frame | merging | qwen4-ws1 |
 | `p33-schedule-framing` | The framing table | merging | qwen4-ws1 |
 | `p33-ifc-pieces` | IFC piece by piece | merging | tturbo-mac |
-| `upstream-sync-30c5f3ddf` | merge upstream upstream/main up to 30c5f3ddf (35 commits) | merging | qwen4-mac2 |
+| `upstream-sync-ab313091c` | merge upstream upstream/main up to ab313091c (40 commits) | working | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Jan 01 04:13 | `upstream-sync-30c5f3ddf` | merged | 25,474 pass | qwen4-mac2 |
 | Jan 01 02:09 | `p35-bar-keys` | merged | 25,418 pass | qwen4-ws5 |
 | Dec 31 23:04 | `p35-center` | refused | 0 pass | qwen4-ws1 |
 | Dec 31 23:04 | `p33-apply-edits` | refused | 0 pass | qwen4-ws1 |
@@ -83,7 +84,6 @@ Updated 2027-01-01 04:00 UTC. This page and the card in the README are regenerat
 | Dec 31 16:54 | `p35-bar` | merged | 25,319 pass | qwen4-ws5 |
 | Dec 31 15:06 | `p33-piece-names` | merged | 25,307 pass | qwen4-ws5 |
 | Dec 31 13:27 | `p33-schedule-framing` | refused | 0 pass | darwin-ws3 |
-| Dec 31 13:27 | `p35-each` | refused | 0 pass | qwen4-ws5 |
 
 ## Seats active in the last hour
 
@@ -102,5 +102,5 @@ Updated 2027-01-01 04:00 UTC. This page and the card in the README are regenerat
 | qwen4-mac2 | qwen4 | idle | 10 |
 | qwen4-ws1 | qwen4 | merging | 758 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | agent | 379 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1843 |
+| qwen4-ws5 | qwen4 | idle | 381 |
+| tturbo-mac | tturbo-ultraheretic | agent | 1843 |
