@@ -152,11 +152,11 @@ fn ref_param(cmd: &str, key: &str, v: &Value) -> Result<ProjectRef> {
 }
 
 fn find_item(d: &Drawing, item: &ProjectRef) -> Result<ProjectItem> {
-    project_items(d, &Space::Model)
-        .into_iter()
-        .chain(project_items(d, &Space::Paper).into_iter())
-        .find(|i| &i.item == item)
-        .ok_or_else(|| bad(ORDER, format!("`item`: no project item `{}`", item)))
+    let mut items = project_items(d, &Space::Model);
+    for layout in &d.layouts {
+        items.extend(project_items(d, &Space::Paper(layout.name.clone())));
+    }
+    items.into_iter().find(|i| &i.item == item).ok_or_else(|| bad(ORDER, format!("`item`: no project item `{}`", item)))
 }
 
 fn is_pinned(d: &Drawing, item: &ProjectRef) -> bool {
