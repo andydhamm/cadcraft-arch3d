@@ -148,7 +148,7 @@ pub fn bears(house: &HouseFrame, w: &Wall) -> bool {
 }
 
 /// How a role is drawn in the plan.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Look {
     /// Cut through: filled.
     Cut,
@@ -174,6 +174,9 @@ fn look(m: &Member) -> Look {
         (Framed::Wall, _) => Look::Hidden,
         // The plates of the upright end of a roof lie under its rafters.
         (Framed::Roof, MemberRole::Plate) => Look::Hidden,
+        // A truss shows its sloping top chord like a rafter; the rest of its pieces stay hidden in plan.
+        (Framed::Roof, MemberRole::TopChord) => Look::Lines,
+        (Framed::Roof, MemberRole::BottomChord | MemberRole::Web | MemberRole::Heel) => Look::Hidden,
         _ if upright || lies_flat(m) => Look::Hidden,
         _ => Look::Lines,
     }
@@ -1025,6 +1028,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::frame::{Host, MemberKey, Place};
     use cadcraft_doc::arch::{FrameSettings, Room};
 
     /// A joist of a room, to put other boards in its place.
@@ -1033,6 +1037,32 @@ mod tests {
         m.push_room(Room { polygon: [(0.0, 0.0), (4.0, 0.0), (4.0, 5.0), (0.0, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec(), ..Default::default() });
         m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
         HouseFrame::make(&m, None).members().find(|x| x.key.role == MemberRole::Joist).unwrap().clone()
+    }
+
+    #[test]
+    fn a_top_chord_shows_its_slope_as_a_rafter_does() {
+        let base = joist();
+        let along = Vec2::new(4.0, 1.0).normalized();
+        let across = along.perp() * 0.038;
+        let start = Vec2::new(0.0, 0.0);
+        let ring = [start, start + across, start + along * 2.0 + across, start + along * 2.0].map(|p| p).to_vec();
+        let piece = |role| Member {
+            key: MemberKey::new(Host::new(Framed::Roof, ArchId(0)), role, Place::At(Vec2::new(1.0, 1.0)), 0),
+            board: crate::boards::Board {
+                ring: ring.clone(),
+                z: (2.4, 2.64),
+                along,
+                part: crate::frame::part_word(Framed::Roof, role),
+                ..Default::default()
+            },
+            ..base.clone()
+        };
+
+        assert_eq!(look(&piece(MemberRole::TopChord)), Look::Lines);
+        assert_eq!(look(&piece(MemberRole::Rafter)), look(&piece(MemberRole::TopChord)));
+        assert_eq!(look(&piece(MemberRole::BottomChord)), Look::Hidden);
+        assert_eq!(look(&piece(MemberRole::Web)), Look::Hidden);
+        assert_eq!(look(&piece(MemberRole::Heel)), Look::Hidden);
     }
 
     #[test]
