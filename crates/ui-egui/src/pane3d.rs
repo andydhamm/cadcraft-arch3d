@@ -5165,28 +5165,32 @@ pub(crate) mod tests {
         eprintln!("C3 kitchen longest frame without threads (grids progressing) {:.3}s", worst);
     }
 
-    /// The C4 stock and chair-move numbers for the kitchen and the modern
-    /// house, release only: `CADCRAFT_C4_MEASURE=1 cargo test --release -p
-    /// cadcraft-ui-egui --lib c4_sample_stock -- --nocapture`. Reports how
-    /// many rooms the first solve works out, what the stock of done groups
-    /// takes, and how long the light takes after a chair is moved.
+    /// The stock and per-edit numbers for the kitchen and the modern house,
+    /// loaded as the acceptance checks load them (the modern house with
+    /// its day file): `CADCRAFT_C4_MEASURE=1 cargo test --release -p
+    /// cadcraft-ui-egui --lib c4_sample_stock -- --nocapture`. For each
+    /// house: the rooms worked out and the seconds until the light is
+    /// there after moving a chair, painting a wall, switching a lamp and
+    /// another hour of the sun, and the bytes the stock takes.
     #[test]
     fn c4_sample_stock() {
         if std::env::var_os("CADCRAFT_C4_MEASURE").is_none() {
             return;
         }
         let Some((device, queue)) = test_device() else { return };
-        let load = |name: &str| -> cadcraft_doc::ArchModel {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
-            let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let load = |names: &[String]| -> cadcraft_doc::ArchModel {
             let mut session = Session::empty();
             session.new_drawing(true);
-            for step in steps.as_array().unwrap() {
-                let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
-                if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
-                    continue;
+            for name in names {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+                let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for step in steps.as_array().unwrap() {
+                    let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                    if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                        continue;
+                    }
+                    let _ = session.execute(cmd, params);
                 }
-                let _ = session.execute(cmd, params);
             }
             session.state().expect("session state").doc.arch.clone()
         };
@@ -5218,8 +5222,18 @@ pub(crate) mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         };
-        for name in ["kitchen/kitchen", "modern/house"] {
-            let mut m = load(name);
+        let sun = |dir: [f32; 3]| {
+            let mut lighting = cadcraft_render3d::Lighting::default();
+            lighting.sun = Some(cadcraft_render3d::light::Light::from_sun(
+                &cadcraft_render3d::light::Sun { dir, ..Default::default() },
+                cadcraft_render3d::light::Light::DEFAULT.ambient,
+            ));
+            lighting
+        };
+        for (label, names) in
+            [("kitchen", vec!["kitchen/kitchen".to_string()]), ("modern", vec!["modern/house".to_string(), "modern/day".to_string()])]
+        {
+            let mut m = load(&names);
             // The bare shells place no furnishings without the model pack:
             // put a chair of our own in the first room, so moving it is real.
             {
@@ -5240,37 +5254,77 @@ pub(crate) mod tests {
                 let at = m.rooms.first().and_then(|r| r.polygon.first()).map_or([1.0, 1.0], |p| [p.x, p.y]);
                 m.push_furnishing(Furnishing { symbol: "c4-chair".into(), at, rotation: 0.0, size: [1.0, 1.0, 1.0], ..Default::default() });
             }
-            eprintln!("C4 {name}: rooms {} furnishings {} walls {}", m.rooms.len(), m.furnishings.len(), m.walls.len());
             let scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(&m));
-            let mut lighting = cadcraft_render3d::Lighting::default();
-            lighting.sun = Some(cadcraft_render3d::light::Light::from_sun(
-                &cadcraft_render3d::light::Sun { dir: [0.0, -0.5, 0.866], ..Default::default() },
-                cadcraft_render3d::light::Light::DEFAULT.ambient,
-            ));
+            let mut space_rooms: Vec<u32> = scene.spaces.iter().map(|s| s.room.0).collect();
+            space_rooms.sort_unstable();
+            space_rooms.dedup();
+            let lighting = sun([0.0, -0.5, 0.866]);
             let Some(mut off) = cadcraft_render3d::Offscreen::try_with_device(device.clone(), queue.clone(), (96, 72)) else { return };
             off.work_beside(std::sync::Arc::new(|| {}), true, cadcraft_render3d::settle::FrameShare::default());
             let first = until_done(&mut off, &scene, 1, &lighting);
             let solved = off.rooms_worked_out();
-            let mut edited = m.clone();
-            if let Some(chair) = edited.furnishings.first_mut() {
-                chair.at[0] += 0.3;
-                let edited_scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(&edited));
-                let chair_time = until_done(&mut off, &edited_scene, 2, &lighting);
-                eprintln!(
-                    "C4 {name}: groups {} first solve {:.3}s rooms {solved} stock {} bytes (limit {}); chair move {:.3}s rooms worked out {} more",
-                    cadcraft_render3d::probes::group_keys(&scene, &lighting).len(),
-                    first,
-                    off.grid_stock_bytes(),
-                    cadcraft_render3d::settle::GRID_STOCK_LIMIT,
-                    chair_time,
-                    off.rooms_worked_out() - solved
+            let mut key = 2u64;
+            let mut edit = |off: &mut cadcraft_render3d::Offscreen, model: &cadcraft_doc::ArchModel, lighting: &cadcraft_render3d::Lighting| -> (f64, u64) {
+                let before = off.rooms_worked_out();
+                let edited_scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(model));
+                let t = until_done(off, &edited_scene, key, lighting);
+                key += 1;
+                (t, off.rooms_worked_out() - before)
+            };
+            // Moving a chair.
+            let mut moved = m.clone();
+            moved.furnishings[0].at[0] += 0.3;
+            let (t, rooms) = edit(&mut off, &moved, &lighting);
+            eprintln!(
+                "C4R {label}: rooms {:?} groups {} first solve {:.3}s rooms worked out {solved} stock {} bytes; chair move {:.3}s rooms worked out {rooms}",
+                space_rooms,
+                cadcraft_render3d::probes::group_keys(&scene, &lighting).len(),
+                first,
+                off.grid_stock_bytes(),
+                t
+            );
+            // Painting a wall: the first wall that takes a paint.
+            let mut painted = None;
+            for idx in 0..m.walls.len() {
+                let mut candidate = m.clone();
+                candidate.paints.insert(
+                    format!("wall/w{idx}/left"),
+                    cadcraft_doc::arch::Paint { material: Some(cadcraft_doc::arch::MaterialRef::Colour([200, 30, 30])), ..Default::default() },
                 );
+                if cadcraft_arch3d::Scene3d::build(&candidate).meshes.iter().any(|mesh| mesh.material.starts_with("paint:")) {
+                    painted = Some(candidate);
+                    break;
+                }
+            }
+            if let Some(painted) = painted {
+                let (t, rooms) = edit(&mut off, &painted, &lighting);
+                eprintln!("C4R {label}: painting a wall {:.3}s rooms worked out {rooms} stock {} bytes", t, off.grid_stock_bytes());
             } else {
+                eprintln!("C4R {label}: no wall took a paint");
+            }
+            // Switching a lamp off.
+            if let Some(lamp) = m.lights.iter().find(|lamp| lamp.on) {
+                let id = lamp.id;
+                let mut switched = m.clone();
+                if let Some(lamp) = switched.lights.iter_mut().find(|lamp| lamp.id == id) {
+                    lamp.on = false;
+                }
+                let (t, rooms) = edit(&mut off, &switched, &lighting);
+                eprintln!("C4R {label}: switching a lamp {:.3}s rooms worked out {rooms} stock {} bytes", t, off.grid_stock_bytes());
+            } else {
+                eprintln!("C4R {label}: no lamp on to switch");
+            }
+            // Another hour of the sun, same drawing.
+            {
+                let before = off.rooms_worked_out();
+                let later = sun([0.5, -0.4, 0.75]);
+                let t = until_done(&mut off, &scene, key, &later);
                 eprintln!(
-                    "C4 {name}: groups {} first solve {:.3}s rooms {solved} stock {} bytes; no furnishing to move",
-                    cadcraft_render3d::probes::group_keys(&scene, &lighting).len(),
-                    first,
-                    off.grid_stock_bytes()
+                    "C4R {label}: another hour {:.3}s rooms worked out {} stock {} bytes (limit {})",
+                    t,
+                    off.rooms_worked_out() - before,
+                    off.grid_stock_bytes(),
+                    cadcraft_render3d::settle::GRID_STOCK_LIMIT
                 );
             }
             assert!(off.grid_stock_bytes() <= cadcraft_render3d::settle::GRID_STOCK_LIMIT);
