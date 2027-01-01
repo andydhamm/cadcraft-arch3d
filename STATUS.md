@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2027-01-01 22:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2027-01-01 22:31 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 12 of 19 segments merged · 3 of 11 acceptance checks**
 
-25,616 workspace tests passing at the last merge · 2247 segments merged in all · 0 of 15 seats working
+25,621 workspace tests passing at the last merge · 2248 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,10 +43,10 @@ Updated 2027-01-01 22:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 59.4 h so far · expected done Jan 02 22:15–Jan 13 22:22 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 59.4 h so far · expected done Jan 03 08:32–Jan 15 05:52 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 46.1 h so far · expected done Jan 01 23:30–Feb 05 18:37 UTC |
-| 36 | The project browser and your own toolbars | building | 2 / 11 | 42.1 h so far · expected done Jan 03 11:35–Jan 10 12:53 UTC |
+| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 59.7 h so far · expected done Jan 02 22:31–Jan 13 22:38 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 59.7 h so far · expected done Jan 03 08:48–Jan 15 06:08 UTC |
+| 35 | The edit toolbar | building | 1 / 11 | 46.4 h so far · expected done Jan 04 08:07–Feb 11 11:44 UTC |
+| 36 | The project browser and your own toolbars | building | 2 / 11 | 42.3 h so far · expected done Jan 03 11:51–Jan 10 13:09 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
@@ -72,6 +72,8 @@ Updated 2027-01-01 22:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Jan 01 22:22 | `p35-like-objects` | refused | 0 pass | qwen4-ws1 |
+| Jan 01 22:22 | `p35-each` | merged | 25,621 pass | darwin-ws3 |
 | Jan 01 19:21 | `harden-p31-projecting-3d` | merged | 25,616 pass | qwen4-ws5 |
 | Jan 01 16:32 | `harden-p33-room-labels` | refused | 0 pass | qwen4-ws5 |
 | Jan 01 16:32 | `harden-p36-items` | merged | 25,556 pass | darwin-ws3 |
@@ -82,8 +84,6 @@ Updated 2027-01-01 22:15 UTC. This page and the card in the README are regenerat
 | Jan 01 14:33 | `p36-ground` | merged | 25,525 pass | qwen4-ws1 |
 | Jan 01 11:52 | `p33-pick-piece` | refused | 0 pass | qwen4-ws5 |
 | Jan 01 11:52 | `p33-speed` | merged | 25,510 pass | tturbo-mac |
-| Jan 01 11:52 | `p34-truss-roles` | merged | 25,510 pass | qwen4-ws5 |
-| Jan 01 08:17 | `p34-truss-plan` | merged | 25,499 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -98,7 +98,7 @@ Updated 2027-01-01 22:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2299 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2299 |
 | qwen4-mac2 | qwen4 | gate | 16 |
 | qwen4-ws1 | qwen4 | gate | 796 |
 | qwen4-ws2 | qwen4 | held | 143 |
