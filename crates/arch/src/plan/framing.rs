@@ -1470,7 +1470,7 @@ mod tests {
         // Check for a label like "fink trusses 0.61"
         let truss_label = plan.labels.iter().find(|l| l.text.contains("trusses"));
         assert!(truss_label.is_some(), "No truss label found: {:?}", plan.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
-        let text = truss_label.unwrap().text;
+        let text = truss_label.unwrap().text.clone();
         assert!(text.contains("fink") || text.contains("king post") || text.contains("howe"), "Unexpected kind: {text}");
         assert!(text.contains("@") || text.contains(" @ "), "Missing spacing: {text}");
     }
