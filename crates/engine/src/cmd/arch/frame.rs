@@ -154,6 +154,7 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
     notes.extend(super::frame_parts::notes(frame, |_| true));
     notes.extend(super::frame_rooms::notes(model, frame, |_| true));
     notes.extend(super::frame_roofs::notes(frame, |_| true));
+    notes.extend(super::member::notes(frame));
     let row = json!({
         "enabled": f.enabled, "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": areas,
         "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "standard": f.standard,
@@ -173,60 +174,6 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
     }
 }
 
-/// Check if a member has been edited (changed or added).
-/// Returns "changed", "added", or null.
-fn check_edited(model: &ArchModel, m: &cadcraft_arch::frame::Member) -> Value {
-    // Check if the member's host has an edit for this role and position.
-    // The member key is like "w0/stud@1.5".
-    let key_str = m.key.to_string();
-    let parts: Vec<&str> = key_str.split('/').collect();
-    if parts.len() != 2 {
-        return Value::Null;
-    }
-    let host_label = parts[0];
-    let rest = parts[1];
-    let role_at: Vec<&str> = rest.split('@').collect();
-    if role_at.len() != 2 {
-        return Value::Null;
-    }
-    let role = role_at[0];
-    let at_str = role_at[1];
-    let at = at_str.parse::<f64>().unwrap_or(0.0);
-
-    // Find the host object and check its framing edits
-    if host_label.starts_with('w') {
-        if let Some(wall) = model.walls.iter().find(|w| wall_label(w.id) == host_label) {
-            if let Some(framing) = &wall.framing {
-                for edit in &framing.edits {
-                    if edit.role == role && (edit.at - at).abs() < 1e-6 {
-                        return json!("changed");
-                    }
-                }
-            }
-        }
-    } else if host_label.starts_with('r') {
-        if let Some(room) = model.rooms.iter().find(|r| format!("r{}", r.id.0) == host_label) {
-            if let Some(framing) = &room.framing {
-                for edit in &framing.edits {
-                    if edit.role == role && (edit.at - at).abs() < 1e-6 {
-                        return json!("changed");
-                    }
-                }
-            }
-        } else if let Some(roof) = model.roofs.iter().find(|r| format!("r{}", r.id.0) == host_label) {
-            if let Some(framing) = &roof.framing {
-                for edit in &framing.edits {
-                    if edit.role == role && (edit.at - at).abs() < 1e-6 {
-                        return json!("changed");
-                    }
-                }
-            }
-        }
-    }
-
-    Value::Null
-}
-
 /// `arch.inspect {"framing": true}`: the same, and the walls and openings that differ from the house; with `"members": true` every member too.
 pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, Value>) {
     let asked = |key: &str| p.get(key).and_then(Value::as_bool) == Some(true);
@@ -240,29 +187,12 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
     row.insert("openingFraming".to_string(), Value::Array(openings));
     row.insert("roomFraming".to_string(), Value::Array(super::frame_rooms::own_rows(model, &frame)));
     row.insert("roofFraming".to_string(), Value::Array(super::frame_roofs::own_rows(model, &frame)));
-
     if asked("members") {
-        let one = |m: &cadcraft_arch::frame::Member| {
-            let key_str = m.key.to_string();
-            let at_val = if m.key.role.word() == "stud" || m.key.role.word() == "plate" || m.key.role.word() == "rim" {
-                if let Some(pos_str) = key_str.split('@').nth(1) { pos_str.parse::<f64>().unwrap_or(0.0) } else { 0.0 }
-            } else {
-                0.0
-            };
-
-            let edited = check_edited(model, m);
-
-            json!({ "id": key_str, "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length, "at": at_val, "edited": edited })
-        };
-        let mut list: Vec<Value> = frame.members().take(MAX_LISTED).map(one).collect();
-
-        let sleeping: Vec<Value> = Vec::new();
-
-        row.insert("memberList".to_string(), Value::Array(list));
+        row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(|m| super::member::row(model, m)).collect());
         row.insert("truncated".to_string(), json!(frame.members().count() > MAX_LISTED));
-        row.insert("sleeping".to_string(), Value::Array(sleeping));
+        let asleep = |x: &cadcraft_arch::frame::Sleeping| json!({ "id": x.name, "on": x.on.label(), "change": x.change });
+        row.insert("sleeping".to_string(), frame.sleeping().map(asleep).collect());
     }
-
     if asked("count") {
         let rows = cadcraft_arch::frame::count(model, &frame);
         let list: Vec<Value> = rows

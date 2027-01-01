@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, Beam, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming,
+    ArchId, ArchModel, Beam, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, MemberEdit, Opening, Roof, Room, Side, Wall, WallFraming,
 };
 use cadcraft_geom::Vec2;
 
@@ -41,7 +41,8 @@ pub use count::{CountRow, count};
 pub use edits::Sleeping;
 pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
 pub use member::{
-    Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, edit_place, of_mesh, part_of, part_word, place_of,
+    Around, Edited, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, edit_place, of_mesh, part_of, part_word,
+    place_of,
 };
 pub use slope_settings::{follow, point_in};
 
@@ -505,6 +506,19 @@ impl HouseFrame {
     /// Changes by hand that found no piece to land on.
     pub fn sleeping(&self) -> impl Iterator<Item = &Sleeping> + '_ {
         self.edited.values().flat_map(|o| o.sleeping().iter())
+    }
+
+    /// The piece `key` as the layout laid it, before any change by hand; `None` for one that was added.
+    pub fn laid_out(&self, key: &MemberKey) -> Option<&Member> {
+        match self.edited.get(&(key.host.framed, key.host.id)) {
+            Some(overlay) => overlay.base().iter().find(|m| m.key == *key),
+            None => self.members().find(|m| m.key == *key),
+        }
+    }
+
+    /// The change by hand that made the piece `key` what it is.
+    pub fn change_on(&self, key: &MemberKey) -> Option<&MemberEdit> {
+        self.edited.get(&(key.host.framed, key.host.id))?.change_on(key)
     }
 
     /// The members of the roof `id` with one row of planes in step for each of them.

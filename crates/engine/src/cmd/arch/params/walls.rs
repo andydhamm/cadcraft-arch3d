@@ -304,6 +304,31 @@ pub(super) const TABLES: &[ParamTable] = &[
         "null: as in the house",
     ),
     table(
+        "member",
+        &[&[
+            must("on", "\"w0\"|\"r0\"", "a wall, a room or a roof"),
+            must("role", "stud|joist|rafter|...", "a word of the member list that it has; ceiling-joist: of the ceiling"),
+            must("at", "m|[x,y]", "along the wall from its start; in a room or under a roof a point"),
+            may("size", "\"2x6\"|\"38x140\"|null", "null: that of the nearest one"),
+        ]],
+        "",
+    ),
+    table(
+        "member.edit",
+        &[&[
+            must("id", "\"w0/stud@1.573\"", "a piece of the member list"),
+            may("offset", "m", "from where it was laid out: to the end of the wall, or to the left of its run as one looks east; 0: back there"),
+            may("size", "\"2x6\"|\"38x140\"|null", "null: as laid out"),
+        ]],
+        "what is not named stays; an added piece moves from where it is",
+    ),
+    table("member.delete", &[&[must("id", "\"w0/stud@1.573\"", "a piece of the member list")]], ""),
+    table(
+        "framing.reset",
+        &[&[may("ids", "all|[ids]", "walls, rooms and roofs"), may("asleep", "bool", "only the changes that have no place any more")]],
+        "takes back the changes made by hand",
+    ),
+    table(
         "opening.framing",
         &[&[
             may("ids", "all|[ids]", ""),
