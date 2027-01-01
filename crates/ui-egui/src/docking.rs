@@ -693,17 +693,13 @@ pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<V
         // Only the active workspace: the other one's saved arrangement stays as it is.
         workspace.replace(crate::workspaces::default_docking(app.ui.workspace));
     } else {
-        if !params.is_null() {
-            // Parse before the sync, so a request that is refused changes no layout.
-            let parsed = parse_dock_params(params)?;
-            sync(&mut workspace, app)?;
-            apply_parsed_dock_params(&mut workspace, parsed)?;
-            // An opened panel's floating window comes to the front, in its own OS window too.
-            if matches!(params.get("operation").and_then(Value::as_str), Some("open" | "activate")) {
-                app.dock.raise = params.get("panel").and_then(|panel| serde_json::from_value(panel.clone()).ok());
-            }
-        } else {
-            sync(&mut workspace, app)?;
+        // Parse before the sync, so a request that is refused changes no layout.
+        let parsed = parse_dock_params(params)?;
+        sync(&mut workspace, app)?;
+        apply_parsed_dock_params(&mut workspace, parsed)?;
+        // An opened panel's floating window comes to the front, in its own OS window too.
+        if matches!(params.get("operation").and_then(Value::as_str), Some("open" | "activate")) {
+            app.dock.raise = params.get("panel").and_then(|panel| serde_json::from_value(panel.clone()).ok());
         }
     }
     publish_visibility(app, &workspace);
@@ -1269,7 +1265,7 @@ mod tests {
             assert!(!Panel::ALL.contains(&panel));
         }
         let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
-        command(&mut app, false, &Value::Null).unwrap();
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::Layers.id()})).unwrap();
         assert!(!app.ui.docking.layout().contains(&Panel::Project), "an untouched layout keeps it closed");
         assert!(!app.ui.show_three_d, "the 3D view stays closed in an untouched layout");
         assert!(app.ui.docking.layout().contains(&Panel::Layers), "the untouched layout keeps its own panels");
