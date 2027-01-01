@@ -1155,6 +1155,7 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
         // Group chords into trusses by their position along the ridge.
         // We project the midpoint of each chord onto the ridge direction (perpendicular to the slope).
         // Chords close to each other in this projection belong to the same truss.
+        // Since a truss has two top chords (left and right slope), they share the same position along the ridge.
 
         let slope_dir = list[0].dir;
         let ridge_dir = slope_dir.perp();
@@ -1166,6 +1167,7 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
         let mut trusses: Vec<(f64, Vec<usize>)> = Vec::new();
         for (pos, idx) in positions {
             let mut found = false;
+            // Tolerance for grouping chords of the same truss (left and right slope)
             for t in trusses.iter_mut() {
                 if (t.0 - pos).abs() < 0.1 {
                     t.1.push(idx);
@@ -1238,8 +1240,20 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
         });
         let kind = truss_kind(span);
 
-        if let Some(spot) = spots.first() {
-            labels.trusses(kind, best_spacing, *spot, handle);
+        // Place the label. Try the first spot, then others if blocked.
+        let mut placed = false;
+        for spot in spots {
+            // Check if the spot is free enough
+            if labels.drawn.hits(&spot) < TAKEN {
+                labels.trusses(kind, best_spacing, spot, handle);
+                placed = true;
+                break;
+            }
+        }
+
+        // If no spot was free, force place the first one (masked)
+        if !placed && !spots.is_empty() {
+            labels.trusses(kind, best_spacing, spots[0], handle);
         }
     }
 }
