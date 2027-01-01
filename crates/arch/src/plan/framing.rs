@@ -1056,6 +1056,10 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     // Re-bundle the non-truss sticks
     let mut all = bundled(other_sticks);
 
+    // Handle truss labels before other labels to ensure they get priority placement if needed,
+    // or just process them in parallel. The requirement says "One label for each field of trusses".
+    truss_labels(model, truss_chords, labels);
+
     // The double joists under walls are no part of the layout.
     let mut under_walls: Vec<(Kind, Stick)> = Vec::new();
     for (kind, list) in all.iter_mut().filter(|(k, _)| k.0 != Framed::Roof && k.1 == MemberRole::Joist) {
@@ -1132,8 +1136,6 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
             labels.beside(s, &text, None);
         }
     }
-
-    truss_labels(model, truss_chords, labels);
 }
 
 /// Label the fields of trusses: one label per field, naming the kind and the spacing.
