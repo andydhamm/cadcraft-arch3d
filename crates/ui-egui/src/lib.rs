@@ -48,8 +48,14 @@ pub mod fault;
 pub mod floor_control;
 pub mod framework;
 pub mod picture;
+/// The project browser panel (phase 36).
+mod project_browser;
+/// The pictures the project browser shows beside its items (phase 36).
+mod project_pictures;
 pub mod qleaderdlg;
 pub mod tool_search;
+/// The user's toolbars and their window (phase 36).
+mod toolbars;
 // The Find and Replace window behind the FIND command.
 pub mod arraydlg;
 pub mod finddlg;
@@ -172,6 +178,10 @@ pub struct UiState {
     /// The Library panel's state.
     #[serde(skip)]
     pub library: library_panel::State,
+    /// The user's toolbars (phase 36). Not saved with the workspace: only what differs from the
+    /// program's bars is stored, in the settings file.
+    #[serde(skip)]
+    pub(crate) toolbars: toolbars::Bars,
 
     pub interface_language: i18n::Preference,
     pub show_toolsets: bool,
@@ -290,6 +300,7 @@ impl Default for UiState {
             archdetect_note: String::new(),
             archdetect_rect: None,
             library: Default::default(),
+            toolbars: Default::default(),
 
             interface_language: i18n::Preference::default(),
             show_toolsets: true,
@@ -562,6 +573,10 @@ pub struct CadApp {
     pub catalogs: catalogs::State,
     /// What the Wall Types window shows.
     pub wall_types: wall_types::State,
+    /// The project browser panel's state (phase 36). Not saved.
+    pub(crate) project: project_browser::State,
+    /// The Customize Toolbars window while it is open (phase 36). Not saved.
+    pub(crate) toolbar_dialog: toolbars::dialog::State,
     /// The picture being rendered ([`picture`]).
     pub picture: picture::State,
     /// The loss the user last agreed to, so saving again doesn't ask again ([`save_loss`]).
@@ -734,6 +749,8 @@ impl CadApp {
             save_loss: None,
             catalogs: catalogs::State::default(),
             wall_types: wall_types::State::default(),
+            project: Default::default(),
+            toolbar_dialog: Default::default(),
             picture: picture::State::default(),
             save_loss_accepted: None,
             save_changed: None,
@@ -2054,6 +2071,7 @@ impl CadApp {
     /// Input-derived work, once per layout frame.
     fn ui_input(&mut self, ctx: &egui::Context) {
         menus::alt_shows_menu_bar(self, ctx);
+        project_browser::take_keys(self, ctx);
         menus::shortcuts(self, ctx);
         self.zoom_keys(ctx, egui::ViewportId::ROOT);
         #[cfg(not(target_arch = "wasm32"))]

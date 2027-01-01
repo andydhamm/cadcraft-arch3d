@@ -135,6 +135,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.toggle.toolsets", "Tool Sets", &["Window", "Tool Sets"], Some("Cmd+3")),
     ("ui.panel.properties", "Properties Inspector", &["Window", "Properties Inspector"], Some("Cmd+1")),
     ("ui.panel.layers", "Layers Palette", &["Window", "Layers Palette"], None),
+    ("ui.panel.project", "Project Browser", &["Window", "Project Browser"], None),
     ("archdetect.review", "Detection Review", &["Architecture", "Detect", "Detection Review"], None),
     ("material.editor", "Material Editor", &[], None),
     ("ui.panel.textstyles", "Text Style Manager", &["Window", "Text Style Manager"], None),
@@ -195,6 +196,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.dialog.language", "Interface Language", &["Edit", "Interface Language"], None),
     ("ui.dialog.find", "Find and Replace", &[], Some("Cmd+F")),
     ("ui.shortcuts", "Keyboard Shortcuts...", &["Tools", "Customize", "Keyboard Shortcuts..."], None),
+    ("ui.dialog.toolbars", "Customize Toolbars...", &["Tools", "Customize", "Toolbars..."], None),
+    ("ui.toolbars", "Toolbars", &[], None),
     ("ui.language", "Language", &[], None),
     ("ui.noop", "", &[], None),
     ("workspace.catalog", "Workspace Catalog", &[], None),
@@ -258,8 +261,12 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
         "ui.workspace.drafting" => return Some(crate::workspaces::switch(app, crate::workspaces::WorkspaceKind::Drafting)),
         _ => {}
     }
-    if matches!(id, "ui.panel.properties" | "ui.panel.layers") {
-        let panel = if id == "ui.panel.properties" { "properties" } else { "layers" };
+    if matches!(id, "ui.panel.properties" | "ui.panel.layers" | "ui.panel.project") {
+        let panel = match id {
+            "ui.panel.properties" => "properties",
+            "ui.panel.project" => "project",
+            _ => "layers",
+        };
         return Some(crate::docking::command(app, false, &json!({"operation":"open", "panel":panel})));
     }
     // The material editor opens in the Library panel for the named or selected user material, or a new one.
@@ -854,7 +861,8 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         | "ui.dialog.qselect"
         | "ui.dialog.parameters"
         | "ui.dialog.sampleplans"
-        | "ui.dialog.find" => {
+        | "ui.dialog.find"
+        | "ui.dialog.toolbars" => {
             app.ui.dialog = Some(id.trim_start_matches("ui.dialog.").to_string());
             Ok(Value::Null)
         }
@@ -871,6 +879,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             app.quit_requested = true;
             Ok(Value::Null)
         }
+        "ui.toolbars" => crate::toolbars::command(app, params),
         "ui.noop" => Ok(Value::Null),
         "workspace.catalog" => Ok(architecture_catalog_json(app)),
         // From a menu or typed, closing asks about unsaved changes; JSON calls close without asking.
