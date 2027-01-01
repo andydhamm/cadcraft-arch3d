@@ -25,3 +25,4 @@ workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt"] }
+naga = { version = "30", features = ["wgsl-in"] }

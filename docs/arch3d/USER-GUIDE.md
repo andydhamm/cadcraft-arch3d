@@ -1744,6 +1744,21 @@ stands. A picture or colour backdrop has its own brightness and is not darkened.
 view and the raster pictures do not. Where it changes nothing, from outside or in a building without a way to look out,
 the reply's `textureNote` says so.
 
+### Bounced light in the shaded picture
+
+A shaded picture lights a room from its own probe grids: brighter at the window, darker in the corners, tinted by
+the colour of the walls, as the path tracer finds it. It is on by default. Turn it off with `bounceLight` on a
+`look`, a `camera` or one `render`:
+
+```text
+look {"bounceLight": false}
+render {"camera":"kitchen","final":"raster","bounceLight":false}
+```
+
+Off gives back the flat room light of before, to the pixel. Clay, the drawing styles and the outdoors do not
+change either way. The first picture of a new light waits while the grids are worked out; camera moves reuse
+them. The 3D view in the window still shows the flat light.
+
 ### Render-only keys
 
 These apply to one `render` call only:

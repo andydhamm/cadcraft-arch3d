@@ -85,7 +85,8 @@ const OVER_A_LAWN: f32 = 0.125;
 fn lawn_place(wpos: vec3<f32>, iz: f32, more: u32) -> vec2<u32> {
     let up = vec3<f32>(0.0, 0.0, 1.0);
     var sun = 1.0;
-    if (fr.sun.y > 0.5 && fr.sun.z > 0.5) {
+    // A sun map built only for the probe grids does not shadow a drawing.
+    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && fr.ext.w < 0.5) {
         sun = smooth_sun(wpos + up * OVER_A_LAWN, up, true);
     }
     let marks = select(0u, 1u << 29u, sun < 0.5) | select(0u, 1u << 30u, indoors(wpos + up * OFF_THE_FACE));
@@ -106,7 +107,7 @@ fn fs_geometry(v: VOut) -> Surface {
     let n = face_normal(v.wpos);
     var marks = u32(u._pad) & 255u;
     marks = marks | select(0u, 256u, (p.flags & 4u) != 0u || marked(256u));
-    if (fr.sun.y > 0.5 && fr.sun.z > 0.5) {
+    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && fr.ext.w < 0.5) {
         marks = marks | select(0u, 512u, smooth_sun(v.wpos, n, false) < 0.5);
     }
     marks = marks | select(0u, 1024u, indoors(v.wpos + n * OFF_THE_FACE)) | select(0u, 2048u, p._p6.x > 0.0);

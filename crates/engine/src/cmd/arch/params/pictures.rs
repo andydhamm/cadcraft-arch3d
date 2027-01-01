@@ -74,6 +74,7 @@ pub(super) const LOOK: &[Param] = &[
     may("aperture", "null|0.5..64", "lens opening"),
     may("film", "null|\"photoreal\"", "").of(&[FILM]),
     may("windowStops", "0..10", "how much darker a camera in a room sees the open air; path tracer"),
+    may("bounceLight", "bool", "the shaded picture shows the light bounced in a room"),
 ];
 
 pub(super) const VIEWPOINT: &[Param] = &[
