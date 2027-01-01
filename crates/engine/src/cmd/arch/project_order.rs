@@ -154,19 +154,24 @@ fn own_layouts(d: &Drawing) -> Vec<usize> {
     out
 }
 
-/// The layouts exchange their tabs among one another, so that every sheet keeps its own.
+/// The layouts that are no sheet stand in the new order, each on a tab of its own above the tabs of the
+/// sheets: a sheet keeps its own tab, and no plain layout takes one that would sort it among them.
 fn order_layouts(s: &mut Session, to: (&ProjectRef, Option<&ProjectRef>)) -> Result<()> {
     let d = s.doc()?;
     let now = own_layouts(d);
     let Some(list) = reordered(&now, |i| d.layouts[*i].name.clone(), to, |_, _| true) else { return Ok(()) };
-    let mut tabs: Vec<u32> = now.iter().map(|i| d.layouts[*i].tab_order).collect();
-    // Two with one tab would stay as they stand in the drawing.
-    for k in 1..tabs.len() {
-        tabs[k] = tabs[k].max(tabs[k - 1].saturating_add(1));
-    }
+    // The highest tab of the sheets, so that every layout below stands behind them and no two tie.
+    let mut tab = d
+        .layouts
+        .iter()
+        .filter(|l| d.arch.sheets.iter().any(|x| x.name.eq_ignore_ascii_case(&l.name)))
+        .map(|l| l.tab_order)
+        .fold(0, |top, t| top.max(t))
+        .saturating_add(1);
     let d = s.doc_mut()?;
-    for (i, tab) in list.into_iter().zip(tabs) {
+    for i in list {
         d.layouts[i].tab_order = tab;
+        tab = tab.saturating_add(1);
     }
     Ok(())
 }
