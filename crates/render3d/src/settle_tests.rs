@@ -946,6 +946,37 @@ fn a_new_scene_key_for_the_same_content_solves_nothing() {
     assert_eq!(off.details(Style::Shaded), version, "nothing was shown anew");
 }
 
+/// A metered view shows a solve only once it is done, and the window draws again only when `details` says that a frame
+/// would show more: it does when the last parcel lands, in the first solve and in that of an edit. One step a frame, so
+/// that the last pass and the end come in two of them.
+#[test]
+fn the_end_of_a_solve_is_drawn_when_nothing_else_moves() {
+    let mut model = lit_house();
+    let l = lighting();
+    assert!(crate::frame_look::metered(&l));
+    let Some(mut off) = beside_with(FrameShare { seconds: 0.0, pause: 0.0, ..FrameShare::default() }) else { return };
+    for key in 1..=2 {
+        let scene = Arc::new(Scene3d::build(&model));
+        let start = Instant::now();
+        let mut shown: Option<(u64, Vec<u8>)> = None;
+        // As the window does it: a frame is drawn when what it would show is another.
+        while !off.grids_done_for(&scene, &l) || off.waits() {
+            let s = off.settle(&scene, (key, key), true, &l, MeterView::of(&camera(), SIZE, &l));
+            let now = off.details(Style::Shaded) ^ s.key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            if shown.as_ref().is_none_or(|(of, _)| *of != now) {
+                let p = drawn(&mut off, &s.scene, s.key, &l, Style::Shaded);
+                shown = Some((now, p));
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+        }
+        let want = drawn(&mut renderer().unwrap(), &scene, 1, &l, Style::Shaded);
+        assert!(shown.unwrap().1 == want, "solve {key}: the window keeps an older picture");
+        // The next is an edit: a wall of another height lets the light in otherwise.
+        model.furnishings[0].at[0] += 0.4;
+        model.openings[0].width *= 0.5;
+    }
+}
+
 /// A wall hidden by a cutaway: the grids solve on the whole scene, so the room
 /// with the hidden wall has the same grids as without the cutaway.
 #[test]

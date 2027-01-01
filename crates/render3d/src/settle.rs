@@ -369,6 +369,13 @@ impl Drop for Beside {
 }
 
 impl Beside {
+    /// What a frame shows of the grids is another than before: it is drawn again, with its own texture.
+    fn show_grids(&mut self) {
+        self.grids_version += 1;
+        self.news = true;
+        self.visible = true;
+    }
+
     fn new(wake: Wake, threads: bool, share: FrameShare) -> Self {
         let (sender, parcels) = channel();
         Beside {
@@ -787,9 +794,7 @@ impl Offscreen {
             }
             if let Some(state) = &mut beside.grids {
                 if state.arrive(*room, *pass, grid.clone()) {
-                    beside.grids_version += 1;
-                    beside.news = true;
-                    beside.visible = true;
+                    beside.show_grids();
                 }
             }
             return Ok(());
@@ -818,6 +823,7 @@ impl Offscreen {
                 // The content is the grids of the scene before: bring them back.
                 beside.grids = beside.grids_before.take();
                 beside.grids_key = Some(*key);
+                beside.show_grids();
                 return Ok(());
             }
             if beside.grids.as_ref().is_some_and(|g| g.done && g.key == *key) {
@@ -840,6 +846,8 @@ impl Offscreen {
                     }
                 }
                 beside.grids_before = None;
+                // A metered frame showed none of the passes: this is when it changes.
+                beside.show_grids();
                 // Keep `pending`, as above: `grids_pending` is false once done.
             }
             return Ok(());
