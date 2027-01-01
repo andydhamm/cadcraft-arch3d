@@ -31,6 +31,9 @@ pub struct Space {
 /// How far a space reaches above its ceiling and an opening's past its head and sill: as far off a face
 /// as a place on it is looked up.
 const SLACK: f64 = 0.05;
+/// The slack a ceiling plane carries above the ceiling it stands for (see [`SLACK`]); a grid of a room
+/// takes its height from the ceiling, not from the slack.
+pub const CEILING_SLACK: f64 = SLACK;
 /// Walls up to this thick are bridged by the rooms on their sides ([`Space`]'s users add a margin).
 const THIN_WALL: f64 = 0.2;
 

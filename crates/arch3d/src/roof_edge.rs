@@ -406,6 +406,25 @@ pub(crate) fn less(ring: &[Vec2], holes: &[Vec<Vec2>]) -> Vec<Vec<Vec2>> {
     let mut out = vec![ring.to_vec()];
     for hole in holes {
         let hole = ensure_ccw(hole);
+        if !turns_left(&hole) {
+            // A non-convex hole cut cell by cell leaves pieces whose borders run along
+            // a triangulation diagonal and the hole's own edge a few millimetres apart;
+            // the caller then draws a face along the unmatched border. Cut the whole
+            // hole at once instead, so a piece's border is the hole's edge itself.
+            let line = |r: &[Vec2]| [cadcraft_geom::Polyline::from_points(r, true)];
+            let cut_one = |r: &[Vec2]| -> Option<Vec<Vec<Vec2>>> {
+                cadcraft_geom::bool2d::boolean_regions(&line(r), &line(&hole), cadcraft_geom::bool2d::BoolOp::Subtract).ok().map(|cut| {
+                    cut.into_iter()
+                        .map(|p| p.vertices.iter().map(|v| v.p).collect())
+                        .filter(|r: &Vec<Vec2>| r.len() >= 3 && cadcraft_arch::poly::ring_area(r).abs() > 1e-8)
+                        .collect()
+                })
+            };
+            if out.iter().all(|r| cut_one(r).is_some()) {
+                out = out.iter().flat_map(|r| cut_one(r).unwrap_or_default()).collect();
+                continue;
+            }
+        }
         let corners = |t: &[u32; 3]| t.iter().filter_map(|i| hole.get(*i as usize).copied()).collect::<Vec<Vec2>>();
         let cells = if turns_left(&hole) { vec![hole.clone()] } else { triangulate_simple(&hole).iter().map(corners).collect() };
         for cell in &cells {

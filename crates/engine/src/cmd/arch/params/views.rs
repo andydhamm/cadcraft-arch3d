@@ -120,6 +120,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         "draws the frames of walls that have no drawing yet",
     ),
     table("view.delete", &[&[must("id", "\"v0\"", "")]], ""),
+    table("arch.next", &[&[must("at", "[x,y]", ""), may("reach", "m", "how far from the point still counts")]], ""),
     table(
         "view.note",
         &[&[
@@ -170,9 +171,13 @@ pub(super) const TABLES: &[ParamTable] = &[
     table("planview", &[&[must("name", "text", ""), may("from", "view name", "the one to copy"), may("open", "bool", "default true")], SETTINGS], ""),
     table("planview.edit", &[&[must("name", "text", ""), may("rename", "text", "new name")], SETTINGS], ""),
     table("planview.delete", &[&[must("name", "text", "")]], ""),
+    table("project.open", &[&[must("item", "item key", "the one to show")]], ""),
+    table("project.rename", &[&[must("item", "item key", ""), must("name", "text", "new name")]], ""),
+    table("project.delete", &[&[must("item", "item key", "")]], ""),
     table("planview.open", &[&[must("name", "text", "")]], ""),
     table("planview.close", &[&[may("name", "text", "default: the active view")]], ""),
     table("planview.list", &[], ""),
+    table("project.list", &[], "every floor, plan view, view, camera, sheet, layout, schedule and saved view of the drawing"),
     table("planview.stages", &[], "makes As Built, Demolition and New Work plan views"),
     table(
         "viewsheet",
@@ -212,6 +217,16 @@ pub(super) const TABLES: &[ParamTable] = &[
     ),
     table("sheet.delete", &[&[must("name", "text", "")]], ""),
     table("sheet.list", &[], ""),
+    table(
+        "project.place",
+        &[&[
+            must("item", "item key", "a plan view, view, schedule or camera"),
+            may("sheet", "sheet name", "default the sheet whose layout is open"),
+            may("at", "[x,y]", "mm on the paper; the middle of the view"),
+            may("scale", "\"1:50\"|50", "default the view's own, else one that fits"),
+        ]],
+        "",
+    ),
     table("sheet.open", &[&[may("name", "text", ""), may("view", "\"v<n>\"|view name", "")]], ""),
     table(
         "schedule",

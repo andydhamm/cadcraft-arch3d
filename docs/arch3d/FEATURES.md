@@ -48,9 +48,26 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 |---|---|---|
 | `door` | Door | `dr` |
 | `garagedoor` | Garage Door | `gd` |
-| `opening.edit` | Edit Opening |  |
+| `opening.corner` | Join Windows at a Corner |  |
 | `opening.delete` | Delete Opening |  |
+| `opening.edit` | Edit Opening |  |
+| `opening.uncorner` | Take Corner Windows Apart |  |
 | `window` | Window | `wn` |
+
+`opening.edit` also takes `shutters`: a pair beside the frame, on the wall's outside face
+(louvred, panelled or board and batten, half the opening's width or a size of its own, a
+material, and hinges with a holdback). A pair that would overlap a neighbour, run past the
+wall's end, or stand on an inside door, a garage door or a bay window is refused.
+
+`opening.edit` also takes `windowBox`: a box under a window's sill, on the wall's outside
+face, as wide as the frame or a size of its own, 0.2 deep and 0.2 high, with two brackets
+under 1.5 m (three over) and plants from the library (default `plant-small`, five). A box on
+a door, a bay window, a sill too low for it, or wider than the frame with shutters is refused.
+
+`opening.corner` joins two flat windows at an outside corner of two walls (60° to 135°,
+equal sills and head heights), moving each to the corner with its width kept; `post` is 0
+(glass meeting glass) or 0.02–0.3 m. `opening.uncorner` takes them apart again. Inside
+corners, bay and bow windows, and windows with shutters or a window box are refused.
 
 ## Architecture › Rooms and Levels
 
@@ -100,6 +117,11 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `dormer.delete` | Delete Dormer |  |
 | `dormer.edit` | Edit Dormer |  |
 | `skylight` | Skylight |  |
+
+Dormers (gable, hip, shed, arched and eyebrow) go in straight, gambrel, mansard, arched,
+curved and flat roofs, and skylights in straight slopes. `roof.edit` and `roofplane.edit`
+take `gutters`: the gutter runs along the roof's edge and meets at outside corners on the
+mitre; inside corners are cut on the mitre. There are no downspouts yet.
 | `room.beams` | Ceiling Beams |  |
 | `soffit` | Soffit |  |
 | `soffit.delete` | Delete Soffit |  |

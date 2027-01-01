@@ -5,7 +5,7 @@ use super::{Plane, failed, line_order};
 use crate::hlr::{Before, Cap, Line2, OrthoView, merge_collinear, visible_lines, visible_lines_beyond};
 use crate::section::{CutRing, SectionView, section_cut, section_view_behind};
 use crate::{Mesh, Scene3d};
-use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole};
+use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberKey, MemberRole};
 use cadcraft_arch::garage::GarageDoors;
 use cadcraft_arch::plan::framing::{NOTICE, named_sizes};
 use cadcraft_arch::plan::place::{spread, text_width};
@@ -71,6 +71,7 @@ fn kind_of(m: &Member) -> ArchKind {
     match m.key.host.framed {
         Framed::Wall => ArchKind::Wall,
         Framed::Roof => ArchKind::Roof,
+        Framed::Dormer => ArchKind::Dormer,
         Framed::Floor | Framed::Ceiling => ArchKind::Room,
         Framed::Level => ArchKind::Level,
     }
@@ -399,6 +400,79 @@ fn header(house: &HouseFrame, o: &Opening) -> String {
     }
 }
 
+fn better_piece(a: (u8, f64, f64), b: (u8, f64, f64)) -> bool {
+    if a.0 != b.0 {
+        return a.0 < b.0;
+    }
+    if a.0 == 0 { a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)).is_lt() } else { a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)).is_lt() }
+}
+
+/// The shortest distance from `p` to the face box `[from, to, bottom, top]`.
+fn face_distance(p: [f64; 2], bounds: [f64; 4]) -> f64 {
+    let [from, to, bottom, top] = bounds;
+    let dx = if p[0] < from {
+        from - p[0]
+    } else if p[0] > to {
+        p[0] - to
+    } else {
+        0.0
+    };
+    let dy = if p[1] < bottom {
+        bottom - p[1]
+    } else if p[1] > top {
+        p[1] - top
+    } else {
+        0.0
+    };
+    dx.hypot(dy)
+}
+
+/// The most pieces a pick looks at: one wall cannot hold more, and a pick is on the path of every click.
+const MOST_PIECES: usize = 4096;
+
+/// The frame piece under `p` in the drawing of a wall's frame.
+///
+/// `p` is in the view's own plan coordinates, after the view's placing has been undone. The pieces are taken from the
+/// house as it stands now and projected the same way `wall_drawing` draws them; of several faces over one another the
+/// smallest face is taken, else the nearest face within `reach`.
+pub fn piece_in_view(model: &ArchModel, house: &HouseFrame, view: &ArchView, p: Vec2, reach: f64) -> Option<MemberKey> {
+    if !p.is_finite() || !reach.is_finite() || reach < 0.0 {
+        return None;
+    }
+    let id = view.framed_wall()?;
+    let wall = model.wall(id)?;
+    let members = house.wall(id)?;
+    if members.is_empty() {
+        return None;
+    }
+    let n = (wall.end - wall.start).normalized().perp();
+    let look = if n.dot(Vec2::new(view.look[0], view.look[1])) < 0.0 { -n } else { n };
+    let ov = OrthoView::elevation([look.x, look.y])?;
+    let mut best: Option<(u8, f64, f64, MemberKey)> = None;
+    for m in members.iter().take(MOST_PIECES) {
+        let hull = outline(m, &ov);
+        if hull.len() < 3 {
+            continue;
+        }
+        let (from, to) = hull.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[0]), b.max(q[0])));
+        let (bottom, top) = hull.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[1]), b.max(q[1])));
+        if !(from.is_finite() && to.is_finite() && bottom.is_finite() && top.is_finite()) {
+            continue;
+        }
+        let bounds = [from, to, bottom, top];
+        let inside = p.x >= from && p.x <= to && p.y >= bottom && p.y <= top;
+        let dist = if inside { 0.0 } else { face_distance([p.x, p.y], bounds) };
+        let area = (to - from) * (top - bottom);
+        let score = (u8::from(!inside), area, dist);
+        if inside || dist <= reach {
+            if best.as_ref().is_none_or(|b| better_piece(score, (b.0, b.1, b.2))) {
+                best = Some((score.0, score.1, score.2, m.key));
+            }
+        }
+    }
+    best.map(|(_, _, _, key)| key)
+}
+
 /// The drawing of the frame of the wall `id`: its members seen square to it, the sizes in its openings, where each stud
 /// stands under it, and the rest in words.
 pub(super) fn wall_drawing(model: &ArchModel, house: &HouseFrame, view: &ArchView, id: ArchId, revision: u64) -> ViewGeometry {
@@ -518,4 +592,30 @@ pub fn no_frame(model: &ArchModel, house: &HouseFrame, wall: &Wall) -> String {
         return "the house has no frame: `framing {enabled: true}` gives it one".to_string();
     }
     format!("{} has no studs: {}", wall_label(wall.id), house.unframed(model, wall).unwrap_or("nothing stands in it"))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn a_point_on_a_stud_in_the_drawing_of_a_wall_finds_it() {
+        let mut model = ArchModel::default();
+        let wall = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.2);
+        let (start, end, id) = (wall.start, wall.end, wall.id);
+        model.push_wall(wall);
+        model.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, ..Default::default() });
+        let house = HouseFrame::make(&model, None);
+        let stud = house.wall(id).and_then(|members| members.iter().find(|m| m.key.role == MemberRole::Stud)).expect("a stud");
+        let view = ArchView { wall: Some(id), framing: true, ..Default::default() };
+        let n = (end - start).normalized().perp();
+        let ov = OrthoView::elevation([n.x, n.y]).expect("an elevation");
+        let hull = outline(stud, &ov);
+        let (from, to) = hull.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[0]), b.max(q[0])));
+        let (bottom, top) = hull.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q[1]), b.max(q[1])));
+        let p = Vec2::new((from + to) / 2.0, (bottom + top) / 2.0);
+        assert_eq!(piece_in_view(&model, &house, &view, p, 0.0), Some(stud.key));
+    }
 }

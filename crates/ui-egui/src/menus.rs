@@ -135,6 +135,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.toggle.toolsets", "Tool Sets", &["Window", "Tool Sets"], Some("Cmd+3")),
     ("ui.panel.properties", "Properties Inspector", &["Window", "Properties Inspector"], Some("Cmd+1")),
     ("ui.panel.layers", "Layers Palette", &["Window", "Layers Palette"], None),
+    ("ui.panel.project", "Project Browser", &["Window", "Project Browser"], None),
     ("archdetect.review", "Detection Review", &["Architecture", "Detect", "Detection Review"], None),
     ("material.editor", "Material Editor", &[], None),
     ("ui.panel.textstyles", "Text Style Manager", &["Window", "Text Style Manager"], None),
@@ -148,6 +149,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.animations", "Animation Effects", &[], None),
     ("ui.toggle.toolbar", "Tool Bar", &["Window", "Tool Bar"], None),
     ("ui.toggle.filetabs", "File Tab", &["Window", "File Tab"], None),
+    ("ui.toggle.editbar", "Edit Toolbar", &["Window", "Edit Toolbar"], None),
+    ("ui.editbar.focus", "Go to Edit Toolbar", &["Window", "Go to Edit Toolbar"], Some("F6")),
     ("ui.toggle.statusbar", "Status Bar", &["Window", "Status Bar"], None),
     ("ui.toggle.cmdline", "Command Line", &["Window", "Command Line"], Some("Cmd+9")),
     ("ui.show3d", "3D View", &["View", "3D View"], None),
@@ -193,6 +196,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.dialog.language", "Interface Language", &["Edit", "Interface Language"], None),
     ("ui.dialog.find", "Find and Replace", &[], Some("Cmd+F")),
     ("ui.shortcuts", "Keyboard Shortcuts...", &["Tools", "Customize", "Keyboard Shortcuts..."], None),
+    ("ui.dialog.toolbars", "Customize Toolbars...", &["Tools", "Customize", "Toolbars..."], None),
+    ("ui.toolbars", "Toolbars", &[], None),
     ("ui.language", "Language", &[], None),
     ("ui.noop", "", &[], None),
     ("workspace.catalog", "Workspace Catalog", &[], None),
@@ -245,14 +250,23 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     if id == "ui.maximize" {
         return Some(crate::docking::maximize(app, params));
     }
+    // The bar takes the keyboard: the first enabled button of the plan's bar, or of the 3D pane's.
+    if id == "ui.editbar.focus" {
+        crate::edit_bar::focus_app(app);
+        return Some(Ok(Value::Null));
+    }
     match id {
         "workspace" => return Some(crate::workspaces::command(app, params)),
         "ui.workspace.home" => return Some(crate::workspaces::switch(app, crate::workspaces::WorkspaceKind::HomeDesign)),
         "ui.workspace.drafting" => return Some(crate::workspaces::switch(app, crate::workspaces::WorkspaceKind::Drafting)),
         _ => {}
     }
-    if matches!(id, "ui.panel.properties" | "ui.panel.layers") {
-        let panel = if id == "ui.panel.properties" { "properties" } else { "layers" };
+    if matches!(id, "ui.panel.properties" | "ui.panel.layers" | "ui.panel.project") {
+        let panel = match id {
+            "ui.panel.properties" => "properties",
+            "ui.panel.project" => "project",
+            _ => "layers",
+        };
         return Some(crate::docking::command(app, false, &json!({"operation":"open", "panel":panel})));
     }
     // The material editor opens in the Library panel for the named or selected user material, or a new one.
@@ -411,6 +425,10 @@ fn run_ui_toggle_command(app: &mut CadApp, id: &str, params: &Value) -> Option<R
         }
         "ui.toggle.filetabs" => {
             toggle(&mut app.ui.show_file_tabs, params);
+            Ok(Value::Null)
+        }
+        "ui.toggle.editbar" => {
+            toggle(&mut app.ui.show_edit_bar, params);
             Ok(Value::Null)
         }
         "ui.toggle.statusbar" => {
@@ -843,7 +861,8 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         | "ui.dialog.qselect"
         | "ui.dialog.parameters"
         | "ui.dialog.sampleplans"
-        | "ui.dialog.find" => {
+        | "ui.dialog.find"
+        | "ui.dialog.toolbars" => {
             app.ui.dialog = Some(id.trim_start_matches("ui.dialog.").to_string());
             Ok(Value::Null)
         }
@@ -860,6 +879,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             app.quit_requested = true;
             Ok(Value::Null)
         }
+        "ui.toolbars" => crate::toolbars::command(app, params),
         "ui.noop" => Ok(Value::Null),
         "workspace.catalog" => Ok(architecture_catalog_json(app)),
         // From a menu or typed, closing asks about unsaved changes; JSON calls close without asking.
@@ -1411,6 +1431,7 @@ pub(crate) fn builtin_shortcuts() -> Vec<(egui::KeyboardShortcut, &'static str)>
         (sc(Modifiers::NONE, Key::F2), "ui.toggle.history"),
         (sc(Modifiers::NONE, Key::F3), "osnap"),
         (sc(Modifiers::NONE, Key::F5), "isoplane"),
+        (sc(Modifiers::NONE, Key::F6), "ui.editbar.focus"),
         (sc(cmd, Key::E), "isoplane"),
         (sc(Modifiers::NONE, Key::F7), "grid"),
         (sc(Modifiers::NONE, Key::F8), "ortho"),

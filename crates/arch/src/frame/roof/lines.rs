@@ -410,3 +410,59 @@ fn border<'a>(slopes: &'a [Slope], me: &'a Beam, e: Vec2) -> impl Iterator<Item 
         side.outer && crate::poly::point_segment_dist(e, side.a, side.b) < ONE_CORNER + me.size.width && side.dir().perp().dot(away) > 0.05
     })
 }
+
+/// A beam cut at the dormer holes of the slopes it lies on: the parts that stand
+/// outside every hole, each with its own ring. A knee (purlin) over a bent roof
+/// runs along a bend, and a dormer in its way would otherwise take it through
+/// the hole with it.
+pub(super) fn cut_at_holes(beams: &[Beam], slopes: &[Slope], holes: &[(usize, Vec<Vec2>)]) -> Vec<Beam> {
+    let mut out = Vec::with_capacity(beams.len());
+    for b in beams {
+        let rings: Vec<&[Vec2]> = holes
+            .iter()
+            .filter(|(k, _)| b.slopes.iter().any(|s| slopes.get(*s).is_some_and(|s| s.planes.contains(k))))
+            .map(|(_, h)| h.as_slice())
+            .collect();
+        if rings.is_empty() {
+            out.push(b.clone());
+            continue;
+        }
+        let (d, len) = (b.dir(), b.a.dist(b.b));
+        let mut cuts = vec![0.0, 1.0];
+        for ring in &rings {
+            for (a, c) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let e = *c - *a;
+                let (den, t) = (d.cross(e), (*a - b.a).cross(e));
+                if den.abs() > 1e-12 {
+                    let s = t / (den * len);
+                    // The crossing must lie on the hole's edge, not on its extension.
+                    let u = (b.a + d * (len * s) - *a).dot(e) / e.len().powi(2);
+                    if (0.0..1.0).contains(&s) && (0.0..=1.0).contains(&u) {
+                        cuts.push(s);
+                    }
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        let half = b.size.width / 2.0;
+        let n = d.perp() * half;
+        for pair in cuts.windows(2) {
+            let (t0, t1) = (pair[0], pair[1]);
+            if t1 - t0 < 1e-9 {
+                continue;
+            }
+            let mid = b.a + d * (b.a.dist(b.b) * (t0 + t1) / 2.0);
+            if rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, mid)) {
+                continue;
+            }
+            let (from, to) = (b.a + d * (b.a.dist(b.b) * t0), b.a + d * (b.a.dist(b.b) * t1));
+            if from.dist(to) < 0.15 {
+                // SHORTEST: the least rafter there is (m)
+                continue;
+            }
+            out.push(Beam { a: from, b: to, ring: vec![from - n, to - n, to + n, from + n], ..b.clone() });
+        }
+    }
+    out
+}

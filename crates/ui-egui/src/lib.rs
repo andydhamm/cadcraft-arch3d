@@ -43,12 +43,19 @@ pub mod docking;
 mod drawing_fonts;
 /// The one table of what can be done with what is selected (phase 35).
 pub(crate) mod edit_actions;
+pub mod edit_bar;
 pub mod fault;
 pub mod floor_control;
 pub mod framework;
 pub mod picture;
+/// The project browser panel (phase 36).
+mod project_browser;
+/// The pictures the project browser shows beside its items (phase 36).
+mod project_pictures;
 pub mod qleaderdlg;
 pub mod tool_search;
+/// The user's toolbars and their window (phase 36).
+mod toolbars;
 // The Find and Replace window behind the FIND command.
 pub mod arraydlg;
 pub mod finddlg;
@@ -58,6 +65,7 @@ mod mtext_editor;
 mod panel_state;
 mod renamedlg;
 pub mod spacemouse;
+mod stand_in;
 pub mod switch;
 mod tab_wheel;
 // The Edit Text window, opened from the shortcut menu's Edit Text entry.
@@ -170,12 +178,18 @@ pub struct UiState {
     /// The Library panel's state.
     #[serde(skip)]
     pub library: library_panel::State,
+    /// The user's toolbars (phase 36). Not saved with the workspace: only what differs from the
+    /// program's bars is stored, in the settings file.
+    #[serde(skip)]
+    pub(crate) toolbars: toolbars::Bars,
 
     pub interface_language: i18n::Preference,
     pub show_toolsets: bool,
     pub show_palettes: bool,
     pub show_toolbar: bool,
     pub show_file_tabs: bool,
+    /// Whether the edit toolbar lies over the bottom of the plan and the 3D view.
+    pub show_edit_bar: bool,
     pub show_status_bar: bool,
     pub show_command_line: bool,
     pub show_viewcube: bool,
@@ -286,12 +300,14 @@ impl Default for UiState {
             archdetect_note: String::new(),
             archdetect_rect: None,
             library: Default::default(),
+            toolbars: Default::default(),
 
             interface_language: i18n::Preference::default(),
             show_toolsets: true,
             show_palettes: true,
             show_toolbar: true,
             show_file_tabs: true,
+            show_edit_bar: true,
             show_status_bar: true,
             show_command_line: true,
             show_viewcube: true,
@@ -462,10 +478,14 @@ pub struct CadApp {
     pub opening: opening::Opening,
     /// The electrical tools armed in the plan and the 3D pane.
     pub electrical: electrical_tools::ElectricalTools,
+    /// What the edit toolbar drew last in each pane, and the place clicked last ([`edit_bar`]).
+    pub(crate) edit_bar: edit_bar::EditBar,
     /// The Save As dialog's choices while it is open ([`saveas`]).
     pub saveas: Option<saveas::SaveAsState>,
     /// LISP files named at launch that wait for the drawings being read ([`Self::open_lisp_files_after_reads`]).
     launch_lisp: LaunchLisp,
+    /// The blank drawing standing in for files being read at launch ([`Self::mark_stand_in`]).
+    stand_in: Option<stand_in::StandIn>,
     pub integrated_titlebar: bool,
     /// Both frames of Use system title bar, where it applies ([`title_bar::TitleBar`]).
     title_bar: Option<title_bar::TitleBar>,
@@ -553,6 +573,10 @@ pub struct CadApp {
     pub catalogs: catalogs::State,
     /// What the Wall Types window shows.
     pub wall_types: wall_types::State,
+    /// The project browser panel's state (phase 36). Not saved.
+    pub(crate) project: project_browser::State,
+    /// The Customize Toolbars window while it is open (phase 36). Not saved.
+    pub(crate) toolbar_dialog: toolbars::dialog::State,
     /// The picture being rendered ([`picture`]).
     pub picture: picture::State,
     /// The loss the user last agreed to, so saving again doesn't ask again ([`save_loss`]).
@@ -678,8 +702,10 @@ impl CadApp {
             preview_generation: 0,
             opening: opening::Opening::default(),
             electrical: electrical_tools::ElectricalTools::default(),
+            edit_bar: edit_bar::EditBar::default(),
             saveas: None,
             launch_lisp: LaunchLisp::default(),
+            stand_in: None,
             integrated_titlebar: false,
             title_bar: None,
             control_rx: None,
@@ -723,6 +749,8 @@ impl CadApp {
             save_loss: None,
             catalogs: catalogs::State::default(),
             wall_types: wall_types::State::default(),
+            project: Default::default(),
+            toolbar_dialog: Default::default(),
             picture: picture::State::default(),
             save_loss_accepted: None,
             save_changed: None,
@@ -1413,7 +1441,7 @@ impl CadApp {
     /// A file leaves the queue when it is tried; while a routine runs (one of the files may wait
     /// for input) the rest stay queued, and the next [`Self::finish_opening`] goes on. They also
     /// stay queued while another drawing than their target is active with a command running, since
-    /// switching back would end it.
+    /// switching back would end it, and while a running command puts off the target's startup files.
     fn load_pending_lisp(&mut self) {
         if self.opening.busy() || self.launch_lisp.files.is_empty() || self.session.lisp_running() {
             return;
@@ -1430,17 +1458,25 @@ impl CadApp {
                     return;
                 }
             }
+            // The drawing selected is the target from here on: its startup files may make another.
+            self.launch_lisp.target = self.session.state().ok().map(|s| s.uid);
         }
         // The drawing's startup files come first, as they do before a routine of the first frame.
         self.session.lisp_tick();
-        if !started {
+        // With no launch drawing, the files go into the one the startup files leave active.
+        if self.launch_lisp.target.is_none() {
             self.launch_lisp.target = self.session.state().ok().map(|s| s.uid);
         }
-        let mut first = !started;
+        // Startup files put off by a running command still come first: the queue waits with them.
+        if self.launch_lisp.target.is_some_and(|uid| self.session.lisp_startup_pending(uid)) {
+            return;
+        }
+        let mut first = !started && self.launch_lisp.drawings.is_empty();
         while !self.session.lisp_running() && !self.launch_lisp.files.is_empty() {
             // The startup files above, or a file as it loaded, may have switched or closed drawings:
-            // every file but the launch's very first (whose target was just taken) goes into the
-            // target again, waits while a command runs elsewhere, or is not loaded once it is closed.
+            // every file but the very first of a launch without a drawing (whose target was just
+            // taken) goes into the target again, waits while a command runs elsewhere, or is not
+            // loaded once it is closed.
             if !first {
                 match self.select_launch_drawing() {
                     Some(true) => {}
@@ -1474,7 +1510,7 @@ impl CadApp {
     /// tried in, and before that the first drawing the launch named that is open. False when it is
     /// not open (it failed, was cancelled, or was closed since): `None`. `Some(false)` when another
     /// drawing is active and a command is running there, since the switch would end that command:
-    /// the caller waits and tries again. A command left running in the target itself does not wait.
+    /// the caller waits and tries again. A command left running in the target itself does not stop the switch.
     fn select_launch_drawing(&mut self) -> Option<bool> {
         let docs = &self.session.docs;
         let target = match self.launch_lisp.target {
@@ -1514,8 +1550,13 @@ impl CadApp {
         let unattended = self.opening.unattended_paths();
         for (path, outcome) in self.opening.poll() {
             self.opening.unattended = unattended.contains(&path);
+            // Asked before anything below changes what is active.
+            let spare = self.unused_stand_in(&path);
             // A drawing may have been opened or saved at this path while the read was pending.
             if self.select_open_drawing(&path) {
+                if let Some(uid) = spare {
+                    self.close_stand_in(uid);
+                }
                 continue;
             }
             // A recent file that is gone can never be opened again: drop it from the list. A path
@@ -1531,9 +1572,15 @@ impl CadApp {
             if let Err(e) = &r {
                 self.session.echo(e.clone());
             }
+            let read = r.is_ok();
             self.opened(r);
+            // After `opened`, which finds the new drawing by its index.
+            if let Some(uid) = spare.filter(|_| read) {
+                self.close_stand_in(uid);
+            }
         }
         self.opening.unattended = false;
+        self.forget_stand_in_once_read();
         self.load_pending_lisp();
     }
 
@@ -1547,6 +1594,7 @@ impl CadApp {
         }
         let cancelled = self.opening.cancel_all();
         let Some(first) = cancelled.first() else { return false };
+        self.forget_stand_in_once_read();
         let name = |p: &Path| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().to_string();
         for p in &cancelled {
             self.session.echo(crate::tf!("Open cancelled: {file}", file = name(p)));
@@ -2023,6 +2071,7 @@ impl CadApp {
     /// Input-derived work, once per layout frame.
     fn ui_input(&mut self, ctx: &egui::Context) {
         menus::alt_shows_menu_bar(self, ctx);
+        project_browser::take_keys(self, ctx);
         menus::shortcuts(self, ctx);
         self.zoom_keys(ctx, egui::ViewportId::ROOT);
         #[cfg(not(target_arch = "wasm32"))]

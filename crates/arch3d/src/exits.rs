@@ -421,6 +421,87 @@ mod tests {
         }
     }
 
+    /// Two corner windows give two exits that meet at the corner: light comes out of both walls,
+    /// and not below the sill.
+    #[test]
+    fn corner_windows_have_two_exits_that_meet() {
+        use cadcraft_doc::arch::{CornerWindow, WallEnd};
+        let mut m = ArchModel { levels: vec![Level::default()], ..Default::default() };
+        m.walls = vec![
+            Wall {
+                id: ArchId(0),
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: true,
+                ..Default::default()
+            },
+            Wall {
+                id: ArchId(1),
+                start: Vec2::new(10.0, 0.0),
+                end: Vec2::new(10.0, 8.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: true,
+                ..Default::default()
+            },
+            Wall {
+                id: ArchId(2),
+                start: Vec2::new(10.0, 8.0),
+                end: Vec2::new(0.0, 8.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: true,
+                ..Default::default()
+            },
+            Wall {
+                id: ArchId(3),
+                start: Vec2::new(0.0, 8.0),
+                end: Vec2::new(0.0, 0.0),
+                thickness: 0.2,
+                height: 2.7,
+                exterior: true,
+                ..Default::default()
+            },
+        ];
+        m.rooms = vec![Room {
+            id: ArchId(0),
+            polygon: vec![Vec2::new(0.1, 0.1), Vec2::new(9.9, 0.1), Vec2::new(9.9, 7.9), Vec2::new(0.1, 7.9)],
+            ..Default::default()
+        }];
+        let mut a = Opening {
+            id: ArchId(0),
+            host: ArchId(0),
+            offset: 9.4,
+            width: 1.2,
+            height: 1.2,
+            sill: 0.9,
+            kind: OpeningKind::Window,
+            corner: Some(Box::new(CornerWindow { other: ArchId(1), end: WallEnd::End, post: 0.0, ..Default::default() })),
+            ..Default::default()
+        };
+        let mut b = Opening {
+            id: ArchId(1),
+            host: ArchId(1),
+            offset: 0.6,
+            width: 1.2,
+            height: 1.2,
+            sill: 0.9,
+            kind: OpeningKind::Window,
+            corner: Some(Box::new(CornerWindow { other: ArchId(0), end: WallEnd::Start, post: 0.0, ..Default::default() })),
+            ..Default::default()
+        };
+        a.style = "slider".into();
+        b.style = "slider".into();
+        m.openings = vec![a, b];
+        let found = exits(&m);
+        assert!(found.len() >= 2, "two exits for the corner pair: {found:?}");
+        assert!(out(&m, [9.0, 1.0, 1.5], [11.0, -2.0, 1.5]), "out through the south window: {found:?}");
+        assert!(out(&m, [9.0, 1.0, 1.5], [12.0, 1.5, 1.5]), "out through the east window: {found:?}");
+        assert!(!out(&m, [9.0, 1.0, 0.5], [11.0, -2.0, 0.5]), "below the sill");
+    }
+
     /// An open doorway has its exit on the outer face of the wall.
     #[test]
     fn an_opening_without_glass_ends_at_the_wall() {

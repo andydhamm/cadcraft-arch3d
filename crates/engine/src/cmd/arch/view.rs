@@ -378,8 +378,57 @@ fn run_camera_orbit(s: &mut Session, params: &Value) -> Result<Value, EngineErro
     store_camera(s, cam)
 }
 
-/// `camera.edit`: apply pose and look keys to the live camera, then save the live camera.
+/// `camera.edit`: give the camera another name, apply pose and look keys to it, or both.
 fn run_camera_edit(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+    const CMD: &str = "camera.edit";
+    let Some(asked) = params.get("rename").filter(|v| !v.is_null()) else { return edit_camera(s, params) };
+    let old = target_camera(CMD, s, params)?;
+    let new = asked.as_str().map(str::trim).filter(|n| !n.is_empty());
+    let new = new.ok_or_else(|| bad(CMD, "`rename` must be a name that is not empty"))?;
+    let arch = &s.doc()?.arch;
+    if arch.camera_by_name(&old).is_none() {
+        return Err(bad(CMD, format!("no camera named `{old}`")));
+    }
+    if arch.cameras.iter().any(|c| c.name != old && c.name.eq_ignore_ascii_case(new)) {
+        return Err(bad(CMD, format!("`rename`: there is a camera `{new}` already")));
+    }
+    let more = |k: &&str| params.get(*k).is_some_and(|v| !v.is_null());
+    if POSE_KEYS.iter().chain(LOOK_KEYS).chain(PICTURE_KEYS.iter()).any(more) {
+        edit_camera(s, params)?;
+    }
+    let new = new.to_string();
+    let doc = s.doc_mut()?;
+    rename_camera(&mut doc.arch, &old, &new);
+    doc.touch_arch();
+    cameras_json(s)
+}
+
+/// Call the camera `old` `new`, with all that knows it by its name: what is saved of it, the sheets that show it and the
+/// view on the screen. Where it stands and looks stays as it is, saved or not.
+fn rename_camera(arch: &mut ArchModel, old: &str, new: &str) {
+    for cam in arch.cameras.iter_mut().filter(|c| c.name == old) {
+        cam.name = new.to_string();
+        if let Some(saved) = cam.saved.as_mut() {
+            saved.name = new.to_string();
+        }
+    }
+    if arch.active_camera.as_deref() == Some(old) {
+        arch.active_camera = Some(new.to_string());
+    }
+    for view in arch.sheets.iter_mut().flat_map(|s| &mut s.views) {
+        if let cadcraft_doc::arch::SheetSource::Camera { name, .. } = &mut view.source
+            && name == old
+        {
+            *name = new.to_string();
+            if let Some(taken) = view.taken.as_mut() {
+                taken.name = new.to_string();
+            }
+        }
+    }
+}
+
+/// Apply pose and look keys to the live camera, then save the live camera.
+fn edit_camera(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "camera.edit";
     let name = target_camera(CMD, s, params)?;
     let viewed = POSE_KEYS.iter().chain(LOOK_KEYS).any(|k| params.get(*k).is_some());

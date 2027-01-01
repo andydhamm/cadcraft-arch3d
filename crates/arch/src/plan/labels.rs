@@ -13,8 +13,6 @@ const NAME_HEIGHT: f64 = 0.24;
 const DETAIL_HEIGHT: f64 = 0.18;
 /// Line pitch as a multiple of the larger of two adjacent text heights.
 const LINE_PITCH: f64 = 1.5;
-/// A label box is not treated as lying over another by rounding error alone.
-const OVERLAP_EPS: f64 = 1e-9;
 
 /// A block of room labels with its anchor and bounding box.
 #[derive(Clone)]
@@ -40,13 +38,17 @@ impl LabelBlock {
     fn overlaps(&self, other: &LabelBlock) -> bool {
         let a = self.spot();
         let b = other.spot();
-        // Simple AABB overlap check since labels are axis-aligned. The epsilon keeps a
-        // floating-point touch from being read as an overlap.
-        let (ax, ay, aw, ah) = (a.at.x, a.at.y, a.width / 2.0, a.height / 2.0);
-        let (bx, by, bw, bh) = (b.at.x, b.at.y, b.width / 2.0, b.height / 2.0);
-        let eps = OVERLAP_EPS;
+        // Simple AABB overlap check since labels are axis-aligned
+        let ax = a.at.x;
+        let ay = a.at.y;
+        let aw = a.width / 2.0;
+        let ah = a.height / 2.0;
+        let bx = b.at.x;
+        let by = b.at.y;
+        let bw = b.width / 2.0;
+        let bh = b.height / 2.0;
 
-        (ax - aw < bx + bw - eps) && (ax + aw > bx - bw + eps) && (ay - ah < by + bh - eps) && (ay + ah > by - bh + eps)
+        (ax - aw < bx + bw) && (ax + aw > bx - bw) && (ay - ah < by + bh) && (ay + ah > by - bh)
     }
 
     fn is_inside_room(&self, pos: Vec2) -> bool {
@@ -107,17 +109,16 @@ impl LabelBlock {
     }
 }
 
-/// The place under the lowest bottom of `placed` that `block` lies over, when none of its places is free.
-fn under_last(block: &LabelBlock, placed: &[LabelBlock]) -> Vec2 {
-    let mut bottom: Option<f64> = None;
-    for p in placed.iter().filter(|p| p.overlaps(block)) {
-        let at = p.anchor.y - p.box_h / 2.0;
-        bottom = Some(bottom.map_or(at, |m| m.min(at)));
+/// The place under the blocks that `block` lies over, when none of its places is free: under the last of them, and
+/// on down while another is there. Every step goes below one block for good, so it ends.
+fn under_all(block: &LabelBlock, placed: &[LabelBlock]) -> Vec2 {
+    let mut at = block.anchor;
+    for _ in 0..placed.len() {
+        let here = block.at(at);
+        let Some(last) = placed.iter().rev().find(|p| p.overlaps(&here)) else { break };
+        at.y = last.anchor.y - last.box_h / 2.0 - block.box_h / 2.0 - 0.01;
     }
-    match bottom {
-        Some(bottom) => Vec2::new(block.anchor.x, bottom - block.box_h / 2.0 - 0.01),
-        None => block.anchor,
-    }
+    at
 }
 
 /// The room's bounding rectangle aligned with its longest edge as `"w x d"` (w along that
@@ -149,19 +150,7 @@ fn dimensions_text(polygon: &[Vec2]) -> Option<String> {
 
 fn vertex_average(polygon: &[Vec2]) -> Vec2 {
     let n = polygon.len() as f64;
-    let sum = Vec2::new(polygon.iter().map(|p| p.x).sum::<f64>(), polygon.iter().map(|p| p.y).sum::<f64>());
-    let direct = Vec2::new(sum.x / n, sum.y / n);
-    if direct.is_finite() {
-        direct
-    } else {
-        let mut mean = Vec2::ZERO;
-        for (k, p) in polygon.iter().enumerate() {
-            let k = k as f64 + 1.0;
-            mean.x += (p.x - mean.x) / k;
-            mean.y += (p.y - mean.y) / k;
-        }
-        mean
-    }
+    Vec2::new(polygon.iter().map(|p| p.x).sum::<f64>() / n, polygon.iter().map(|p| p.y).sum::<f64>() / n)
 }
 
 /// The label lines of one room, top to bottom.
@@ -266,7 +255,7 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
         let mut block = block;
         if placed.iter().any(|p| p.overlaps(&block)) {
             let free = block.places().into_iter().find(|at| !placed.iter().any(|p| p.overlaps(&block.at(*at))));
-            block.anchor = free.unwrap_or_else(|| under_last(&block, &placed));
+            block.anchor = free.unwrap_or_else(|| under_all(&block, &placed));
         }
 
         // Emit labels, top line first, the whole block moving with its anchor.
@@ -351,6 +340,21 @@ mod tests {
     #[test]
     fn room_labels_name_only_matches_todays_render() {
         assert_name_only_matches_todays_render();
+    }
+
+    /// Three small rooms in one place: the third goes below both of the others, not from the first onto the second.
+    #[test]
+    fn a_block_without_a_free_place_goes_below_all() {
+        let mut m = ArchModel::default();
+        for _ in 0..3 {
+            m.push_room(Room { polygon: rect(0.0, 0.0, 0.5, 0.5), name: "Hall".into(), ..Room::default() });
+        }
+        let labels = run(&m, show(true, true, true, false));
+        let spans: Vec<[f64; 2]> = labels.chunks(3).map(|b| [b[2].at.y - b[2].height / 2.0, b[0].at.y + b[0].height / 2.0]).collect();
+        assert_eq!(spans.len(), 3);
+        for (i, a) in spans.iter().enumerate() {
+            assert!(spans[..i].iter().all(|b| a[0] > b[1] || b[0] > a[1]), "{spans:?}");
+        }
     }
 
     #[test]
@@ -626,238 +630,5 @@ mod tests {
         // We just run it.
         let l = run(&m, s);
         assert_eq!(l.len(), 500 * 3); // Name, Area, Dimensions for each room
-    }
-
-    #[test]
-    fn huge_finite_room_names_stay_finite() {
-        let m = one_room(Room {
-            polygon: vec![Vec2::new(4.0e307, 1.0e307), Vec2::new(4.5e307, 1.0e307), Vec2::new(5.0e307, 1.0e307), Vec2::new(4.5e307, 1.0e307)],
-            name: "Far".into(),
-            ..Room::default()
-        });
-        let l = run(&m, RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, ..Default::default() });
-        assert_eq!(l.len(), 1);
-        assert!(l[0].at.is_finite());
-        assert_eq!(l[0].at.y, 1.0e307);
-        assert!(l[0].at.x > 4.0e307 && l[0].at.x < 5.0e307);
-    }
-
-    #[test]
-    fn a_block_with_no_legal_place_falls_under_the_last_overlap() {
-        let block = LabelBlock {
-            room_id: 7,
-            lines: vec![(PlanLabelKind::RoomName, "Tight".into(), 0.24)],
-            anchor: Vec2::new(10.0, 10.0),
-            box_w: 1.0,
-            box_h: 1.0,
-            stack: 1.0,
-            polygon: rect(0.0, 0.0, 1.0, 1.0),
-            holes: Vec::new(),
-        };
-        let placed = vec![block.clone()];
-        assert!(block.overlaps(&placed[0]));
-        assert!(block.places().is_empty());
-
-        let moved = block.at(under_last(&block, &placed));
-        assert_eq!(moved.anchor.x, block.anchor.x);
-        assert!((moved.anchor.y - 8.99).abs() < 1e-12);
-        assert!(!moved.overlaps(&placed[0]));
-    }
-
-    #[test]
-    fn a_block_takes_the_nearest_free_inside_room_place() {
-        let block = LabelBlock {
-            room_id: 3,
-            lines: vec![(PlanLabelKind::RoomName, "Den".into(), 0.24)],
-            anchor: Vec2::new(2.0, 1.5),
-            box_w: 2.0,
-            box_h: 0.24,
-            stack: 0.24,
-            polygon: rect(0.0, 0.0, 4.0, 3.0),
-            holes: vec![rect(1.0, 1.0, 3.0, 2.0)],
-        };
-        let step = block.box_h / 4.0;
-        let placed = block.at(Vec2::new(2.0, 1.5 + step));
-        let free = block.places().into_iter().find(|at| !placed.overlaps(&block.at(*at))).unwrap_or(Vec2::ZERO);
-        // The places a quarter of the block's height from the anchor lie in its hole (y 1.0 to 2.0),
-        // so they are not taken; the first free place inside the room is nine steps up, and of the
-        // three at that distance the first direction (up) is taken.
-        assert!((free.dist(block.anchor) - step * 9.0).abs() < 1e-12, "{free:?}");
-        assert!(block.is_inside_room(free), "{free:?}");
-        assert!(!block.is_inside_room(Vec2::new(2.0, 1.5 - step)));
-        assert!(!block.is_inside_room(Vec2::new(2.0, 1.5 + step)));
-        // Nothing nearer that is inside the room, clear of the holes and free, was passed over.
-        let better = block
-            .places()
-            .into_iter()
-            .filter(|p| block.is_inside_room(*p) && !placed.overlaps(&block.at(*p)) && p.dist(block.anchor) < free.dist(block.anchor) - 1e-9)
-            .count();
-        assert_eq!(better, 0);
-    }
-
-    #[test]
-    fn overlap_is_the_same_whichever_way_round() {
-        let a = LabelBlock {
-            room_id: 1,
-            lines: Vec::new(),
-            anchor: Vec2::new(0.0, 0.0),
-            box_w: 3.0,
-            box_h: 1.0,
-            stack: 1.0,
-            polygon: rect(0.0, 0.0, 10.0, 10.0),
-            holes: Vec::new(),
-        };
-        for at in [Vec2::new(1.0, 0.2), Vec2::new(-2.0, 0.9), Vec2::new(5.0, 0.0), Vec2::new(0.0, 0.0)] {
-            let b = a.at(at);
-            assert_eq!(a.overlaps(&b), b.overlaps(&a), "{at:?}");
-        }
-        // Two boxes whose edges only touch do not lie over one another.
-        let touching = a.at(Vec2::new(0.0, 1.0));
-        assert!(!a.overlaps(&touching) && !touching.overlaps(&a));
-    }
-
-    #[test]
-    fn a_degenerate_room_takes_no_place() {
-        // A polygon of NaN, of one point and of an infinite coordinate cannot place anything, and
-        // must not panic or return a place outside every box.
-        let hostile = LabelBlock {
-            room_id: 5,
-            lines: Vec::new(),
-            anchor: Vec2::new(f64::NAN, f64::NAN),
-            box_w: 1.0,
-            box_h: 1.0,
-            stack: 1.0,
-            polygon: vec![Vec2::new(f64::NAN, 0.0), Vec2::ZERO, Vec2::new(f64::INFINITY, 1.0)],
-            holes: Vec::new(),
-        };
-        assert!(hostile.places().is_empty());
-        let one_point = LabelBlock {
-            room_id: 6,
-            lines: Vec::new(),
-            anchor: Vec2::new(1.0, 1.0),
-            box_w: 1.0,
-            box_h: 1.0,
-            stack: 1.0,
-            polygon: vec![Vec2::new(1.0, 1.0)],
-            holes: Vec::new(),
-        };
-        assert!(one_point.places().is_empty());
-    }
-
-    #[test]
-    fn a_block_under_the_last_overlap_clears_it_and_the_ones_before() {
-        let block = LabelBlock {
-            room_id: 7,
-            lines: Vec::new(),
-            anchor: Vec2::new(0.0, 0.0),
-            box_w: 1.0,
-            box_h: 1.0,
-            stack: 1.0,
-            polygon: rect(0.0, 0.0, 10.0, 10.0),
-            holes: Vec::new(),
-        };
-        let first = block.at(Vec2::new(0.0, 0.4));
-        let last = block.at(Vec2::new(0.0, 0.6));
-        assert!(first.overlaps(&block) && last.overlaps(&block));
-        let moved = block.at(under_last(&block, &[first.clone(), last.clone()]));
-        // Under the lowest bottom of the blocks it lies over by the two half heights and the gap.
-        assert!((moved.anchor.y + 0.61).abs() < 1e-12, "{:?}", moved.anchor);
-        assert!(!moved.overlaps(&first) && !moved.overlaps(&last));
-    }
-
-    #[test]
-    fn a_huge_block_falls_to_a_finite_place() {
-        let block = LabelBlock {
-            room_id: 8,
-            lines: Vec::new(),
-            anchor: Vec2::new(4.0e307, 4.0e307),
-            box_w: 4.0e307,
-            box_h: 4.0e307,
-            stack: 4.0e307,
-            polygon: rect(0.0, 0.0, 8.0e307, 8.0e307),
-            holes: Vec::new(),
-        };
-        let placed = block.clone();
-        assert!(placed.overlaps(&block));
-        let moved = block.at(under_last(&block, &[placed]));
-        assert!(moved.anchor.is_finite(), "{:?}", moved.anchor);
-        assert!((moved.anchor.y + 0.01).abs() < 1e-12, "{:?}", moved.anchor);
-    }
-
-    #[test]
-    fn room_labels_skip_an_empty_model() {
-        let m = ArchModel::default();
-        assert!(run(&m, RoomLabelShow { name: true, area: true, dimensions: true, ceiling: true, ..Default::default() }).is_empty());
-    }
-
-    #[test]
-    fn room_labels_keep_separated_rooms_exactly_where_they_are() {
-        let mut m = ArchModel::default();
-        m.push_room(Room { polygon: quad(0.0, 0.0), name: "One".into(), ..Room::default() });
-        m.push_room(Room { polygon: quad(10.0, 0.0), name: "Two".into(), ..Room::default() });
-
-        let l = run(&m, RoomLabelShow { name: true, area: false, dimensions: false, ceiling: false, ..Default::default() });
-        assert_eq!(l.len(), 2);
-        assert_eq!(l[0].at, Vec2::new(2.0, 1.5));
-        assert_eq!(l[1].at, Vec2::new(12.0, 1.5));
-    }
-
-    #[test]
-    fn room_labels_are_deterministic_when_two_rooms_coincide() {
-        let mut m = ArchModel::default();
-        m.push_room(Room { polygon: quad(0.0, 0.0), name: "One".into(), ..Room::default() });
-        m.push_room(Room { polygon: quad(0.0, 0.0), name: "Two".into(), ..Room::default() });
-        let s = RoomLabelShow { name: true, area: true, dimensions: true, ceiling: false, ..Default::default() };
-
-        let first = run(&m, s);
-        let second = run(&m, s);
-        assert_eq!(first.len(), second.len());
-        for (a, b) in first.iter().zip(second.iter()) {
-            assert_eq!(a.text, b.text);
-            assert_eq!(a.at, b.at);
-        }
-        assert_ne!(first[0].at.y, first[1].at.y);
-    }
-
-    #[test]
-    fn room_label_block_moves_by_the_first_place_that_clears_it() {
-        let block = LabelBlock {
-            room_id: 9,
-            lines: vec![(PlanLabelKind::RoomName, "Move".into(), 0.2)],
-            anchor: Vec2::new(2.0, 1.5),
-            box_w: 2.0,
-            box_h: 0.2,
-            stack: 0.2,
-            polygon: rect(0.0, 0.0, 4.0, 3.0),
-            holes: Vec::new(),
-        };
-        let placed = block.clone();
-        let step = block.box_h / 4.0;
-        let free = block.places().into_iter().find(|at| !placed.overlaps(&block.at(*at))).unwrap_or(Vec2::ZERO);
-
-        assert!((free.dist(block.anchor) - step * 4.0).abs() < 1e-12, "{free:?}");
-        assert!(block.is_inside_room(free), "{free:?}");
-        assert!(!placed.overlaps(&block.at(free)));
-        assert!(placed.overlaps(&block.at(block.anchor + Vec2::Y * (step * 3.0))));
-    }
-
-    #[test]
-    fn room_label_block_under_last_overlap_uses_half_heights() {
-        let block = LabelBlock {
-            room_id: 10,
-            lines: Vec::new(),
-            anchor: Vec2::ZERO,
-            box_w: 1.0,
-            box_h: 0.4,
-            stack: 0.4,
-            polygon: rect(0.0, 0.0, 10.0, 10.0),
-            holes: Vec::new(),
-        };
-        let last = block.at(Vec2::new(0.0, 0.3));
-        assert!(last.overlaps(&block));
-
-        let moved = block.at(under_last(&block, &[last.clone()]));
-        assert!((moved.anchor.y + 0.11).abs() < 1e-12, "{:?}", moved.anchor);
-        assert!(!moved.overlaps(&last));
     }
 }

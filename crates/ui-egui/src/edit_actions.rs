@@ -322,7 +322,14 @@ mod tests {
                         | Icon::Rotate
                         | Icon::Gear
                         | Icon::Import
+                        | Icon::ArchWindow
                         | Icon::ArchRoof
+                        | Icon::ArchShutter
+                        | Icon::ArchWindowBox
+                        | Icon::ArchCorner
+                        | Icon::ArchGutter
+                        | Icon::ArchDormer
+                        | Icon::ArchSkylight
                 ),
                 "{}: icon",
                 action.id
@@ -347,6 +354,36 @@ mod tests {
         cadcraft_doc::arch::arch_handle(id)
     }
 
+    /// A roof offers its gutters and the dormer tools; a dormer can be deleted; a
+    /// window offers the corner join and the take-apart.
+    #[test]
+    fn the_phase_40_details_have_rows_for_their_selection() {
+        let mut s = cadcraft_engine::Session::new();
+        s.execute(
+            "wall",
+            &json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true }),
+        )
+        .expect("a wall");
+        s.execute("roofauto", &json!({ "style": "gable", "pitch": 6 })).expect("a roof");
+        s.execute("window", &json!({ "wall": "w0", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 0.9 })).expect("a window");
+        s.execute("dormer", &json!({ "at": [5.0, 0.8] })).expect("a dormer");
+        let mut app = CadApp::new(s, crate::Services::default());
+        let offered = |app: &mut CadApp, handle: Handle| -> Vec<&'static str> {
+            app.session.set_selection(vec![handle]);
+            actions(&Subject::of(app).expect("a subject")).iter().map(|(a, _)| a.id).collect()
+        };
+        let roof = offered(&mut app, cadcraft_doc::arch::roof_handle(ArchId(0)));
+        for id in ["roofs.gutters", "roofs.dormer", "roofs.skylight"] {
+            assert!(roof.contains(&id), "a roof offers {id}: {roof:?}");
+        }
+        let dormer = offered(&mut app, cadcraft_doc::arch::dormer_handle(ArchId(0)));
+        assert!(dormer.contains(&"roofs.dormerDelete"), "a dormer can be deleted: {dormer:?}");
+        let window = offered(&mut app, cadcraft_doc::arch::opening_handle(ArchId(0)));
+        for id in ["openings.shutters", "openings.windowBox", "openings.corner", "openings.uncorner"] {
+            assert!(window.contains(&id), "a window offers {id}: {window:?}");
+        }
+    }
+
     /// No id is offered twice.
     #[test]
     fn action_ids_are_unique() {
@@ -365,11 +402,12 @@ mod tests {
         let subject = Subject::of(&app).expect("a cabinet is selected");
         let table: Vec<String> = actions(&subject)
             .into_iter()
-            .filter(|(_, does)| !matches!(does, Does::No(_) | Does::Ask { .. }))
+            .filter(|(_, does)| !matches!(does, Does::No(_)))
             .flat_map(|(action, does)| match does {
                 Does::Choose { choices, .. } => {
                     std::iter::once(menu_label(action).to_string()).chain(choices.into_iter().map(|(label, _, _)| label)).collect()
                 }
+                Does::Ask { .. } => vec![context_menu::ask_label(action)],
                 _ => vec![menu_label(action).to_string()],
             })
             .collect();

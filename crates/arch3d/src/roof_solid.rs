@@ -255,7 +255,14 @@ fn strips<'a>(block: &'a RoofBlock, frame: Option<&Bent>, cuts: &[f64]) -> Vec<P
         if e < hi {
             rings = rings.iter().flat_map(|r| part_where(r, |p| e - frame.from(p))).collect();
         }
-        out.extend(rings.into_iter().map(|ring| Part { of: block, ring, holes: Vec::new(), mid: (s + e) / 2.0 }));
+        // A hole is cut out of each strip it lies in, at the strip's own bounds: the
+        // strip's ring less the hole, in as many pieces as the hole cuts it into.
+        out.extend(rings.into_iter().flat_map(|ring| crate::roof_edge::less(&ring, &block.holes)).map(|ring| Part {
+            of: block,
+            ring,
+            holes: Vec::new(),
+            mid: (s + e) / 2.0,
+        }));
     }
     out
 }
@@ -520,6 +527,60 @@ mod tests {
         assert!(crown.into_iter().all(|(_, n)| n[2] > 0.99), "a normal at the crown leans");
         for (q, n) in m.positions.iter().zip(&m.normals) {
             assert!((n.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-4, "{q:?} {n:?}");
+        }
+    }
+
+    #[test]
+    fn a_profiled_plane_takes_a_hole_across_a_bend() {
+        // Slope 2 for the first metre, then 0.5: the hole at y 0.5..2.0 crosses the bend at y = 1.
+        let p = plane(vec![[0.0, 0.0], [1.0, 2.0], [4.0, 3.5]], false);
+        let under = Height::under(&p, 2.4).unwrap();
+        let top = under.thick(p.thickness);
+        let hole = vec![Vec2::new(3.5, 0.5), Vec2::new(5.5, 0.5), Vec2::new(5.5, 2.0), Vec2::new(3.5, 2.0)];
+        let whole = solid(&[RoofBlock::new(p.ring.clone(), under.clone(), top.clone())], "roof", ArchId(1)).unwrap();
+        let cut = solid(&[RoofBlock { holes: vec![hole.clone()], ..RoofBlock::new(p.ring, under, top) }], "roof", ArchId(1)).unwrap();
+        assert!(cut.is_manifold(), "a profiled plane with a hole is closed");
+        assert!(volume(&cut) < volume(&whole) - 0.1, "the hole takes roof out: {} vs {}", volume(&cut), volume(&whole));
+        assert!(
+            cut.positions.iter().any(|q| (f64::from(q[0]) - 3.5).abs() < 1e-4 && (f64::from(q[1]) - 0.5).abs() < 1e-4),
+            "the hole's corner stands in the mesh"
+        );
+    }
+
+    #[test]
+    fn a_hole_across_both_bends_leaves_no_long_sliver() {
+        // Slope 2 then 0.5: the underside bends at y = 1 and the top at y = 0.88, so
+        // the strip between them is narrow. A dormer's hole crosses both bends.
+        let p = plane(vec![[0.0, 0.0], [1.0, 2.0], [4.0, 3.5]], false);
+        let under = Height::under(&p, 2.4).unwrap();
+        let top = under.thick(p.thickness);
+        let hole = vec![
+            Vec2::new(3.8, 0.9),
+            Vec2::new(4.0, 0.96),
+            Vec2::new(4.0, 0.6),
+            Vec2::new(6.0, 0.6),
+            Vec2::new(6.0, 0.96),
+            Vec2::new(6.2, 0.9),
+            Vec2::new(6.2, 1.133),
+            Vec2::new(6.0, 1.193),
+            Vec2::new(5.755, 1.267),
+            Vec2::new(5.0, 1.914),
+            Vec2::new(4.245, 1.267),
+            Vec2::new(4.0, 1.193),
+            Vec2::new(3.8, 1.133),
+        ];
+        let cut = solid(&[RoofBlock { holes: vec![hole], ..RoofBlock::new(p.ring, under, top) }], "roof", ArchId(1)).unwrap();
+        assert!(cut.is_manifold());
+        let p = |i: u32| cut.positions[i as usize].map(f64::from);
+        for t in cut.indices.chunks(3) {
+            let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+            let (ab, ac) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+            let area = 0.5
+                * ((ab[1] * ac[2] - ab[2] * ac[1]).powi(2) + (ab[2] * ac[0] - ab[0] * ac[2]).powi(2) + (ab[0] * ac[1] - ab[1] * ac[0]).powi(2))
+                    .sqrt();
+            let longest =
+                [ab, ac, [c[0] - b[0], c[1] - b[1], c[2] - b[2]]].iter().map(|v| v.iter().map(|x| x * x).sum::<f64>().sqrt()).fold(0.0, f64::max);
+            assert!(!(longest > 1.0 && area < 0.01), "a long thin triangle {a:?} {b:?} {c:?} (area {area})");
         }
     }
 

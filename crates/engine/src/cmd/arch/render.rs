@@ -147,18 +147,26 @@ pub struct IlluminanceRequest<'a> {
     pub look: Look,
     /// An explicit toward-sun direction (drawing space) from the look; `None` = see `sun`.
     pub sun_dir: Option<[f64; 3]>,
+    /// Threads for the probes method (phase 41); 0 asks for as many as the machine has, up to 8.
+    pub threads: usize,
 }
 
 impl<'a> IlluminanceRequest<'a> {
     /// Build a request. Each probe is a `(point, normal)` pair.
     pub fn new(drawing: &'a Drawing, probes: Vec<[[f64; 3]; 2]>, sun: SunChoice, path: PathParams) -> Self {
-        Self { drawing, probes, sun, path, look: Look::default(), sun_dir: None }
+        Self { drawing, probes, sun, path, look: Look::default(), sun_dir: None, threads: 0 }
     }
 
     /// The same request with a look and its explicit sun direction (phase 19).
     pub fn with_look(mut self, look: Look, sun_dir: Option<[f64; 3]>) -> Self {
         self.look = look;
         self.sun_dir = sun_dir;
+        self
+    }
+
+    /// The same request with threads for the probes method.
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
         self
     }
 
@@ -300,6 +308,9 @@ pub struct RenderHooks {
     /// Path-traced illuminance (phase 11): the reply JSON (`p11-cli-render-path`) or an error;
     /// `None` = `illuminance {"method":"path"}` is refused.
     pub illuminance: Option<fn(&IlluminanceRequest) -> Result<Value, String>>,
+    /// Irradiance probes (phase 41): the reply JSON (the whole light at the point, plus the
+    /// seconds and the ray/probe/room counts); `None` = `illuminance {"method":"probes"}` is refused.
+    pub probes: Option<fn(&IlluminanceRequest) -> Result<Value, String>>,
     /// The learned denoiser's weights and whether it can run (phase 22): `{models, available,
     /// reason}`; `None` = `denoiser.info` says no renderer is installed.
     pub denoiser_info: Option<fn() -> Result<Value, String>>,
@@ -308,7 +319,7 @@ pub struct RenderHooks {
 impl RenderHooks {
     /// The renderer's two entry points.
     pub fn new(render: fn(&RenderRequest) -> Result<Value, String>, stats: fn() -> RenderStats) -> Self {
-        Self { render, stats, illuminance: None, denoiser_info: None }
+        Self { render, stats, illuminance: None, probes: None, denoiser_info: None }
     }
 
     /// The same hooks with the report behind `denoiser.info` (phase 22).
@@ -320,6 +331,12 @@ impl RenderHooks {
     /// The same hooks with a path-traced illuminance (phase 11).
     pub fn with_illuminance(mut self, f: fn(&IlluminanceRequest) -> Result<Value, String>) -> Self {
         self.illuminance = Some(f);
+        self
+    }
+
+    /// The same hooks with an irradiance-probes illuminance (phase 41).
+    pub fn with_probes(mut self, f: fn(&IlluminanceRequest) -> Result<Value, String>) -> Self {
+        self.probes = Some(f);
         self
     }
 }

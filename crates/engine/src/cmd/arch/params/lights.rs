@@ -60,9 +60,10 @@ pub(super) const TABLES: &[ParamTable] = &[
             &[
                 must("at", "[x,y,z]", "place"),
                 may("normal", "[x,y,z]", "the way the surface faces, default up"),
-                may("method", "\"direct\"|\"path\"", "way of computing"),
+                may("method", "\"direct\"|\"path\"|\"probes\"", "way of computing"),
                 may("bounces", "0..32", "light bounces"),
                 may("seed", "0..4294967295", "random seed"),
+                may("threads", "0..8", "threads for method probes (0 = as many as the machine has, up to 8)"),
                 may("sky", "bool", "").of(&[SKY]),
                 may("spp", "n", "samples per pixel"),
                 may("denoise", "bool", "smooth the noise out"),

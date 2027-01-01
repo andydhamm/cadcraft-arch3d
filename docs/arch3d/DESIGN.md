@@ -459,7 +459,8 @@ Phase-1 house, walls 2.4, 6/12 gable roof with gables on x = 0 and x = 10 (under
 
 17/17 checks on the swarm's record (2026-11-15, again after the `p19t` round); the lead did not re-run them. 81 merges: 19 planned packages as 40 segments, fix rounds `p19f` to `p19t` (36 segments), `p18i-showcase-phase18` and four upstream syncs. Checks planned at 7de67d3fa and revised twice (2e7bf6d00, a6e011a69). Decisions 62–68 came out of it.
 
-- **The look** (decision 62): technique (standard, path, clay, technical; photoreal since phase 22), exposure (auto or EV100), tone map, sun (`SunLook`: on, lux, shadows, a named angle or azimuth and elevation), sky (`SkyLook`: on, turbidity, stars, `MoonLook` 0.25 lx), light set, cutaway, clip box, near clip, `windowStops` (decision 168). `look {…}` edits the drawing's look; `sunangle` stores named angles; `render`, `illuminance` and `pick3d` take the same keys as one-off overrides. A render reply echoes its look, its `finalMode` and how many objects a filter hid.
+- **The look** (decision 62): technique (standard, path, clay, technical; photoreal since phase 22), exposure (auto or EV100), tone map, sun (`SunLook`: on, lux, shadows, a named angle or azimuth and elevation), sky (`SkyLook`: on, turbidity, stars, `MoonLook` 0.25 lx), light set, cutaway, clip box, near clip, `windowStops` (decision 168), `bounceLight` (phase 41, C2). `look {…}` edits the drawing's look; `sunangle` stores named angles; `render`, `illuminance` and `pick3d` take the same keys as one-off overrides. A render reply echoes its look, its `finalMode` and how many objects a filter hid.
+- **Bounce light in the shaded picture** (phase 41, C2): `bounceLight` (on by default, saved only when off) makes the shaded styles read the irradiance-probe grids C1 solved, through binding 7 of the lit pipelines, instead of the flat room share. The grids hold only what came from the sky through a window or bounced; the sun and the lamps stay direct terms, so nothing is counted twice. `shaders/probe_grid.wgsl` blends the eight probes exactly as `RoomGrid::interpolate` (a test runs both), stepped 5 cm along the normal, own room only, and the auto-exposure meter reads the same grids (`LitFrame.grids`; `Offscreen::probe_grids` keeps the last ones by `probes::scene_key` and `light_key`). A probe in no room, or shut in a cupboard (`shut_in`), is filled with the mean of its neighbours, so no step shows where one is missing. The sun that falls in through a window is sought from the window (`patches`) and lights the probes like lamps; among a probe's 512 directions such a patch was hit or missed, which made blotches. Rays to a lamp end 3 cm short of it, as a lamp in a ceiling lies level with the slab above. A cutaway's picture has the light of the whole building. The window does not read the grids yet (C3). Clay, the drawing styles, hidden-line, technical, glass-house and the outdoors do not move. A sun map is built for the default sun when the grids are on, but shadows indoors only.
 - **Exposure and physical light** (decision 63): linear value = luminance × 1/(1.2 · 2^EV100), then ACES (default), Hable or none. Auto: 0.18 / log-average luminance, clamped. The lit raster is physical: sun and fixtures in lux, ambient from the environment's SH or a night stand-in. The sun: lux on a facing surface (default 100,000), cast shadows on or off, off altogether.
 - **Sky, moon and HDRI** (decision 64): `arch3d::sky` (Preetham's closed form, a twilight fade from 0° to −6°, night with a moon and optional stars). `arch::hdr` reads Radiance RGBE; HDR images are stored in the drawing (at most 1024 × 512 each, 4 images, 8 MiB, pruned; the detail of a finer source is a picture file, decision 164). `backdrop {kind: sky}` and `backdrop {kind: hdri, item, intensity, rotation, horizon}`. `render3d::Environment`: equirect, linear nits; the path tracer samples it by importance with MIS, the raster uses 9 SH coefficients. The CC-0 HDRI is library item `polyhaven:kloofendal-puresky`, with its rows in `ATTRIBUTION.md`.
 - **Ground to the horizon** (decision 65): `Scene3d.horizon`, part `horizon`.
@@ -1574,3 +1575,114 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   (`*VARIES*` when they do not read alike), and the edit table's Status submenu runs the same
   one `arch.status` call. The row shows what the object reads as, so an opening follows its
   wall until No mark takes its own mark away again.
+
+## Phase 40: house details (B1: shutters)
+
+- **One optional part of an opening** (`Opening::shutters`, `crates/doc/src/arch/shutters.rs`):
+  kind (louvred, panelled, board and batten), width (`None` is half the opening's width), material
+  and hardware, left out of the file when not set, so a house without shutters saves the same bytes.
+  `validate` drops an unusable pair on load with a message, and drops one on a kind that is not a
+  window or a door.
+- **Where they stand** (`crates/arch/src/shutters.rs`): beside the frame's outer edge (or the
+  casing's, or the dressed boards' on the outside face), 5 mm off the outer surface of the covering
+  — the wall type's outer face for the part covering the sill, plus any wall trim — and 0.04 m deep.
+  Which side is outside comes from the building (`outer_side`), never from the wall's direction.
+  `opening.edit` refuses a pair that runs into a neighbour's frame or shutters (naming the neighbour
+  and the missing metres), past the wall's end, or on an inside door, a garage door, a projecting
+  or shaped-top window, or a curved wall; a new frame beside shutters is refused the same way.
+- **Built once, seen everywhere**: `crates/arch3d/src/shutters.rs` makes the leaves (slats, recessed
+  panels, boards with battens, hinges and a holdback), the plan symbol draws their footprints, the
+  elevation draws them from the 3D, the window schedule has a `shutters` column, and IFC writes one
+  `IfcShadingDevice` (`.SHUTTER.`) per leaf with `Pset_ShadingDeviceCommon` (Status, `IsExternal`)
+  and a `CADCraft_Shutter` set for kind, material, width and hardware. The status of phase 39
+  follows the opening, so shutters on a demolished wall leave with it. Placing or moving an opening
+  into a shutter, and a `wall.split` or `arch.wall.stretch` that would leave a shutter without
+  wall, is refused naming the shutter and the missing metres.
+
+## Phase 40: house details (B2: window boxes)
+
+- **One optional part of an opening** (`Opening::window_box`, `crates/doc/src/arch/window_box.rs`):
+  width (`None` is as wide as the frame), depth and height (0.2 each when not given), material and
+  plants (a library item, its symbol key and a count, default 5), left out of the file when not
+  set. `validate` drops an unusable box on load with a message, and drops one that is not on a
+  window.
+- **Where it stands** (`crates/arch/src/window_box.rs`): under the sill on the wall's outside
+  face, its back on the outer surface of the covering, its top at the sill's underside (0.02 under
+  the sill, or the dressed sill board's bottom). Two brackets under 1.5 m, three over. With
+  shutters the box ends where they begin: no wider than the frame. `opening.edit` refuses a box on
+  a door, a projecting window, a sill too low for its height, past the wall's end or into a
+  neighbour's frame; a `wall.split` or `arch.wall.stretch` that would leave a box without wall is
+  refused the same way.
+- **Plants belong to the box** (`crates/arch3d/src/window_box.rs`): copies of one library model,
+  placed as furnishings would be (same symbol placement, scaled to 0.13 × 0.13 × 0.26, feet 3 cm
+  under the rim, inside the box's depth) but owned by the window — not furnishings and not ground
+  plants, so they move and go with it. The symbol is shared through the drawing's symbols and
+  kept by `drop_unused_symbols` and `leave_out_models` while a box uses it. IFC4 has no class for
+  a planter, so IFC writes one `IfcBuildingElementProxy` per box with a `CADCraft_WindowBox` set.
+  The plan symbol draws the box's footprint, the elevation draws it from the 3D, and the window
+  schedule has a `windowBox` column (`5 × <item>`, or `box`).
+
+## Phase 40: house details (B3: gutters that meet at outside corners)
+
+- **One sweep per chain** (`crates/arch3d/src/roof_trim.rs::push_gutters`): eaves that meet at a
+  corner are swept as one chain, turning on the mitre of the next run; a corner that will not
+  mitre breaks the chain there only, and the runs on either side keep their other mitres. Inside
+  corners are cut on the mitre and do not overlap; eaves at different heights that touch do not
+  join, and both ends stay closed.
+- **Length along the roof's edge**: the gutter's length is taken on the eave polyline, not on the
+  gutter's outer edge (a 10 × 8 hip is 40.8 m, not 41.664 m). The part keeps the name
+  `roof-{id}-gutter` in glTF. A roof without gutters writes the same bytes as before; only a
+  drawing with gutters changes, and only in the gutter geometry itself.
+- No downspout is built in this phase: gutters carry the water to the corner and stop there.
+
+## Phase 40: house details (B4: dormers on gambrel and mansard roofs)
+
+- **The hole comes first** (`crates/arch3d/src/roof_skin.rs`): a roof with a profile can take a
+  hole at all, so dormers are cut from the skin before cheeks, valleys and the front are built.
+  Dormers meet the main roof piece by piece, so a dormer wholly on the upper slope, on the bend,
+  or straddling it keeps one solid roof.
+- **Advice is tried by build**: a refusal that names a `wallHeight`, `pitch`, `width` or place
+  that would fit tries that value by building before it is said, and rounds to the side that
+  fits. Skylights stay refused on bent roofs, in words that name skylights only.
+
+## Phase 40: house details (B5: dormers on arched, curved and flat roofs)
+
+- Curved profiles take the same hole as bent ones, facet by facet; a dormer on a flat roof is a
+  shed-fronted box on the parapet line, with no slope to meet. On straight slopes the dormer
+  takes its frame (cheek studs and its own header); on curved and flat roofs the frame is not
+  claimed. A drawing without a dormer on such a roof keeps every byte.
+
+## Phase 40: house details (B6: corner windows without a post)
+
+- **One geometry function** (`crates/arch/src/corner.rs`): for a window at a corner it says
+  where its glass, frame, hole and post end, from the angle and the two thicknesses. 3D, plan,
+  frame, probe and IFC all ask it; there is no second copy.
+- **The offset follows the corner** (`settle_corners`, run where the other followers run): a
+  corner window's offset is worked out from the corner, not stored twice, so a wall move or a
+  width change puts both back to the corner, growing away from it. Allowed: an outside corner
+  of two straight outside walls of one level, 60° to 135°, no third wall there, both plain flat
+  windows, equal sills and head heights within 1 mm, a post of 0 or 0.02–0.3 m. Inside corners,
+  bay and bow windows, shutters and window boxes on a corner window are refused.
+- **The band only is open**: the wall above and below runs on to the mitre as before; between
+  sill and head the two holes meet. With framing on, no stud stands in the corner between sill
+  and head, the two headers meet there, and the reply says the corner has no post and nothing
+  is calculated. The room keeps its area: rooms come from the wall outlines, not the openings.
+
+## Phase 40: house details (B7: the sample houses, the tools and the guide)
+
+- **Samples**: the modern house joins its two ground-floor windows at `[14, 0]` with
+  `opening.corner` (glass to glass, no post); the craftsman house puts a window box under each
+  of its two `w0` windows. Only the two houses' digests in `tests/fixtures/phase-38` were
+  written anew, after the old scripts were proved to give the old digests; the photoreal
+  pictures under `samples/renders` are the owner's and were not touched.
+- **Tools in one place**: `crates/ui-egui/src/palettes/detail_fields.rs` holds the Properties
+  rows of shutters, window boxes, dormers and corner windows (the shutter, box and dormer rows
+  moved out of `arch_fields.rs`); the edit table (`edit_actions`) holds the rows that act on a
+  selection — shutters and window box on a window, the corner join and take-apart on a window,
+  gutters and the dormer tools on a roof, edit and delete on a dormer. The selection menu reads
+  the table; the edit bar still draws its own fixed buttons in this copy, so a row is proved by
+  the menu and by the table's tests, not by the bar. New icons: `ArchShutter`, `ArchWindowBox`,
+  `ArchCorner`, `ArchGutter`.
+- **Guide**: section 48 makes each detail once, by mouse — shutters and a window box in
+  Properties, a corner join from the selection menu, a dormer from the tool set, gutters on a
+  roof in Properties — and its steps run in the guide test.

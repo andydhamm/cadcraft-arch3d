@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use cadcraft_doc::arch::{DoorOperation, Grille, LeafKind, MAX_GRILLE_LITES, Opening, OpeningKind, OpeningSides, OpeningTop};
+use cadcraft_doc::arch::{DoorOperation, Grille, LeafKind, MAX_GRILLE_LITES, Opening, OpeningKind, OpeningSides, OpeningTop, WallEnd};
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -52,6 +52,143 @@ pub fn has_glass(o: &Opening) -> bool {
         return true;
     }
     o.door_type().is_some_and(|d| matches!(d.leaf, LeafKind::Glazed | LeafKind::HalfGlazed) || d.operation == DoorOperation::Shower)
+}
+
+/// What a corner window needs beyond its own wall: the mitre geometry from
+/// [`cadcraft_arch::corner`], both windows' glass planes, the other window's centre and
+/// axes, and the offsets of its level members, so each member of this window can be mitred
+/// against its counterpart instead of extended as a box. The lower-numbered window builds
+/// the post.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CornerBuild {
+    pub geo: cadcraft_arch::corner::CornerGeometry,
+    /// This window's base glass offset from its centre line, and the other window's.
+    pub off: f64,
+    pub other_off: f64,
+    /// How far the second track rides from the base plane (0.045 for a slider or a hung
+    /// window, 0 for one track), for each window.
+    pub track: f64,
+    pub other_track: f64,
+    /// This opening is the lower-numbered of the pair.
+    pub first: bool,
+    /// The post between the panes, 0 for glass meeting glass.
+    pub post: f64,
+    /// The other window's centre on its wall centre plane, and its axes.
+    pub other_center: Vec2,
+    pub other_dir: Vec2,
+    /// +1 when a wall's outside is on the left of its direction, -1 on the right.
+    pub outer_sign: f64,
+    pub other_outer_sign: f64,
+    /// The other window's frame head and sill offset (one formula for both).
+    pub other_head_off: f64,
+    /// Half the other window's frame width: the head and sill slabs' half depth.
+    pub other_frame_half: f64,
+    /// The other window's head-casing offsets, left and right.
+    pub other_casing_head_left: f64,
+    pub other_casing_head_right: f64,
+    /// Half the other window's casing width: its head casing's half depth.
+    pub other_casing_half: f64,
+    /// The other window's exterior-sill offsets, left and right.
+    pub other_sill_left: f64,
+    pub other_sill_right: f64,
+    /// The other window's header offset and half depth.
+    pub other_header_off: f64,
+    pub other_header_half: f64,
+}
+
+/// The corner build of `o` in `model`, when it is a sound corner window.
+pub(crate) fn corner_build(model: &ArchModel, o: &Opening, base: f64, top: f64) -> Option<CornerBuild> {
+    let geo = cadcraft_arch::corner::corner_geometry(model, o)?;
+    let wall = model.wall(o.host)?;
+    let other = model.opening(geo.other)?;
+    let other_wall = model.wall(other.host)?;
+    let (_rect, off) = flat_glass(o, wall.thickness, base, top);
+    let (_rect, other_off) = flat_glass(other, other_wall.thickness, base, top);
+    let other_dir = (other_wall.end - other_wall.start).normalized();
+    let sign = |w: &Wall| match cadcraft_arch::outer_side::outer_side(model, w) {
+        cadcraft_doc::arch::Side::Left => 1.0,
+        cadcraft_doc::arch::Side::Right => -1.0,
+    };
+    let head_off = |recess: f64, fd: f64, fw: f64, wt: f64| band_offset(recess - wt / 2.0 + fd / 2.0, fw, wt);
+    let casing_off = |left: bool, depth: f64| {
+        if left {
+            band_offset(other.recess + other_wall.thickness / 2.0 - depth / 2.0, depth, other_wall.thickness)
+        } else {
+            band_offset(other.recess - other_wall.thickness / 2.0 + depth / 2.0, depth, other_wall.thickness)
+        }
+    };
+    let other_header_depth =
+        if other_wall.thickness > 4.0 * HEADER_INSET { other_wall.thickness - 2.0 * HEADER_INSET } else { other_wall.thickness / 2.0 };
+    Some(CornerBuild {
+        geo,
+        off,
+        other_off,
+        track: track_step(o),
+        other_track: track_step(other),
+        first: o.id < other.id,
+        post: o.corner.as_ref().map_or(0.0, |c| c.post),
+        other_center: other_wall.start + other_dir * other.offset,
+        other_dir,
+        outer_sign: sign(wall),
+        other_outer_sign: sign(other_wall),
+        other_head_off: head_off(other.recess, other.frame_depth, other.frame_width, other_wall.thickness),
+        other_frame_half: other.frame_width / 2.0,
+        other_casing_head_left: casing_off(true, other.casing_width),
+        other_casing_head_right: casing_off(false, other.casing_width),
+        other_casing_half: other.casing_width / 2.0,
+        other_sill_left: band_offset(other.recess + other_wall.thickness / 2.0, 0.04, other_wall.thickness),
+        other_sill_right: band_offset(other.recess - other_wall.thickness / 2.0, 0.04, other_wall.thickness),
+        other_header_off: band_offset(0.0, other_header_depth, other_wall.thickness),
+        other_header_half: other_header_depth / 2.0,
+    })
+}
+
+/// How far a second glass track rides from the base plane: a slider's and a hung window's
+/// second track, none for one track.
+fn track_step(o: &Opening) -> f64 {
+    use cadcraft_doc::arch::opening_type::{OpeningType, WindowOperation};
+    match o.opening_type() {
+        OpeningType::Window(w) if matches!(w.operation, WindowOperation::Slider) => 0.045,
+        OpeningType::Window(w) if matches!(w.operation, WindowOperation::SingleHung | WindowOperation::DoubleHung) => -0.045,
+        _ => 0.0,
+    }
+}
+
+/// The point where the line `a_center + a_dir * u + a_normal * a_tau` meets the line
+/// `b_center + b_dir * v + b_normal * b_tau`, and the `u` of that point on the first line.
+/// A line in plan: `center + dir * u + normal * tau`.
+#[derive(Clone, Copy)]
+pub(crate) struct FaceLine {
+    center: Vec2,
+    dir: Vec2,
+    normal: Vec2,
+    tau: f64,
+}
+
+impl FaceLine {
+    pub(crate) fn new(center: Vec2, dir: Vec2, tau: f64) -> Self {
+        Self { center, dir, normal: dir.perp(), tau }
+    }
+    /// Where this line meets `other`, and the `u` of that point on this line.
+    pub(crate) fn meeting(self, other: Self) -> Option<(Vec2, f64)> {
+        let rhs = (other.center - self.center) + other.normal * other.tau - self.normal * self.tau;
+        let det = -self.dir.x * other.dir.y + self.dir.y * other.dir.x;
+        if det.abs() < 1e-12 {
+            return None;
+        }
+        let u = (rhs.x * -other.dir.y - rhs.y * -other.dir.x) / det;
+        Some((self.center + self.dir * u + self.normal * self.tau, u))
+    }
+}
+
+/// The wall `u` at which the line at distance `tau` from the centre line ends at the
+/// corner, held back `post / 2` along the mitre when there is a post to meet.
+fn corner_end_u(cb: &CornerBuild, tau: f64) -> f64 {
+    let mut u = cadcraft_arch::corner::corner_u_end(&cb.geo, tau);
+    if cb.post > 0.0 {
+        u -= (cb.post / 2.0) * cb.geo.mitre.dot(cb.geo.dir).signum();
+    }
+    u
 }
 
 /// The flat (square-top) glass rectangle of `o` on a wall of thickness `wall_t` whose span is
@@ -547,6 +684,30 @@ fn open_passage(o: &Opening) -> bool {
 /// [`opening_meshes`] that also knows the host wall's roof top polyline (`(w, z)` points along the
 /// wall), for an opening whose top follows the roof. `roof_top` is not read yet.
 pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: Option<(f64, f64)>, roof_top: Option<&[Vec2]>) -> Vec<Mesh> {
+    opening_meshes_with_place(walls, o, span, roof_top, None)
+}
+
+/// [`opening_meshes_with`] with the place of `o`'s shutters, when the caller knows the model:
+/// the wall's outside side and how far its outer surface lies out of the centre line.
+pub fn opening_meshes_with_place(
+    walls: &BTreeMap<ArchId, &Wall>,
+    o: &Opening,
+    span: Option<(f64, f64)>,
+    roof_top: Option<&[Vec2]>,
+    place: Option<&crate::shutters::Place>,
+) -> Vec<Mesh> {
+    opening_meshes_with_corner(walls, o, span, roof_top, place, None)
+}
+
+/// [`opening_meshes_with_place`] with the corner build of `o`, when it is a corner window.
+pub fn opening_meshes_with_corner(
+    walls: &BTreeMap<ArchId, &Wall>,
+    o: &Opening,
+    span: Option<(f64, f64)>,
+    roof_top: Option<&[Vec2]>,
+    place: Option<&crate::shutters::Place>,
+    corner: Option<CornerBuild>,
+) -> Vec<Mesh> {
     if let Some(m) = crate::niche::special_opening_meshes(walls, o, span) {
         return m;
     }
@@ -608,6 +769,7 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         frame_z0: base + o.sill,
         frame_z1: (base + o.sill + o.height).min(top),
         meshes: shaped_meshes.unwrap_or_default(),
+        corner,
     };
     boxes.push_frame(shaped);
     if o.casing_width > 0.0 && !shaped {
@@ -642,7 +804,10 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     if let Some((_spec, meshes)) = projecting {
         ordered.extend(meshes);
     }
-    ordered.extend(crate::opening_dress::meshes(o, wall, (base, top), roof_top, kind_prefix));
+    ordered.extend(crate::opening_dress::meshes(o, wall, (base, top), roof_top, kind_prefix, corner.as_ref()));
+    if let Some(place) = place {
+        ordered.extend(crate::shutters::meshes(o, wall, (base, top), place));
+    }
     // Door hardware comes last, one closed mesh per box: every box has the same material, and the
     // boxes overlap, so merging them would break the probe's crossing parity.
     ordered.extend(crate::door_hardware::hardware_meshes(wall, o, base));
@@ -701,6 +866,109 @@ struct OpeningBoxes<'a> {
     frame_z0: f64,
     frame_z1: f64,
     meshes: BTreeMap<String, Mesh>,
+    /// The corner build, when this opening meets another window at a corner.
+    corner: Option<CornerBuild>,
+}
+
+impl OpeningBoxes<'_> {
+    /// The corner-side `u` (opening-centre relative) a component at distance `tau` from the
+    /// centre line runs to; its ordinary end when there is no corner.
+    fn corner_u(&self, tau: f64, plain: f64) -> f64 {
+        match self.corner {
+            Some(cb) => corner_end_u(&cb, tau) - self.o.offset,
+            None => plain,
+        }
+    }
+
+    /// The corner-side end of a `u` span that runs to the corner (`at_corner`): the corner
+    /// end when there is a corner, the span's own end otherwise.
+    fn corner_end(&self, tau: f64, u0: f64, u1: f64, at_corner: bool) -> (f64, f64) {
+        if !at_corner {
+            return (u0, u1);
+        }
+        match self.corner.as_ref().map(|cb| cb.geo.end) {
+            Some(WallEnd::End) => (u0, self.corner_u(tau, u1).max(u1)),
+            Some(WallEnd::Start) => (self.corner_u(tau, u0).min(u0), u1),
+            None => (u0, u1),
+        }
+    }
+
+    /// The ring of a level member that runs from `u_far` (its non-corner end) to the corner,
+    /// cut so its outer face ends on the counterpart's outer face and its inner face on the
+    /// counterpart's inner face. The two members share one cut line, so neither overlaps nor
+    /// stands past the other. `None` when there is no corner, or the faces do not meet
+    /// cornerward of `u_far`.
+    fn mitred_polygon(&self, u_far: f64, tau: f64, half: f64, other_tau: f64, other_half: f64) -> Option<[Vec2; 4]> {
+        let cb = self.corner.as_ref()?;
+        let (outer_tau, inner_tau) = (tau + cb.outer_sign * half, tau - cb.outer_sign * half);
+        let (o_outer, o_inner) = (other_tau + cb.other_outer_sign * other_half, other_tau - cb.other_outer_sign * other_half);
+        let (oo, u_oo) = FaceLine::new(self.center, self.dir, outer_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, o_outer))?;
+        let (ii, u_ii) = FaceLine::new(self.center, self.dir, inner_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, o_inner))?;
+        let cornerward = |u: f64| match cb.geo.end {
+            WallEnd::End => u > u_far + 1e-9,
+            WallEnd::Start => u < u_far - 1e-9,
+        };
+        if !cornerward(u_oo) || !cornerward(u_ii) || oo.dist(ii) < 1e-9 {
+            return None;
+        }
+        Some([self.at(u_far, outer_tau), oo, ii, self.at(u_far, inner_tau)])
+    }
+
+    /// The ring of a glass pane that runs into a post: its end lies on the face of the post
+    /// parallel to the other window's glass plane, the face the pane approaches from.
+    fn post_cut_polygon(&self, u_far: f64, tau: f64, half: f64, other_off: f64, post: f64) -> Option<[Vec2; 4]> {
+        let cb = self.corner.as_ref()?;
+        if post <= 0.0 {
+            return None;
+        }
+        let (outer_tau, inner_tau) = (tau + cb.outer_sign * half, tau - cb.outer_sign * half);
+        // Of the post's two faces parallel to the other glass plane, the pane meets the one
+        // nearer its own body: the meeting `u` that is less cornerward.
+        let mut cut = None;
+        for cand in [other_off - post / 2.0, other_off + post / 2.0] {
+            let Some((_, u)) = FaceLine::new(self.center, self.dir, tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cand)) else {
+                return None;
+            };
+            let less_cornerward = match (cut, cb.geo.end) {
+                (None, _) => true,
+                (Some((_, prev)), WallEnd::End) => u < prev,
+                (Some((_, prev)), WallEnd::Start) => u > prev,
+            };
+            if less_cornerward {
+                cut = Some((cand, u));
+            }
+        }
+        let (cand, _) = cut?;
+        let (oo, u_oo) = FaceLine::new(self.center, self.dir, outer_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cand))?;
+        let (ii, u_ii) = FaceLine::new(self.center, self.dir, inner_tau).meeting(FaceLine::new(cb.other_center, cb.other_dir, cand))?;
+        let cornerward = |u: f64| match cb.geo.end {
+            WallEnd::End => u > u_far + 1e-9,
+            WallEnd::Start => u < u_far - 1e-9,
+        };
+        if !cornerward(u_oo) || !cornerward(u_ii) || oo.dist(ii) < 1e-9 {
+            return None;
+        }
+        Some([self.at(u_far, outer_tau), oo, ii, self.at(u_far, inner_tau)])
+    }
+
+    /// Add a prism over `ring`, `z0` to `z1`, to `material`'s mesh.
+    fn push_mitred(&mut self, material: &str, ring: [Vec2; 4], z0: f64, z1: f64) {
+        if z1 <= z0 + 1e-9 {
+            return;
+        }
+        let mesh = self.meshes.entry(material.to_string()).or_insert_with(|| Mesh::new(material, self.o.id));
+        mesh.push_prism(&ring, z0, z1);
+    }
+
+    /// The other window's glass offset for a member on this window's second track, or its
+    /// base offset for one on the base track.
+    fn other_glass_tau(&self, own_off: f64) -> f64 {
+        match self.corner {
+            Some(cb) if cb.track != 0.0 && (own_off - (cb.off + cb.track)).abs() < 1e-9 => cb.other_off + cb.other_track,
+            Some(cb) => cb.other_off,
+            None => 0.0,
+        }
+    }
 }
 
 impl OpeningBoxes<'_> {
@@ -739,15 +1007,42 @@ impl OpeningBoxes<'_> {
         let mat = format!("{}-frame", self.kind_prefix);
         if !shaped {
             let jamb_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fd, wall_t);
-            self.push_box(&mat, [-w / 2.0 - fw / 2.0, -w / 2.0 + fw / 2.0], jamb_off, [z0, z1], fd);
-            self.push_box(&mat, [w / 2.0 - fw / 2.0, w / 2.0 + fw / 2.0], jamb_off, [z0, z1], fd);
+            // No jamb on the corner's side: between the sill rail and the head rail the
+            // corner holds glass and nothing else, and the panes meet there.
+            let corner_end = self.corner.as_ref().map(|cb| cb.geo.end);
+            if corner_end != Some(WallEnd::Start) {
+                self.push_box(&mat, [-w / 2.0 - fw / 2.0, -w / 2.0 + fw / 2.0], jamb_off, [z0, z1], fd);
+            }
+            if corner_end != Some(WallEnd::End) {
+                self.push_box(&mat, [w / 2.0 - fw / 2.0, w / 2.0 + fw / 2.0], jamb_off, [z0, z1], fd);
+            }
             let head_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fw, wall_t);
-            self.push_box(&mat, [-w / 2.0, w / 2.0], head_off, [z1 - fw, z1], fw);
+            if let Some(cb) = self.corner {
+                let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 } else { w / 2.0 };
+                if let Some(ring) = self.mitred_polygon(u_far, head_off, fw / 2.0, cb.other_head_off, cb.other_frame_half) {
+                    self.push_mitred(&mat, ring, z1 - fw, z1);
+                } else {
+                    let (hu0, hu1) = self.corner_end(head_off, -w / 2.0, w / 2.0, true);
+                    self.push_box(&mat, [hu0, hu1], head_off, [z1 - fw, z1], fw);
+                }
+            } else {
+                self.push_box(&mat, [-w / 2.0, w / 2.0], head_off, [z1 - fw, z1], fw);
+            }
         }
         // No sill under an opening one walks through with no door in it.
         if !open_passage(o) {
             let sill_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fw, wall_t);
-            self.push_box(&mat, [-w / 2.0, w / 2.0], sill_off, [z0, z0 + fw], fw);
+            if let Some(cb) = self.corner {
+                let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 } else { w / 2.0 };
+                if let Some(ring) = self.mitred_polygon(u_far, sill_off, fw / 2.0, cb.other_head_off, cb.other_frame_half) {
+                    self.push_mitred(&mat, ring, z0, z0 + fw);
+                } else {
+                    let (su0, su1) = self.corner_end(sill_off, -w / 2.0, w / 2.0, true);
+                    self.push_box(&mat, [su0, su1], sill_off, [z0, z0 + fw], fw);
+                }
+            } else {
+                self.push_box(&mat, [-w / 2.0, w / 2.0], sill_off, [z0, z0 + fw], fw);
+            }
         }
     }
 
@@ -776,9 +1071,27 @@ impl OpeningBoxes<'_> {
             }
         };
         let side_off = off_for(cd);
-        self.push_box(mat, [-w / 2.0 - fw / 2.0 - cw, -w / 2.0 - fw / 2.0], side_off, [z0, z1], cd);
-        self.push_box(mat, [w / 2.0 + fw / 2.0, w / 2.0 + fw / 2.0 + cw], side_off, [z0, z1], cd);
-        self.push_box(mat, [-w / 2.0 - fw / 2.0, w / 2.0 + fw / 2.0], off_for(cw), [z1 - cw, z1], cw);
+        // No upright casing on the corner's side; the head casing ends mitred against
+        // the counterpart on the same physical (outside or inside) side.
+        let corner_end = self.corner.as_ref().map(|cb| cb.geo.end);
+        if corner_end != Some(WallEnd::Start) {
+            self.push_box(mat, [-w / 2.0 - fw / 2.0 - cw, -w / 2.0 - fw / 2.0], side_off, [z0, z1], cd);
+        }
+        if corner_end != Some(WallEnd::End) {
+            self.push_box(mat, [w / 2.0 + fw / 2.0, w / 2.0 + fw / 2.0 + cw], side_off, [z0, z1], cd);
+        }
+        if let Some(cb) = self.corner {
+            let other_left = (left == (cb.outer_sign > 0.0)) == (cb.other_outer_sign > 0.0);
+            let other_tau = if other_left { cb.other_casing_head_left } else { cb.other_casing_head_right };
+            let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 - fw / 2.0 } else { w / 2.0 + fw / 2.0 };
+            if let Some(ring) = self.mitred_polygon(u_far, off_for(cw), cw / 2.0, other_tau, cb.other_casing_half) {
+                self.push_mitred(mat, ring, z1 - cw, z1);
+            } else {
+                self.push_box(mat, [-w / 2.0 - fw / 2.0, w / 2.0 + fw / 2.0], off_for(cw), [z1 - cw, z1], cw);
+            }
+        } else {
+            self.push_box(mat, [-w / 2.0 - fw / 2.0, w / 2.0 + fw / 2.0], off_for(cw), [z1 - cw, z1], cw);
+        }
     }
 
     /// Grilles and glass in the wall plane: the bars sit in the same glass plane and are inserted
@@ -800,15 +1113,35 @@ impl OpeningBoxes<'_> {
         let glass_mat = format!("{}-glass", self.kind_prefix);
         let (glass_u, glass_z) = ([glass_rect.u0, glass_rect.u1], [glass_rect.z0, glass_rect.z1]);
         if matches!(o.kind, OpeningKind::Window) {
-            let (sash_boxes, _) = crate::sash::build(o, &glass_rect, self.kind_prefix, glass_off);
+            let (sash_boxes, panes) = crate::sash::build(o, &glass_rect, self.kind_prefix, glass_off);
+            let sash_boxes = self.corner_sash_boxes(sash_boxes, &panes, glass_off);
             for b in &sash_boxes {
+                if self.push_corner_member(b, glass_off) {
+                    continue;
+                }
                 self.push_box(&b.material, [b.u0, b.u1], b.off, [b.z0, b.z1], b.depth);
             }
             // A glass rectangle too small for the sash members (a very narrow window, or an
             // over-sized frame on the square fallback) still gets the unit's glass, so the mesh and
-            // [`glass_plane`] agree.
+            // [`glass_plane`] agree. At a corner that glass ends mitred against the other pane.
             if !sash_boxes.iter().any(|b| b.material.ends_with("-glass")) {
-                self.push_box(&glass_mat, glass_u, glass_off, glass_z, GLASS_T);
+                let mut mitred = false;
+                if let Some(cb) = self.corner {
+                    let u_far = if cb.geo.end == WallEnd::End { glass_u[0] } else { glass_u[1] };
+                    let ring = if cb.post > 0.0 {
+                        self.post_cut_polygon(u_far, glass_off, GLASS_T / 2.0, cb.other_off, cb.post)
+                    } else {
+                        self.mitred_polygon(u_far, glass_off, GLASS_T / 2.0, cb.other_off, GLASS_T / 2.0)
+                    };
+                    if let Some(ring) = ring {
+                        self.push_mitred(&glass_mat, ring, glass_z[0], glass_z[1]);
+                        mitred = true;
+                    }
+                }
+                if !mitred {
+                    let (u0, u1) = self.corner_end(glass_off, glass_u[0], glass_u[1], true);
+                    self.push_box(&glass_mat, [u0, u1], glass_off, glass_z, GLASS_T);
+                }
             }
         } else {
             if o.grille.is_some() {
@@ -817,8 +1150,132 @@ impl OpeningBoxes<'_> {
                     self.push_box(&grille_mat, [u0, u1], glass_off, [z0, z1], 0.02);
                 }
             }
-            self.push_box(&glass_mat, glass_u, glass_off, glass_z, GLASS_T);
+            let (u0, u1) = self.corner_end(glass_off, glass_u[0], glass_u[1], true);
+            self.push_box(&glass_mat, [u0, u1], glass_off, glass_z, GLASS_T);
         }
+        if self.corner.is_some() {
+            self.push_corner_post();
+        }
+    }
+
+    /// The sash boxes of a corner window. The sashes of a slider take the two tracks in turn from the start of the wall;
+    /// where that puts the sash next to the corner on the inner one, they all change over: it runs on the base track in
+    /// both windows, so that their panes meet. Hung windows keep both halves on their own tracks.
+    fn corner_sash_boxes(&self, mut boxes: Vec<crate::sash::SashBox>, panes: &[crate::sash::SashPane], glass_off: f64) -> Vec<crate::sash::SashBox> {
+        let Some(cb) = self.corner.filter(|cb| cb.track > 0.0) else { return boxes };
+        let by_place = |a: &&crate::sash::SashPane, b: &&crate::sash::SashPane| a.centre_u.total_cmp(&b.centre_u);
+        let last = match cb.geo.end {
+            WallEnd::End => panes.iter().max_by(by_place),
+            WallEnd::Start => panes.iter().min_by(by_place),
+        };
+        let Some(last) = last else { return boxes };
+        let inner = glass_off + cb.track;
+        let is_on = |b: &crate::sash::SashBox, track: f64| (b.off - track).abs() < 1e-9;
+        let pane = |b: &crate::sash::SashBox| b.material.ends_with("-glass") && b.u0 < last.centre_u && b.u1 > last.centre_u;
+        if boxes.iter().any(|b| pane(b) && is_on(b, inner)) {
+            for b in &mut boxes {
+                if is_on(b, inner) {
+                    b.off = glass_off;
+                } else if is_on(b, glass_off) {
+                    b.off = inner;
+                }
+            }
+        }
+        boxes
+    }
+
+    /// Whether `b` is a corner member built mitred here (`true`), a corner stile dropped
+    /// here (`true`), or an ordinary box the caller pushes (`false`).
+    fn push_corner_member(&mut self, b: &crate::sash::SashBox, _glass_off: f64) -> bool {
+        let Some(cb) = self.corner else { return false };
+        let is_end = cb.geo.end == WallEnd::End;
+        let is_glass = b.material.ends_with("-glass");
+        let is_sash = b.material.ends_with("-sash");
+        if is_glass {
+            // A corner pane stops a member short of the glass edge; any other pane stops
+            // a member short of a panel edge well inside it.
+            let corner_pane = if is_end { b.u1 >= self.corner_glass_inset() - 1e-9 } else { b.u0 <= -self.corner_glass_inset() + 1e-9 };
+            if !corner_pane {
+                return false;
+            }
+            let u_far = if is_end { b.u0 } else { b.u1 };
+            let other_tau = self.other_glass_tau(b.off);
+            let ring = if cb.post > 0.0 {
+                self.post_cut_polygon(u_far, b.off, GLASS_T / 2.0, other_tau, cb.post)
+            } else {
+                self.mitred_polygon(u_far, b.off, GLASS_T / 2.0, other_tau, GLASS_T / 2.0)
+            };
+            return match ring {
+                Some(ring) => {
+                    self.push_mitred(&b.material, ring, b.z0, b.z1);
+                    true
+                }
+                None => false,
+            };
+        }
+        if !is_sash {
+            return false;
+        }
+        if is_end && (b.u1 - b.u0 - crate::sash::MEMBER).abs() < 1e-9 && b.u1 >= self.corner_glass_inset() - 1e-9 {
+            return true; // the corner stile: no stile on the corner's side
+        }
+        if !is_end && (b.u1 - b.u0 - crate::sash::MEMBER).abs() < 1e-9 && b.u0 <= -self.corner_glass_inset() + 1e-9 {
+            return true;
+        }
+        // A rail of the corner sash (top, bottom or meeting): longer than a member and
+        // ending at the glass edge inset by a member. Mullions end well inside it.
+        let corner_rail = (b.u1 - b.u0 > crate::sash::MEMBER + 1e-9)
+            && if is_end { b.u1 >= self.corner_glass_inset() - 1e-9 } else { b.u0 <= -self.corner_glass_inset() + 1e-9 };
+        if corner_rail {
+            let u_far = if is_end { b.u0 } else { b.u1 };
+            let other_tau = self.other_glass_tau(b.off);
+            return match self.mitred_polygon(u_far, b.off, crate::sash::SASH_DEPTH / 2.0, other_tau, crate::sash::SASH_DEPTH / 2.0) {
+                Some(ring) => {
+                    self.push_mitred(&b.material, ring, b.z0, b.z1);
+                    true
+                }
+                None => false,
+            };
+        }
+        false
+    }
+
+    /// The corner-side inset of a sash member from the opening's centre: the glass edge
+    /// (`width / 2 - frame_width`) less a member, where the corner pane and rail end.
+    fn corner_glass_inset(&self) -> f64 {
+        self.o.width / 2.0 - self.o.frame_width - crate::sash::MEMBER
+    }
+
+    /// The post at the crossing of the two glass planes, built once by the lower-numbered
+    /// window: the parallelogram `post` wide at right angles to each glass plane, between
+    /// the sill rail and the head rail. Each pane runs into its face.
+    fn push_corner_post(&mut self) {
+        let Some(cb) = self.corner else { return };
+        if !cb.first || cb.post <= 0.0 {
+            return;
+        }
+        let fw = self.o.frame_width;
+        let (z0, z1) = (self.frame_z0 + fw, self.frame_z1 - fw);
+        if z1 <= z0 + 1e-9 {
+            return;
+        }
+        let line = |tau: f64| FaceLine::new(self.center, self.dir, tau);
+        let other = |tau: f64| FaceLine::new(cb.other_center, cb.other_dir, tau);
+        let ring = [
+            line(cb.off - cb.post / 2.0).meeting(other(cb.other_off - cb.post / 2.0)),
+            line(cb.off + cb.post / 2.0).meeting(other(cb.other_off - cb.post / 2.0)),
+            line(cb.off + cb.post / 2.0).meeting(other(cb.other_off + cb.post / 2.0)),
+            line(cb.off - cb.post / 2.0).meeting(other(cb.other_off + cb.post / 2.0)),
+        ];
+        let Some(ring) = ring.into_iter().collect::<Option<Vec<(Vec2, f64)>>>().map(|pts| pts.into_iter().map(|(p, _)| p).collect::<Vec<_>>()) else {
+            return;
+        };
+        if ring.len() != 4 {
+            return;
+        }
+        let mat = format!("{}-post", self.kind_prefix);
+        let mesh = self.meshes.entry(mat.clone()).or_insert_with(|| Mesh::new(&mat, self.o.id));
+        mesh.push_prism(&ring, z0, z1);
     }
 
     /// The sectional panels of a garage door's leaf.
@@ -889,20 +1346,31 @@ impl OpeningBoxes<'_> {
         let (o, wall_t) = (self.o, self.wall_t);
         if o.sill_sides.right {
             let mat = if o.sill_sides.left { format!("{}-sill-right", self.kind_prefix) } else { format!("{}-sill", self.kind_prefix) };
-            self.insert_sill(band_offset(o.recess - wall_t / 2.0, 0.04, wall_t), mat);
+            self.insert_sill(band_offset(o.recess - wall_t / 2.0, 0.04, wall_t), mat, false);
         }
         if o.sill_sides.left {
             let mat = format!("{}-sill-left", self.kind_prefix);
-            self.insert_sill(band_offset(o.recess + wall_t / 2.0, 0.04, wall_t), mat);
+            self.insert_sill(band_offset(o.recess + wall_t / 2.0, 0.04, wall_t), mat, true);
         }
     }
 
-    /// One sill board at `off` from the wall's centre plane.
-    fn insert_sill(&mut self, off: f64, material: String) {
+    /// One sill board at `off` from the wall's centre plane, `left` when it stands on the
+    /// left side. At a corner its end is mitred against the counterpart's board on the
+    /// same physical side.
+    fn insert_sill(&mut self, off: f64, material: String, left: bool) {
         let (w, fw, sd) = (self.o.width, self.o.frame_width, self.o.sill_depth);
+        let sill_bottom = (self.frame_z0 - 0.02).max(self.base);
+        if let Some(cb) = self.corner {
+            let other_left = (left == (cb.outer_sign > 0.0)) == (cb.other_outer_sign > 0.0);
+            let other_tau = if other_left { cb.other_sill_left } else { cb.other_sill_right };
+            let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 - fw / 2.0 - sd } else { w / 2.0 + fw / 2.0 + sd };
+            if let Some(ring) = self.mitred_polygon(u_far, off, 0.02, other_tau, 0.02) {
+                self.push_mitred(&material, ring, sill_bottom, self.frame_z0);
+                return;
+            }
+        }
         let s_a = self.at(-w / 2.0 - fw / 2.0 - sd, off);
         let s_b = self.at(w / 2.0 + fw / 2.0 + sd, off);
-        let sill_bottom = (self.frame_z0 - 0.02).max(self.base);
         if let Some(mesh) = box_between(s_a, s_b, sill_bottom, self.frame_z0, 0.04, &material, self.o.id) {
             self.meshes.insert(material, mesh);
         }
@@ -918,9 +1386,17 @@ impl OpeningBoxes<'_> {
             let (w, fw, wall_t) = (self.o.width, self.o.frame_width, self.wall_t);
             let header_depth = if wall_t > 4.0 * HEADER_INSET { wall_t - 2.0 * HEADER_INSET } else { wall_t / 2.0 };
             let header_off = band_offset(0.0, header_depth, wall_t);
-            let h_a = self.at(-w / 2.0 - fw, header_off);
-            let h_b = self.at(w / 2.0 + fw, header_off);
             let header_mat = format!("{}-header", self.kind_prefix);
+            if let Some(cb) = self.corner {
+                let u_far = if cb.geo.end == WallEnd::End { -w / 2.0 - fw } else { w / 2.0 + fw };
+                if let Some(ring) = self.mitred_polygon(u_far, header_off, header_depth / 2.0, cb.other_header_off, cb.other_header_half) {
+                    self.push_mitred(&header_mat, ring, z0, header_top);
+                    return;
+                }
+            }
+            let (h0, h1) = self.corner_end(header_off, -w / 2.0 - fw, w / 2.0 + fw, true);
+            let h_a = self.at(h0, header_off);
+            let h_b = self.at(h1, header_off);
             if let Some(mesh) = box_between(h_a, h_b, z0, header_top, header_depth, &header_mat, self.o.id) {
                 self.meshes.insert(header_mat, mesh);
             }
@@ -2955,6 +3431,263 @@ mod tests {
             );
             assert!((b.min[2] as f64 - part.z0).abs() < 1e-4 && (b.max[2] as f64 - part.z1).abs() < 1e-4, "the box's z range");
             assert!(built[0].1.is_manifold(), "every leaf box is a closed solid");
+        }
+    }
+
+    // ---- corner windows: glass meets glass at the crossing of the glass planes ----
+
+    use crate::Scene3d;
+    use cadcraft_doc::arch::opening_type::{WindowOperation, WindowType};
+    use cadcraft_doc::arch::{OpeningSides, WallEnd};
+
+    fn corner_model(turn_deg: f64, t0: f64, t1: f64, style: &str, op: WindowOperation, post: f64) -> ArchModel {
+        let dir2 = Vec2::new(turn_deg.to_radians().cos(), turn_deg.to_radians().sin());
+        let mut m = ArchModel::default();
+        let mut w0 = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(6.0, 0.0), t0);
+        let mut w1 = Wall::new(Vec2::new(6.0, 0.0), Vec2::new(6.0, 0.0) + dir2 * 6.0, t1);
+        w0.height = 2.7;
+        w1.height = 2.7;
+        m.push_wall(w0);
+        m.push_wall(w1);
+        let mk = |host: u32, offset: f64, id: u32| {
+            let mut o = Opening::new(ArchId(host), offset, 1.2, 1.2, OpeningKind::Window);
+            o.id = ArchId(id);
+            o.sill = 0.9;
+            o.style = style.to_string();
+            o.window_type = Some(WindowType { operation: op, sashes: 2, ..WindowType::default() });
+            o.frame_width = 0.05;
+            o.casing_sides = OpeningSides::NONE;
+            o
+        };
+        let mut a = mk(0, 5.4, 0);
+        let mut b = mk(1, 0.6, 1);
+        let (ca, cb) = cadcraft_arch::corner::corner_pair(&a, &b, WallEnd::End, WallEnd::Start, post);
+        a.corner = Some(Box::new(ca));
+        b.corner = Some(Box::new(cb));
+        m.push_opening(a);
+        m.push_opening(b);
+        m
+    }
+
+    /// The glass-plane crossing of a corner pair, from the same offsets the builder uses.
+    fn glass_crossing(m: &ArchModel) -> Vec2 {
+        let a = m.opening(ArchId(0)).unwrap().clone();
+        let b = m.opening(ArchId(1)).unwrap().clone();
+        let wa = m.wall(a.host).unwrap();
+        let wb = m.wall(b.host).unwrap();
+        let (_, off_a) = flat_glass(&a, wa.thickness, 0.0, wa.height);
+        let (_, off_b) = flat_glass(&b, wb.thickness, 0.0, wb.height);
+        let da = (wa.end - wa.start).normalized();
+        let db = (wb.end - wb.start).normalized();
+        let (p, _) = FaceLine::new(wa.start + da * a.offset, da, off_a).meeting(FaceLine::new(wb.start + db * b.offset, db, off_b)).unwrap();
+        p
+    }
+
+    /// The quad prisms of `mesh`, as `(ring, z0, z1)`: `push_prism` appends 24 vertices
+    /// per quad prism, the first four the ring at `z0`.
+    fn prism_rings(mesh: &Mesh) -> Vec<([Vec2; 4], f64, f64)> {
+        assert_eq!(mesh.positions.len() % 24, 0, "{} does not parse as quad prisms: {}", mesh.material, mesh.positions.len());
+        mesh.positions
+            .chunks_exact(24)
+            .map(|c| {
+                let ring = [c[0], c[1], c[2], c[3]].map(|p| Vec2::new(p[0] as f64, p[1] as f64));
+                (ring, c[0][2] as f64, c[4][2] as f64)
+            })
+            .collect()
+    }
+
+    /// The mitre edge of a glass prism: the ring edge whose midpoint is nearest `x`.
+    fn mitre_edge(ring: [Vec2; 4], x: Vec2) -> (Vec2, Vec2) {
+        (0..4)
+            .min_by(|&i, &j| ((ring[i] + ring[(i + 1) % 4]) / 2.0).dist(x).total_cmp(&((ring[j] + ring[(j + 1) % 4]) / 2.0).dist(x)))
+            .map(|i| (ring[i], ring[(i + 1) % 4]))
+            .unwrap()
+    }
+
+    fn corner_glass_edges(m: &ArchModel, x: Vec2) -> Vec<(ArchId, [Vec2; 4], f64, f64)> {
+        Scene3d::build(m)
+            .meshes
+            .iter()
+            .filter(|mesh| mesh.material == "window-glass" && mesh.object.0 <= 1)
+            .flat_map(|mesh| prism_rings(mesh).into_iter().map(move |prism| (mesh.object, prism)))
+            .filter(|(_, (ring, ..))| ring.iter().any(|p| p.dist(x) < 0.1))
+            .map(|(id, (ring, z0, z1))| (id, ring, z0, z1))
+            .collect()
+    }
+
+    fn area_of_clip(subject: &[Vec2], clip: &[Vec2]) -> f64 {
+        // Clip a convex quad by the half-planes of another convex quad (winding taken
+        // from the clip ring's signed area), then shoelace the result.
+        let area = |ring: &[Vec2]| {
+            ring.iter().enumerate().fold(0.0, |s, (i, p)| s + p.x * ring[(i + 1) % ring.len()].y - ring[(i + 1) % ring.len()].x * p.y) / 2.0
+        };
+        let sign = if area(clip) >= 0.0 { 1.0 } else { -1.0 };
+        let mut out: Vec<Vec2> = subject.to_vec();
+        for i in 0..clip.len() {
+            let (a, b) = (clip[i], clip[(i + 1) % clip.len()]);
+            let inside = |p: Vec2| sign * (b - a).perp().dot(p - a) >= -1e-12;
+            let mut next = Vec::new();
+            for j in 0..out.len() {
+                let (cur, prev) = (out[j], out[(j + out.len() - 1) % out.len()]);
+                let (ci, pi) = (inside(cur), inside(prev));
+                let meet = |p: Vec2, q: Vec2| {
+                    let d = p - q;
+                    let t = -(b - a).perp().dot(q - a) / (b - a).perp().dot(d);
+                    q + d * t
+                };
+                match (pi, ci) {
+                    (true, true) => next.push(cur),
+                    (true, false) => next.push(meet(cur, prev)),
+                    (false, true) => {
+                        next.push(meet(cur, prev));
+                        next.push(cur);
+                    }
+                    (false, false) => {}
+                }
+            }
+            out = next;
+            if out.is_empty() {
+                return 0.0;
+            }
+        }
+        area(&out).abs()
+    }
+
+    #[test]
+    fn corner_panes_meet_on_one_edge_and_nothing_but_glass_stands_in_the_band() {
+        for (turn, angle) in [(90.0, 90.0), (120.0, 60.0), (45.0, 135.0)] {
+            for (t0, t1) in [(0.2, 0.2), (0.3, 0.3), (0.2, 0.3)] {
+                for (style, op) in [
+                    ("fixed", WindowOperation::Fixed),
+                    ("casement", WindowOperation::Casement),
+                    ("slider", WindowOperation::Slider),
+                    ("double-hung", WindowOperation::DoubleHung),
+                ] {
+                    let m = corner_model(turn, t0, t1, style, op, 0.0);
+                    let x = glass_crossing(&m);
+                    let edges = corner_glass_edges(&m, x);
+                    // One mitre edge per glass half of the pair: fixed/casement/slider one
+                    // each, double-hung two each (lower and upper meet their counterparts).
+                    let want = if op == WindowOperation::DoubleHung { 4 } else { 2 };
+                    assert_eq!(edges.len(), want, "{angle} deg {t0}/{t1} {style}: corner panes {edges:?}");
+                    for (i, e) in edges.iter().enumerate() {
+                        for f in &edges[i + 1..] {
+                            if e.0 != f.0
+                                && ((e.2 - f.2).abs() < 1e-6 || (e.2 - f.3).abs() < 1e-6 || (e.3 - f.2).abs() < 1e-6 || (e.3 - f.3).abs() < 1e-6)
+                            {
+                                let (a1, a2) = mitre_edge(e.1, x);
+                                let (b1, b2) = mitre_edge(f.1, x);
+                                let match_pt = |p: Vec2| (p.dist(b1) < 1e-4 || p.dist(b2) < 1e-4).then_some(());
+                                assert!(
+                                    match_pt(a1).is_some() && match_pt(a2).is_some(),
+                                    "{angle} deg {t0}/{t1} {style}: panes end on different edges: ({a1:?}, {a2:?}) vs ({b1:?}, {b2:?})"
+                                );
+                            }
+                        }
+                    }
+                    // Between the rails and within 0.10 m of the upright edge, nothing but
+                    // glass (and a post) stands at the corner: no jamb, stile or casing of
+                    // the frame. The sash rails are level members and end mitred there, so
+                    // the sampled heights sit between rails (bottom rail to 1.05, meeting
+                    // rail 1.425..1.475, top rail from 1.90) and the vertex check covers
+                    // only the frame, header, casing and sill meshes, not the sash.
+                    let scene = Scene3d::build(&m);
+                    for mesh in &scene.meshes {
+                        if mesh.object.0 > 1 || mesh.material == "window-glass" || mesh.material == "window-post" {
+                            continue;
+                        }
+                        if mesh.material.starts_with("window-frame")
+                            || mesh.material.starts_with("window-header")
+                            || mesh.material.starts_with("window-casing")
+                            || mesh.material.starts_with("window-sill")
+                        {
+                            for p in &mesh.positions {
+                                assert!(
+                                    p[2] <= 1.0 + 1e-6 || p[2] >= 1.95 - 1e-6 || Vec2::new(p[0] as f64, p[1] as f64).dist(x) > 0.10,
+                                    "{angle} deg {t0}/{t1} {style}: {} has a point at {p:?} in the corner band",
+                                    mesh.material
+                                );
+                            }
+                        }
+                        for k in -4..=4 {
+                            for j in -4..=4 {
+                                let (dx, dy) = (k as f64 * 0.025, j as f64 * 0.025);
+                                if (dx * dx + dy * dy).sqrt() > 0.10 {
+                                    continue;
+                                }
+                                for z in [1.15, 1.3, 1.6, 1.8] {
+                                    assert!(
+                                        !crate::probe::probe_mesh(mesh, cadcraft_geom::Vec3::new(x.x + dx, x.y + dy, z)),
+                                        "{angle} deg {t0}/{t1} {style}: {} crosses the corner band at ({},{}, {z})",
+                                        mesh.material,
+                                        x.x + dx,
+                                        x.y + dy
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    // No two prisms of the pair overlap by more than 1 mm3.
+                    let mut prisms: Vec<(&Mesh, [Vec2; 4], f64, f64)> = Vec::new();
+                    for mesh in &scene.meshes {
+                        if mesh.object.0 > 1 || !mesh.material.starts_with("window-") {
+                            continue;
+                        }
+                        for (ring, z0, z1) in prism_rings(mesh) {
+                            prisms.push((mesh, ring, z0, z1));
+                        }
+                    }
+                    for (i, (a, ra, az0, az1)) in prisms.iter().enumerate() {
+                        for (b, rb, bz0, bz1) in &prisms[i + 1..] {
+                            if a.object == b.object {
+                                continue; // a frame's own head meets its own jamb
+                            }
+                            let dz = (az1.min(*bz1) - az0.max(*bz0)).max(0.0);
+                            if dz <= 0.0 {
+                                continue;
+                            }
+                            let vol = area_of_clip(&ra[..], &rb[..]) * dz;
+                            assert!(
+                                vol <= 1e-8,
+                                "{angle} deg {t0}/{t1} {style}: o{} {} {ra:?} z{az0}..{az1} and o{} {} {rb:?} z{bz0}..{bz1} overlap by {vol} m3",
+                                a.object.0,
+                                a.material,
+                                b.object.0,
+                                b.material
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_corner_post_is_as_thin_as_asked_and_the_panes_run_into_it() {
+        for post in [0.02, 0.05, 0.3] {
+            let m = corner_model(90.0, 0.2, 0.2, "fixed", WindowOperation::Fixed, post);
+            let x = glass_crossing(&m);
+            let scene = Scene3d::build(&m);
+            let posts: Vec<&Mesh> = scene.meshes.iter().filter(|mesh| mesh.material == "window-post").collect();
+            assert_eq!(posts.len(), 1, "one post for a post of {post}");
+            let (ring, z0, z1) = &prism_rings(posts[0])[0];
+            // Width at right angles to each glass plane: the ring's extent along each
+            // wall's normal is the post width.
+            for dir in [Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)] {
+                let n = dir.perp();
+                let vals: Vec<f64> = ring.iter().map(|p| (*p - x).dot(n)).collect();
+                assert!(
+                    (vals.iter().copied().max_by(|a, b| a.total_cmp(b)).unwrap()
+                        - vals.iter().copied().min_by(|a, b| a.total_cmp(b)).unwrap()
+                        - post)
+                        .abs()
+                        < 1e-4,
+                    "post of {post} is {} wide across a glass plane",
+                    vals.iter().copied().max_by(|a, b| a.total_cmp(b)).unwrap() - vals.iter().copied().min_by(|a, b| a.total_cmp(b)).unwrap()
+                );
+            }
+            assert!((z0 - 0.95).abs() < 1e-5 && (z1 - 2.05).abs() < 1e-5, "the post stands between the rails: {z0}..{z1}");
+            assert!(crate::probe::probe_mesh(posts[0], cadcraft_geom::Vec3::new(x.x, x.y, 1.5)), "the post holds the glass crossing");
         }
     }
 }

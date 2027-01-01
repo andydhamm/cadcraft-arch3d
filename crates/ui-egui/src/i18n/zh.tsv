@@ -275,7 +275,6 @@
 	Extents	范围
 	Extrude	拉伸
 	File	文件
-	File Tab	文件选项卡
 	Fillet	圆角
 	Filter	筛选器
 	Filters	筛选器
@@ -544,6 +543,11 @@
 	New STB	新 STB
 	New style	新样式
 	Reset Panel Layout	重置面板布局
+	Project Browser	项目浏览器
+	Customize Toolbars...	自定义工具栏...
+	Toolbars	工具栏
+	Toolbars...	工具栏...
+	Not yet	暂无
 	Use for this layout	用于此布局
 	Display plot styles	显示打印样式
 	No plot style tables.	没有打印样式表。
@@ -1078,7 +1082,6 @@
 	Options	选项
 	Display	显示
 	Open and Save	打开和保存
-	Selection	选择
 	User Preferences	用户偏好
 	Profiles	配置文件
 	Interface theme	界面主题
@@ -2264,10 +2267,49 @@ menu	View	视图
 	Gable End works on one wall at a time	山墙一次只作用于一面墙
 	Select one object	选择一个对象
 	Open the Properties of the selection	打开所选内容的特性
-	Copy the selected objects	复制所选对象
-	Move the selected objects	移动所选对象
-	Delete the selected objects	删除所选对象
 	Save what is selected as the drawing's default of its kind	将所选内容存为该类型图形的默认值
 	Turn the furnishing	旋转家具
 	Replace from Library	从库中替换
 	Replace the furnishing with another item from the library	用库中的其他项目替换家具
+	Shutters	百叶窗
+	Shutter width	百叶窗宽度
+	Shutter material	百叶窗材质
+	Shutter hardware	百叶窗五金
+	Window box	窗台花箱
+	Window box width	窗台花箱宽度
+	Window box depth	窗台花箱深度
+	Window box height	窗台花箱高度
+	Window box material	窗台花箱材质
+	Window box plants	窗台花箱植物
+	Edit Toolbar	编辑工具栏
+	Join Two Doors	连接为双门
+	Join Windows at a Corner	在角落连接窗户
+	Take Corner Windows Apart	拆分角落窗户
+	Take Double Door Apart	拆分双门
+	Join at a Corner	在角落连接
+	Take Apart at a Corner	在角落拆分
+	Joined with	与…连接
+	Corner	角落
+	Corner post	角柱
+	Gutters along the roof's eaves, meeting on the mitre at outside corners	沿屋檐设置的檐沟，在外角处以斜接缝相接
+	Join two windows at an outside corner, glass to glass or with a thin post	在外角处连接两个窗户，玻璃相接或带细柱
+	Take a corner window apart into two ordinary windows	将角落窗拆分为两个普通窗户
+	Put a dormer in the roof's slope	在屋顶坡面上放置老虎窗
+	Put a skylight in the roof's slope	在屋顶坡面上放置天窗
+	Take the dormer out of the roof	从屋顶中移除老虎窗
+	Gutters work on one roof at a time	檐沟一次只适用于一个屋顶
+	Select one dormer	选择一个老虎窗
+	This window is not joined at a corner	此窗户未在角落连接
+	A pair of shutters beside the frame, on the outside face	窗框旁的一对百叶窗，位于外侧面
+	A box under the sill, on the outside face	窗台下方的花箱，位于外侧面
+	Next Object Here	下一个对象
+	File Tab	文件标签页
+	Go to Edit Toolbar	转到编辑工具栏
+	Enter a number.	输入一个数字。
+	Not a number.	不是一个数字。
+	Enter x, y.	输入 x、y。
+	List Project Items	列出项目条目
+	Open Project Item	打开项目条目
+	Rename Project Item	重命名项目条目
+	Delete Project Item	删除项目条目
+	Place on Sheet	放置到图纸

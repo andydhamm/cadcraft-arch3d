@@ -40,12 +40,15 @@ pub enum Panel {
     /// The 3D view of the drawing's building, beside the plan.
     #[serde(rename = "view3d")]
     View3d,
+    /// The project browser (phase 36): floors, plan views, views, cameras, sheets and schedules.
+    #[serde(rename = "project")]
+    Project,
 }
 
 impl Panel {
     pub const ALL: &[Self] = &[Self::Canvas, Self::ToolSets, Self::Layers, Self::Properties, Self::ExternalRefs];
     /// Every panel, the ones opened on request included.
-    pub const EVERY: [Self; 12] = [
+    pub const EVERY: [Self; 13] = [
         Self::Canvas,
         Self::ToolSets,
         Self::QuickCalc,
@@ -58,6 +61,7 @@ impl Panel {
         Self::PlotStyles,
         Self::TextStyles,
         Self::View3d,
+        Self::Project,
     ];
     pub fn id(self) -> &'static str {
         match self {
@@ -73,6 +77,7 @@ impl Panel {
             Self::Library => "library",
             Self::Blocks => "blocks",
             Self::View3d => "view3d",
+            Self::Project => "project",
         }
     }
     fn label(self) -> &'static str {
@@ -89,6 +94,7 @@ impl Panel {
             Self::Library => "Library",
             Self::Blocks => "Blocks",
             Self::View3d => "3D View",
+            Self::Project => "Project Browser",
         }
     }
     /// The icon a palette shows in a column collapsed to icons.
@@ -106,11 +112,12 @@ impl Panel {
             Self::Library => Some(Icon::Table),
             Self::Blocks => Some(Icon::Blocks),
             Self::View3d => Some(Icon::Orbit),
+            Self::Project => Some(Icon::List),
         }
     }
     /// Palettes outside the default arrangement, opened on request (QUICKCALC).
     pub const ON_DEMAND: &[Self] =
-        &[Self::QuickCalc, Self::Blocks, Self::PlotStyles, Self::TextStyles, Self::DetectionReview, Self::Library, Self::View3d];
+        &[Self::QuickCalc, Self::Blocks, Self::PlotStyles, Self::TextStyles, Self::DetectionReview, Self::Library, Self::View3d, Self::Project];
 }
 
 /// The drawing view never moves, floats, closes or takes tabs; palettes dock beside it.
@@ -132,11 +139,12 @@ pub type Workspace = craft_behavior::dock::Workspace<Panel>;
 
 /// The version of the saved layout, and of the file or storage key it is saved under. A build
 /// drops the saved keys it does not know, so raise it for a new key too: older builds then write
-/// to a place of their own. Version 4 came with the command line's width, version 3 with the
-/// panel of the Text Style Manager and the 3D View panel, and version 2 has the dock columns.
-/// Layouts saved without a version, or with version 1, are the split frames from before the dock
-/// columns and still give way to the default.
-pub const LAYOUT_VERSION: u32 = 4;
+/// to a place of their own. Version 5 came with the panel of the Project Browser (a layout an
+/// older build has never heard of closes it), version 4 with the command line's width, version 3
+/// with the panel of the Text Style Manager and the 3D View panel, and version 2 has the dock
+/// columns. Layouts saved without a version, or with version 1, are the split frames from before
+/// the dock columns and still give way to the default.
+pub const LAYOUT_VERSION: u32 = 5;
 
 /// The oldest saved layout shape that still loads. A panel an older layout does not know is simply
 /// closed in it, with no recorded place.
@@ -212,7 +220,7 @@ fn docked(layout: &Layout<Panel>, panel: Panel) -> bool {
 /// below them, Tool Sets at the top of the left dock.
 fn home_anchor(layout: &Layout<Panel>, panel: Panel) -> Option<(Panel, bool)> {
     let neighbours: &[(Panel, bool)] = match panel {
-        Panel::Canvas | Panel::ToolSets | Panel::View3d => &[],
+        Panel::Canvas | Panel::ToolSets | Panel::View3d | Panel::Project => &[],
         Panel::Layers => &[(Panel::Properties, false), (Panel::ExternalRefs, false)],
         Panel::Properties => &[(Panel::Layers, true), (Panel::ExternalRefs, false)],
         Panel::ExternalRefs => &[(Panel::Properties, true), (Panel::Layers, true)],
@@ -238,6 +246,16 @@ fn home_anchor(layout: &Layout<Panel>, panel: Panel) -> Option<(Panel, bool)> {
 /// The actions that open a panel with no recorded place in its dock: a new group beside its
 /// docked neighbour, else a new dock on its side at its default width.
 fn home(layout: &Layout<Panel>, panel: Panel) -> Vec<Action<Panel>> {
+    if panel == Panel::Project {
+        // A tab of the group that has Properties, else Library, else Layers, made the active tab;
+        // without any of them a new dock on the right, as the others get.
+        let anchors = [Panel::Properties, Panel::Library, Panel::Layers];
+        if let Some(anchor) = anchors.into_iter().find(|anchor| docked(layout, *anchor)) {
+            return vec![Action::open_at(panel, anchor, DockPlacement::tab(None))];
+        }
+        let (side, width) = home_side(panel);
+        return vec![Action::open(panel, None), Action::move_panel(panel, Target::new_dock(side)), Action::resize_column(panel, width)];
+    }
     if panel == Panel::View3d {
         // Its own frame to the right of the drawing, at half the centre width.
         return vec![Action::open_at(panel, Panel::Canvas, DockPlacement::Split(DockSide::End))];
@@ -342,47 +360,6 @@ fn set_visible(workspace: &mut Workspace, panel: Panel, visible: bool) -> Result
     reveal_panel(workspace, panel)
 }
 
-/// `ui.dock` params: `{action}`, a layout action, or `{operation, …}` ([`DockOperation`]).
-/// `{"reset": true}` is refused here: [`command`] resets the workspace itself.
-fn apply_command(workspace: &mut Workspace, params: &Value) -> Result<(), String> {
-    validate(workspace)?;
-
-    // `command` resets the workspace itself and never passes `reset` on; reaching here with it
-    // is a caller's mistake, refused by name rather than as a missing `operation`.
-    if params.get("reset").and_then(Value::as_bool).unwrap_or(false) {
-        return Err("Reset must be handled by the command wrapper".into());
-    }
-
-    let action = if let Some(action) = params.get("action") {
-        serde_json::from_value(action.clone()).map_err(|error| error.to_string())?
-    } else {
-        let operation: DockOperation = serde_json::from_value(params.clone()).map_err(|error| error.to_string())?;
-        if let DockOperation::Open { panel } | DockOperation::Activate { panel } = &operation
-            && !workspace.layout().contains(panel)
-        {
-            let mut next = workspace.clone();
-            reveal_panel(&mut next, *panel)?;
-            validate(&next)?;
-            *workspace = next;
-            return Ok(());
-        }
-        if let DockOperation::Move { panel: Panel::View3d, target: Panel::Canvas, zone: None | Some(ZoneName::Center | ZoneName::Tab), .. } =
-            &operation
-        {
-            let action = operation.action(workspace.layout()).map_err(|error| error.to_string())?;
-            let mut next = workspace.clone();
-            next.apply(action, false, plan_tab_permissions).map_err(|error| error.to_string())?;
-            // Keep the plan active when tabbing the 3D view with it.
-            next.apply(Action::activate(Panel::Canvas), false, plan_tab_permissions).map_err(|error| error.to_string())?;
-            validate(&next)?;
-            *workspace = next;
-            return Ok(());
-        }
-        operation.action(workspace.layout()).map_err(|error| error.to_string())?
-    };
-    apply_action(workspace, action)
-}
-
 /// Apply one layout action to a copy of `workspace` and keep it only when it passes [`validate`].
 fn apply_action(workspace: &mut Workspace, action: Action<Panel>) -> Result<(), String> {
     let mut next = workspace.clone();
@@ -390,6 +367,69 @@ fn apply_action(workspace: &mut Workspace, action: Action<Panel>) -> Result<(), 
     validate(&next)?;
     *workspace = next;
     Ok(())
+}
+
+/// Parsed `ui.dock` parameters: either one raw layout action or one operation.
+struct ParsedDockParams {
+    operation: Option<DockOperation>,
+    action: Option<Action<Panel>>,
+}
+
+/// Parse `ui.dock` parameters without touching the workspace. An unknown panel, invalid zone or
+/// malformed operation is refused here, before `ui.dock` synchronises panel visibility.
+fn parse_dock_params(params: &Value) -> Result<ParsedDockParams, String> {
+    if params.get("reset").and_then(Value::as_bool).unwrap_or(false) {
+        return Err("Reset must be handled by the command wrapper".into());
+    }
+
+    // `ui.dock` needs an operation or an action: with no parameters at all nothing is arranged and
+    // nothing changes.
+    if params.is_null() {
+        return Err("ui.dock needs an operation or an action".into());
+    }
+
+    if let Some(action) = params.get("action") {
+        let action: Action<Panel> = serde_json::from_value(action.clone()).map_err(|error| error.to_string())?;
+        return Ok(ParsedDockParams { operation: None, action: Some(action) });
+    }
+
+    let operation: DockOperation = serde_json::from_value(params.clone()).map_err(|error| error.to_string())?;
+    Ok(ParsedDockParams { operation: Some(operation), action: None })
+}
+
+/// Apply already parsed `ui.dock` parameters after the layout has been synchronised.
+fn apply_parsed_dock_params(workspace: &mut Workspace, parsed: ParsedDockParams) -> Result<(), String> {
+    if let Some(action) = parsed.action {
+        return apply_action(workspace, action);
+    }
+
+    let Some(operation) = parsed.operation else {
+        return Err("ui.dock has neither an action nor an operation".into());
+    };
+
+    if let DockOperation::Open { panel } | DockOperation::Activate { panel } = &operation
+        && !workspace.layout().contains(panel)
+    {
+        let mut next = workspace.clone();
+        reveal_panel(&mut next, *panel)?;
+        validate(&next)?;
+        *workspace = next;
+        return Ok(());
+    }
+
+    if let DockOperation::Move { panel: Panel::View3d, target: Panel::Canvas, zone: None | Some(ZoneName::Center | ZoneName::Tab), .. } = &operation {
+        let action = operation.action(workspace.layout()).map_err(|error| error.to_string())?;
+        let mut next = workspace.clone();
+        next.apply(action, false, plan_tab_permissions).map_err(|error| error.to_string())?;
+        // Keep the plan active when tabbing the 3D view with it.
+        next.apply(Action::activate(Panel::Canvas), false, plan_tab_permissions).map_err(|error| error.to_string())?;
+        validate(&next)?;
+        *workspace = next;
+        return Ok(());
+    }
+
+    let action = operation.action(workspace.layout()).map_err(|error| error.to_string())?;
+    apply_action(workspace, action)
 }
 
 /// A drop zone by name, as `ui.dock` writes it. PascalCase names also parse.
@@ -659,8 +699,10 @@ pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<V
         // Only the active workspace: the other one's saved arrangement stays as it is.
         workspace.replace(crate::workspaces::default_docking(app.ui.workspace));
     } else {
+        // Parse before the sync, so a request that is refused changes no layout.
+        let parsed = parse_dock_params(params)?;
         sync(&mut workspace, app)?;
-        apply_command(&mut workspace, params)?;
+        apply_parsed_dock_params(&mut workspace, parsed)?;
         // An opened panel's floating window comes to the front, in its own OS window too.
         if matches!(params.get("operation").and_then(Value::as_str), Some("open" | "activate")) {
             app.dock.raise = params.get("panel").and_then(|panel| serde_json::from_value(panel.clone()).ok());
@@ -806,6 +848,7 @@ impl PanelGlyph {
         static LIBRARY: PanelGlyph = PanelGlyph(Icon::Table);
         static BLOCKS: PanelGlyph = PanelGlyph(Icon::Blocks);
         static VIEW3D: PanelGlyph = PanelGlyph(Icon::Orbit);
+        static PROJECT: PanelGlyph = PanelGlyph(Icon::List);
         match panel {
             Panel::Canvas => None,
             Panel::ToolSets => Some(&TOOL_SETS),
@@ -817,6 +860,7 @@ impl PanelGlyph {
             Panel::Library => Some(&LIBRARY),
             Panel::Blocks => Some(&BLOCKS),
             Panel::View3d => Some(&VIEW3D),
+            Panel::Project => Some(&PROJECT),
         }
     }
 }
@@ -990,6 +1034,9 @@ impl Panels<'_> {
         crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
         ui.painter().rect_filled(body, 0.0, crate::theme::Tokens::get().canvas);
         crate::canvas::show(self.app, ui);
+        if let Some(rect) = self.app.canvas.rect {
+            crate::edit_bar::show(self.app, ui, "canvas", rect);
+        }
         crate::canvas::focus_opened(self.app, ui.ctx());
         crate::framework::host_canvas(ui.ctx(), crate::cmdline::tab_has_work(self.app));
     }
@@ -1043,6 +1090,8 @@ impl DockPanels<Panel> for Panels<'_> {
                 crate::view3d_panel::body(app, ui);
                 pane_button(app, ui, Panel::View3d, area);
             }
+            // The project browser scrolls itself, so no scroll area is put round it.
+            Panel::Project => crate::project_browser::section(app, ui),
         }
         self.app.dock.rects.push((*panel, area));
         let viewport = ui.ctx().viewport_id();
@@ -1139,6 +1188,7 @@ fn panel_limits(panel: &Panel) -> SizeLimits {
         Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 100.0), 720.0),
         Panel::DetectionReview | Panel::Library => (vec2(240.0, 120.0), 720.0),
         Panel::Blocks => (vec2(240.0, 260.0), 720.0),
+        Panel::Project => (vec2(240.0, 160.0), 720.0),
         Panel::PlotStyles => (vec2(300.0, 220.0), SizeLimits::BOUND),
         Panel::TextStyles => (vec2(360.0, 260.0), SizeLimits::BOUND),
     };
@@ -1207,7 +1257,73 @@ mod tests {
         assert!(supports_layout_version(2));
         assert!(supports_layout_version(3));
         assert!(supports_layout_version(4));
-        assert!(!supports_layout_version(5));
+        assert!(supports_layout_version(5));
+        assert!(!supports_layout_version(6));
+    }
+
+    /// No arrangement a workspace starts from holds the project browser: a workspace nobody changed
+    /// has it closed, and it is opened on request only.
+    #[test]
+    fn the_project_browser_is_closed_until_it_is_asked_for() {
+        for panel in [Panel::Project] {
+            assert!(!default_workspace().layout().contains(&panel));
+            assert!(Panel::ON_DEMAND.contains(&panel));
+            assert!(!Panel::ALL.contains(&panel));
+        }
+        let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::Layers.id()})).unwrap();
+        assert!(!app.ui.docking.layout().contains(&Panel::Project), "an untouched layout keeps it closed");
+        assert!(!app.ui.show_three_d, "the 3D view stays closed in an untouched layout");
+        assert!(app.ui.docking.layout().contains(&Panel::Layers), "the untouched layout keeps its own panels");
+
+        command(&mut app, false, &json!({"operation": "open", "panel": Panel::Project.id()})).unwrap();
+        assert!(app.ui.docking.layout().contains(&Panel::Project));
+    }
+
+    /// It opens as a tab of the group that has Properties, and becomes that group's active tab; the
+    /// panels it was anchored to do not move.
+    #[test]
+    fn it_opens_as_a_tab_beside_properties() {
+        let mut ws = default_workspace();
+        let layers_before = ws.layout().location(&Panel::Layers).unwrap();
+        let group = |ws: &Workspace, panel: Panel| placements(ws.layout()).into_iter().find(|p| p.panel == panel).map(|p| p.group);
+        let properties_group = group(&ws, Panel::Properties);
+        reveal_panel(&mut ws, Panel::Project).unwrap();
+        assert!(ws.layout().contains(&Panel::Project));
+        assert_eq!(group(&ws, Panel::Project), properties_group, "a tab of Properties' group");
+        assert_eq!(ws.layout().location(&Panel::Layers).unwrap(), layers_before);
+    }
+
+    /// A layout saved with the version before this one loads unchanged, with a panel it does not
+    /// know closed in it.
+    #[test]
+    fn a_version_4_layout_still_loads() {
+        let mut ws = default_workspace();
+        reveal_panel(&mut ws, Panel::View3d).unwrap();
+        let saved = serde_json::to_string(&ws).unwrap();
+        let mut value: Value = serde_json::from_str(&saved).unwrap();
+        value["version"] = json!(4);
+        let older = serde_json::to_string(&value).unwrap();
+        assert!(older.contains("\"version\":4"), "{older}");
+        let loaded: Workspace = serde_json::from_str(&older).unwrap();
+        validate(&loaded).unwrap();
+        assert!(loaded.layout().contains(&Panel::View3d));
+        assert!(!loaded.layout().contains(&Panel::Project));
+    }
+
+    /// Every panel names itself and has a place and a size of its own.
+    #[test]
+    fn every_panel_has_an_id_a_label_and_limits() {
+        let mut ids: Vec<&str> = Vec::new();
+        for panel in Panel::EVERY {
+            assert!(!panel.id().is_empty(), "{panel:?} has no id");
+            assert!(!ids.contains(&panel.id()), "{} is used twice", panel.id());
+            ids.push(panel.id());
+            assert!(!panel.label().is_empty(), "{panel:?} has no label");
+            let limits = panel_limits(&panel);
+            assert!(!format!("{limits:?}").is_empty(), "{panel:?} has no limits");
+        }
+        assert_eq!(Panel::EVERY.len(), 13);
     }
 
     #[test]

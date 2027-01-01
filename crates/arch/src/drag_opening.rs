@@ -69,6 +69,19 @@ pub fn slide_opening(model: &ArchModel, opening: ArchId, start_offset: f64, alon
     if across.abs() > OFF_WALL {
         return Err(SlideRefusal::OffTheWall);
     }
+    if let Some(corner) = &o.corner {
+        // A corner window does not slide: it stays at the corner it is joined at.
+        let want = match corner.end {
+            cadcraft_doc::arch::WallEnd::End => length - o.width / 2.0,
+            cadcraft_doc::arch::WallEnd::Start => o.width / 2.0,
+        };
+        return Ok(OpeningSlide {
+            offset: want,
+            to_start: want - (o.width + ROUGH_ALLOWANCE) / 2.0,
+            to_end: length - want - (o.width + ROUGH_ALLOWANCE) / 2.0,
+            snap: SlideSnap::End,
+        });
+    }
     let wanted = start_offset + along;
     if !wanted.is_finite() {
         return Err(SlideRefusal::NoSuchOpening);
