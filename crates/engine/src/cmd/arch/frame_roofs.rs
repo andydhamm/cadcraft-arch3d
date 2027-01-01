@@ -167,7 +167,7 @@ fn roof_row(model: &ArchModel, frame: &HouseFrame, r: &Roof) -> Value {
         "ridgeSize": there(&every, MemberRole::Ridge).or(own.ridge.map(|s| s.to_string())),
         "lookouts": own.lookouts.unwrap_or(true),
         "ties": own.ties.unwrap_or(true),
-        "system": if own.system.is_some() { "trusses" } else { "rafters" },
+        "system": if own.system == Some(RoofSystem::Trusses) { "trusses" } else { "rafters" },
         "trussKind": own.truss_kind.map_or("auto", |k| k.key()),
         "trusses": trusses,
         "planes": planes,
@@ -316,7 +316,7 @@ mod tests {
         let bare = s.doc().unwrap().arch.clone();
         let usual = s.execute(CMD, &json!({ "ids": ["r0"] })).unwrap()["roofs"][0].clone();
         assert_eq!((&usual["rafterSize"], &usual["ridgeSize"], &usual["lookouts"]), (&json!("2x8"), &json!("2x10"), &json!(true)));
-        let own = json!({ "ids": ["r0"], "rafterSize": "2x6", "rafterSpacing": 0.4, "ridgeSize": "2x12", "lookouts": false, "ties": false });
+        let own = json!({ "ids": ["r0"], "rafterSize": "2x6", "rafterSpacing": 0.4, "ridgeSize": "2x12", "lookouts": false, "ties": false, "system": "rafters", "trussKind": "auto" });
         let r = s.execute(CMD, &own).unwrap();
         for key in KEYS {
             assert_eq!(r["roofs"][0][key], own[key], "{key}: {r}");
@@ -486,8 +486,11 @@ mod tests {
         assert!(s.doc().unwrap().arch.roofs[0].framing.is_some());
         s.execute(CMD, &json!({ "ids": ["r0"], "system": "rafters" })).unwrap();
         assert!(s.doc().unwrap().arch.roofs[0].framing.is_none());
+        // One step back for each of the two.
         s.execute("undo", &json!({})).unwrap();
-        assert_eq!(s.doc().unwrap().arch, bare);
+        assert!(s.doc().unwrap().arch.roofs[0].framing.is_some());
+        s.execute("undo", &json!({})).unwrap();
+        assert!(s.doc().unwrap().arch == bare);
     }
 
     #[test]
@@ -510,7 +513,18 @@ mod tests {
         let first = &trusses[0];
         assert!(first["id"].as_str().unwrap().starts_with("r0/truss@"));
         assert_eq!(first["roof"], "r0");
-        assert!(first["pieces"].as_array().unwrap().len() > 0);
+        // The numbers of the truss itself, not of an example.
+        let is = |key: &str, want: f64| assert!((first[key].as_f64().unwrap() - want).abs() < 2e-3, "{key} is not {want}: {first}");
+        // Walls and ceiling at 2.4, 6 m between the middles of the walls, 6 in 12, rafters 2x8.
+        let up = 0.184 * 0.5f64.hypot(1.0);
+        is("span", 6.2 - 2.0 * 0.047);
+        is("pitch", 6.0);
+        is("foot", 2.4);
+        is("heel", 0.5 * 0.047 + up);
+        is("peak", 2.4 + 0.5 * 3.1 + up);
+        assert_eq!(first["kind"], "fink");
+        let listed = r["framing"]["memberList"].as_array().unwrap().iter().filter(|m| m["truss"] == first["id"]).count();
+        assert!(listed == first["pieces"].as_array().unwrap().len() && listed >= 7, "{first}");
     }
 
     #[test]

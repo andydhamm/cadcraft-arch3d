@@ -196,33 +196,18 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
         };
         row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(one).collect());
         row.insert("truncated".to_string(), json!(frame.members().count() > MAX_LISTED));
-        let mut trusses: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
-        for m in frame.members() {
-            if let Some(truss) = &m.truss {
-                trusses.entry(truss.to_string()).or_default().push(m.key.to_string());
-            }
+        let mut pieces: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for (truss, m) in frame.members().filter_map(|m| Some((m.truss?, m))) {
+            pieces.entry(truss.to_string()).or_default().push(m.key.to_string());
         }
-        let truss_rows: Vec<Value> = trusses
-            .iter()
-            .map(|(id, pieces)| {
-                let parts: Vec<&str> = id.split('/').collect();
-                let roof_id = parts.first().copied().unwrap_or("");
-                let pos_part = parts.get(1).copied().unwrap_or("");
-                let pos = pos_part.split('@').nth(1).unwrap_or("");
-                let xy: Vec<f64> = pos.split(',').filter_map(|s| s.parse().ok()).collect();
-                let x = xy.first().copied().unwrap_or(0.0);
-                let y = xy.get(1).copied().unwrap_or(0.0);
+        let truss_rows: Vec<Value> = frame
+            .trusses()
+            .map(|t| {
+                let id = t.key.to_string();
+                let at = if let cadcraft_arch::frame::Place::At(p) = t.key.place { [p.x, p.y] } else { [0.0; 2] };
                 json!({
-                    "id": id,
-                    "roof": roof_id,
-                    "kind": "fink",
-                    "span": 0.0,
-                    "pitch": 0.0,
-                    "heel": 0.0,
-                    "peak": 0.0,
-                    "foot": 0.0,
-                    "at": [x, y],
-                    "pieces": pieces,
+                    "id": id, "roof": cadcraft_doc::arch::roof_label(t.key.host.id), "kind": t.kind.key(), "span": t.span, "pitch": t.pitch,
+                    "heel": t.heel, "peak": t.peak, "foot": t.foot, "at": at, "pieces": pieces.remove(&id).unwrap_or_default(),
                 })
             })
             .collect();
