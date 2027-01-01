@@ -32,6 +32,7 @@ mod roof_tests;
 mod slope_settings;
 mod storeys;
 mod truss;
+mod truss_plan;
 mod wall;
 #[cfg(test)]
 mod wall_tests;
