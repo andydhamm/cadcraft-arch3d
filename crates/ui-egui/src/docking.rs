@@ -1294,7 +1294,7 @@ mod tests {
             assert!(!ids.contains(&panel.id()), "{} is used twice", panel.id());
             ids.push(panel.id());
             assert!(!panel.label().is_empty(), "{panel:?} has no label");
-            let limits = panel_limits(panel);
+            let limits = panel_limits(&panel);
             assert!(!format!("{limits:?}").is_empty(), "{panel:?} has no limits");
         }
         assert_eq!(Panel::EVERY.len(), 13);
