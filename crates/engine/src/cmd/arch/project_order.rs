@@ -29,11 +29,10 @@ pub fn specs() -> Vec<CommandSpec> {
 /// Keep pins after commands that rename what they point at. A missing pin whose old place has a
 /// new name in a list of the same length is a rename; any other missing pin is dropped.
 pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>) {
-    let pins = s.doc().map_or(&[][..], |d| d.arch.project_pins.as_slice());
+    let pins: Vec<String> = s.doc().map_or(&[][..], |d| d.arch.project_pins.as_slice()).to_vec();
     if pins.is_empty() {
         return;
     }
-    let pins: Vec<String> = pins.to_vec();
     let mut out: Vec<String> = Vec::with_capacity(pins.len());
     let mut changed = false;
     for pin in pins {
@@ -41,11 +40,12 @@ pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>) {
             out.push(pin);
             continue;
         };
-        if item.exists(s.doc().map_or(&Drawing::default(), |d| d)) {
+        let now = s.doc().ok();
+        if now.as_ref().is_some_and(|d| item.exists(d)) {
             out.push(pin);
             continue;
         }
-        match before.and_then(|old| s.doc().ok().and_then(|now| renamed(old, now, &item))) {
+        match before.and_then(|old| now.as_ref().and_then(|now| renamed(old, now, &item))) {
             Some(new) => {
                 out.push(new.to_string());
                 changed = true;
@@ -152,7 +152,11 @@ fn ref_param(cmd: &str, key: &str, v: &Value) -> Result<ProjectRef> {
 }
 
 fn find_item(d: &Drawing, item: &ProjectRef) -> Result<ProjectItem> {
-    project_items(d, &Space::Model).into_iter().find(|i| &i.item == item).ok_or_else(|| bad(ORDER, format!("`item`: no project item `{}`", item)))
+    project_items(d, &Space::Model)
+        .into_iter()
+        .chain(project_items(d, &Space::Paper).into_iter())
+        .find(|i| &i.item == item)
+        .ok_or_else(|| bad(ORDER, format!("`item`: no project item `{}`", item)))
 }
 
 fn is_pinned(d: &Drawing, item: &ProjectRef) -> bool {
@@ -333,10 +337,6 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
         Some(_) => return Err(bad(ORDER, "`before`: layouts can stand before layouts only")),
         None => places.len() - 1,
     };
-    places.remove(old);
-    if new == old {
-        return Ok(());
-    }
     let moved = places.remove(old);
     places.insert(new, moved);
     let values: Vec<u32> = {
@@ -358,51 +358,77 @@ fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
     Ok(project::row_of(s, &named))
 }
 
+fn project_ref_for(kind: ProjectKind, key: &str) -> Option<ProjectRef> {
+    let prefix = match kind {
+        ProjectKind::Level => return None,
+        ProjectKind::Plan => "plan",
+        ProjectKind::View => "view",
+        ProjectKind::Camera => "camera",
+        ProjectKind::Sheet => "sheet",
+        ProjectKind::Layout => "layout",
+        ProjectKind::Schedule => "schedule",
+        ProjectKind::Saved => "saved",
+    };
+    ProjectRef::parse(&format!("{prefix}:{key}"))
+}
+
+fn layout_names(d: &Drawing) -> Vec<String> {
+    let sheets: Vec<String> = d.arch.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect();
+    d.layouts.iter().filter(|l| !sheets.contains(&l.name.to_ascii_lowercase())).map(|l| l.name.clone()).collect()
+}
+
 fn renamed(before: &Drawing, now: &Drawing, missing: &ProjectRef) -> Option<ProjectRef> {
     let kind = missing.kind;
-    let same_place = |old_len: usize, new_len: usize, old: usize| old_len == new_len && now_placeholder(old_len, old, new_len);
-
-    fn now_placeholder(len: usize, old: usize, new_len: usize) -> bool {
-        len == new_len && old < new_len
-    }
-
-    let renamed_name =
-        |old_len: usize, old: usize, key: String| same_place(old_len, old_len, old).then(|| ProjectRef { kind, key }).filter(|p| p.exists(now));
-
     match kind {
         ProjectKind::Plan => {
             let old = before.arch.plan_views.iter().position(|v| v.name.eq_ignore_ascii_case(&missing.key))?;
-            renamed_name(before.arch.plan_views.len(), old, before.arch.plan_views[old].name.clone())
-                .or_else(|| now.arch.plan_views.get(old).map(|v| ProjectRef { kind, key: v.name.clone() }).filter(|p| p.exists(now)))
+            if before.arch.plan_views.len() != now.arch.plan_views.len() || old >= now.arch.plan_views.len() {
+                return None;
+            }
+            project_ref_for(kind, &now.arch.plan_views[old].name)
         }
         ProjectKind::View => {
             let old = before.arch.views.iter().position(|v| view_label(v.id).eq_ignore_ascii_case(&missing.key))?;
-            now.arch.views.get(old).map(|v| ProjectRef { kind, key: view_label(v.id) }).filter(|p| p.exists(now))
+            if before.arch.views.len() != now.arch.views.len() || old >= now.arch.views.len() {
+                return None;
+            }
+            project_ref_for(kind, &view_label(now.arch.views[old].id))
         }
         ProjectKind::Schedule => {
             let old = before.arch.schedules.iter().position(|x| schedule_label(x.id).eq_ignore_ascii_case(&missing.key))?;
-            now.arch.schedules.get(old).map(|x| ProjectRef { kind, key: schedule_label(x.id) }).filter(|p| p.exists(now))
+            if before.arch.schedules.len() != now.arch.schedules.len() || old >= now.arch.schedules.len() {
+                return None;
+            }
+            project_ref_for(kind, &schedule_label(now.arch.schedules[old].id))
         }
         ProjectKind::Camera => {
             let old = before.arch.cameras.iter().position(|c| c.name.eq_ignore_ascii_case(&missing.key))?;
-            now.arch.cameras.get(old).map(|c| ProjectRef { kind, key: c.name.clone() }).filter(|p| p.exists(now))
+            if before.arch.cameras.len() != now.arch.cameras.len() || old >= now.arch.cameras.len() {
+                return None;
+            }
+            project_ref_for(kind, &now.arch.cameras[old].name)
         }
         ProjectKind::Sheet => {
             let old = before.arch.sheets.iter().position(|x| x.name.eq_ignore_ascii_case(&missing.key))?;
-            now.arch.sheets.get(old).map(|x| ProjectRef { kind, key: x.name.clone() }).filter(|p| p.exists(now))
+            if before.arch.sheets.len() != now.arch.sheets.len() || old >= now.arch.sheets.len() {
+                return None;
+            }
+            project_ref_for(kind, &now.arch.sheets[old].name)
         }
         ProjectKind::Layout => {
-            let names = |d: &Drawing| {
-                let sheets: Vec<String> = d.arch.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect();
-                d.layouts.iter().filter(|l| !sheets.contains(&l.name.to_ascii_lowercase())).map(|l| l.name.clone()).collect::<Vec<_>>()
-            };
-            let (old_names, new_names) = (names(before), names(now));
+            let (old_names, new_names) = (layout_names(before), layout_names(now));
             let old = old_names.iter().position(|name| name.eq_ignore_ascii_case(&missing.key))?;
-            new_names.get(old).cloned().map(|key| ProjectRef { kind, key }).filter(|p| p.exists(now))
+            if old_names.len() != new_names.len() || old >= new_names.len() {
+                return None;
+            }
+            project_ref_for(kind, &new_names[old])
         }
         ProjectKind::Saved => {
             let old = before.views.iter().position(|v| v.name.eq_ignore_ascii_case(&missing.key))?;
-            now.views.get(old).map(|v| ProjectRef { kind, key: v.name.clone() }).filter(|p| p.exists(now))
+            if before.views.len() != now.views.len() || old >= now.views.len() {
+                return None;
+            }
+            project_ref_for(kind, &now.views[old].name)
         }
         ProjectKind::Level => None,
     }
@@ -509,8 +535,8 @@ mod tests {
         let d = s.doc().unwrap();
         let a = d.layouts.iter().find(|l| l.name == "Layout1").unwrap();
         let b = d.layouts.iter().find(|l| l.name == "Layout2").unwrap();
-        assert_eq!(a.tab_order, 5);
-        assert_eq!(b.tab_order, 9);
+        assert_eq!(a.tab_order, 9);
+        assert_eq!(b.tab_order, 5);
         assert_eq!(d.arch.sheets[0].name, "A1");
     }
 }
