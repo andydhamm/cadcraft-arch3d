@@ -394,13 +394,15 @@ fn see_through(m: &mut GpuMaterial, ext: &cadcraft_arch3d::MaterialExt) {
     }
 }
 
-/// The mean linear colour of a finish texture, computed once per finish.
+/// The mean linear colour of a finish texture, computed once per finish: one finish at a
+/// time, so the first material of a kind does not pay for every finish's texture.
 fn finish_mean_linear(finish: cadcraft_doc::arch::Finish) -> [f32; 3] {
     use cadcraft_doc::arch::Finish;
-    static MEANS: std::sync::OnceLock<Vec<[f32; 3]>> = std::sync::OnceLock::new();
-    let means =
-        MEANS.get_or_init(|| Finish::ALL.iter().map(|f| cadcraft_arch3d::texture::mean_linear(&cadcraft_arch3d::texture::texture(*f))).collect());
-    Finish::ALL.iter().position(|f| *f == finish).and_then(|i| means.get(i)).copied().unwrap_or([0.75; 3])
+    static MEANS: std::sync::OnceLock<std::sync::Mutex<Vec<Option<[f32; 3]>>>> = std::sync::OnceLock::new();
+    let Some(i) = Finish::ALL.iter().position(|f| *f == finish) else { return [0.75; 3] };
+    let mut means =
+        MEANS.get_or_init(|| std::sync::Mutex::new(vec![None; Finish::ALL.len()])).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *means[i].get_or_insert_with(|| cadcraft_arch3d::texture::mean_linear(&cadcraft_arch3d::texture::texture(finish)))
 }
 
 /// Radiance of a lit lens (nits), seen directly, where no light of the scene is its own.

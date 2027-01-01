@@ -5158,6 +5158,69 @@ pub(crate) mod tests {
         eprintln!("C3 kitchen longest frame without threads (grids progressing) {:.3}s", worst);
     }
 
+    /// The longest step of a `GridJob` on the kitchen and the modern house, release only:
+    /// `CADCRAFT_C3_STEPS=1 cargo test --release -p cadcraft-ui-egui --lib grid_job_steps -- --nocapture`.
+    /// No step but a single probe's trace takes over 12 ms.
+    #[test]
+    fn grid_job_steps_under_twelve_ms() {
+        if std::env::var_os("CADCRAFT_C3_STEPS").is_none() {
+            return;
+        }
+        let load = |names: &[String]| {
+            let mut session = Session::empty();
+            session.new_drawing(true);
+            for name in names {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+                let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for step in steps.as_array().unwrap() {
+                    let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                    if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                        continue;
+                    }
+                    let _ = session.execute(cmd, params);
+                }
+            }
+            session.state().expect("session state").doc.arch.clone()
+        };
+        for (name, names) in
+            [("kitchen", vec!["kitchen/kitchen".to_string()]), ("modern", vec!["modern/house".to_string(), "modern/day".to_string()])]
+        {
+            let scene = cadcraft_arch3d::Scene3d::build(&load(&names));
+            let mut job = cadcraft_render3d::probes::GridJob::new(
+                (0, 0),
+                std::sync::Arc::new(scene),
+                std::sync::Arc::new(cadcraft_render3d::Lighting::default()),
+                cadcraft_render3d::probes::ProbeOptions::default(),
+                std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                0,
+            );
+            let mut worst: std::collections::BTreeMap<&'static str, std::time::Duration> = Default::default();
+            let mut steps = 0;
+            loop {
+                let phase = job.phase();
+                let start = std::time::Instant::now();
+                let (_, more) = job.step();
+                worst.entry(phase).and_modify(|d| *d = (*d).max(start.elapsed())).or_insert(start.elapsed());
+                steps += 1;
+                assert!(steps < 200_000, "{name}: the job never ends");
+                if !more {
+                    break;
+                }
+            }
+            eprintln!(
+                "C3R {name}: {steps} steps, longest per phase (ms): {:?}",
+                worst.iter().map(|(p, d)| (*p, d.as_secs_f64() * 1000.0)).collect::<Vec<_>>()
+            );
+            if !cfg!(debug_assertions) {
+                for (phase, d) in &worst {
+                    if *phase != "trace" {
+                        assert!(d.as_secs_f64() * 1000.0 <= 12.0, "{name}: {phase} step took {d:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// An edit takes back what nobody has begun: what waits in the queue is what the house needs now, once.
     #[test]
     fn orders_of_earlier_edits_do_not_pile_up() {
