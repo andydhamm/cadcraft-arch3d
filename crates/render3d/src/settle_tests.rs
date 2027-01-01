@@ -867,6 +867,57 @@ fn grids_arrive_beside_the_window_and_end_as_fresh() {
     }
 }
 
+/// A camera inside the lit room: every frame of a solve, in mean brightness.
+fn inside_means(off: &mut Offscreen, scene: &Arc<Scene3d>, l: &Lighting) -> Vec<f64> {
+    let cam = Camera::Full(FullCamera::new(Vec3::new(3.0, 2.0, 1.2), Vec3::new(3.0, -0.5, 1.2), 55.0));
+    let mean = |rgba: &[u8]| {
+        rgba.chunks_exact(4).map(|p| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])).sum::<f64>()
+            / (rgba.len() / 4) as f64
+    };
+    let mut means = Vec::new();
+    let start = Instant::now();
+    loop {
+        let s = off.settle(scene, (7, 7), true, l, MeterView::of(&cam, SIZE, l));
+        let eye = cam.eye();
+        let frame = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], l, true);
+        off.render_with(&s.scene, s.key, &cam, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+        means.push(mean(&off.read_rgba().unwrap()));
+        if off.grids_done() {
+            return means;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+    }
+}
+
+/// Automatic exposure and the grids change in one frame: with a metered exposure a frame
+/// shows the flat light until the grids are done, so no frame on the way is darker or
+/// brighter than the first and the last by more than 5 %. With a fixed exposure the passes
+/// show as they come, and the mean rises from pass to pass.
+#[test]
+fn exposure_and_grids_change_together() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let Some(mut off) = beside_with(FrameShare::default()) else { return };
+    let means = inside_means(&mut off, &scene, &lighting());
+    assert!(means.len() > 1, "the solve took only one frame: {means:?}");
+    let (lo, hi) = means.iter().copied().fold((f64::INFINITY, 0.0f64), |(a, b), v| (a.min(v), b.max(v)));
+    let (first, last) = (means[0], *means.last().unwrap());
+    let (want_lo, want_hi) = (first.min(last) * 0.95, first.max(last) * 1.05);
+    assert!((want_lo..=want_hi).contains(&lo) && (want_lo..=want_hi).contains(&hi), "auto means {means:?}, first {first} last {last}");
+    let mut fixed = lighting();
+    fixed.look.exposure = ExposureSetting::Manual { ev100: 9.0 };
+    let Some(mut off) = beside_with(FrameShare::default()) else { return };
+    let means = inside_means(&mut off, &scene, &fixed);
+    assert!(means.len() > 1, "the solve took only one frame: {means:?}");
+    // The flat frames lead; from the first pass on the mean rises pass to pass.
+    let passes: Vec<f64> = means.iter().copied().skip_while(|v| (*v - means[0]).abs() < 1e-9).collect();
+    assert!(passes.len() > 1, "no pass showed: {means:?}");
+    for pair in passes.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        assert!(b + 0.02 * a >= a, "fixed exposure means fall between passes: {means:?}");
+    }
+    assert!(*passes.last().unwrap() > passes[0] * 1.02, "fixed exposure means do not rise: {means:?}");
+}
+
 /// A frame with no time for grids does one step of them and no more: the job stays queued.
 #[test]
 fn a_frame_does_one_grid_step_at_a_zero_budget() {

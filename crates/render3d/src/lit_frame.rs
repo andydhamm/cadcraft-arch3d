@@ -278,10 +278,14 @@ impl Offscreen {
 
         // The probe grids. Beside the window they come in passes, and a frame before they are
         // there shows the flat light; without that, the first frame of a new light waits for them.
+        // With a metered exposure the passes wait too: the exposure is metered on the grids, so
+        // showing them before the exposure moves would show the room in the flat light's
+        // exposure. With a fixed exposure the passes show as they come.
         let grids = if lighting.look.bounce_light {
             if self.beside.is_some() {
                 let key = self.grid_key(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting);
-                self.beside_grids(key).map(|(shown, done, version)| (key, shown, done, version))
+                self.beside_grids(key)
+                    .and_then(|(shown, done, version)| (done || !crate::frame_look::metered(lighting)).then_some((key, shown, done, version)))
             } else {
                 let (key, grids) = self.grids_for(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting);
                 Some((key, grids, true, 0u64))
