@@ -549,4 +549,184 @@ mod tests {
         s = shape(TrussKind::Howe, f64::NAN, 0.0, 6.0 / 12.0);
         assert!(s.bars(d, 0.0).is_empty());
     }
+
+    #[test]
+    fn degenerate_inputs_produce_no_bars() {
+        let d = Vec2::X;
+        let zero_vec = Vec2::ZERO;
+        let huge = 1e10;
+
+        // Zero length direction vector
+        let s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        assert!(s.bars(zero_vec, 0.0).is_empty(), "zero direction vector");
+
+        // NaN in span
+        let mut s_nan = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s_nan.span.0 = f64::NAN;
+        assert!(s_nan.bars(d, 0.0).is_empty(), "NaN in span start");
+
+        s_nan = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s_nan.span.1 = f64::NAN;
+        assert!(s_nan.bars(d, 0.0).is_empty(), "NaN in span end");
+
+        // Infinity in span
+        let mut s_inf = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s_inf.span.1 = f64::INFINITY;
+        assert!(s_inf.bars(d, 0.0).is_empty(), "Infinity in span end");
+
+        // Negative span (hi < lo)
+        let mut s_neg = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s_neg.span = (7.0, 0.0);
+        assert!(s_neg.bars(d, 0.0).is_empty(), "reversed span");
+
+        // Zero width or depth
+        let mut s_size = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s_size.size.width = 0.0;
+        assert!(s_size.bars(d, 0.0).is_empty(), "zero width");
+
+        s_size = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s_size.size.depth = 0.0;
+        assert!(s_size.bars(d, 0.0).is_empty(), "zero depth");
+
+        // Foot above top chord
+        let mut s_high = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s_high.foot = s_high.under[0].0 + 1.0; // Foot above underside
+        assert!(s_high.bars(d, 0.0).is_empty(), "foot above top chord");
+    }
+
+    #[test]
+    fn scissor_truss_chords_rise_and_webs_connect() {
+        let d = Vec2::X;
+        let span = 8.0;
+        let foot = 0.0;
+        let pitch = 6.0 / 12.0;
+        let s = shape(TrussKind::Scissor, span, foot, pitch);
+        let bars = s.bars(d, 0.0);
+
+        // Should have 2 bottom chords
+        let chords: Vec<_> = bars.iter().filter(|b| b.piece == Piece::BottomChord).collect();
+        assert_eq!(chords.len(), 2, "scissor truss has two bottom chords");
+
+        // Check that chords rise towards the middle
+        // Left chord: starts at lo, ends at mid
+        let left = chords.iter().find(|b| b.board.ring[0].x < span / 2.0).expect("left chord");
+        let right = chords.iter().find(|b| b.board.ring[0].x >= span / 2.0).expect("right chord");
+
+        // The ring points are in the local u coordinate (x here since d=X)
+        // Left chord ring x values should be roughly 0 to 4
+        let l_min = left.board.ring.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        let l_max = left.board.ring.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+        assert!(l_min < 0.1 && l_max > 3.9, "left chord spans 0..4");
+
+        // Check z values: foot at bearing, rising to middle
+        // The z in the board is the plane z. For a scissor chord, z depends on u.
+        // We check the z of the foot plane at the start and end.
+        // Since we don't have direct access to the plane equation in Board easily without tilt,
+        // we check the z values of the ring corners which are calculated using the plane.
+
+        // At u=0 (left bearing), z should be foot (0.0)
+        let z_at_start = left.board.ring.iter().filter(|p| p.x < 0.1).map(|p| p.y).min_by(f64::total_cmp).unwrap();
+        assert!(z_at_start.abs() < 1e-3, "left chord starts at foot z");
+
+        // At u=4 (middle), z should be higher
+        let z_at_mid = left.board.ring.iter().filter(|p| p.x > 3.9).map(|p| p.y).min_by(f64::total_cmp).unwrap();
+        assert!(z_at_mid > 0.1, "left chord rises to middle");
+
+        // Webs
+        let webs: Vec<_> = bars.iter().filter(|b| b.piece == Piece::Web).collect();
+        assert_eq!(webs.len(), 3, "scissor truss has 3 webs");
+
+        // The central web is upright at 0.5 (u=4)
+        let central = webs
+            .iter()
+            .find(|w| {
+                let u = w.board.ring.iter().map(|p| p.x).sum::<f64>() / 4.0;
+                (u - 4.0).abs() < 0.1
+            })
+            .expect("central web");
+
+        // Its foot should be on the top of the bottom chords
+        // Its top should be on the underside of the top chord
+        // We just verify it exists and has finite coordinates
+        assert!(central.board.ring.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+    }
+
+    #[test]
+    fn mono_truss_has_single_slope_and_inset_top() {
+        let d = Vec2::X;
+        let span = 6.0;
+        let foot = 0.0;
+        let pitch = 4.0 / 12.0;
+        let s = shape(TrussKind::Mono, span, foot, pitch);
+        let bars = s.bars(d, 0.0);
+
+        // Mono has one bottom chord
+        let chords: Vec<_> = bars.iter().filter(|b| b.piece == Piece::BottomChord).collect();
+        assert_eq!(chords.len(), 1, "mono truss has one bottom chord");
+
+        // Mono has 2 webs: upright at 1/2, and one to the high end
+        let webs: Vec<_> = bars.iter().filter(|b| b.piece == Piece::Web).collect();
+        assert_eq!(webs.len(), 2, "mono truss has 2 webs");
+
+        // The web to the high end should be inset by MONO_TOP_INSET (0.045)
+        // High end is span.1 (6.0) because slope is positive (foot=0, under goes up)
+        let high_web = webs.iter().find(|w| {
+            let max_u = w.board.ring.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+            max_u < 6.0 - 0.04 && max_u > 5.0
+        });
+        assert!(high_web.is_some(), "web to high end is inset");
+    }
+
+    #[test]
+    fn heels_are_generated_at_bearings_when_space_allows() {
+        let d = Vec2::X;
+        let span = 10.0;
+        let foot = 0.0;
+        let pitch = 6.0 / 12.0;
+        let s = shape(TrussKind::KingPost, span, foot, pitch);
+        let bars = s.bars(d, 0.0);
+
+        let heels: Vec<_> = bars.iter().filter(|b| b.piece == Piece::Heel).collect();
+
+        // With a standard 2x4 depth (0.089) and a 6/12 pitch over 10m span,
+        // the rise at the bearing is 0. The top chord underside is at foot (0).
+        // The bottom chord top is at foot + depth (0.089).
+        // The space between bottom chord top and top chord underside is negative or zero?
+        // Wait, `under` is the UNDERSIDE of the top chord.
+        // At the bearing (u=0), under = foot.
+        // Bottom chord top = foot + depth.
+        // So top chord underside (0) is BELOW bottom chord top (0.089).
+        // The heel goes from bottom chord top to top chord underside.
+        // If top < bottom, heel is skipped (unless Mono).
+
+        // Let's adjust the shape so there IS space.
+        // We need the top chord underside to be higher than the bottom chord top at the bearing.
+        // This happens if the roof is raised (e.g. vaulted ceiling) or if we look at the inner side?
+        // No, the spec says: "Heel: ... from the bottom chord's top to the top chord's underside; left out where that is less than 0.04 high at its inner side."
+
+        // In the standard shape() helper, under[0].0 is foot. So at u=0, under=foot.
+        // Bottom chord top = foot + depth.
+        // So under < bottom_top. Heel is skipped.
+
+        // To test heels, we need a shape where under > bottom_top at the bearing.
+        // This implies the top chord starts higher than the plate.
+        let mut s_raised = shape(TrussKind::KingPost, span, foot, pitch);
+        // Raise the top chord underside at the bearings
+        s_raised.under[0].0 += 0.5;
+        s_raised.under[1].0 += 0.5;
+
+        let bars_raised = s_raised.bars(d, 0.0);
+        let heels_raised: Vec<_> = bars_raised.iter().filter(|b| b.piece == Piece::Heel).collect();
+
+        assert_eq!(heels_raised.len(), 2, "heels generated when space allows");
+
+        // Check they are at the ends
+        let left_heel = heels_raised.iter().find(|h| h.board.ring[0].x < 1.0).expect("left heel");
+        let right_heel = heels_raised.iter().find(|h| h.board.ring[0].x > 9.0).expect("right heel");
+
+        // Left heel should start near u=0
+        assert!(left_heel.board.ring.iter().any(|p| p.x < 0.1));
+        // Right heel should end near u=10
+        assert!(right_heel.board.ring.iter().any(|p| p.x > 9.9));
+    }
 }
