@@ -215,20 +215,14 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
         let one = |m: &cadcraft_arch::frame::Member| {
             // Determine 'at' based on role and geometry
             // For walls: distance from start. For others: midpoint [x,y]
+            let key_str = m.key.to_string();
             let at_val = if m.key.role.word() == "stud" || m.key.role.word() == "plate" || m.key.role.word() == "rim" {
                 // Wall pieces: distance along wall
-                // We need the wall length to normalize or just use the position stored in key?
-                // The key contains the position.
-                // Parsing the key to get 'at' is robust.
-                let parts: Vec<&str> = m.key.to_string().split('@').collect();
-                if parts.len() == 2 { parts[1].parse::<f64>().unwrap_or(0.0) } else { 0.0 }
+                // The key format is typically "w0/stud@1.5"
+                if let Some(pos_str) = key_str.split('@').nth(1) { pos_str.parse::<f64>().unwrap_or(0.0) } else { 0.0 }
             } else {
                 // Room/Roof pieces: midpoint coordinates
-                // This is complex to get from Member without more context.
-                // For now, return 0.0 or try to extract from key if it's a point.
-                // The prompt says "others [x, y] of its middle".
-                // If the key doesn't have it, we might need to calculate it.
-                // For simplicity in this fix, we return 0.0 or parse if possible.
+                // For now, return 0.0 as we don't have easy access to geometry here without more context
                 0.0
             };
 
@@ -259,7 +253,7 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
 
             let edited = check_edited(model, m);
 
-            json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length, "at": at_val, "edited": edited })
+            json!({ "id": key_str, "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length, "at": at_val, "edited": edited })
         };
         let mut list: Vec<Value> = frame.members().take(MAX_LISTED).map(one).collect();
 
