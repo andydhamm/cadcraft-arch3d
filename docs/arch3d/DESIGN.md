@@ -1444,6 +1444,30 @@ in a test, a render, an export and Render This Picture build and draw the comple
   under a fixed exposure, and under a metered exposure the frame keeps the previous done grids until every group is
   done, as before. `Offscreen::rooms_worked_out` counts the rooms of groups actually solved, not those taken from
   the stock, and is what the tests read.
+- **Every kind of card, and the browser (phase 41, C5).** Surveyed before any change (what is there, where it
+  breaks, what C5 changes): the probe texture is made by `probes::pack_probe_texture`, always 1024 texels wide and
+  as tall as the grids need (2 header rows plus six texels a probe), packed into an `Rgba32Float` texture by
+  `lit::upload_probe_texture`, bound at binding 7 of the lit pipelines' group 2 (`lit::bind_group_layout`), read
+  only with `textureLoad` from `shaders/probe_grid.wgsl`. It was uploaded unconditionally in
+  `lit_frame::make_lit_frame` (cached by grid key, scene key, clip box and version) and in
+  `final_render::advance`, with no size check and no fault scope of its own: a texture taller than the device's
+  `max_texture_dimension_2d` (2048 under the downlevel WebGL2 limits every device is requested with,
+  `adapter::request_device`) was asked for anyway, and a card fault while writing it fell through
+  `lit_frame_with_probes`' whole-frame `Watch` into `Offscreen::refuse`, which drops the whole scene. The
+  sample type its layout asks for is already `Float { filterable: false }`, so `textureLoad` is the only read
+  and a 1×1 stand-in with a grid count of 0 takes the shader's no-grid way. Sampled textures per fragment
+  stage in the lit pipeline: group 2 has four (sun map, fixture atlas, sky, probe texture), group 3 has three
+  material arrays — seven, within the downlevel limit of 16. When the texture is refused (too tall for the
+  device, a fault while writing it, or the test hook), the frame is drawn with `bounce` off and no sun map
+  built for the grids, so it is the picture without bounced light to the pixel, the exposure meter reads no
+  grids, and beside the window the grids jobs are refused for the drawing (`Kind::Grids`) so nothing more is
+  worked out that nobody can show. The refusal is remembered for the drawing (`forget_scene` starts the next
+  one over) and said once, through `take_notice`, in the window's language. `render`'s reply says
+  `bounceLight: "fallback"` where it would otherwise say `"done"`. The groups job, the grids job and the
+  traces already step within a frame where there are no threads (`Beside::work`, `GroupsJob::step`,
+  `GridJob::step`, `parallel` returning in order); `GroupsJob::step` paced its mesh hashing with
+  `std::time::Instant`, which traps on `wasm32-unknown-unknown`, and `Refusal`'s pauses did the same — both
+  now use `web_time::Instant`.
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A

@@ -804,6 +804,8 @@ impl Offscreen {
 
     /// Give up what is being made and what is on the card: another drawing is shown.
     pub fn forget_scene(&mut self) {
+        // Another drawing may hold its probe texture where this one could not.
+        self.probe_refused = false;
         if let Some(b) = &mut self.beside {
             // Another drawing may do better.
             b.refused.clear();
@@ -908,6 +910,33 @@ impl Offscreen {
     /// Why something could not be made beside the window, the first time that happens to a drawing; empty when nobody knows.
     pub fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
+    }
+
+    /// The probe texture could not be put on the card (too tall for it, or a fault while it
+    /// was written): the drawing is drawn with today's light from now on, the grids are no
+    /// longer worked out beside the window, and the word is said once. The next drawing
+    /// ([`Offscreen::forget_scene`]) tries the texture again.
+    pub(crate) fn note_probe_texture_refused(&mut self) {
+        if self.probe_refused {
+            return;
+        }
+        self.probe_refused = true;
+        self.lit_state.probe_tex = None;
+        if self.notice.is_none() {
+            self.notice = Some(crate::offscreen::PROBE_TEXTURE_NOTICE.into());
+        }
+        if let Some(beside) = &mut self.beside {
+            if !beside.refused.contains(&Kind::Grids) {
+                beside.refused.push(Kind::Grids);
+            }
+            beside.pending_groups = None;
+            beside.grids_own = None;
+            beside.job_groups.clear();
+            beside.in_progress = None;
+            beside.jobs.retain(|j| !matches!(j.kind(), Kind::Grids | Kind::Groups));
+            // A grids job already running stops at its next step.
+            beside.grids_gen.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Put away what arrived; the work that failed and why when that arrived.

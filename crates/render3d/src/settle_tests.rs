@@ -143,6 +143,38 @@ fn the_house_is_drawn_first_and_the_whole_scene_as_ever() {
     }
 }
 
+/// A probe texture the card cannot hold stops the grids beside the window: the picture
+/// is the flat light's, the exposure is metered on what is shown, and no more grid work
+/// is begun for the drawing.
+#[test]
+fn a_refused_probe_texture_stops_the_grids_beside_the_window() {
+    let scene = Arc::new(Scene3d::build(&house()));
+    let Some(mut off) = beside(false) else { return };
+    off.probe_texture_refused = true;
+    let last = wait(&mut off, &scene, 1);
+    assert!(last.whole);
+    let worked = off.rooms_worked_out();
+    let got = picture(&mut off, &last.scene, last.key);
+    assert_eq!(off.take_notice().as_deref(), Some(crate::offscreen::PROBE_TEXTURE_NOTICE), "one sentence");
+    assert_eq!(off.take_notice(), None);
+    let want = {
+        let mut flat = lighting();
+        flat.look.bounce_light = false;
+        let mut other = renderer().unwrap();
+        let (camera, eye) = (camera(), camera().eye());
+        let frame = other.lit_frame(&scene, 1, [eye.x, eye.y, eye.z], &flat, true);
+        other.render_with(&scene, 1, &camera, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+        other.read_rgba().unwrap()
+    };
+    assert_eq!(got, want, "the flat light, metered on the flat light");
+    for _ in 0..10 {
+        let _ = settle(&mut off, &scene, 1);
+        assert!(!off.job_kinds().iter().any(|k| matches!(k, Kind::Grids | Kind::Groups)), "no grid work after the refusal: {:?}", off.job_kinds());
+    }
+    assert_eq!(off.rooms_worked_out(), worked, "nothing more was worked out");
+    assert!(!off.grids_pending());
+}
+
 /// New pictures give the old ones other places. Until the scene is put together again, what is drawn keeps its own.
 #[test]
 fn pictures_that_arrive_between_two_steps_change_nothing_yet() {

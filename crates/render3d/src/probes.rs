@@ -1147,21 +1147,54 @@ impl ProbeTexture {
     }
 }
 
-/// Pack `grids` for the frame whose spaces are `indoors` (the `RoomsU` of the same scene):
-/// only grids of rooms those spaces belong to, at most one per room, in first-seen order.
-pub fn pack_probe_texture(grids: &[RoomGrid], indoors: &crate::indoors::Indoors) -> ProbeTexture {
-    let mut kept: Vec<&RoomGrid> = Vec::new();
+/// The grids of `grids` the frame whose spaces are `indoors` shows: only grids of rooms
+/// those spaces belong to, at most one per room, in first-seen order.
+fn kept_grids<'a>(grids: &'a [RoomGrid], indoors: &crate::indoors::Indoors) -> Vec<&'a RoomGrid> {
+    let mut kept: Vec<&'a RoomGrid> = Vec::new();
     for grid in grids {
         if grid.lit() && !kept.iter().any(|g| g.room == grid.room) && (0..128).any(|i| indoors.room_of(i) == Some(grid.room)) {
             kept.push(grid);
         }
     }
+    kept
+}
+
+/// The height of the texture `kept` packs into, headers included.
+fn probe_texture_height(kept: &[&RoomGrid]) -> usize {
+    let total: usize = kept.iter().map(|g| g.usable.len() * 6).sum();
+    PROBE_HEADER_ROWS as usize + total.div_ceil(PROBE_TEX_W as usize)
+}
+
+/// Pack `grids` for the frame whose spaces are `indoors` (the `RoomsU` of the same scene).
+pub fn pack_probe_texture(grids: &[RoomGrid], indoors: &crate::indoors::Indoors) -> ProbeTexture {
+    let kept = kept_grids(grids, indoors);
     if kept.is_empty() {
         return ProbeTexture::empty();
     }
+    build_probe_texture(&kept, indoors, probe_texture_height(&kept))
+}
+
+/// [`pack_probe_texture`], but `None` when the texture would be wider or taller than `max_dim`:
+/// the device's `max_texture_dimension_2d` (2048 under the downlevel WebGL2 limits). A house
+/// whose grids do not fit is drawn without bounced light instead of asking for a texture the
+/// card cannot hold.
+pub fn pack_probe_texture_capped(grids: &[RoomGrid], indoors: &crate::indoors::Indoors, max_dim: u32) -> Option<ProbeTexture> {
+    if PROBE_TEX_W > max_dim {
+        return None;
+    }
+    let kept = kept_grids(grids, indoors);
+    if kept.is_empty() {
+        return Some(ProbeTexture::empty());
+    }
+    let height = probe_texture_height(&kept);
+    if height as u32 > max_dim {
+        return None;
+    }
+    Some(build_probe_texture(&kept, indoors, height))
+}
+
+fn build_probe_texture(kept: &[&RoomGrid], indoors: &crate::indoors::Indoors, height: usize) -> ProbeTexture {
     let w = PROBE_TEX_W as usize;
-    let total: usize = kept.iter().map(|g| g.usable.len() * 6).sum();
-    let height = PROBE_HEADER_ROWS as usize + total.div_ceil(w);
     let mut data = vec![[0.0f32; 4]; w * height];
     data[0] = [kept.len() as f32, 1.0, PROBE_TEX_W as f32, PROBE_HEADER_ROWS as f32];
     let mut offset = 0usize;
@@ -3155,6 +3188,89 @@ mod tests {
         let tex = pack_probe_texture(&grids, &indoors);
         assert_eq!(tex.data[0][0], 1.0);
         assert!(tex.data[2 * PROBE_TEX_W as usize..].iter().all(|t| *t == [0.0; 4]));
+    }
+
+    /// A texture taller than the device's longest side is not packed at all: the caller falls
+    /// back to today's light instead of asking the card for a texture it cannot hold.
+    #[test]
+    fn a_probe_texture_taller_than_the_device_is_not_packed() {
+        // A scene with one space of room 0, so the grids are kept for the pack.
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), Vec2::new(0.0, 4.0)];
+        let space = Space::new(ArchId(0), &[&ring[..]], 0.0, [0.0, 0.0, 2.4]).unwrap();
+        let ceiling = crate::types::Mesh::new("ceiling", ArchId(0));
+        let indoors = crate::indoors::Indoors::of(&Scene3d { meshes: vec![ceiling], spaces: vec![space], ..Default::default() }, None);
+        assert_eq!(indoors.room_of(0), Some(ArchId(0)));
+        let grid = |probes: usize| RoomGrid {
+            room: ArchId(0),
+            min: [0.0; 3],
+            cell: [0.5; 3],
+            counts: [1, 1, 1],
+            usable: vec![true; probes],
+            exits: Vec::new(),
+            spaces: Vec::new(),
+            faces: vec![[[0.0; 3]; 6]; probes],
+        };
+        // 2046 rows of data (the most a 2048-tall texture holds past its headers) is 349 184 probes.
+        let fits = vec![grid(349_184)];
+        let over = vec![grid(349_185)];
+        assert!(pack_probe_texture_capped(&fits, &indoors, 2048).is_some(), "exactly at the limit packs");
+        assert!(pack_probe_texture_capped(&over, &indoors, 2048).is_none(), "one probe over the limit does not");
+        assert!(pack_probe_texture_capped(&over, &indoors, u32::MAX).is_some(), "the same grid packs without a limit");
+        assert!(pack_probe_texture(&over, &indoors).height > 2048, "the uncapped pack is what the limit guards");
+        // A width over the limit is refused too, however short the texture.
+        assert!(pack_probe_texture_capped(&[grid(1)], &indoors, 512).is_none(), "1024 wide does not fit a 512 limit");
+    }
+
+    /// The groups job, stepped one piece at a time as a frame does it without threads, works out
+    /// the same groups and keys as the one-shot `group_keys`.
+    #[test]
+    fn groups_job_stepped_matches_group_keys() {
+        let scene = partition_house((0.0, 4.0), 2.4, Some((cadcraft_doc::arch::OpeningKind::Door, 0.0, 2.1)));
+        let lighting = Lighting::default();
+        let want = group_keys(&scene, &lighting);
+        assert!(!want.is_empty());
+        let mut job = GroupsJob::new(Arc::new(scene), Arc::new(lighting));
+        let mut steps = 0;
+        let got = loop {
+            steps += 1;
+            assert!(steps < 10_000, "the groups job never ends");
+            if let Some(result) = job.step() {
+                break result;
+            }
+        };
+        assert_eq!(got, want, "stepped and one-shot groups differ");
+    }
+
+    /// The finished grids do not depend on how many threads traced them: the same house solved
+    /// with four threads and with one gives the same faces to the bit.
+    #[test]
+    fn solve_grids_with_threads_matches_one_thread_to_the_bit() {
+        let mut scene = partition_house((0.0, 4.0), 2.4, Some((cadcraft_doc::arch::OpeningKind::Door, 0.0, 2.1)));
+        // A lamp in the first room, so some probe is lit and the equality is not zeros against zeros.
+        scene.lights.push(SceneLight {
+            kind: cadcraft_arch3d::light::LightKind::Point,
+            position: Vec3::new(1.5, 2.0, 1.2),
+            direction: Vec3::ZERO,
+            intensity: 2000.0,
+            color: [1.0; 3],
+            cos_inner: -1.0,
+            cos_outer: -2.0,
+            ..Default::default()
+        });
+        let lighting = Lighting::default();
+        let options = ProbeOptions { bounces: 4, threads: 1, ..ProbeOptions::default() };
+        let (one, _) = solve_grids(&scene, &lighting, &options, 1);
+        let (many, _) = solve_grids(&scene, &lighting, &options, 4);
+        assert!(!one.is_empty(), "the house has grids");
+        assert!(one.iter().any(|g| g.faces.iter().any(|f| f.iter().any(|v| v.iter().any(|x| *x != 0.0)))), "the window lights some probe");
+        assert_eq!(many.len(), one.len());
+        for (got, want) in many.iter().zip(&one) {
+            assert_eq!(
+                (got.room, got.min, got.cell, got.counts, got.usable.clone()),
+                (want.room, want.min, want.cell, want.counts, want.usable.clone())
+            );
+            assert_eq!(got.faces, want.faces, "room {}: threaded and single-threaded faces differ", got.room.0);
+        }
     }
 
     /// A point in no room says so.

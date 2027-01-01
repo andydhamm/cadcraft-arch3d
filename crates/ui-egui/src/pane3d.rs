@@ -1573,6 +1573,11 @@ impl Pane3d {
     /// Something to tell the user that the view did by itself.
     pub(crate) fn take_note(&mut self) -> Option<String> {
         let failed = lock_final(&self.finalize).notice.take().map(|why| {
+            // The probe texture's own sentence is translated by its English text, as every
+            // other notice is; the rest stay as the renderer worded them.
+            if why == cadcraft_render3d::offscreen::PROBE_TEXTURE_NOTICE {
+                return crate::tl!("The card could not hold the light of the rooms, so this picture shows today's light instead.").to_string();
+            }
             let words = crate::tl!("A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.");
             if why.is_empty() { words.to_string() } else { format!("{words} ({why})") }
         });

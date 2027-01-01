@@ -14,6 +14,17 @@ fn translated() -> impl Iterator<Item = &'static Language> {
     LANGUAGES.iter().filter(|l| !l.source.is_empty())
 }
 
+/// The probe texture's refusal is said in the window's language, not in English only.
+#[test]
+fn probe_texture_notice_is_translated() {
+    let key = "The card could not hold the light of the rooms, so this picture shows today's light instead.";
+    for language in ["uk", "zh"] {
+        let said = tr(language, key);
+        assert_ne!(said, key, "{language}: the probe texture notice is not translated");
+        assert!(!said.is_empty() && !said.contains('\n'), "{language}: one sentence, as in English: {said}");
+    }
+}
+
 #[test]
 fn catalog_is_valid_and_preserves_placeholders_and_ellipses() {
     for language in &LANGUAGES {
