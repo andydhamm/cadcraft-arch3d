@@ -1,5 +1,6 @@
 # Demo: the night kitchen and a daylit living room, each Finalized raster and path-traced side by side. The path-traced
-# Finalize is the default now; bounced light reaches the kitchen ceiling the raster still leaves to the ambient term.
+# Finalize is the default now. Bounced light reaches the kitchen ceiling in both: since phase 41 the raster has it from the
+# probe grids (before, it left the ceiling to a flat ambient, and this check wanted it darker than the path-traced one).
 # needs: p11-final-default-path, p11-r3d-gpu-scene, p11-r3d-pt-traverse, p11-r3d-pt-bsdf, p11-r3d-pt-lights, p11-r3d-pt-kernel, p11-r3d-pt-driver, p11-r3d-denoise, p11-r3d-final-path, p11-cmd-render-path, p11-cli-render-path
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')).read())
@@ -32,8 +33,8 @@ if digest(os.path.join(tmp, 'kitchen-raster.png')) == digest(os.path.join(tmp, '
     fail("the path-traced kitchen differs from the raster one")
 ceil_raster, ceil_path = rgb_sum(r[0]['samples'][0], 'raster ceiling'), rgb_sum(r[1]['samples'][0], 'path ceiling')
 print(f"kitchen ceiling at night (r+g+b): raster {ceil_raster:.0f}, path-traced {ceil_path:.0f}")
-if ceil_path < ceil_raster + 15:
-    fail(f"bounced light lights the kitchen ceiling more than the raster ambient (+15): {ceil_path} vs {ceil_raster}")
+if ceil_path < 100 or abs(ceil_path - ceil_raster) > 0.15 * ceil_path:
+    fail(f"bounced light lights the kitchen ceiling, and in the raster as in the path-traced picture (15 %): {ceil_path} vs {ceil_raster}")
 for name in ['kitchen-raster.png', 'kitchen-path.png', 'living-raster.png', 'living-path.png']:
     artifact(os.path.join(tmp, name), name)
 print("PASS 13")

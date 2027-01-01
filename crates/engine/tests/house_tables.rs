@@ -805,6 +805,7 @@ const SHARED: &[(&str, &[&str])] = &[
             "technique",
             "toneMap",
             "windowStops",
+            "bounceLight",
         ],
     ),
     // Read only to say that they are the outlet's, or a new cabinet's.
