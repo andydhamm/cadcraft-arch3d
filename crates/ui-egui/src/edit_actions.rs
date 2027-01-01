@@ -197,20 +197,16 @@ pub(crate) fn menu_label(action: &Action) -> &'static str {
     if action.id == "all.settings" { "Edit" } else { action.label }
 }
 
-/// The rows of every file, in order: openings, walls, rooms, roofs, frame, every. Only the rows the
-/// subject is offered for, and only those marked [`Action::several`] when more than one object is
-/// selected.
+/// The rows of every file, in order: openings, walls, rooms, roofs, frame, status, every.
+pub(crate) fn table() -> impl Iterator<Item = &'static Action> {
+    [openings::ROWS, walls::ROWS, rooms::ROWS, roofs::ROWS, frame::ROWS, status::ROWS, every::ROWS].into_iter().flatten()
+}
+
+/// The rows of [`table`] the subject is offered for, and only those marked [`Action::several`] when more than one object
+/// is selected.
 pub(crate) fn actions(subject: &Subject) -> Vec<(&'static Action, Does)> {
     let mut out = Vec::new();
-    let rows = openings::ROWS
-        .iter()
-        .chain(walls::ROWS.iter())
-        .chain(rooms::ROWS.iter())
-        .chain(roofs::ROWS.iter())
-        .chain(frame::ROWS.iter())
-        .chain(status::ROWS.iter())
-        .chain(every::ROWS.iter());
-    for action in rows {
+    for action in table() {
         let offered = action.kinds.iter().any(|k| *k == ALL[0] || *k == subject.kind);
         if !offered || (subject.ids.len() > 1 && !action.several) {
             continue;

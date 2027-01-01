@@ -1,29 +1,24 @@
-//! What a toolbar is, and what can be done with one.
-//!
-//! A bar belongs to the program or to the user. Only what differs from the program is stored, so
-//! someone who changed nothing has no new line in the settings file and sees what they saw.
-//! Nothing here draws and nothing here touches a file: this is the data, and it is tested without
-//! a window.
+//! What a toolbar is, and what can be done with one. A bar belongs to the program or to the user; only what differs from
+//! the program is kept. Nothing here draws and nothing here touches a file.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use super::program;
+use cadcraft_engine::find_command;
 
-/// How many of the user's own bars there may be.
-pub(crate) const OWN_BARS: usize = 32;
-/// How many groups one bar may hold.
-pub(crate) const GROUPS: usize = 40;
-/// How many buttons one bar may hold.
-pub(crate) const BUTTONS: usize = 300;
-/// How long a command id may be.
-pub(crate) const COMMAND_CHARS: usize = 128;
-/// How long a label may be.
-pub(crate) const LABEL_CHARS: usize = 200;
-/// How long a bar's name may be.
-pub(crate) const NAME_CHARS: usize = 64;
+use super::program::{look, program_bar};
 
-/// The five places a bar can live in.
+/// The most bars of their own somebody can have.
+pub(crate) const MOST_BARS: usize = 32;
+/// The most groups and buttons on a bar.
+pub(crate) const MOST_GROUPS: usize = 40;
+pub(crate) const MOST_BUTTONS: usize = 300;
+/// The most characters of a command, a label and a bar's name.
+pub(crate) const LONGEST_COMMAND: usize = 128;
+pub(crate) const LONGEST_LABEL: usize = 200;
+pub(crate) const LONGEST_NAME: usize = 64;
+
+/// Where a bar is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Place {
     Toolbar,
@@ -34,87 +29,81 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    /// Every place, in the order they are shown.
-    pub(crate) const ALL: [Place; 5] = [
-        Place::Toolbar,
-        Place::Architecture,
-        Place::Drafting,
-        Place::Modeling,
-        Place::Edit,
-    ];
+    pub(crate) const ALL: [Place; 5] = [Place::Toolbar, Place::Architecture, Place::Drafting, Place::Modeling, Place::Edit];
 
-    /// The name this place goes by in a settings file or a toolbar file.
+    /// Its name in commands and files.
     pub(crate) fn id(self) -> &'static str {
-        match self {
-            Place::Toolbar => "toolbar",
-            Place::Architecture => "architecture",
-            Place::Drafting => "drafting",
-            Place::Modeling => "modeling",
-            Place::Edit => "edit",
-        }
+        ["toolbar", "architecture", "drafting", "modeling", "edit"][self as usize]
     }
 
-    /// The place a name stands for, or `None` when there is no such place.
-    pub(crate) fn parse(name: &str) -> Option<Place> {
-        Place::ALL.into_iter().find(|place| place.id() == name)
+    pub(crate) fn of(id: &str) -> Option<Place> {
+        Place::ALL.into_iter().find(|place| place.id() == id)
+    }
+
+    /// A tab of the Tool Sets: groups have names there, and tools are large or small.
+    pub(crate) fn is_tool_set(self) -> bool {
+        matches!(self, Place::Architecture | Place::Drafting | Place::Modeling)
     }
 }
 
-/// One button on a bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Button {
     pub command: String,
+    /// What it is called when the program does not know: kept for a command of another version.
     pub label: Option<String>,
     pub large: bool,
 }
 
-/// A group of buttons on a bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Group {
     pub name: String,
     pub buttons: Vec<Button>,
 }
 
-/// One toolbar. `program` says whose it is; `left_out` names the commands taken off a program's
-/// bar, so a later version does not put them back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Bar {
     pub place: Place,
     pub name: String,
+    /// It is the program's, perhaps changed.
     pub program: bool,
     pub groups: Vec<Group>,
+    /// The commands that were taken off a bar of the program: they do not come back by themselves.
     pub left_out: Vec<String>,
 }
 
-/// The user's toolbars. Empty here: only what differs from the program's bars is stored, and a
-/// tool a later version adds turns up on a changed program's bar, never on an own one.
+/// Somebody's toolbars. Only what differs from the program: the default is what someone has who changed nothing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Bars {
-    /// A program's bar the user changed, by place.
-    changed: BTreeMap<Place, Bar>,
-    /// The program's bar as it stood when it was changed, by place, so a later version's new
-    /// tools can be found by diffing against it.
-    shown: BTreeMap<Place, Bar>,
-    /// The user's own bars.
-    own: Vec<Bar>,
+    /// The program's bars that were changed.
+    pub(super) changed: BTreeMap<Place, Bar>,
+    pub(super) own: Vec<Bar>,
+    /// The own bar that shows at a place; the program's where none is named.
+    pub(super) shown: BTreeMap<Place, String>,
 }
 
-/// Which button a `Remove` means.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Which {
-    At(usize),
-    Command(String),
-}
-
-/// What can be done to a bar. `bar: None` means the one that shows.
+/// One thing done with a bar. Where `bar` is `None` the one that shows is meant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
-    Show { bar: Option<String> },
-    New { name: String },
-    Copy { bar: Option<String>, name: String },
-    Rename { bar: Option<String>, name: String },
-    Delete { bar: Option<String> },
-    Reset { bar: Option<String> },
+    Show {
+        bar: Option<String>,
+    },
+    New {
+        name: String,
+    },
+    Copy {
+        bar: Option<String>,
+        name: String,
+    },
+    Rename {
+        bar: Option<String>,
+        name: String,
+    },
+    Delete {
+        bar: Option<String>,
+    },
+    Reset {
+        bar: Option<String>,
+    },
     ResetAll,
     Add {
         bar: Option<String>,
@@ -124,466 +113,332 @@ pub(crate) enum Op {
         group: Option<usize>,
         at: Option<usize>,
     },
-    Remove { bar: Option<String>, which: Which },
-    Move { bar: Option<String>, at: usize, to: usize },
+    Remove {
+        bar: Option<String>,
+        which: Which,
+    },
+    Move {
+        bar: Option<String>,
+        at: usize,
+        /// Counted in what is left when the button is taken out.
+        to: usize,
+    },
 }
 
-/// A bar as it stands: the program's, or one of the user's own.
-enum Found<'a> {
-    Program(&'a Bar),
-    Own(usize, &'a Bar),
+/// Which button: by its place, counted from 0 through all groups, or by its command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Which {
+    At(usize),
+    Command(String),
+}
+
+/// A bar that is there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Found {
+    Program,
+    Own(usize),
+}
+
+/// The same name to a person.
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+impl Bar {
+    pub(crate) fn buttons(&self) -> impl Iterator<Item = &Button> {
+        self.groups.iter().flat_map(|group| &group.buttons)
+    }
+
+    pub(crate) fn has(&self, command: &str) -> bool {
+        self.buttons().any(|button| button.command == command)
+    }
+
+    /// The group and the place in it of the button that stands at `at`.
+    fn place_of(&self, at: usize) -> Option<(usize, usize)> {
+        let mut before = 0;
+        for (g, group) in self.groups.iter().enumerate() {
+            if at < before + group.buttons.len() {
+                return Some((g, at - before));
+            }
+            before += group.buttons.len();
+        }
+        None
+    }
+
+    /// Take out the button at `at`. An empty group stays: whoever calls this ends with [`Bar::tidy`].
+    fn take(&mut self, at: usize) -> Result<Button, String> {
+        let Some((group, i)) = self.place_of(at) else {
+            return Err(match self.buttons().count() {
+                0 => "`at`: there is no button on the bar".to_string(),
+                n => format!("`at` must be from 0 to {}", n - 1),
+            });
+        };
+        Ok(self.groups[group].buttons.remove(i))
+    }
+
+    /// Put `button` where it will stand at `at`: in the group of the button that stands there now, at the end in the
+    /// last one.
+    fn put(&mut self, button: Button, at: usize) {
+        if self.groups.is_empty() {
+            let name = if self.place.is_tool_set() { "My Tools" } else { "" };
+            self.groups.push(Group { name: name.to_string(), buttons: Vec::new() });
+        }
+        let last = self.groups.len() - 1;
+        let (group, i) = self.place_of(at).unwrap_or((last, self.groups[last].buttons.len()));
+        self.groups[group].buttons.insert(i, button);
+    }
+
+    /// Groups without buttons go, except the only one.
+    fn tidy(&mut self) {
+        if self.groups.iter().all(|group| group.buttons.is_empty()) {
+            self.groups.truncate(1);
+        } else {
+            self.groups.retain(|group| !group.buttons.is_empty());
+        }
+    }
+
+    fn add(&mut self, button: Button, group: Option<usize>, at: Option<usize>) -> Result<(), String> {
+        let all = self.buttons().count();
+        if all >= MOST_BUTTONS {
+            return Err(format!("`bar`: a bar holds {MOST_BUTTONS} buttons at most"));
+        }
+        if at.is_some_and(|at| at > all) {
+            return Err(format!("`at` must be from 0 to {all}"));
+        }
+        let command = button.command.clone();
+        match group {
+            None => self.put(button, at.unwrap_or(all)),
+            Some(_) if self.groups.is_empty() => return Err("`group`: the bar has no groups".to_string()),
+            Some(g) if g >= self.groups.len() => return Err(format!("`group` must be from 0 to {}", self.groups.len() - 1)),
+            Some(g) => {
+                let before: usize = self.groups[..g].iter().map(|group| group.buttons.len()).sum();
+                let here = self.groups[g].buttons.len();
+                let i = at.unwrap_or(before + here);
+                if !(before..=before + here).contains(&i) {
+                    return Err(format!("`at` must be from {before} to {} in group {g}", before + here));
+                }
+                self.groups[g].buttons.insert(i - before, button);
+            }
+        }
+        self.left_out.retain(|c| *c != command);
+        Ok(())
+    }
+
+    fn remove(&mut self, which: &Which) -> Result<(), String> {
+        let at = match which {
+            Which::At(at) => *at,
+            Which::Command(command) => {
+                let mut there = self.buttons().enumerate().filter(|(_, b)| b.command == *command).map(|(i, _)| i);
+                match (there.next(), there.count()) {
+                    (None, _) => return Err(format!("`command`: {command} is not on the bar")),
+                    (Some(at), 0) => at,
+                    (Some(_), more) => {
+                        let times = if more == 1 { "twice".to_string() } else { format!("{} times", more + 1) };
+                        return Err(format!("`command`: {command} is on the bar {times}: say `at`"));
+                    }
+                }
+            }
+        };
+        let gone = self.take(at)?.command;
+        self.tidy();
+        // Only what the program would put back must be remembered.
+        if self.program && !self.has(&gone) && program_bar(self.place).has(&gone) {
+            self.left_out.push(gone);
+        }
+        Ok(())
+    }
+
+    fn shift(&mut self, at: usize, to: usize) -> Result<(), String> {
+        let mut moved = self.clone();
+        let button = moved.take(at)?;
+        let left = moved.buttons().count();
+        if to > left {
+            return Err(format!("`to` must be from 0 to {left}"));
+        }
+        // Where it stands already it stays, also in its group, whose end that may be.
+        if at != to {
+            moved.put(button, to);
+            moved.tidy();
+            *self = moved;
+        }
+        Ok(())
+    }
+
+    /// The tools that `program` has and this changed copy of it neither has nor leaves out, each at the end of the group
+    /// of its name, else of the last one: a later version brought them.
+    fn grown(&mut self, program: &Bar) {
+        for group in &program.groups {
+            let new: Vec<Button> = group.buttons.iter().filter(|b| !self.has(&b.command) && !self.left_out.contains(&b.command)).cloned().collect();
+            if new.is_empty() {
+                continue;
+            }
+            let named = self.groups.iter().position(|g| !g.name.is_empty() && g.name == group.name);
+            match named.or(self.groups.len().checked_sub(1)) {
+                Some(i) => self.groups[i].buttons.extend(new),
+                None => self.groups.push(Group { name: group.name.clone(), buttons: new }),
+            }
+        }
+    }
 }
 
 impl Bars {
-    /// Whether nothing differs from the program.
-    pub fn is_default(&self) -> bool {
-        self.changed.is_empty() && self.own.is_empty()
+    /// Nothing differs from the program.
+    pub(crate) fn is_default(&self) -> bool {
+        self.changed.is_empty() && self.own.is_empty() && self.shown.is_empty()
     }
 
-    /// The bar that shows in a place: the program's, or the changed one with a later version's
-    /// new tools put on it.
-    pub fn shown(&self, place: Place) -> Cow<'_, Bar> {
-        match self.changed.get(&place) {
-            Some(bar) => Cow::Owned(self.grown(place, bar)),
-            None => Cow::Borrowed(program::program_bar(place)),
-        }
+    /// The bar that shows at `place`.
+    pub(crate) fn shown(&self, place: Place) -> Cow<'_, Bar> {
+        self.bar(place, self.showing(place))
     }
 
-    /// The names of the bars in a place, the program's first.
-    pub fn names(&self, place: Place) -> Vec<String> {
-        let mut out = vec![program::program_bar(place).name.clone()];
-        out.extend(
-            self.own
-                .iter()
-                .filter(|bar| bar.place == place)
-                .map(|bar| bar.name.clone()),
-        );
-        out
+    /// The names of the bars of `place`, the program's first.
+    pub(crate) fn names(&self, place: Place) -> Vec<String> {
+        std::iter::once(program_bar(place).name.clone()).chain(self.own.iter().filter(|b| b.place == place).map(|b| b.name.clone())).collect()
     }
 
-    /// Do one thing to one bar.
-    pub fn apply(&mut self, place: Place, op: Op) -> Result<(), String> {
+    /// Do `op` at `place`. Refused, nothing is changed.
+    pub(crate) fn apply(&mut self, place: Place, op: Op) -> Result<(), String> {
         match op {
-            Op::Show { bar } => self.show(place, bar),
-            Op::New { name } => self.new_bar(place, &name),
-            Op::Copy { bar, name } => self.copy(place, bar.as_deref(), &name),
-            Op::Rename { bar, name } => self.rename(place, bar.as_deref(), &name),
-            Op::Delete { bar } => self.delete(place, bar.as_deref()),
-            Op::Reset { bar } => self.reset(place, bar.as_deref()),
-            Op::ResetAll => self.reset_all(),
+            Op::Show { bar } => {
+                match self.find(place, bar.as_deref())? {
+                    Found::Program => self.shown.remove(&place),
+                    Found::Own(i) => self.shown.insert(place, self.own[i].name.clone()),
+                };
+            }
+            Op::New { name } => self.add_own(Bar { place, name, program: false, groups: Vec::new(), left_out: Vec::new() })?,
+            Op::Copy { bar, name } => {
+                let from = self.bar(place, self.find(place, bar.as_deref())?).into_owned();
+                self.add_own(Bar { name, program: false, left_out: Vec::new(), ..from })?;
+            }
+            Op::Rename { bar, name } => {
+                let i = self.find_own(place, bar.as_deref())?;
+                let name = self.free_name(place, &name, Some(i))?;
+                if self.showing(place) == Found::Own(i) {
+                    self.shown.insert(place, name.clone());
+                }
+                self.own[i].name = name;
+            }
+            Op::Delete { bar } => {
+                let i = self.find_own(place, bar.as_deref())?;
+                if self.showing(place) == Found::Own(i) {
+                    self.shown.remove(&place);
+                }
+                self.own.remove(i);
+            }
+            Op::Reset { bar } => match self.find(place, bar.as_deref())? {
+                Found::Program => drop(self.changed.remove(&place)),
+                Found::Own(i) => self.own[i].groups.clone_from(&program_bar(place).groups),
+            },
+            Op::ResetAll => *self = Bars::default(),
             Op::Add { bar, command, label, large, group, at } => {
-                self.add(place, bar.as_deref(), &command, label.as_deref(), large, group, at)
+                let button = button_of(place, command, label, large)?;
+                self.change(place, bar.as_deref(), |bar| bar.add(button, group, at))?;
             }
-            Op::Remove { bar, which } => self.remove(place, bar.as_deref(), which),
-            Op::Move { bar, at, to } => self.move_button(place, bar.as_deref(), at, to),
-        }
-    }
-
-    /// The program's bar of a place as it stands, changed or not.
-    fn standing(&self, place: Place) -> &Bar {
-        match self.changed.get(&place) {
-            Some(bar) => bar,
-            None => program::program_bar(place),
-        }
-    }
-
-    /// A changed program's bar with the tools a later version added put on it.
-    fn grown(&self, place: Place, bar: &Bar) -> Bar {
-        let had = match self.shown.get(&place) {
-            Some(had) => had,
-            None => return bar.clone(),
-        };
-        let mut out = bar.clone();
-        for group in &program::program_bar(place).groups {
-            for button in &group.buttons {
-                let on_bar = out
-                    .groups
-                    .iter()
-                    .any(|g| g.buttons.iter().any(|b| b.command == button.command));
-                if on_bar || bar.left_out.iter().any(|c| *c == button.command) {
-                    continue;
-                }
-                let at = out
-                    .groups
-                    .iter()
-                    .position(|g| g.name == group.name)
-                    .unwrap_or_else(|| out.groups.len().saturating_sub(1));
-                if at >= out.groups.len() {
-                    out.groups.push(Group { name: String::new(), buttons: Vec::new() });
-                }
-                out.groups[at].buttons.push(button.clone());
-            }
-        }
-        out
-    }
-
-    /// Change one bar and store it: a program's bar goes to `changed`, and out of there again when
-    /// it is the program's bar once more; an own bar is changed where it stands.
-    fn change(
-        &mut self,
-        place: Place,
-        name: Option<&str>,
-        f: impl FnOnce(&mut Bar) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let mut bar = match self.find(place, name)? {
-            Found::Program(_) => Bar {
-                place,
-                name: program::program_bar(place).name.to_string(),
-                program: true,
-                groups: Vec::new(),
-                left_out: Vec::new(),
-            },
-            Found::Own(i, _) => Bar {
-                place,
-                name: self.own[i].name.clone(),
-                program: false,
-                groups: Vec::new(),
-                left_out: Vec::new(),
-            },
-        };
-        f(&mut bar)?;
-        if bar.program {
-            if bar == *program::program_bar(place) {
-                self.changed.remove(&place);
-                self.shown.remove(&place);
-            } else {
-                self.shown
-                    .entry(place)
-                    .or_insert_with(|| program::program_bar(place).clone());
-                self.changed.insert(place, bar);
-            }
-        } else if let Some(i) = self
-            .own
-            .iter()
-            .position(|b| b.place == place && eq_name(&b.name, &bar.name))
-        {
-            self.own[i] = bar;
+            Op::Remove { bar, which } => self.change(place, bar.as_deref(), |bar| bar.remove(&which))?,
+            Op::Move { bar, at, to } => self.change(place, bar.as_deref(), |bar| bar.shift(at, to))?,
         }
         Ok(())
     }
 
-    fn find(&self, place: Place, name: Option<&str>) -> Result<Found<'_>, String> {
-        let want = match name {
-            None => return Ok(Found::Program(self.standing(place))),
-            Some(want) => want.trim(),
-        };
-        if let Some(i) = self
-            .own
-            .iter()
-            .position(|bar| bar.place == place && eq_name(&bar.name, want))
-        {
-            return Ok(Found::Own(i, &self.own[i]));
-        }
-        if eq_name(&program::program_bar(place).name, want) {
-            return Ok(Found::Program(self.standing(place)));
-        }
-        Err(format!("`bar`: there is no bar `{want}`"))
+    fn showing(&self, place: Place) -> Found {
+        self.shown.get(&place).and_then(|name| self.position(place, name)).map_or(Found::Program, Found::Own)
     }
 
-    fn show(&mut self, place: Place, bar: Option<String>) -> Result<(), String> {
-        match bar {
-            None => {
-                self.own.retain(|b| b.place != place);
-                Ok(())
-            }
-            Some(name) => {
-                self.find(place, Some(&name))?;
-                self.own.retain(|b| b.place != place);
-                self.own.push(Bar {
-                    place,
-                    name: name.clone(),
-                    program: false,
-                    groups: Vec::new(),
-                    left_out: Vec::new(),
-                });
-                Ok(())
-            }
+    fn position(&self, place: Place, name: &str) -> Option<usize> {
+        self.own.iter().position(|bar| bar.place == place && same(&bar.name, name))
+    }
+
+    /// The bar called `name` at `place`, the one that shows without a name.
+    fn find(&self, place: Place, name: Option<&str>) -> Result<Found, String> {
+        let Some(name) = name.map(str::trim) else { return Ok(self.showing(place)) };
+        if same(name, &program_bar(place).name) {
+            return Ok(Found::Program);
+        }
+        self.position(place, name).map(Found::Own).ok_or_else(|| format!("`bar`: there is no bar `{}`", name.escape_debug()))
+    }
+
+    fn find_own(&self, place: Place, name: Option<&str>) -> Result<usize, String> {
+        match self.find(place, name)? {
+            Found::Own(i) => Ok(i),
+            Found::Program => Err(format!("`bar`: {} belongs to the program: copy it and change the copy", program_bar(place).name)),
         }
     }
 
-    fn new_bar(&mut self, place: Place, name: &str) -> Result<(), String> {
-        let name = check_name(name)?;
-        self.take_slot(place)?;
-        if self.own.iter().any(|bar| bar.place == place && eq_name(&bar.name, &name)) {
-            return Err(format!("`name`: there is a bar `{name}` already"));
-        }
-        self.own.push(Bar {
-            place,
-            name: name.clone(),
-            program: false,
-            groups: vec![Group { name: String::new(), buttons: Vec::new() }],
-            left_out: Vec::new(),
-        });
-        Ok(())
-    }
-
-    fn copy(&mut self, place: Place, bar: Option<&str>, name: &str) -> Result<(), String> {
-        let name = check_name(name)?;
-        let found = self.find(place, bar)?;
-        let source = match found {
-            Found::Program(bar) => bar.clone(),
-            Found::Own(_, bar) => bar.clone(),
-        };
-        self.take_slot(place)?;
-        if self.own.iter().any(|b| b.place == place && eq_name(&b.name, &name)) {
-            return Err(format!("`name`: there is a bar `{name}` already"));
-        }
-        self.own.push(Bar {
-            place,
-            name: name.clone(),
-            program: false,
-            groups: source.groups,
-            left_out: Vec::new(),
-        });
-        Ok(())
-    }
-
-    fn rename(&mut self, place: Place, bar: Option<&str>, name: &str) -> Result<(), String> {
-        let name = check_name(name)?;
-        let found = self.find(place, bar)?;
-        if let Found::Program(_) = found {
-            let program = program::program_bar(place);
-            return Err(format!(
-                "`bar`: {} belongs to the program: copy it and change the copy",
-                program.name
-            ));
-        }
-        if self.own.iter().any(|b| b.place == place && eq_name(&b.name, &name)) {
-            return Err(format!("`name`: there is a bar `{name}` already"));
-        }
-        if let Found::Own(i, _) = found {
-            self.own[i].name = name;
-        }
-        Ok(())
-    }
-
-    fn delete(&mut self, place: Place, bar: Option<&str>) -> Result<(), String> {
-        let found = self.find(place, bar)?;
-        if let Found::Program(_) = found {
-            let program = program::program_bar(place);
-            return Err(format!(
-                "`bar`: {} belongs to the program: copy it and change the copy",
-                program.name
-            ));
-        }
-        if let Found::Own(i, _) = found {
-            self.own.remove(i);
-        }
-        Ok(())
-    }
-
-    fn reset(&mut self, place: Place, bar: Option<&str>) -> Result<(), String> {
-        let found = self.find(place, bar)?;
+    /// The bar as it is now, with what a later version brought.
+    fn bar(&self, place: Place, found: Found) -> Cow<'_, Bar> {
         match found {
-            Found::Program(_) => {
-                self.changed.remove(&place);
-                self.shown.remove(&place);
-            }
-            Found::Own(i, _) => {
-                self.own[i].groups = program::program_bar(place).groups.clone();
-                self.own[i].left_out.clear();
-            }
+            Found::Own(i) => Cow::Borrowed(&self.own[i]),
+            Found::Program => match self.changed.get(&place) {
+                None => Cow::Borrowed(program_bar(place)),
+                Some(changed) => {
+                    let mut bar = changed.clone();
+                    bar.grown(program_bar(place));
+                    Cow::Owned(bar)
+                }
+            },
         }
+    }
+
+    fn change(&mut self, place: Place, name: Option<&str>, how: impl FnOnce(&mut Bar) -> Result<(), String>) -> Result<(), String> {
+        let found = self.find(place, name)?;
+        let mut bar = self.bar(place, found).into_owned();
+        how(&mut bar)?;
+        self.keep(found, bar);
         Ok(())
     }
 
-    fn reset_all(&mut self) -> Result<(), String> {
-        self.changed.clear();
-        self.shown.clear();
-        self.own.clear();
+    /// Keep a changed bar. One of the program that is as it came again is not kept.
+    fn keep(&mut self, found: Found, bar: Bar) {
+        match found {
+            Found::Own(i) => self.own[i] = bar,
+            Found::Program if bar == *program_bar(bar.place) => drop(self.changed.remove(&bar.place)),
+            Found::Program => drop(self.changed.insert(bar.place, bar)),
+        }
+    }
+
+    /// Take in a new own bar and show it.
+    fn add_own(&mut self, mut bar: Bar) -> Result<(), String> {
+        bar.name = self.free_name(bar.place, &bar.name, None)?;
+        if self.own.len() >= MOST_BARS {
+            return Err(format!("`name`: {MOST_BARS} bars of your own are the most there can be"));
+        }
+        self.shown.insert(bar.place, bar.name.clone());
+        self.own.push(bar);
         Ok(())
     }
 
-    fn add(
-        &mut self,
-        place: Place,
-        bar: Option<&str>,
-        command: &str,
-        label: Option<&str>,
-        large: bool,
-        group: Option<usize>,
-        at: Option<usize>,
-    ) -> Result<(), String> {
-        if !program::look(place, command).known {
-            return Err(format!("`command`: there is no command `{command}`"));
+    /// `name` as a bar of `place` can be called, when no other than `but` is called so.
+    fn free_name(&self, place: Place, name: &str, but: Option<usize>) -> Result<String, String> {
+        let name = name.trim();
+        if name.chars().any(char::is_control) || !(1..=LONGEST_NAME).contains(&name.chars().count()) {
+            return Err(format!("`name` must be 1 to {LONGEST_NAME} characters without control characters"));
         }
-        if command.len() > COMMAND_CHARS {
-            return Err(format!("`command`: too long"));
-        }
-        if let Some(l) = label {
-            if l.len() > LABEL_CHARS {
-                return Err(format!("`label`: too long"));
-            }
-        }
-        self.change(place, bar, |b| {
-            let total = b.groups.iter().map(|g| g.buttons.len()).sum();
-            let at = at.unwrap_or(total);
-            if at > total {
-                return Err(format!("`at` must be from 0 to {total}"));
-            }
-            if total >= BUTTONS {
-                return Err(format!("there are already {BUTTONS} buttons on the bar"));
-            }
-            if b.groups.is_empty() {
-                b.groups.push(Group { name: String::new(), buttons: Vec::new() });
-            }
-            if b.groups.len() >= GROUPS {
-                return Err(format!("there are already {GROUPS} groups on the bar"));
-            }
-            let g = match group {
-                Some(g) => g,
-                None => group_of(b, at),
-            };
-            let slot = b
-                .groups
-                .get_mut(g)
-                .ok_or_else(|| format!("`group`: there is no group {g}"))?;
-            slot.buttons.push(Button {
-                command: command.to_string(),
-                label: label.map(|l| l.to_string()),
-                large,
-            });
-            if b.program {
-                b.left_out.retain(|c| c != command);
-            }
-            Ok(())
-        })
-    }
-
-    fn remove(&mut self, place: Place, bar: Option<&str>, which: Which) -> Result<(), String> {
-        self.change(place, bar, |b| {
-            let total = b.groups.iter().map(|g| g.buttons.len()).sum();
-            let at = match &which {
-                Which::At(i) => *i,
-                Which::Command(c) => {
-                    let mut hits = 0;
-                    let mut found = None;
-                    for (gi, g) in b.groups.iter().enumerate() {
-                        for (bi, button) in g.buttons.iter().enumerate() {
-                            if button.command == *c {
-                                hits += 1;
-                                found = Some((gi, bi));
-                            }
-                        }
-                    }
-                    if hits > 1 {
-                        return Err(format!("`command`: table is on the bar twice: say `at`"));
-                    }
-                    match found {
-                        Some((gi, bi)) => {
-                            let mut left = 0;
-                            for g in b.groups.iter().take(gi) {
-                                left += g.buttons.len();
-                            }
-                            left + bi
-                        }
-                        None => return Err("`command`: there is no command on the bar".to_string()),
-                    }
-                }
-            };
-            if at >= total {
-                return Err(format!("`at` must be from 0 to {total}"));
-            }
-            let mut left = at;
-            let mut gone = None;
-            for g in b.groups.iter_mut() {
-                if left < g.buttons.len() {
-                    gone = g.buttons.remove(left);
-                    break;
-                }
-                left -= g.buttons.len();
-            }
-            let gone = gone.ok_or_else(|| format!("`at` must be from 0 to {total}"))?;
-            if b.program {
-                b.left_out.push(gone.command);
-            }
-            if b.groups.len() > 1 {
-                b.groups.retain(|g| !g.buttons.is_empty());
-            }
-            Ok(())
-        })
-    }
-
-    fn move_button(
-        &mut self,
-        place: Place,
-        bar: Option<&str>,
-        at: usize,
-        to: usize,
-    ) -> Result<(), String> {
-        self.change(place, bar, |b| {
-            let total = b.groups.iter().map(|g| g.buttons.len()).sum();
-            if at >= total {
-                return Err(format!("`at` must be from 0 to {total}"));
-            }
-            let mut left = at;
-            let mut gone = None;
-            for g in b.groups.iter_mut() {
-                if left < g.buttons.len() {
-                    gone = g.buttons.remove(left);
-                    break;
-                }
-                left -= g.buttons.len();
-            }
-            let button = gone.ok_or_else(|| format!("`at` must be from 0 to {total}"))?;
-            let left_over = total - 1;
-            if to > left_over {
-                return Err(format!("`to` must be from 0 to {left_over}"));
-            }
-            let mut rest = to;
-            let mut put = false;
-            for g in b.groups.iter_mut() {
-                if rest <= g.buttons.len() {
-                    g.buttons.insert(rest, button.clone());
-                    put = true;
-                    break;
-                }
-                rest -= g.buttons.len();
-            }
-            if !put {
-                return Err(format!("`to` must be from 0 to {left_over}"));
-            }
-            if b.groups.len() > 1 {
-                b.groups.retain(|g| !g.buttons.is_empty());
-            }
-            Ok(())
-        })
-    }
-
-    fn take_slot(&mut self, _place: Place) -> Result<(), String> {
-        if self.own.len() >= OWN_BARS {
-            return Err(format!("there are already {OWN_BARS} bars of your own"));
-        }
-        Ok(())
+        let there = match self.position(place, name).filter(|i| Some(*i) != but) {
+            Some(i) => Some(&self.own[i].name),
+            None => Some(&program_bar(place).name).filter(|program| same(program, name)),
+        };
+        there.map_or_else(|| Ok(name.to_string()), |there| Err(format!("`name`: there is a bar `{there}` already")))
     }
 }
 
-/// The group a flat position stands in, or the last one when the position is past the end.
-fn group_of(bar: &Bar, at: usize) -> usize {
-    let mut left = at;
-    for (i, g) in bar.groups.iter().enumerate() {
-        if left < g.buttons.len() {
-            return i;
-        }
-        left -= g.buttons.len();
+/// The button of a command this program has.
+fn button_of(place: Place, command: String, label: Option<String>, large: bool) -> Result<Button, String> {
+    if command.chars().count() > LONGEST_COMMAND {
+        return Err(format!("`command` must be {LONGEST_COMMAND} characters at most"));
     }
-    bar.groups.len().saturating_sub(1)
+    if label.as_ref().is_some_and(|l| l.chars().count() > LONGEST_LABEL || l.chars().any(char::is_control)) {
+        return Err(format!("`label` must be {LONGEST_LABEL} characters at most, without control characters"));
+    }
+    // The engine takes its commands in any case; a bar has one way to write them.
+    let command = find_command(&command).map_or(command, |spec| spec.id.to_string());
+    let seen = look(place, &command);
+    if !seen.known {
+        return Err(format!("`command`: there is no command `{}`", command.escape_debug()));
+    }
+    Ok(Button { command, label: label.filter(|l| !l.trim().is_empty() && *l != seen.label), large: large && place.is_tool_set() })
 }
 
-fn eq_name(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b)
-}
-
-fn check_name(name: &str) -> Result<String, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("`name`: there is no name".to_string());
-    }
-    if trimmed.len() > NAME_CHARS {
-        return Err(format!("`name`: too long"));
-    }
-    if trimmed.chars().any(|c| c.is_control()) {
-        return Err("`name`: it has a control character".to_string());
-    }
-    Ok(trimmed.to_string())
-}
+#[cfg(test)]
+#[path = "bars_tests.rs"]
+mod tests;
