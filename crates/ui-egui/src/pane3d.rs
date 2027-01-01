@@ -2881,6 +2881,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         // A renderer that cannot be made leaves the pane empty (the blit has nothing bound).
         let Some(off) = res.offscreen.as_mut() else { return Vec::new() };
         off.resize(self.size);
+        off.keep_working_light();
         if res.drawing != self.drawing {
             res.drawing = self.drawing;
             off.forget_scene();

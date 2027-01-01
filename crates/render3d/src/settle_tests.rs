@@ -868,21 +868,24 @@ fn grids_arrive_beside_the_window_and_end_as_fresh() {
     }
 }
 
-/// A camera inside the lit room: every frame of a solve, in mean brightness.
-fn inside_means(off: &mut Offscreen, scene: &Arc<Scene3d>, l: &Lighting) -> Vec<f64> {
+/// The mean brightness of one frame from inside the lit room.
+fn inside_mean(off: &mut Offscreen, scene: &Arc<Scene3d>, l: &Lighting) -> f64 {
     let cam = Camera::Full(FullCamera::new(Vec3::new(3.0, 2.0, 1.2), Vec3::new(3.0, -0.5, 1.2), 55.0));
-    let mean = |rgba: &[u8]| {
-        rgba.chunks_exact(4).map(|p| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])).sum::<f64>()
-            / (rgba.len() / 4) as f64
-    };
+    let s = off.settle(scene, (7, 7), true, l, MeterView::of(&cam, SIZE, l));
+    let eye = cam.eye();
+    let frame = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], l, true);
+    off.render_with(&s.scene, s.key, &cam, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+    let rgba = off.read_rgba().unwrap();
+    let sum: f64 = rgba.chunks_exact(4).map(|p| 0.2126 * f64::from(p[0]) + 0.7152 * f64::from(p[1]) + 0.0722 * f64::from(p[2])).sum();
+    sum / (rgba.len() / 4) as f64
+}
+
+/// Every frame of a solve, seen from there.
+fn inside_means(off: &mut Offscreen, scene: &Arc<Scene3d>, l: &Lighting) -> Vec<f64> {
     let mut means = Vec::new();
     let start = Instant::now();
     loop {
-        let s = off.settle(scene, (7, 7), true, l, MeterView::of(&cam, SIZE, l));
-        let eye = cam.eye();
-        let frame = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], l, true);
-        off.render_with(&s.scene, s.key, &cam, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
-        means.push(mean(&off.read_rgba().unwrap()));
+        means.push(inside_mean(off, scene, l));
         if off.grids_done() {
             return means;
         }
@@ -917,6 +920,30 @@ fn exposure_and_grids_change_together() {
         assert!(b + 0.02 * a >= a, "fixed exposure means fall between passes: {means:?}");
     }
     assert!(*passes.last().unwrap() > passes[0] * 1.02, "fixed exposure means do not rise: {means:?}");
+}
+
+/// The window is where a house is drawn: inside a room that has no window and no lamp yet one sees what one does. A
+/// picture of the same room, made without waiting, is dark.
+#[test]
+fn a_room_without_any_light_keeps_the_flat_light_in_the_window() {
+    let mut closed = house();
+    closed.walls.iter_mut().for_each(|w| w.height = 2.7);
+    closed.furnishings.clear();
+    let scene = Arc::new(Scene3d::build(&closed));
+    for exposure in [ExposureSetting::Auto, ExposureSetting::Manual { ev100: 5.0 }] {
+        let (mut l, mut flat) = (lighting(), flat_lighting());
+        (l.look.exposure, flat.look.exposure) = (exposure, exposure);
+        let Some(mut off) = beside_with(FrameShare::default()) else { return };
+        off.keep_working_light();
+        let (means, flat) = (inside_means(&mut off, &scene, &l), inside_mean(&mut renderer().unwrap(), &scene, &flat));
+        assert!(flat > 5.0 && means.iter().all(|m| *m > flat * 0.9), "{means:?}, flat {flat}");
+        // Nor does it matter whether the window waits for the light.
+        let mut waits = renderer().unwrap();
+        waits.keep_working_light();
+        assert_eq!(inside_mean(&mut waits, &scene, &l), flat);
+        let still = inside_mean(&mut renderer().unwrap(), &scene, &l);
+        assert!(still < flat * 0.5, "a picture shows the room as dark as it is: {still}, flat {flat}");
+    }
 }
 
 /// A new scene key for the same content (a camera renamed, a note moved) solves

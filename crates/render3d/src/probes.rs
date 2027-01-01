@@ -455,7 +455,15 @@ struct Patch {
     spread: f64,
 }
 
+/// A room with less light than this everywhere (lux) has none: no window, no lamp, no open door to a room with one.
+const NO_LIGHT: f64 = 1e-3;
+
 impl RoomGrid {
+    /// Whether any light at all comes into the room.
+    pub fn has_light(&self) -> bool {
+        self.faces.iter().flatten().flatten().any(|lux| *lux > NO_LIGHT)
+    }
+
     /// The centre of probe `index`.
     pub fn centre(&self, index: usize) -> Vec3 {
         let (k, j, i) = (index % self.counts[2], index / self.counts[2] % self.counts[1], index / (self.counts[1] * self.counts[2]));

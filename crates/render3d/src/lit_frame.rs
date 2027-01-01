@@ -208,6 +208,12 @@ impl Offscreen {
         }
     }
 
+    /// For a window in which a house is drawn: a room that has no window and no lamp yet keeps the flat light to work
+    /// in. A picture shows it as dark as it is.
+    pub fn keep_working_light(&mut self) {
+        self.working_light = true;
+    }
+
     /// The probe grids of `scene` under `lighting`, solved again only when something they depend on changed.
     /// `scene_key` stands for its content; `whole` says that it is the scene a filtered one under that key was made of.
     pub fn probe_grids(&mut self, scene: &Scene3d, scene_key: u64, whole: bool, lighting: &Lighting) -> Arc<Vec<RoomGrid>> {
@@ -311,6 +317,11 @@ impl Offscreen {
         } else {
             None
         };
+        let grids = grids.map(|(key, grids, done, version)| {
+            let dark = self.working_light && !grids.iter().all(RoomGrid::has_light);
+            let grids = if dark { Arc::new(grids.iter().filter(|g| g.has_light()).cloned().collect()) } else { grids };
+            (key, grids, done, version)
+        });
         let grids_on = grids.is_some();
 
         // The sun map, once per scene, direction and clip box. With the probe grids on it is

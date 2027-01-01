@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # The reply of render says whether the probe grids lit it: done when a shaded still was drawn
-# with bounce light on, off when it was not (a style that takes no grids, or the path tracer).
+# with bounce light on, off when it was not (a style that takes no grids, or the path tracer). A quick picture,
+# and one where the path tracer cannot run, is the shaded one and has them.
 import os, tempfile
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p41lib.inc')).read())
 
@@ -14,10 +15,12 @@ def shot(name, **kw):
 on = shot('on.png', final='raster')
 off = shot('off.png', final='raster', bounceLight=False)
 tech = shot('tech.png', final='raster', style='technical')
-path = shot('path.png')
-rr, rs = rendered(R_SETUP + [on, off, tech, path], 'bounceLight in the render reply')
-if len(rs) != 4:
-    fail(f'four render replies, got {len(rs)}: {json.dumps(rr)[:600]}')
-for what, reply, want in [('shaded raster', rs[0], 'done'), ('bounce light off', rs[1], 'off'), ('technical', rs[2], 'off'), ('path', rs[3], 'off')]:
+quick = shot('quick.png')
+path = shot('path.png', final=True)
+rr, rs = rendered(R_SETUP + [on, off, tech, quick, path], 'bounceLight in the render reply')
+if len(rs) != 5:
+    fail(f'five render replies, got {len(rs)}: {json.dumps(rr)[:600]}')
+for what, reply, want in [('shaded raster', rs[0], 'done'), ('bounce light off', rs[1], 'off'), ('technical', rs[2], 'off'), ('quick', rs[3], 'done'),
+                          ('path', rs[4], 'off' if rs[4].get('finalMode') == 'path' else 'done')]:
     if reply.get('bounceLight') != want:
         fail(f'{what}: bounceLight is {reply.get("bounceLight")!r}, want {want!r}: {json.dumps(reply)[:300]}')

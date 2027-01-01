@@ -1757,7 +1757,9 @@ render {"camera":"kitchen","final":"raster","bounceLight":false}
 
 Off gives back the flat room light of before, to the pixel. Clay, the drawing styles and the outdoors do not
 change either way. The first picture of a new light waits while the grids are worked out; camera moves reuse
-them. The 3D view in the window still shows the flat light.
+them. The 3D view in the window works it out while you go on, and
+shows it when it is there. A room that has no window and no lamp yet keeps a plain working light in the window; a
+picture shows it as dark as it would be.
 
 ### Render-only keys
 
