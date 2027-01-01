@@ -94,7 +94,8 @@ fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
                 return row_of(s, &item);
             }
         }
-        order_layouts(s, &item.key, before.map(|b| b.key.as_str()))?;
+        let before_layout = before.as_ref().map(|b| b.key.as_str());
+        order_layouts(s, &item.key, before_layout)?;
         return row_of(s, &item);
     }
     {
@@ -341,7 +342,8 @@ fn order_sheets(s: &mut Session, item: &ProjectRef, before: Option<&ProjectRef>)
         return Ok(());
     }
     if item.kind == ProjectKind::Layout {
-        order_layouts(s, &item.key, before.map(|b| b.key.as_str()))?;
+        let before_layout = before.as_ref().map(|b| b.key.as_str());
+        order_layouts(s, &item.key, before_layout)?;
         return Ok(());
     }
     let before_list = s.doc().map(|d| sheet_order(d)).unwrap_or_default();
@@ -411,7 +413,7 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
 
 fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
     match find_item(s.doc()?, item) {
-        Ok(named) => Ok(project::row_of(s, &named)),
+        Ok(named) => Ok(project::row_of(s, &named.item)),
         Err(_) => Ok(json!({"item": item.to_string()})),
     }
 }
