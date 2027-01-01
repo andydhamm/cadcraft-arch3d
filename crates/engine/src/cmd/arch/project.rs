@@ -62,7 +62,7 @@ fn row_json(item: &cadcraft_doc::arch::project::ProjectItem) -> Value {
     json!({
         "item": item.item.key.as_str(),
         "group": group_key(item.group),
-        "kind": item.item.kind,
+        "kind": format!("{:?}", item.item.kind),
         "name": item.name,
         "note": item.note,
         "level": item.level,
