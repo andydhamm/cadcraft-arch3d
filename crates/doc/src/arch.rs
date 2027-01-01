@@ -6501,6 +6501,62 @@ mod tests {
         assert!(m.opening(id3).unwrap().joined.is_none());
     }
 
+    /// A joined door whose second part has an offset that is not a number is taken apart: the offset
+    /// is held to being finite, and the opening keeps itself.
+    #[test]
+    fn a_joined_door_with_a_non_finite_offset_is_taken_apart() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let left = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
+        let mut right = Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door);
+        right.offset = f64::NAN;
+        let mut top = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        top.joined = Some(Box::new(JoinedDoors { doors: [left, right], ..Default::default() }));
+        let id = m.push_opening(top);
+
+        let messages = m.validate();
+        assert!(messages.iter().any(|s| s.contains("joined doors")), "the bad offset was not noted: {messages:?}");
+        assert!(m.opening(id).is_some_and(|o| o.joined.is_none()), "the opening must keep itself: {:?}", m.opening(id));
+    }
+
+    /// The offset of a joined door is held only to being a number, so a finite one that lies outside
+    /// the wall (an old drawing, or a door that was drawn past its end) is kept as it was.
+    #[test]
+    fn a_joined_door_with_a_negative_finite_offset_stays() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let left = Opening::new(w, -0.25, 0.9, 2.1, OpeningKind::Door);
+        let right = Opening::new(w, 11.5, 0.9, 2.1, OpeningKind::Door);
+        let mut top = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        top.joined = Some(Box::new(JoinedDoors { doors: [left, right], ..Default::default() }));
+        let id = m.push_opening(top);
+
+        assert!(m.validate().is_empty(), "a finite offset is not a reason to take a door apart");
+        let kept = m.opening(id).expect("the joined door").joined.as_ref().expect("its two doors");
+        assert_eq!((kept.doors[0].offset, kept.doors[1].offset), (-0.25, 11.5));
+    }
+
+    /// [`ArchModel::put_opening`] refuses an id that is taken and changes nothing at all: the list and
+    /// the counter stay exactly as they were.
+    #[test]
+    fn put_opening_refuses_a_taken_id_and_changes_nothing() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        m.push_opening(Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door));
+        m.push_opening(Opening::new(w, 5.0, 0.9, 2.1, OpeningKind::Door));
+        let before = m.openings.clone();
+
+        let mut at_the_first = Opening::new(w, 9.0, 0.9, 2.1, OpeningKind::Door);
+        at_the_first.id = ArchId(0);
+        assert!(!m.put_opening(at_the_first));
+        let mut at_the_last = Opening::new(w, 9.0, 0.9, 2.1, OpeningKind::Door);
+        at_the_last.id = ArchId(1);
+        assert!(!m.put_opening(at_the_last));
+
+        assert_eq!(m.openings, before, "a refused opening must leave the list as it was");
+        assert_eq!(m.next_opening_id, 2, "a refused opening must not raise the counter");
+    }
+
     #[test]
     fn an_opening_is_put_back_in_its_place() {
         let mut m = ArchModel::default();
