@@ -29,6 +29,8 @@ use crate::cmd::{bad, param_names};
 enum Keys {
     /// No names of its own. A point may still be written `{x, y}`.
     None,
+    /// An object whose names another command checks.
+    Any,
     /// The names below, in one object.
     One(&'static [&'static [Param]]),
     /// The names below, in each object of a list.
@@ -65,6 +67,9 @@ impl Param {
     const fn each(self, keys: &'static [&'static [Param]]) -> Param {
         Param { keys: Keys::Each(keys), ..self }
     }
+    const fn free(self) -> Param {
+        Param { keys: Keys::Any, ..self }
+    }
     const fn by_label(self, keys: &'static [&'static [Param]]) -> Param {
         Param { keys: Keys::ByLabel(keys), ..self }
     }
@@ -73,6 +78,7 @@ impl Param {
     fn help(&self) -> String {
         let keys = match self.keys {
             Keys::None => String::new(),
+            Keys::Any => String::new(),
             Keys::One(keys) => help_of(keys),
             Keys::Each(keys) => format!("[{}, ...]", help_of(keys)),
             Keys::ByLabel(keys) => format!("{{label: {}, ...}}", help_of(keys)),
@@ -149,7 +155,7 @@ pub fn paths(id: &str) -> Option<Vec<(String, &'static str)>> {
             let path = format!("{within}{}", p.name);
             out.push((path.clone(), p.is));
             match p.keys {
-                Keys::None => {}
+                Keys::None | Keys::Any => {}
                 Keys::One(keys) => walk(keys, &format!("{path}."), out),
                 Keys::Each(keys) => walk(keys, &format!("{path}[]."), out),
                 Keys::ByLabel(keys) => walk(keys, &format!("{path}.*."), out),
@@ -195,6 +201,7 @@ fn unknown_in(given: &Map<String, Value>, groups: &'static [&'static [Param]], w
                 out.push(Unknown { path, within: within.to_string(), name: name.clone(), takes, is: None });
             }
             Some(p) => match (p.keys, value) {
+                (Keys::Any, _) => {}
                 (Keys::ByLabel(keys), Value::Object(labels)) => {
                     for (label, v) in labels {
                         let shown: String = label.chars().take(64).collect();
@@ -371,5 +378,12 @@ mod tests {
         let e = crate::cmd::run_within(&mut s, "door", &json!({"wall": "w0", "offset": 3, "zebra": 1})).unwrap_err().to_string();
         assert!(e.contains("`zebra` is not a parameter"), "{e}");
         assert!(s.doc().unwrap().arch.openings.is_empty());
+    }
+
+    #[test]
+    fn free_settings_are_left_to_the_command_that_takes_them() {
+        let p = json!({"command": "wall.edit", "ids": ["w0"], "params": {"widht": 1, "x": {"y": 2}}});
+        assert!(unknown("arch.each", &p).is_empty());
+        assert!(check("arch.each", &p).is_ok());
     }
 }
