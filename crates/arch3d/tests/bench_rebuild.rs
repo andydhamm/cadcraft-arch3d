@@ -411,7 +411,14 @@ fn a_hundred_changes_stay_within_the_framed_budget() {
 
     // Add 100 edits, one per wall for the first 100 walls.
     for i in 0..100 {
-        model.walls[i].framing.edits.push(cadcraft_doc::arch::WallEdit { part: "stud".to_string(), at: 0.5, shift: 0.1 });
+        if model.walls[i].framing.is_none() {
+            model.walls[i].framing = Some(Box::new(cadcraft_doc::arch::WallFraming::default()));
+        }
+        model.walls[i].framing.as_mut().unwrap().edits.push(cadcraft_doc::arch::frame_edits::WallEdit {
+            part: "stud".to_string(),
+            at: 0.5,
+            shift: 0.1,
+        });
     }
 
     // Full build
