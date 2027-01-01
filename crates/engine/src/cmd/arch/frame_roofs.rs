@@ -233,7 +233,8 @@ impl Interactive for RoofsM {
     fn prompt(&self, _s: &Session) -> Prompt {
         let message = if self.picked == 0 { "Pick a roof" } else { "Pick the next roof, or press Enter to end" };
         let w = words();
-        Prompt::new(message, Accept::POINT).kw(&w.map(|w| w.0)).default(w[self.chosen].0.to_string())
+        let keywords: Vec<&str> = w.iter().map(|w| w.0).collect();
+        Prompt::new(message, Accept::POINT).kw(&keywords).default(w[self.chosen].0.to_string())
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -254,9 +255,9 @@ impl Interactive for RoofsM {
                 let id = under(&s.doc()?.arch, p).ok_or_else(|| EngineError::Other("No roof is there. Pick again.".into()))?.id;
                 let mut params = json!({ "ids": [roof_label(id)] });
                 let w = words();
-                match w[self.chosen] {
+                match &w[self.chosen] {
                     (_, key, Value::Null) => KEYS.iter().for_each(|k| params[*k] = Value::Null),
-                    (_, key, value) => params[key] = value,
+                    (_, key, value) => params[key] = value.clone(),
                 }
                 s.execute(CMD, &params).map_err(|e| match e {
                     EngineError::BadParams { msg, .. } => EngineError::Other(msg),
