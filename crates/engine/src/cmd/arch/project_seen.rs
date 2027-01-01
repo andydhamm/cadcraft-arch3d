@@ -11,6 +11,7 @@ use super::planview::apply_plan_view;
 use super::sheets::{plan_frame, schedule_extents};
 
 /// What a project item shows: the drawing to render, the space, and the window to render.
+#[derive(Debug)]
 pub struct Seen<'a> {
     /// The drawing to render (borrowed or cloned).
     pub doc: Cow<'a, Drawing>,
@@ -67,7 +68,7 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             Ok(Seen { doc: Cow::Borrowed(d), space: Space::Paper(key.to_string()), window })
         }
         cadcraft_doc::arch::ProjectKind::Saved => {
-            let sv = d.arch.saved.iter().find(|sv| sv.name == key).ok_or_else(|| format!("no saved view `{key}`"))?;
+            let sv = d.arch.saved_views.iter().find(|sv| sv.name == key).ok_or_else(|| format!("no saved view `{key}`"))?;
             let window = Bounds2::new(
                 Vec2::new(sv.center[0] - sv.width / 2.0, sv.center[1] - sv.height / 2.0),
                 Vec2::new(sv.center[0] + sv.width / 2.0, sv.center[1] + sv.height / 2.0),
@@ -185,10 +186,10 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
         nb.arch.cameras = Vec::new();
     }
     // Layers that only one has are left out.
-    let names_a: std::collections::HashSet<&str> = na.layers.iter().map(|l| l.name.as_str()).collect();
-    let names_b: std::collections::HashSet<&str> = nb.layers.iter().map(|l| l.name.as_str()).collect();
-    na.layers.retain(|l| names_b.contains(l.name.as_str()));
-    nb.layers.retain(|l| names_a.contains(l.name.as_str()));
+    let names_a: std::collections::HashSet<String> = na.layers.iter().map(|l| l.name.clone()).collect();
+    let names_b: std::collections::HashSet<String> = nb.layers.iter().map(|l| l.name.clone()).collect();
+    na.layers.retain(|l| names_b.contains(&l.name));
+    nb.layers.retain(|l| names_a.contains(&l.name));
     na == nb
 }
 
@@ -224,8 +225,10 @@ mod tests {
         let mut d1 = house();
         let mut d2 = house();
         // Open different plan views in each.
-        apply_plan_view(&mut d1, d1.arch.plan_view("Floor Plan").unwrap());
-        apply_plan_view(&mut d2, d2.arch.plan_view("Reflected Ceiling").unwrap());
+        let v1 = d1.arch.plan_view("Floor Plan").unwrap().clone();
+        let v2 = d2.arch.plan_view("Reflected Ceiling").unwrap().clone();
+        apply_plan_view(&mut d1, &v1);
+        apply_plan_view(&mut d2, &v2);
         let item = ProjectRef::parse("plan:Floor Plan").unwrap();
         assert!(same_to_see(&d1, &d2, &item), "opening another view should not change the Floor Plan picture");
     }
