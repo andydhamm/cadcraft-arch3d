@@ -1352,8 +1352,40 @@ mod tests {
         }
     }
 
-    /// A glazed door reports one pane spanning the full height of the leaf.
-    /// The pane's centre must probe `glass`.
+    /// A projecting pane needs a wall to stand on: an opening whose host is gone, or one on a
+    /// point-length wall, reports nothing, while the same window on the fixture's wall still
+    /// reports one pane per panel of its projection.
+    #[test]
+    fn projecting_panes_need_a_usable_host_wall() {
+        let m = model();
+        let orphan = Opening { host: ArchId(99), ..projecting_window("bay", 0.6, 60.0, 3) };
+        assert!(panes(&m, &orphan).is_empty(), "a pane on a missing wall");
+        let mut collapsed = m.clone();
+        collapsed.walls[0].end = collapsed.walls[0].start;
+        assert!(panes(&collapsed, &projecting_window("bay", 0.6, 60.0, 3)).is_empty(), "a point-length wall has no direction");
+        for hostile in [f64::NAN, f64::INFINITY] {
+            assert!(panes(&m, &Opening { offset: hostile, ..projecting_window("box", 0.5, 90.0, 3) }).is_empty(), "a non-finite offset");
+        }
+        assert_eq!(panes(&m, &projecting_window("bay", 0.6, 60.0, 3)).len(), 3, "the fixture's bay still carries three panes");
+    }
+
+    /// A bow asked for more sashes than an arc can hold keeps [`MAX_BOW_PANELS`]: its pane list is
+    /// that long, every pane is finite with a real area, and each stands out of the wall.
+    #[test]
+    fn a_bow_past_the_panel_cap_reports_the_capped_pane_count() {
+        use cadcraft_arch::projection::MAX_BOW_PANELS;
+        let m = model();
+        let found = panes(&m, &projecting_window("bow", 0.5, 0.0, 200));
+        assert_eq!(found.len(), MAX_BOW_PANELS, "the arc is split into at most {MAX_BOW_PANELS} panels");
+        for (k, p) in found.iter().enumerate() {
+            assert!(p.centre.iter().all(|v| v.is_finite()), "pane {k} centre {:?}", p.centre);
+            assert!(p.normal.iter().all(|v| v.is_finite()), "pane {k} normal {:?}", p.normal);
+            assert!(p.width.is_finite() && p.width > 0.0, "pane {k} width {}", p.width);
+            assert!(p.height.is_finite() && p.height > 0.0, "pane {k} height {}", p.height);
+            assert!(p.centre[1] < 0.0, "pane {k} stands out of the exterior face: {:?}", p.centre);
+        }
+    }
+
     #[test]
     fn glazed_door_reports_full_height_pane() {
         let m = model();
