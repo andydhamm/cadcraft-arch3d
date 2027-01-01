@@ -1451,13 +1451,7 @@ mod tests {
 
     #[test]
     fn a_field_of_trusses_has_one_label_with_its_kind() {
-        // Create a house with a gable roof that would generate trusses.
-        // The current implementation of `framing_plan` generates rafters, not trusses,
-        // unless `HouseFrame` generates trusses.
-        // The prompt implies `HouseFrame` *does* generate trusses (Member.truss).
-        // If `HouseFrame` doesn't generate trusses yet, this test might fail or need mocking.
-        // Assuming `HouseFrame::make` creates trusses for gable roofs as per Phase 34 design.
-
+        use cadcraft_doc::arch::Level;
         let mut m = ArchModel::default();
         m.levels.push(Level { index: 0, ceiling_height: 2.4, ..Default::default() });
         let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
@@ -1483,7 +1477,7 @@ mod tests {
 
     #[test]
     fn a_truss_is_one_line_over_the_ridge() {
-        // Verify that top chords are drawn as lines.
+        use cadcraft_doc::arch::Level;
         let mut m = ArchModel::default();
         m.levels.push(Level { index: 0, ceiling_height: 2.4, ..Default::default() });
         let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
