@@ -239,12 +239,8 @@ impl LitFrame {
         let rooms_buf = buf("render3d lit rooms", &rooms, crate::indoors::ROOMS_UNIFORM_SIZE);
         let no_sky = sky.is_none().then(|| stand_in(device));
         let sky_view = sky.map(|s| &s.texture.view).or(no_sky.as_ref()).unwrap_or(atlas);
-        // A 1x1 stand-in (the sky's placeholder does the same, every frame).
-        let stand_in = probe_stand_in(device);
-        let probes_view: &wgpu::TextureView = match probes {
-            Some(view) => view,
-            None => &stand_in,
-        };
+        let no_probe = probes.is_none().then(|| probe_stand_in(device));
+        let probes_view = probes.or_else(|| no_probe.as_ref()).unwrap_or(atlas);
         let sun_view = sun.unwrap_or(atlas);
         let sampler = crate::shadow::comparison_sampler(device);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
