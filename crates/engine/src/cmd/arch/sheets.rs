@@ -155,7 +155,7 @@ pub(super) fn guarded<T>(s: &mut Session, f: impl FnOnce(&mut Session) -> Result
 }
 
 /// Paper size in millimetres for a paper name and orientation: (canonical name, width, height).
-fn paper_dims(cmd: &str, size: &str, landscape: bool) -> Result<(String, f64, f64)> {
+pub(super) fn paper_dims(cmd: &str, size: &str, landscape: bool) -> Result<(String, f64, f64)> {
     let ps = cadcraft_render::paper_size(size).ok_or_else(|| bad(cmd, format!("unknown paper size `{size}`")))?;
     let (lo, hi) = (ps.width_mm.min(ps.height_mm), ps.width_mm.max(ps.height_mm));
     let (w, h) = if landscape { (hi, lo) } else { (lo, hi) };

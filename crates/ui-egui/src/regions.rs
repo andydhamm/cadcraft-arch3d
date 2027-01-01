@@ -18,6 +18,7 @@ pub fn panel_id_for_label(label: &str) -> Option<&'static str> {
         "Library" => Some("library"),
         "Blocks" => Some("blocks"),
         "3D View" => Some("view3d"),
+        "Project Browser" => Some("project"),
         _ => None,
     }
 }
@@ -35,6 +36,7 @@ pub fn panel_label_for_id(id: &str) -> &str {
         "library" => "Library",
         "blocks" => "Blocks",
         "view3d" => "3D View",
+        "project" => "Project Browser",
         other => other,
     }
 }

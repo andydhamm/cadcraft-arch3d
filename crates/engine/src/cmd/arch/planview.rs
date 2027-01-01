@@ -14,7 +14,7 @@
 use super::level_ref::level_named;
 use cadcraft_doc::arch::{
     AnnotationSet, FRAMING_PLAN, LAYER_TITLE, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, PlanViewStage, ReferenceDisplay,
-    RoomLabelShow, ViewZoom, is_frame_layer, template_plan_views, validate_plan_view,
+    RoomLabelShow, SheetSource, ViewZoom, is_frame_layer, template_plan_views, validate_plan_view,
 };
 use cadcraft_doc::{Drawing, Entity, EntityKind, Layer, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
 use serde_json::{Map, Value, json};
@@ -633,6 +633,13 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     for name in d.arch.schedules.iter_mut().filter_map(|x| x.view.as_mut()).filter(|n| same_name(n, &old_name)) {
         *name = view.name.clone();
     }
+    for shown in d.arch.sheets.iter_mut().flat_map(|x| &mut x.views) {
+        if let SheetSource::Plan { view: name, .. } = &mut shown.source
+            && same_name(name, &old_name)
+        {
+            *name = view.name.clone();
+        }
+    }
     if was_active {
         d.arch.active_plan_view = Some(view.name.clone());
         apply_plan_view(d, &view);
@@ -868,7 +875,10 @@ mod tests {
     fn rename_follows_tabs_and_active() {
         let mut s = session_with_house();
         s.execute("planview", &json!({ "name": "Old Name" })).unwrap();
+        s.execute("sheet", &json!({ "name": "S", "views": [{ "view": "Old Name", "scale": 100 }] })).unwrap();
         let v = s.execute("planview.edit", &json!({ "name": "Old Name", "rename": "New Name" })).unwrap();
+        let on_sheet = &s.doc().unwrap().arch.sheets[0].views[0].source;
+        assert!(matches!(on_sheet, SheetSource::Plan { view, .. } if view == "New Name"), "{on_sheet:?}");
         assert_eq!(v["planView"], "New Name");
         assert_eq!(v["active"], "New Name");
         let d = s.doc().unwrap();
