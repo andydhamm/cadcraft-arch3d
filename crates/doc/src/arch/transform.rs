@@ -281,12 +281,15 @@ impl ArchModel {
             }
             "opening" => {
                 let o = self.opening(id)?;
-                let (host, long) = (new("wall", o.host)?, self.wall(o.host)?.length());
+                let was_wall = self.wall(o.host)?;
+                let (long, was) = (was_wall.length(), was_wall.end - was_wall.start);
+                let host = new("wall", o.host)?;
+                let now_wall = self.wall(host)?;
+                let now = now_wall.end - now_wall.start;
                 let new_id = place!(self, openings, push_opening, id, copy, |o: &mut Opening| {
                     o.host = host;
                     if by.mirror {
                         o.offset = long - o.offset;
-                        o.hinge = if o.hinge == Hinge::Left { Hinge::Right } else { Hinge::Left };
                     }
                     if copy {
                         o.mull_group = o.mull_group.and_then(|g| new("opening", g));
@@ -304,11 +307,7 @@ impl ArchModel {
                             }
                         }
                     }
-                    if by.mirror {
-                        if let Some(corner) = &mut o.corner {
-                            corner.end = corner.end.other();
-                        }
-                    }
+                    by.opening(o, was, now);
                 })?;
                 if copy {
                     if let Some(w) = self.walls.iter_mut().find(|w| w.id == host) {
@@ -649,6 +648,59 @@ mod tests {
         } else {
             panic!("expected Change edit");
         }
+    }
+
+    #[test]
+    fn a_mirrored_double_door_copy_forgets_the_two_it_was_joined_from() {
+        let mut model = ArchModel::default();
+        let wall = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Wall::default() });
+        model.push_opening(Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door));
+        model.push_opening(Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door));
+        let joined = model.push_opening(Opening {
+            host: wall,
+            offset: 1.0,
+            width: 1.8,
+            height: 2.1,
+            kind: OpeningKind::Door,
+            joined: Some(Box::new(super::super::JoinedDoors {
+                doors: [model.openings[0].clone(), model.openings[1].clone()],
+                paints: Default::default(),
+            })),
+            ..Opening::default()
+        });
+        let placing = Placing::new(&Mat3::scale(-1.0, 1.0)).expect("placing");
+        let placed = model.transform_objects(&[("wall", wall), ("opening", joined)], &placing, true);
+        let new_opening = placed.of("opening", joined).expect("new opening");
+        let copy = model.opening(new_opening).expect("copied opening");
+        assert!(copy.joined.is_none(), "a mirrored copy must not keep stored hinges: {copy:?}");
+        assert!((copy.offset - 9.0).abs() < 1e-9, "the mirrored offset is wrong: {}", copy.offset);
+    }
+
+    #[test]
+    fn a_plain_copy_keeps_the_two_doors_a_double_door_was_joined_from() {
+        let mut model = ArchModel::default();
+        let wall = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Wall::default() });
+        model.push_opening(Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door));
+        model.push_opening(Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door));
+        let joined = model.push_opening(Opening {
+            host: wall,
+            offset: 1.0,
+            width: 1.8,
+            height: 2.1,
+            kind: OpeningKind::Door,
+            joined: Some(Box::new(super::super::JoinedDoors {
+                doors: [model.openings[0].clone(), model.openings[1].clone()],
+                paints: Default::default(),
+            })),
+            ..Opening::default()
+        });
+        let placing = Placing::new(&Mat3::scale(1.0, 1.0)).expect("placing");
+        let placed = model.transform_objects(&[("wall", wall), ("opening", joined)], &placing, true);
+        let new_opening = placed.of("opening", joined).expect("new opening");
+        let copy = model.opening(new_opening).expect("copied opening");
+        let kept = copy.joined.as_ref().expect("a plain copy keeps its joined doors");
+        assert_eq!(kept.doors[0].offset, 1.0);
+        assert_eq!(kept.doors[1].offset, 2.0);
     }
 }
 

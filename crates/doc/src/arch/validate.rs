@@ -783,7 +783,8 @@ impl ArchModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arch::Room;
+    use crate::arch::{JoinedDoors, OpeningKind, Room, Wall};
+    use cadcraft_geom::Vec2;
 
     #[test]
     fn a_floor_height_at_or_over_the_ceiling_is_dropped_on_load() {
@@ -819,5 +820,35 @@ mod tests {
         assert_eq!(made(&[0], 0), (vec![0], 1));
         assert_eq!(made(&[3, 1], 7), (vec![3, 1], 7), "a sound one stays as it is");
         assert_eq!(made(&[70_000, 2], 70_001), (vec![0, 1], 2));
+    }
+
+    #[test]
+    fn hostile_joined_doors_with_bad_numbers_are_dropped() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut top = Opening::new(wall, 1.0, 1.8, 2.1, OpeningKind::Door);
+        let left = Opening::new(wall, 0.0, 0.9, 2.1, OpeningKind::Door);
+        let mut right = left.clone();
+        right.width = 0.0;
+        top.joined = Some(Box::new(JoinedDoors { doors: [left, right], paints: Default::default() }));
+        let id = m.push_opening(top);
+
+        let messages = m.validate();
+        assert!(messages.iter().any(|s| s.contains("joined doors")), "bad joined doors not noted: {messages:?}");
+        assert!(m.opening(id).is_some_and(|o| o.joined.is_none()));
+    }
+
+    #[test]
+    fn joined_doors_with_huge_finite_sizes_and_offsets_are_kept() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut top = Opening::new(wall, 1.0, 1.8, 2.1, OpeningKind::Door);
+        let first = Opening::new(wall, f64::MAX, f64::MAX, f64::MAX, OpeningKind::Door);
+        let second = Opening::new(wall, -0.5, f64::MAX, f64::MAX, OpeningKind::Door);
+        top.joined = Some(Box::new(JoinedDoors { doors: [first, second], paints: Default::default() }));
+        let id = m.push_opening(top);
+
+        m.validate();
+        assert!(m.opening(id).is_some_and(|o| o.joined.is_some()), "finite huge joined doors must stay: {:?}", m.opening(id));
     }
 }

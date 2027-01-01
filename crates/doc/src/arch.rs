@@ -6395,6 +6395,20 @@ mod tests {
     }
 
     #[test]
+    fn joined_doors_round_trip_and_skip_empty_paints() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let left = Opening::new(wall, 0.0, 0.9, 2.1, OpeningKind::Door);
+        let right = Opening::new(wall, -0.25, 0.9, 2.1, OpeningKind::Door);
+        let joined = JoinedDoors { doors: [left, right], paints: Default::default() };
+        let v = serde_json::to_value(&joined).unwrap();
+        assert!(v.get("paints").is_none(), "empty paints written: {v}");
+        let back: JoinedDoors = serde_json::from_value(v).unwrap();
+        assert_eq!(back, joined);
+        assert!(back.doors.iter().all(|d| d.joined.is_none()));
+    }
+
+    #[test]
     fn hostile_joined_doors_are_dropped() {
         let mut m = ArchModel::default();
         let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
