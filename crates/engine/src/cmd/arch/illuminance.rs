@@ -78,7 +78,8 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
         }
     };
     let spp = whole("spp", 1, 65536, 1024)?;
-    let bounces = whole("bounces", 0, 32, 4)?;
+    // For the probes it is a limit on passes that end by themselves once the light has settled.
+    let bounces = whole("bounces", 0, 32, if method == "probes" { 32 } else { 4 })?;
     let seed = whole("seed", 0, 4294967295, 0)?;
     // The probes' threads; 0 asks for as many as the machine has, up to 8. Only `probes` uses it.
     let threads = whole("threads", 0, 8, 0)?;

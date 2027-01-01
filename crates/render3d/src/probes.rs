@@ -4,9 +4,9 @@
 //!
 //! One grid per room (a room with a sloping ceiling has several [`Space`]s, one grid covers them
 //! all): cells no larger than 0.8 m, one probe in the middle of each, at most 512 probes, the cells
-//! growing by a quarter until it fits. From each probe 256 fixed directions spread evenly over the
+//! growing by a quarter until it fits. From each probe 512 fixed directions spread evenly over the
 //! ball give hits; an 8 x 8 raster on each exit of the room gives the sky through the windows, which
-//! the 256 would meet too seldom. A direction of the 256 that goes through the rectangle of an
+//! the 512 would meet too seldom. A direction of the 512 that goes through the rectangle of an
 //! exit belongs to the raster, whatever it hits. A hit's light is worked out once: place, normal,
 //! reflectance, room, and the direct light there (sun, lamps and moon, shadows through glass). Pass
 //! 0 is the sky of the raster and reflectance over pi times the direct light of the hits; pass `n`
@@ -20,6 +20,7 @@
 //! of `lights.wgsl` `sky_radiance` (see [`sky_gradient`]). Glass takes [`glass_face`] per face, as
 //! `shaders/pt/bsdf.wgsl` does, the same for sun, lamps and sky.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
@@ -32,20 +33,26 @@ use cadcraft_geom::{Vec2, Vec3};
 
 use crate::lit_frame::Lighting;
 use crate::pathtrace::scene_gpu::{GpuMaterial, MAT_GLASS, MAT_NO_SHADOW, material_for_scene};
+use crate::pathtrace::spec_albedo::spec_albedo_terms;
 use crate::pathtrace::{SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 
 /// The largest cell of a probe grid, metres.
 const CELL: f64 = 0.8;
 /// The most probes in one room.
 const MAX_PROBES: usize = 512;
-/// The directions of one probe, the same for every probe.
-const DIRECTIONS: usize = 256;
+/// The directions of one probe, the same for every probe. With 256 some six go through a door, and the room behind it got
+/// a quarter too little.
+const DIRECTIONS: usize = 512;
 /// Raster points across an exit, each way.
 const RASTER: usize = 8;
 /// Glass faces one ray may pass through.
 const GLASS_MAX: usize = 16;
 /// Reflectance above this is cut to it, or a hall of mirrors never settles.
 const RHO_MAX: f64 = 0.95;
+/// The most passes when nothing else is asked.
+const MAX_PASSES: u32 = 32;
+/// The passes end when none changes a face by more than this part of the room's brightest.
+const SETTLED: f64 = 2e-3;
 /// Rays leave a surface this far off it.
 const OFFSET: f64 = 1e-4;
 /// How far a hit is stepped along its normal, the side the ray came from, to learn which room it
@@ -67,7 +74,8 @@ const AXES: [Vec3; 6] = [
 /// What the light is measured under, as the path tracer's request resolved it.
 #[derive(Clone, Debug)]
 pub struct ProbeOptions {
-    /// How many passes after pass 0 (`bounces` of the path tracer); 4 by default.
+    /// The most passes after pass 0. They end sooner once the light has settled ([`SETTLED`]), so this is a
+    /// limit and not a quality: a white room needs some 30 and a dark one 3.
     pub bounces: u32,
     /// Threads for the trace and the passes; 0 asks for as many as the machine has, up to 8.
     pub threads: usize,
@@ -99,7 +107,7 @@ pub struct ProbeAnswer {
 
 impl Default for ProbeOptions {
     fn default() -> Self {
-        ProbeOptions { bounces: 4, threads: 0, hit_light: None }
+        ProbeOptions { bounces: MAX_PASSES, threads: 0, hit_light: None }
     }
 }
 
@@ -285,6 +293,13 @@ impl RoomGrid {
             let u = ([p.x, p.y, p.z][k] - self.min[k]) / self.cell[k] - 0.5;
             axis_pair(self.counts[k], u)
         });
+        // The trend needs all eight: with one missing (a sloping ceiling, a corner) the weights left can
+        // sum to next to nothing, and what they are divided by then blows the light up.
+        let whole = (0..8usize).all(|n| {
+            let [i, j, k] = [axis_index(pairs[0], n & 1), axis_index(pairs[1], n >> 1 & 1), axis_index(pairs[2], n >> 2)];
+            self.usable.get((i * self.counts[1] + j) * self.counts[2] + k).copied().unwrap_or(false)
+        });
+        let pairs = if whole { pairs } else { pairs.map(|(i, j, a, b)| (i, j, a.clamp(0.0, 1.0), b.clamp(0.0, 1.0))) };
         let mut faces = [[0.0; 3]; 6];
         let mut weight_sum = 0.0;
         for a in 0..2 {
@@ -307,11 +322,19 @@ impl RoomGrid {
                 }
             }
         }
-        if weight_sum > 0.0 {
+        if weight_sum > 1e-9 {
             return Some(faces.map(|f| f.map(|v| (v / weight_sum).max(0.0))));
         }
         // No usable neighbour: the nearest usable probe of this room, or none.
         self.nearest_usable(p)
+    }
+
+    /// Whether `next`, the pass after this one, brings nothing worth another.
+    fn settled(&self, next: &RoomGrid) -> bool {
+        let values = |g: &'_ RoomGrid| g.faces.iter().flatten().flatten().copied().collect::<Vec<f64>>();
+        let (a, b) = (values(self), values(next));
+        let brightest = b.iter().copied().fold(0.0, f64::max);
+        a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= SETTLED * brightest)
     }
 
     fn nearest_usable(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
@@ -371,28 +394,24 @@ fn weighted_faces(faces: &[[f64; 3]; 6], n: Vec3) -> [f64; 3] {
     out
 }
 
-/// The floor surface of a room, from its floor meshes: a space starts at the underside of the floor
-/// slab, and the grid is the room above the floor, not the slab below it.
+/// The floor surface of a room: a space starts at the underside of the floor slab, and the grid is the room
+/// above the floor, not the slab below it. A room open to the one below has no floor of its own and
+/// takes the lowest under it; the floor of a storey above is never this room's.
 fn floor_top(scene: &Scene3d, spaces: &[Space]) -> Option<f64> {
-    let mut min = [f64::INFINITY; 2];
-    let mut max = [f64::NEG_INFINITY; 2];
-    for s in spaces {
-        for e in &s.edges {
-            min[0] = min[0].min(e[0]).min(e[2]);
-            max[0] = max[0].max(e[0]).max(e[2]);
-            min[1] = min[1].min(e[1]).min(e[3]);
-            max[1] = max[1].max(e[1]).max(e[3]);
-        }
-    }
-    scene
-        .meshes
-        .iter()
-        .filter(|m| cadcraft_arch3d::probe::part_of(m) == "floor")
-        .filter_map(|m| {
-            let b = m.bounds();
-            (b.min[0] < max[0] && b.max[0] > min[0] && b.min[1] < max[1] && b.max[1] > min[1] && b.max[2].is_finite()).then_some(b.max[2])
-        })
-        .fold(None, |best: Option<f64>, z| Some(best.map_or(z, |b| b.max(z))))
+    let room = spaces.first()?.room;
+    let low = spaces.iter().map(|s| s.low).fold(f64::INFINITY, f64::min);
+    let corners = || spaces.iter().flat_map(|s| s.edges.iter().map(move |e| (s, e[0], e[1])));
+    let top = corners().map(|(s, x, y)| s.ceiling[0] * x + s.ceiling[1] * y + s.ceiling[2]).fold(f64::NEG_INFINITY, f64::max);
+    let span =
+        |at: fn(&(&Space, f64, f64)) -> f64| corners().map(|c| at(&c)).fold([f64::INFINITY, f64::NEG_INFINITY], |[a, b], v| [a.min(v), b.max(v)]);
+    let (x, y) = (span(|c| c.1), span(|c| c.2));
+    let floors = || {
+        let floors = scene.meshes.iter().filter(|m| cadcraft_arch3d::probe::part_of(m) == "floor").map(|m| (m.object, m.bounds()));
+        floors.filter(|(_, b)| b.max[2].is_finite() && b.max[2] > low && b.max[2] < top)
+    };
+    let own = floors().filter(|(object, _)| *object == room).map(|(_, b)| b.max[2]).reduce(f64::max);
+    let under = || floors().filter(|(_, b)| b.min[0] < x[1] && b.max[0] > x[0] && b.min[1] < y[1] && b.max[1] > y[0]).map(|(_, b)| b.max[2]);
+    own.or_else(|| under().reduce(f64::min))
 }
 
 /// One room's grid from its spaces, or `None` when it has no box.
@@ -456,7 +475,7 @@ fn room_grid(spaces: &[Space], floor: Option<f64>) -> Option<RoomGrid> {
     })
 }
 
-/// 256 directions spread evenly over the ball, the same for every probe.
+/// 512 directions spread evenly over the ball, the same for every probe.
 fn sphere_directions() -> Vec<Vec3> {
     let n = DIRECTIONS;
     let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
@@ -466,6 +485,47 @@ fn sphere_directions() -> Vec<Vec3> {
             let r = (1.0 - z * z).max(0.0).sqrt();
             let theta = golden * i as f64;
             Vec3::new(r * theta.cos(), r * theta.sin(), z)
+        })
+        .collect()
+}
+
+/// Where the point (`i`, `j`) of an exit's raster stands, 0 to 1 along its two sides: in its own cell, each
+/// row and column shifted by another part of a cell. Points in straight lines miss a window's post
+/// altogether from one probe and lose a whole eighth of the window to it from the next.
+fn raster_place(i: usize, j: usize) -> [f64; 2] {
+    const GOLDEN: f64 = 0.618_033_988_749_894_9;
+    let shifted = |cell: usize, other: usize| (cell as f64 + ((other as f64 + 0.5) * GOLDEN).fract()) / RASTER as f64;
+    [shifted(i, j), shifted(j, i)]
+}
+
+/// What each material sends back of the light that falls on it from all round: its own colour and the gloss over it,
+/// as `shaders/pt/bsdf.wgsl` `bsdf_lobes` shares them out. A painted wall sends back some 5 % more than
+/// its paint, a black one those 5 %, which over the bounces is a sixth of the light of a room.
+fn reflectances(materials: &[GpuMaterial]) -> Vec<[f64; 3]> {
+    // Per roughness, the two coefficients of the gloss over the hemisphere, weighted by the cosine: the middle of
+    // equal parts of the squared cosine. The coefficients are slow to work out and a house has few roughnesses.
+    const PARTS: usize = 4;
+    let mut gloss: BTreeMap<u32, (f64, f64)> = BTreeMap::new();
+    let finite = |v: f32| if v.is_finite() { f64::from(v).clamp(0.0, 1.0) } else { 0.0 };
+    materials
+        .iter()
+        .map(|m| {
+            let (albedo, metal) = (m.albedo.map(finite), finite(m.metallic));
+            let dielectric = if m.ior > 0.0 { if m.ior > 1.0 { f64::from((m.ior - 1.0) / (m.ior + 1.0)).powi(2) } else { 0.0 } } else { 0.04 };
+            let (a, b) = if dielectric > 0.0 || metal > 0.0 {
+                let rough = finite(m.roughness);
+                *gloss.entry((rough as f32).to_bits()).or_insert_with(|| {
+                    let at = |i: usize| spec_albedo_terms(rough, ((i as f64 + 0.5) / PARTS as f64).sqrt());
+                    (0..PARTS).map(at).fold((0.0, 0.0), |sum, (a, b)| (sum.0 + a / PARTS as f64, sum.1 + b / PARTS as f64))
+                })
+            } else {
+                (0.0, 0.0)
+            };
+            albedo.map(|c| {
+                let f0 = dielectric + (c - dielectric) * metal;
+                let e = f0 * a + (1.0 - f0) * b;
+                (c * (1.0 - metal) * (1.0 - e) + e).clamp(0.0, RHO_MAX)
+            })
         })
         .collect()
 }
@@ -521,6 +581,8 @@ struct Solver<'a> {
     scene: &'a Scene3d,
     field: Field,
     materials: Vec<GpuMaterial>,
+    /// Per mesh, the part of the light from all round that its material sends back ([`reflectances`]).
+    reflectance: Vec<[f64; 3]>,
     lighting: &'a Lighting,
     options: &'a ProbeOptions,
     grids: Vec<RoomGrid>,
@@ -543,10 +605,12 @@ impl<'a> Solver<'a> {
         if grids.is_empty() {
             return None;
         }
+        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect();
         let mut solver = Solver {
             scene,
+            reflectance: reflectances(&materials),
             field: Trees::default().over(scene, &Copies::of(scene, WORTH_SHARING)),
-            materials: scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect(),
+            materials,
             lighting,
             options,
             grids,
@@ -701,10 +765,7 @@ impl<'a> Solver<'a> {
             };
             let (direct, albedo) = match self.options.hit_light {
                 Some(hook) => hook(albedo),
-                None => {
-                    let cut = albedo.map(|v| if v.is_finite() { v.clamp(0.0, RHO_MAX) } else { 0.0 });
-                    (self.direct(hit.point, normal).0, cut)
-                }
+                None => (self.direct(hit.point, normal).0, self.reflectance.get(hit.mesh).copied().unwrap_or([0.0; 3])),
             };
             let open_sky = if room.is_none() { self.open_sky(normal) } else { [0.0; 3] };
             return (Traced::Hit(HitRecord { point: hit.point, normal, albedo, room, weight, direct, open_sky }), count);
@@ -791,7 +852,7 @@ impl<'a> Solver<'a> {
     }
 
     /// The open sky's irradiance on a surface facing `normal`: the sky of every direction of the
-    /// 256, weighted by its cosine. For a hit outdoors or in no room, in place of a grid.
+    /// 512, weighted by its cosine. For a hit outdoors or in no room, in place of a grid.
     fn open_sky(&self, normal: Vec3) -> [f64; 3] {
         let mut out = [0.0; 3];
         for &d in &self.directions {
@@ -837,7 +898,7 @@ impl<'a> Solver<'a> {
         false
     }
 
-    /// Trace one probe once: its 256 directions, less those through its room's exits, and its
+    /// Trace one probe once: its 512 directions, less those through its room's exits, and its
     /// exits' rasters. The passes read these.
     fn trace_probe(&self, grid_index: usize, probe: Vec3) -> (ProbeTrace, u64) {
         let mut trace = ProbeTrace { sphere: Vec::new(), raster: Vec::new() };
@@ -857,17 +918,10 @@ impl<'a> Solver<'a> {
             let area = len3(owned.exit.along) * len3(owned.exit.up) / (RASTER as f64 * RASTER as f64);
             for i in 0..RASTER {
                 for j in 0..RASTER {
-                    let q = Vec3::new(
-                        owned.exit.corner[0]
-                            + owned.exit.along[0] * (i as f64 + 0.5) / RASTER as f64
-                            + owned.exit.up[0] * (j as f64 + 0.5) / RASTER as f64,
-                        owned.exit.corner[1]
-                            + owned.exit.along[1] * (i as f64 + 0.5) / RASTER as f64
-                            + owned.exit.up[1] * (j as f64 + 0.5) / RASTER as f64,
-                        owned.exit.corner[2]
-                            + owned.exit.along[2] * (i as f64 + 0.5) / RASTER as f64
-                            + owned.exit.up[2] * (j as f64 + 0.5) / RASTER as f64,
-                    );
+                    let [u, v] = raster_place(i, j);
+                    let Exit { corner, along, up } = owned.exit;
+                    let [x, y, z] = [0, 1, 2].map(|k| corner[k] + along[k] * u + up[k] * v);
+                    let q = Vec3::new(x, y, z);
                     let to = q - probe;
                     let dist = to.len();
                     if !(dist > 0.0) || !dist.is_finite() {
@@ -1002,7 +1056,12 @@ impl<'a> Solver<'a> {
         let (traces, rays) = self.trace_all(threads);
         let mut current = self.pass(&traces, None, threads);
         for _ in 1..=self.options.bounces {
-            current = self.pass(&traces, Some(&current), threads);
+            let next = self.pass(&traces, Some(&current), threads);
+            let settled = current.iter().zip(&next).all(|(a, b)| a.settled(b));
+            current = next;
+            if settled {
+                break;
+            }
         }
         (current, rays)
     }
@@ -1083,7 +1142,6 @@ mod tests {
     use cadcraft_arch3d::MaterialDef;
     use cadcraft_doc::ArchId;
     use cadcraft_geom::Vec2;
-    use std::collections::BTreeMap;
 
     /// Energy, by hand, through the real solver: a closed box of six faces with a room and its
     /// space. The test hook makes every face give off 1 (direct light pi over reflectance), so
@@ -1184,6 +1242,62 @@ mod tests {
                 for k in 0..3 {
                     assert!((got[face][k] - f(p)).abs() < 1e-9, "{p:?} face {face} channel {k}: {} vs {}", got[face][k], f(p));
                 }
+            }
+        }
+    }
+
+    /// Where a probe is missing the light stays between that of its neighbours: two of the eight usable, with
+    /// weights that nearly cancel past the outer centres, gave a hundred times as much.
+    #[test]
+    fn beside_a_missing_probe_nothing_blows_up() {
+        let mut grid = RoomGrid {
+            room: ArchId(0),
+            min: [0.0; 3],
+            cell: [1.0; 3],
+            counts: [3, 1, 3],
+            usable: vec![true; 9],
+            exits: Vec::new(),
+            spaces: Vec::new(),
+            faces: (0..9).map(|i| [[1.0 + i as f64; 3]; 6]).collect(),
+        };
+        // The topmost probe of the second column is above a sloping ceiling. The values run 1 to 9, and to
+        // 10.9 where the trend goes on past the last corner.
+        grid.usable[5] = false;
+        for n in 0..=300 {
+            for z in [2.2, 2.6, 2.9] {
+                let p = Vec3::new(f64::from(n) * 0.01, 0.5, z);
+                let got = grid.interpolate(p).unwrap()[0][0];
+                assert!((1.0..=11.0).contains(&got), "{p:?}: {got}");
+            }
+        }
+    }
+
+    /// A wall sends back its paint and the gloss over it, a black one the gloss alone, a surface without one (an
+    /// index of 1) its paint alone, a metal its colour, and none more than it gets.
+    #[test]
+    fn a_surface_sends_back_its_paint_and_its_gloss() {
+        let of = |albedo: f32, metallic: f32, ior: f32| {
+            reflectances(&[GpuMaterial { albedo: [albedo; 3], metallic, roughness: 0.6, ior, ..material_for_scene(&Scene3d::default(), "") }])[0][0]
+        };
+        let black = of(0.0, 0.0, 0.0);
+        assert!((0.03..0.08).contains(&black), "{black}");
+        let painted = of(0.5, 0.0, 0.0);
+        assert!((painted - (0.5 * (1.0 - black) + black)).abs() < 1e-9, "{painted}");
+        assert_eq!(of(0.5, 0.0, 1.0), 0.5);
+        assert!((0.4..=0.5).contains(&of(0.5, 1.0, 0.0)), "{}", of(0.5, 1.0, 0.0));
+        assert!(of(1.0, 0.0, 0.0) <= RHO_MAX);
+    }
+
+    /// A post across a window takes its own share of the raster wherever it stands, upright or level.
+    #[test]
+    fn a_post_takes_its_share_of_the_raster() {
+        let places: Vec<[f64; 2]> = (0..RASTER * RASTER).map(|n| raster_place(n / RASTER, n % RASTER)).collect();
+        assert!(places.iter().flatten().all(|v| (0.0..1.0).contains(v)));
+        for side in 0..2 {
+            for at in 0..90 {
+                let (from, to) = (f64::from(at) * 0.01, f64::from(at) * 0.01 + 0.06);
+                let hidden = places.iter().filter(|p| (from..to).contains(&p[side])).count() as f64 / places.len() as f64;
+                assert!((hidden - 0.06).abs() < 0.05, "side {side}, post at {from}: {hidden}");
             }
         }
     }
