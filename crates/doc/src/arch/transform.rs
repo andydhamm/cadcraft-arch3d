@@ -662,10 +662,7 @@ mod tests {
             width: 1.8,
             height: 2.1,
             kind: OpeningKind::Door,
-            joined: Some(Box::new(super::super::JoinedDoors {
-                doors: [model.openings[0].clone(), model.openings[1].clone()],
-                paints: Default::default(),
-            })),
+            joined: Some(Box::new(super::super::JoinedDoors { doors: [model.openings[0].clone(), model.openings[1].clone()], ..Default::default() })),
             ..Opening::default()
         });
         let placing = Placing::new(&Mat3::scale(-1.0, 1.0)).expect("placing");
@@ -688,10 +685,7 @@ mod tests {
             width: 1.8,
             height: 2.1,
             kind: OpeningKind::Door,
-            joined: Some(Box::new(super::super::JoinedDoors {
-                doors: [model.openings[0].clone(), model.openings[1].clone()],
-                paints: Default::default(),
-            })),
+            joined: Some(Box::new(super::super::JoinedDoors { doors: [model.openings[0].clone(), model.openings[1].clone()], ..Default::default() })),
             ..Opening::default()
         });
         let placing = Placing::new(&Mat3::scale(1.0, 1.0)).expect("placing");

@@ -945,6 +945,19 @@ pub struct JoinedDoors {
     pub paints: std::collections::BTreeMap<String, paint::Paint>,
 }
 
+impl Default for JoinedDoors {
+    fn default() -> Self {
+        JoinedDoors { doors: [Opening::default(), Opening::default()], paints: Default::default() }
+    }
+}
+
+impl JoinedDoors {
+    /// The two doors of a double door, the one nearer the wall's start first, with no paint of their own.
+    pub fn new(doors: [Opening; 2]) -> Self {
+        Self { doors, ..Default::default() }
+    }
+}
+
 /// An architectural opening (door, window, garage door, or cased opening).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -6406,6 +6419,44 @@ mod tests {
         let back: JoinedDoors = serde_json::from_value(v).unwrap();
         assert_eq!(back, joined);
         assert!(back.doors.iter().all(|d| d.joined.is_none()));
+    }
+
+    /// A joined door keeps the two doors it was made of, their ids and offsets and all, through a save
+    /// and an open.
+    #[test]
+    fn a_joined_door_keeps_the_ids_of_its_two_doors_through_a_round_trip() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut left = Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door);
+        left.id = ArchId(7);
+        let mut right = Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door);
+        right.id = ArchId(8);
+        let mut top = Opening::new(wall, 1.0, 1.8, 2.1, OpeningKind::Door);
+        top.joined = Some(Box::new(JoinedDoors { doors: [left, right], ..Default::default() }));
+        let id = m.push_opening(top);
+
+        let json = serde_json::to_string(&m).unwrap();
+        let back: ArchModel = serde_json::from_str(&json).unwrap();
+        let o = back.opening(id).expect("the joined door");
+        let j = o.joined.as_ref().expect("its two doors");
+        assert_eq!(j.doors.iter().map(|d| d.id).collect::<Vec<ArchId>>(), vec![ArchId(7), ArchId(8)]);
+        assert_eq!(j.doors.iter().map(|d| d.offset).collect::<Vec<f64>>(), vec![1.0, 2.0]);
+        assert!(j.paints.is_empty(), "a joined door with no paint of its own writes none");
+    }
+
+    /// [`ArchModel::put_opening`] puts an opening at an id past the end of the list and raises the
+    /// counter above it, so a later push never hands that id out again.
+    #[test]
+    fn put_opening_at_a_high_id_raises_the_counter_past_it() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut far = Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door);
+        far.id = ArchId(10);
+        assert!(m.put_opening(far));
+        assert_eq!(m.openings.iter().map(|o| o.id).collect::<Vec<ArchId>>(), vec![ArchId(10)]);
+        assert_eq!(m.next_opening_id, 11);
+        assert_eq!(m.push_opening(Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door)), ArchId(11));
+        assert_eq!(m.openings.len(), 2);
     }
 
     #[test]
