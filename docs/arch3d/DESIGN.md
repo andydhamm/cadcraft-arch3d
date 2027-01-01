@@ -1418,21 +1418,22 @@ in a test, a render, an export and Render This Picture build and draw the comple
   the gap and not along it — or when an exit's rectangle straddles both outlines, or when a stair's box bridges the
   two storeys, or when two rooms' outlines overlap in plan with their heights touching (a floor hole). What a probe trace joins
   may only ever join rooms of one group; a test asserts that on houses built for it, and a trace that joined rooms of
-  two groups would be a fault in the rule above, not a reason to widen the group after the fact. The grids of a group
-  are a pure function of its *key*, made by one function (`probes::group_key`) from sorted contents, never from places
-  in a list: the rooms' outlines and heights; every mesh whose box meets the group's room volume (outlines extruded
-  between floor and ceiling, 0.01 m of slack for a paint plane on a face) with its material as the solver reads it;
-  the lamps standing in that volume; and, only when a room of the group has an exit, the sun and sky, the group's
-  exits, and every mesh outside that can change the light coming in through an exit. "Can change" is decided
-  geometrically, not by distance: a mesh outside counts when its box meets the sun's beam through the exit (the exit
-  rectangle extruded along the sun's direction) or the cone from the room through the exit rectangle. A mesh beyond
-  the exit plane but outside both is missed only if a ray through the exit could not have met it, which is the rule's
-  error: none for the sun, and for the diffuse sky the cone is taken from the point of the room nearest the exit, the
-  widest cone any probe can see through, so it over-counts rather than under-counts. A group without an exit takes
-  no sun, sky or outside mesh in its key, so another hour of the sun touches only groups with an exit, and a lamp
-  touches only its own group. A group whose envelope is not sealed — no ceiling or roof over a room, or a wall
-  that does not reach the ceiling — takes every mesh in its key instead, for probes there see the outside
-  directly. `probes::solve_grids` and the window's `GridJob` solve one group at a time through the
+  two groups would be a fault in the rule above, not a reason to widen the group after the fact. A group is first
+  cut out of the scene (`probes::group_scene`), then hashed, then solved on exactly that cut and nothing else, so
+  the key holds everything the solve reads by construction. The cut is triangle by triangle: a triangle that lies
+  wholly in the volume of a room of another group (its outline grown by 2 cm, floor to ceiling) and not wholly in
+  this group's is left out; the far face of a shared wall goes with it, so painting the far side changes nothing
+  here. What stands outdoors stays, and lamps stay when they stand in this group's rooms or outdoors; the exits
+  are this group's. A group with no exit and a ceiling over every room is closed: it keeps only what lies in or
+  on its own rooms, and is solved with no sun and no sky, so another hour touches only groups with an exit and a
+  lamp only its own group. The key (`probes::group_key`) hashes exactly that cut: the rooms' outlines and heights,
+  each mesh's triangles in order with its material as the solver reads it, the lamps, the exits, and, when the
+  group is not closed, the sun and sky. The meshes of the cut are sorted by their content hash before the trees
+  are made, so the solve sees no order either. Consequence: what stands outdoors starts every group with an
+  exit, so a tree moved anywhere re-solves every exit group; what lies inside another room does not, and through
+  a neighbour's window the bounced light shows no furniture of the neighbour's room. On the two-house scene
+  (houses 20 m apart, windows to the south) the group solves are bit-for-bit the whole-scene solve, 0.0% error.
+  `probes::solve_grids` and the window's `GridJob` solve one group at a time through the
   same `Solver` build with that group's rooms, so a still and the window have the same numbers to the bit. Done groups
   are kept in a stock keyed by the group key (`settle::GridStock`, at most 32 MiB, least recently used out first):
   an edit re-solves only the groups whose key changed, and undo takes the grids of before from the stock with no room

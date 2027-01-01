@@ -1409,3 +1409,60 @@ fn twenty_edits_in_two_orders_end_in_the_same_picture() {
     assert_eq!(first_picture, second_picture, "two orders, two pictures");
     assert_eq!(second_picture, fresh(&second_scene), "not the picture of a fresh renderer");
 }
+
+/// A tree behind the house, from the sun's side, in two orders of edits:
+/// with the tree and without end in the same picture, and the second scene
+/// is worked out again, not taken from the stock of the first.
+#[test]
+fn a_tree_behind_the_house_is_worked_out_again() {
+    use cadcraft_doc::ArchModel;
+    use cadcraft_doc::arch::{Level, Opening, OpeningKind, Room, Wall};
+    let mut m = ArchModel::default();
+    let corners = [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]];
+    for i in 0..4 {
+        let mut w = Wall::new(Vec2::new(corners[i][0], corners[i][1]), Vec2::new(corners[(i + 1) % 4][0], corners[(i + 1) % 4][1]), 0.2);
+        w.height = 2.4;
+        m.push_wall(w);
+    }
+    m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+    let mut o = Opening::new(ArchId(2), 2.5, 1.4, 1.3, OpeningKind::Window);
+    o.sill = 0.9;
+    m.push_opening(o);
+    let poly = [[0.1, 0.1], [5.9, 0.1], [5.9, 3.9], [0.1, 3.9]].map(|p| Vec2::new(p[0], p[1])).to_vec();
+    m.rooms.push(Room { id: ArchId(10), polygon: poly, ..Default::default() });
+    let mut plain = Scene3d::build(&m);
+    let mut ground = crate::types::Mesh::new("ground", ArchId(99));
+    ground.positions = [[-4.0, -6.0, 0.0], [10.0, -6.0, 0.0], [10.0, 14.0, 0.0], [-4.0, 14.0, 0.0]]
+        .iter()
+        .map(|p| p.map(|v| v as f32))
+        .collect();
+    ground.indices = [0, 1, 2, 0, 2, 3].iter().copied().collect();
+    plain.meshes.push(ground);
+    let mut treed = plain.clone();
+    let mut tree = crate::types::Mesh::new("plant-crown", ArchId(60));
+    tree.positions = [[2.0, -2.0, 0.0], [4.0, -2.0, 0.0], [4.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, -2.0, 3.0], [4.0, -2.0, 3.0], [4.0, 0.0, 3.0], [2.0, 0.0, 3.0]]
+        .iter()
+        .map(|p| p.map(|v| v as f32))
+        .collect();
+    tree.indices = [[0, 1, 5, 0, 5, 4], [1, 2, 6, 1, 6, 5], [2, 3, 7, 2, 7, 6], [3, 0, 4, 3, 4, 7], [4, 5, 6, 4, 6, 7], [0, 3, 2, 0, 2, 1]]
+        .iter()
+        .flat_map(|t| t.iter().copied())
+        .collect();
+    treed.meshes.push(tree);
+    let Some(mut off) = c4_beside(true) else { return };
+    let plain = Arc::new(plain);
+    let treed = Arc::new(treed);
+    grids_until(&mut off, &plain, 1, &lighting());
+    assert_eq!(off.rooms_worked_out(), 1, "one room first time");
+    grids_until(&mut off, &treed, 2, &lighting());
+    assert_eq!(off.rooms_worked_out(), 2, "the tree behind the house is worked out again, not taken from the stock");
+    let (eye, l) = (camera().eye(), lighting());
+    let frame = off.lit_frame(&treed, 2, [eye.x, eye.y, eye.z], &l, true);
+    off.render_with(&treed, 2, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+    assert_eq!(off.read_rgba().unwrap(), fresh(&treed), "the picture with the tree, as a fresh renderer gives it");
+    // The other order: the tree first, then taken away.
+    let Some(mut off2) = c4_beside(true) else { return };
+    grids_until(&mut off2, &treed, 1, &lighting());
+    grids_until(&mut off2, &plain, 2, &lighting());
+    assert_eq!(off2.rooms_worked_out(), 2, "taken away is worked out again too");
+}
