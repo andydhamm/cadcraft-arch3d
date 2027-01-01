@@ -190,7 +190,24 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
 /// The one solver: [`probe_illuminance`] and the shaded picture's texture both call it, so the
 /// numbers cannot drift apart. Empty when no room has a grid.
 pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions, threads: usize) -> (Vec<RoomGrid>, u64) {
-    let Some(mut solver) = Solver::build(scene, lighting, options) else {
+    // One group at a time, through the same build the window's job uses, so a
+    // still and the window have the same numbers to the bit.
+    let mut grids = Vec::new();
+    let mut rays = 0u64;
+    for group in room_groups(scene) {
+        let (mut group_grids, group_rays) = solve_group(scene, lighting, options, threads, &group);
+        grids.append(&mut group_grids);
+        rays += group_rays;
+    }
+    (grids, rays)
+}
+
+/// Solve the grids of one group of rooms (see [`room_groups`]) and nothing else: the
+/// build keeps only those rooms' grids and exits, so a ray that hits another
+/// group's room reads as open air, as it does when the groups are independent.
+/// The same build the window's [`GridJob`] steps.
+pub fn solve_group(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions, threads: usize, rooms: &[ArchId]) -> (Vec<RoomGrid>, u64) {
+    let Some(mut solver) = Solver::build_group(scene, lighting, options, rooms) else {
         return (Vec::new(), 0);
     };
     if options.hit_light.is_none() {
@@ -202,21 +219,675 @@ pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions,
     solver.run(threads)
 }
 
+/// The groups of rooms, from the drawing before any trace: two rooms are joined by
+/// an opening part standing in the gap between their outlines (a closed door and an
+/// inner window count), by a stair bridging their storeys, or by outlines that
+/// overlap in plan with their heights touching (a floor hole). Rooms come out
+/// sorted by id, groups by their first room, so the partition does not depend on
+/// the order of `scene.spaces` or `scene.meshes`.
+pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
+    let mut rooms: Vec<ArchId> = scene.spaces.iter().map(|s| s.room).collect();
+    rooms.sort_by_key(|r| r.0);
+    rooms.dedup();
+    let mut parent: Vec<usize> = (0..rooms.len()).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    let join = |parent: &mut [usize], a: usize, b: usize| {
+        let (a, b) = (find(parent, a), find(parent, b));
+        if a != b {
+            parent[a] = b;
+        }
+    };
+    // An opening part standing on the wall between two rooms joins them: its
+    // centre lies on the line of the wall, midway between the closest points
+    // of the two outlines, not merely near both rooms in plan (a window in
+    // the south wall stands near the east room's corner too).
+    for a in 0..rooms.len() {
+        for b in (a + 1)..rooms.len() {
+            if pair_has_opening(scene, rooms[a], rooms[b]) {
+                join(&mut parent, a, b);
+            }
+        }
+    }
+    // An exit whose rectangle straddles two rooms' outlines serves both:
+    // the window is in the wall between them, and light through it enters
+    // either room.
+    for exit in &scene.exits {
+        let rect = [
+            [exit.corner[0], exit.corner[1]],
+            [exit.corner[0] + exit.along[0], exit.corner[1] + exit.along[1]],
+            [exit.corner[0] + exit.along[0] + exit.up[0], exit.corner[1] + exit.along[1] + exit.up[1]],
+            [exit.corner[0] + exit.up[0], exit.corner[1] + exit.up[1]],
+        ];
+        let (ex0, ex1) = (rect.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min), rect.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max));
+        let (ey0, ey1) = (rect.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min), rect.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max));
+        let (ez0, ez1) = (
+            exit.corner[2].min(exit.corner[2] + exit.along[2]).min(exit.corner[2] + exit.up[2]).min(exit.corner[2] + exit.along[2] + exit.up[2]),
+            exit.corner[2].max(exit.corner[2] + exit.along[2]).max(exit.corner[2] + exit.up[2]).max(exit.corner[2] + exit.along[2] + exit.up[2]),
+        );
+        let mut touched: Vec<usize> = Vec::new();
+        for (i, &room) in rooms.iter().enumerate() {
+            for space in scene.spaces.iter().filter(|s| s.room == room) {
+                let (sx0, sx1) = (
+                    space.edges.iter().flat_map(|e| [e[0], e[2]]).fold(f64::INFINITY, f64::min),
+                    space.edges.iter().flat_map(|e| [e[0], e[2]]).fold(f64::NEG_INFINITY, f64::max),
+                );
+                let (sy0, sy1) = (
+                    space.edges.iter().flat_map(|e| [e[1], e[3]]).fold(f64::INFINITY, f64::min),
+                    space.edges.iter().flat_map(|e| [e[1], e[3]]).fold(f64::NEG_INFINITY, f64::max),
+                );
+                if sx1 >= ex0 - 0.25
+                    && sx0 <= ex1 + 0.25
+                    && sy1 >= ey0 - 0.25
+                    && sy0 <= ey1 + 0.25
+                    && ceiling_max(space) >= ez0 - 0.05
+                    && space.low <= ez1 + 0.05
+                {
+                    touched.push(i);
+                    break;
+                }
+            }
+        }
+        for pair in touched.windows(2) {
+            join(&mut parent, pair[0], pair[1]);
+        }
+    }
+    // A stair whose box meets two rooms' outlines and bridges their heights.
+    for mesh in &scene.meshes {
+        if cadcraft_arch3d::probe::part_of(mesh) != "stair" {
+            continue;
+        }
+        let bounds = mesh.bounds();
+        let mut touched: Vec<usize> = Vec::new();
+        for (i, &room) in rooms.iter().enumerate() {
+            if scene
+                .spaces
+                .iter()
+                .filter(|s| s.room == room)
+                .any(|s| outline_gap(&bounds, s) <= 0.05 && bounds.max[2] >= s.low - 0.05 && bounds.min[2] <= ceiling_max(s) + 0.05)
+            {
+                touched.push(i);
+            }
+        }
+        for pair in touched.windows(2) {
+            join(&mut parent, pair[0], pair[1]);
+        }
+    }
+    // Stacked rooms with overlapping outlines and heights that touch: a floor hole.
+    for a in 0..rooms.len() {
+        for b in (a + 1)..rooms.len() {
+            let (Some(sa), Some(sb)) = (scene.spaces.iter().find(|s| s.room == rooms[a]), scene.spaces.iter().find(|s| s.room == rooms[b])) else {
+                continue;
+            };
+            if ((ceiling_max(sa) - sb.low).abs() <= 0.3 || (ceiling_max(sb) - sa.low).abs() <= 0.3) && outlines_overlap(sa, sb) {
+                join(&mut parent, a, b);
+            }
+        }
+    }
+    let mut groups: Vec<(usize, Vec<ArchId>)> = Vec::new();
+    for (i, room) in rooms.into_iter().enumerate() {
+        let root = find(&mut parent, i);
+        match groups.iter_mut().find(|(g_root, _)| *g_root == root) {
+            Some((_, g)) => g.push(room),
+            None => groups.push((root, vec![room])),
+        }
+    }
+    let mut groups: Vec<Vec<ArchId>> = groups.into_iter().map(|(_, g)| g).collect();
+    groups.sort_by_key(|g| g.first().map_or(0, |r| r.0));
+    groups
+}
+
+/// Whether an opening part stands on the wall between rooms `ra` and `rb`.
+fn pair_has_opening(scene: &Scene3d, ra: ArchId, rb: ArchId) -> bool {
+    for space_a in scene.spaces.iter().filter(|s| s.room == ra) {
+        for space_b in scene.spaces.iter().filter(|s| s.room == rb) {
+            for edge_a in &space_a.edges {
+                for edge_b in &space_b.edges {
+                    let (pa, pb, gap) =
+                        closest_pair_segments([edge_a[0], edge_a[1]], [edge_a[2], edge_a[3]], [edge_b[0], edge_b[1]], [edge_b[2], edge_b[3]]);
+                    if gap > 0.45 {
+                        continue;
+                    }
+                    // The gap must run across the wall, not along it: two
+                    // collinear edges of one wall meet at a corner.
+                    let edge_dir = [edge_a[2] - edge_a[0], edge_a[3] - edge_a[1]];
+                    let edge_len = (edge_dir[0].powi(2) + edge_dir[1].powi(2)).sqrt();
+                    if edge_len > 0.0 && ((pb[0] - pa[0]) * edge_dir[0] + (pb[1] - pa[1]) * edge_dir[1]).abs() > 0.5 * gap * edge_len {
+                        continue;
+                    }
+                    let mid = [(pa[0] + pb[0]) * 0.5, (pa[1] + pb[1]) * 0.5];
+                    let dir = [edge_a[2] - edge_a[0], edge_a[3] - edge_a[1]];
+                    let len = (dir[0].powi(2) + dir[1].powi(2)).sqrt();
+                    if !(len > 0.0) {
+                        continue;
+                    }
+                    let dir = [dir[0] / len, dir[1] / len];
+                    for mesh in scene.meshes.iter().filter(|m| is_opening_part(m)) {
+                        if !z_overlaps(mesh, space_a) || !z_overlaps(mesh, space_b) {
+                            continue;
+                        }
+                        let bounds = mesh.bounds();
+                        let centre = [(bounds.min[0] + bounds.max[0]) * 0.5, (bounds.min[1] + bounds.max[1]) * 0.5];
+                        let to = [centre[0] - mid[0], centre[1] - mid[1]];
+                        if (to[0] * dir[1] - to[1] * dir[0]).abs() > 0.12 {
+                            continue;
+                        }
+                        let along = (centre[0] - edge_a[0]) * dir[0] + (centre[1] - edge_a[1]) * dir[1];
+                        if along < -0.15 || along > len + 0.15 {
+                            continue;
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The closest pair of points of two segments, and their distance.
+fn closest_pair_segments(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> ([f64; 2], [f64; 2], f64) {
+    let project = |p: [f64; 2], s: [f64; 2], e: [f64; 2]| -> [f64; 2] {
+        let ab = [e[0] - s[0], e[1] - s[1]];
+        let t = ((p[0] - s[0]) * ab[0] + (p[1] - s[1]) * ab[1]) / ab[0].powi(2).max(ab[1].powi(2)).max(1e-30);
+        [s[0] + t.clamp(0.0, 1.0) * ab[0], s[1] + t.clamp(0.0, 1.0) * ab[1]]
+    };
+    let dist = |p: [f64; 2], q: [f64; 2]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt();
+    let mut best = (dist(a, c), a, c);
+    for (p, s, e) in [(a, c, d), (b, c, d), (c, a, b), (d, a, b)] {
+        let q = project(p, s, e);
+        if dist(p, q) < best.0 {
+            best = (dist(p, q), p, q);
+        }
+    }
+    (best.1, best.2, best.0)
+}
+
+/// Whether `mesh` is a part of an opening: glass, leaf, sash, frame, casing, sill,
+/// header, post, mullion, grille, hardware or shutter, by what the probe calls it
+/// or by the opening's own material words. A wall, floor, ceiling, roof or
+/// furnishing mesh is never one.
+fn is_opening_part(mesh: &cadcraft_arch3d::Mesh) -> bool {
+    matches!(
+        cadcraft_arch3d::probe::part_of(mesh),
+        "glass" | "leaf" | "sash" | "frame" | "casing" | "sill" | "header" | "post" | "mullion" | "grille" | "hardware" | "shutter"
+    ) || ["window-", "door-", "garage-"].iter().any(|p| mesh.material.to_lowercase().starts_with(p))
+}
+
+/// The highest ceiling plane of `space` over its outline's corners.
+fn ceiling_max(space: &Space) -> f64 {
+    space.edges.iter().map(|e| space.ceiling[0] * e[0] + space.ceiling[1] * e[1] + space.ceiling[2]).fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// Whether `mesh`'s height reaches `space`'s height, with 5 cm of slack.
+fn z_overlaps(mesh: &cadcraft_arch3d::Mesh, space: &Space) -> bool {
+    let b = mesh.bounds();
+    b.max[2] >= space.low - 0.05 && b.min[2] <= ceiling_max(space) + 0.05
+}
+
+/// The least distance from `bounds`' plan rectangle to `space`'s outline: 0 when
+/// they meet, in metres.
+fn outline_gap(bounds: &cadcraft_arch3d::Bounds3, space: &Space) -> f64 {
+    let rect = [[bounds.min[0], bounds.min[1]], [bounds.max[0], bounds.min[1]], [bounds.max[0], bounds.max[1]], [bounds.min[0], bounds.max[1]]];
+    if rect.iter().any(|p| point_in_outline(&space.edges, *p))
+        || space.edges.iter().any(|e| rect.iter().any(|p| *p == [e[0], e[1]] || *p == [e[2], e[3]]))
+    {
+        return 0.0;
+    }
+    let mut best = f64::INFINITY;
+    for (a, b) in rect.iter().zip(rect.iter().cycle().skip(1)) {
+        for e in &space.edges {
+            best = best.min(segment_distance(*a, *b, [e[0], e[1]], [e[2], e[3]]));
+        }
+    }
+    space.edges.iter().for_each(|e| {
+        best = best.min(segment_distance([e[0], e[1]], [e[2], e[3]], rect[0], rect[2]));
+    });
+    best
+}
+
+/// Whether `p` lies inside the outline made of `edges` (even-odd, as [`Space`]).
+fn point_in_outline(edges: &[[f64; 4]], p: [f64; 2]) -> bool {
+    edges.iter().filter(|e| (e[1] > p[1]) != (e[3] > p[1]) && p[0] < e[0] + (p[1] - e[1]) / (e[3] - e[1]) * (e[2] - e[0])).count() % 2 == 1
+}
+
+fn segment_distance(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> f64 {
+    if segments_cross(a, b, c, d) {
+        return 0.0;
+    }
+    let point_segment = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        let ab = [b[0] - a[0], b[1] - a[1]];
+        let t = ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / ab[0].powi(2).max(ab[1].powi(2)).max(1e-30);
+        let t = t.clamp(0.0, 1.0);
+        ((p[0] - (a[0] + t * ab[0])).powi(2) + (p[1] - (a[1] + t * ab[1])).powi(2)).sqrt()
+    };
+    [point_segment(a, c, d), point_segment(b, c, d), point_segment(c, a, b), point_segment(d, a, b)].into_iter().fold(f64::INFINITY, f64::min)
+}
+
+fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
+    let cross = |u: [f64; 2], v: [f64; 2]| u[0] * v[1] - u[1] * v[0];
+    let (d1, d2, d3, d4) = (
+        cross([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]),
+        cross([b[0] - a[0], b[1] - a[1]], [d[0] - a[0], d[1] - a[1]]),
+        cross([d[0] - c[0], d[1] - c[1]], [a[0] - c[0], a[1] - c[1]]),
+        cross([d[0] - c[0], d[1] - c[1]], [b[0] - c[0], b[1] - c[1]]),
+    );
+    ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+}
+
+/// Whether the outlines of `a` and `b` overlap in plan: a corner of one inside
+/// the other, or a shared edge.
+fn outlines_overlap(a: &Space, b: &Space) -> bool {
+    a.edges.iter().any(|e| point_in_outline(&b.edges, [e[0], e[1]]) || point_in_outline(&b.edges, [e[2], e[3]]))
+        || b.edges.iter().any(|e| point_in_outline(&a.edges, [e[0], e[1]]) || point_in_outline(&a.edges, [e[2], e[3]]))
+        || a.edges.iter().any(|ea| b.edges.iter().any(|eb| segments_cross([ea[0], ea[1]], [ea[2], ea[3]], [eb[0], eb[1]], [eb[2], eb[3]])))
+}
+
+/// The exits that belong to `rooms`: an exit is a room's when stepping in from
+/// its centre reaches that room's outline first, as the build assigns them.
+fn group_exits(scene: &Scene3d, rooms: &[ArchId]) -> Vec<Exit> {
+    scene
+        .exits
+        .iter()
+        .filter(|exit| {
+            let outward = Vec3::new(exit.along[0], exit.along[1], exit.along[2]).cross(Vec3::new(exit.up[0], exit.up[1], exit.up[2]));
+            let len = outward.len();
+            if !(len > 0.0) || !len.is_finite() {
+                return false;
+            }
+            let centre = Vec3::new(
+                exit.corner[0] + exit.along[0] * 0.5 + exit.up[0] * 0.5,
+                exit.corner[1] + exit.along[1] * 0.5 + exit.up[1] * 0.5,
+                exit.corner[2] + exit.along[2] * 0.5 + exit.up[2] * 0.5,
+            );
+            [0.08, 0.15, 0.25, 0.4].iter().any(|step| {
+                let p = centre - outward * (*step / len);
+                scene.spaces.iter().any(|s| rooms.contains(&s.room) && s.holds(Vec2::new(p.x, p.y), p.z))
+            })
+        })
+        .copied()
+        .collect()
+}
+
+/// The key of one group's grids: a hash of everything the group's solve reads,
+/// sorted by content so the order of meshes, rooms and spaces changes nothing.
+/// See the design note in `docs/arch3d/DESIGN.md` for the inclusion rules.
+pub fn group_key(scene: &Scene3d, lighting: &Lighting, rooms: &[ArchId]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut rooms_sorted = rooms.to_vec();
+    rooms_sorted.sort_by_key(|r| r.0);
+    rooms_sorted.dedup();
+    let mut space_hashes: Vec<u64> = Vec::new();
+    for room in &rooms_sorted {
+        room.0.hash(&mut h);
+        for space in scene.spaces.iter().filter(|s| &s.room == room) {
+            let mut sh = std::collections::hash_map::DefaultHasher::new();
+            (space.low.to_bits(), space.ceiling.map(f64::to_bits), space.edges.len()).hash(&mut sh);
+            for e in &space.edges {
+                e.map(f64::to_bits).hash(&mut sh);
+            }
+            space_hashes.push(sh.finish());
+        }
+    }
+    space_hashes.sort_unstable();
+    space_hashes.hash(&mut h);
+    let exits = group_exits(scene, &rooms_sorted);
+    // A room with no ceiling or roof over it sees the sky and the outside
+    // directly: every mesh can be met by a probe ray, so the key takes them
+    // all, as it does for a group with an exit.
+    let open = rooms_sorted.iter().any(|room| {
+        scene.spaces.iter().any(|space| {
+            &space.room == room
+                && !scene.meshes.iter().any(|mesh| {
+                    matches!(cadcraft_arch3d::probe::part_of(mesh), "ceiling" | "roof") && {
+                        let b = world_bounds(mesh);
+                        let centre = [(space.edges[0][0] + space.edges[0][2]) * 0.5, (space.edges[0][1] + space.edges[0][3]) * 0.5];
+                        b.min[0] <= centre[0] + 0.02
+                            && b.max[0] >= centre[0] - 0.02
+                            && b.min[1] <= centre[1] + 0.02
+                            && b.max[1] >= centre[1] - 0.02
+                            && (b.min[2] - 0.15..=b.max[2] + 0.15)
+                                .contains(&(space.ceiling[0] * centre[0] + space.ceiling[1] * centre[1] + space.ceiling[2]))
+                    }
+                })
+                || space.edges.iter().any(|e| {
+                    let mid = [(e[0] + e[2]) * 0.5, (e[1] + e[3]) * 0.5];
+                    let ceiling = space.ceiling[0] * mid[0] + space.ceiling[1] * mid[1] + space.ceiling[2];
+                    !scene.meshes.iter().any(|mesh| {
+                        cadcraft_arch3d::probe::part_of(mesh) == "wall" && {
+                            let b = world_bounds(mesh);
+                            b.min[0] <= mid[0] + 0.12
+                                && b.max[0] >= mid[0] - 0.12
+                                && b.min[1] <= mid[1] + 0.12
+                                && b.max[1] >= mid[1] - 0.12
+                                && b.max[2] >= ceiling - 0.15
+                        }
+                    })
+                })
+        })
+    });
+    let has_exit = !exits.is_empty() || open;
+    let mesh_hash = |m: &cadcraft_arch3d::Mesh| -> u64 {
+        let mut mh = std::collections::hash_map::DefaultHasher::new();
+        m.material.hash(&mut mh);
+        m.object.0.hash(&mut mh);
+        // The surface, not its triangulation: painting a face drops that
+        // face's triangles from the wall mesh but keeps its corners, and the
+        // other room's light does not change. Sorted, so the order of the
+        // corners in the list is not an input either.
+        let mut corners: Vec<[u32; 3]> = m.positions.iter().map(|p| p.map(f32::to_bits)).collect();
+        corners.sort_unstable();
+        corners.dedup();
+        corners.hash(&mut mh);
+        // Copies carry local positions; where they stand is the placement.
+        if let Some(copy) = &m.copy_of {
+            copy.placed.symbol.hash(&mut mh);
+            for row in copy.placed.place.0 {
+                row.map(f64::to_bits).hash(&mut mh);
+            }
+            copy.part.hash(&mut mh);
+        }
+        mh.finish()
+    };
+    let mut near: Vec<u64> = Vec::new();
+    let mut near_index: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for (i, mesh) in scene.meshes.iter().enumerate() {
+        if open || rooms_sorted.iter().any(|room| scene.spaces.iter().any(|s| &s.room == room && mesh_meets_volume(mesh, s))) {
+            near_index.insert(i);
+            near.push(mesh_hash(mesh));
+        }
+    }
+    near.sort_unstable();
+    near.hash(&mut h);
+    // The material as the solver reads it, once per distinct material of a near mesh.
+    let mut materials: Vec<String> =
+        scene.meshes.iter().enumerate().filter(|(i, _)| near_index.contains(i)).map(|(_, m)| m.material.clone()).collect();
+    materials.sort();
+    materials.dedup();
+    for material in &materials {
+        format!("{:?}", material_for_scene(scene, material)).hash(&mut h);
+    }
+    let mut exit_hashes: Vec<u64> = exits
+        .iter()
+        .map(|e| {
+            let mut eh = std::collections::hash_map::DefaultHasher::new();
+            ([e.corner, e.along, e.up].map(|v| v.map(f64::to_bits))).hash(&mut eh);
+            eh.finish()
+        })
+        .collect();
+    exit_hashes.sort_unstable();
+    exit_hashes.hash(&mut h);
+    let lights = directionals(lighting);
+    if has_exit {
+        let mut light_hashes: Vec<u64> = lights
+            .iter()
+            .map(|d| {
+                let mut lh = std::collections::hash_map::DefaultHasher::new();
+                ([d.dir.x, d.dir.y, d.dir.z, d.lux].map(f64::to_bits), d.shadows).hash(&mut lh);
+                lh.finish()
+            })
+            .collect();
+        light_hashes.sort_unstable();
+        light_hashes.hash(&mut h);
+        (lighting.sun.is_some() && lighting.look.sky.on, lighting.environment.as_ref().map(|e| e.key)).hash(&mut h);
+        // Outside meshes that can change the light through an exit.
+        let mut outside: Vec<u64> = scene
+            .meshes
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !near_index.contains(i))
+            .filter(|(_, m)| exits.iter().any(|exit| can_change_light_through_exit(m, scene, &rooms_sorted, exit, &lights)))
+            .map(|(_, m)| mesh_hash(m))
+            .collect();
+        outside.sort_unstable();
+        outside.hash(&mut h);
+        // Lamps beyond an exit plane can shine in through it.
+        for lamp in scene.lights.iter().filter(|l| exits.iter().any(|e| beyond_exit_plane(&l.position, e))) {
+            format!("{lamp:?}").hash(&mut h);
+        }
+    }
+    for lamp in scene.lights.iter().filter(|l| {
+        rooms_sorted.iter().any(|room| scene.spaces.iter().any(|s| &s.room == room && s.holds(Vec2::new(l.position.x, l.position.y), l.position.z)))
+    }) {
+        format!("{lamp:?}").hash(&mut h);
+    }
+    h.finish()
+}
+
+/// `(group key, rooms)` for every group of `scene`, in [`room_groups`] order.
+pub fn group_keys(scene: &Scene3d, lighting: &Lighting) -> Vec<(u64, Vec<ArchId>)> {
+    room_groups(scene).into_iter().map(|group| (group_key(scene, lighting, &group), group)).collect()
+}
+
+/// The box of `mesh` in the scene: copy meshes carry placed positions.
+fn world_bounds(mesh: &cadcraft_arch3d::Mesh) -> cadcraft_arch3d::Bounds3 {
+    mesh.bounds()
+}
+
+/// Whether `mesh`'s world box (with 0.01 m of slack, for a paint plane on a face) meets
+/// the volume of `space`: its outline extruded between floor and ceiling.
+fn mesh_meets_volume(mesh: &cadcraft_arch3d::Mesh, space: &Space) -> bool {
+    let b = world_bounds(mesh);
+    if b.max[2] < space.low - 0.01 || b.min[2] > ceiling_max(space) + 0.01 {
+        return false;
+    }
+    let rect = [
+        [b.min[0] - 0.01, b.min[1] - 0.01],
+        [b.max[0] + 0.01, b.min[1] - 0.01],
+        [b.max[0] + 0.01, b.max[1] + 0.01],
+        [b.min[0] - 0.01, b.max[1] + 0.01],
+    ];
+    let inside_rect = |p: [f64; 2]| p[0] >= rect[0][0] && p[0] <= rect[2][0] && p[1] >= rect[0][1] && p[1] <= rect[2][1];
+    rect.iter().any(|p| point_in_outline(&space.edges, *p))
+        || space.edges.iter().any(|e| inside_rect([e[0], e[1]]) || inside_rect([e[2], e[3]]))
+        || space.edges.iter().any(|e| rect.iter().zip(rect.iter().cycle().skip(1)).any(|(a, b)| segments_cross([e[0], e[1]], [e[2], e[3]], *a, *b)))
+}
+
+/// Whether `p` lies beyond the plane of `exit`, on the outside.
+fn beyond_exit_plane(p: &Vec3, exit: &Exit) -> bool {
+    let outward = Vec3::new(exit.along[0], exit.along[1], exit.along[2]).cross(Vec3::new(exit.up[0], exit.up[1], exit.up[2]));
+    let len = outward.len();
+    len > 0.0 && len.is_finite() && (*p - Vec3::new(exit.corner[0], exit.corner[1], exit.corner[2])).dot(outward) > 0.0
+}
+
+/// Whether `mesh` can change the light coming through `exit` into `rooms`: its box
+/// meets the sun's beam through the exit, or the cone from the room through the
+/// exit rectangle. Both are the rays the solver can cast through the exit, so a
+/// mesh meeting neither cannot be met by one.
+fn can_change_light_through_exit(mesh: &cadcraft_arch3d::Mesh, scene: &Scene3d, rooms: &[ArchId], exit: &Exit, lights: &[Directional]) -> bool {
+    let bounds = world_bounds(mesh);
+    // A mesh that never reaches beyond the exit plane cannot be met by a ray
+    // through the exit.
+    let corners = [
+        (bounds.min[0], bounds.min[1], bounds.min[2]),
+        (bounds.max[0], bounds.min[1], bounds.min[2]),
+        (bounds.min[0], bounds.max[1], bounds.min[2]),
+        (bounds.max[0], bounds.max[1], bounds.min[2]),
+        (bounds.min[0], bounds.min[1], bounds.max[2]),
+        (bounds.max[0], bounds.min[1], bounds.max[2]),
+        (bounds.min[0], bounds.max[1], bounds.max[2]),
+        (bounds.max[0], bounds.max[1], bounds.max[2]),
+    ];
+    if !corners.iter().any(|p| beyond_exit_plane(&Vec3::new(p.0, p.1, p.2), exit)) {
+        return false;
+    }
+    let corner = Vec3::new(exit.corner[0], exit.corner[1], exit.corner[2]);
+    let along = Vec3::new(exit.along[0], exit.along[1], exit.along[2]);
+    let up = Vec3::new(exit.up[0], exit.up[1], exit.up[2]);
+    let outward = along.cross(up);
+    let (la, lu, lo) = (along.len(), up.len(), outward.len());
+    if !(la > 0.0 && lu > 0.0 && lo > 0.0) {
+        return false;
+    }
+    let (along_u, up_u, outward_u) = (along * (1.0 / la), up * (1.0 / lu), outward * (1.0 / lo));
+    // The sun's beam: the exit rectangle extruded along the light, which must
+    // travel into the room through the exit.
+    for light in lights.iter().filter(|l| l.shadows && l.lux.is_finite() && l.lux > 0.0 && l.dir.dot(outward_u) < 0.0) {
+        let mut a_range = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut u_range = (f64::INFINITY, f64::NEG_INFINITY);
+        for (x, y, z) in [
+            (bounds.min[0], bounds.min[1], bounds.min[2]),
+            (bounds.max[0], bounds.min[1], bounds.min[2]),
+            (bounds.min[0], bounds.max[1], bounds.min[2]),
+            (bounds.max[0], bounds.max[1], bounds.min[2]),
+            (bounds.min[0], bounds.min[1], bounds.max[2]),
+            (bounds.max[0], bounds.min[1], bounds.max[2]),
+            (bounds.min[0], bounds.max[1], bounds.max[2]),
+            (bounds.max[0], bounds.max[1], bounds.max[2]),
+        ] {
+            let p = Vec3::new(x, y, z) - corner;
+            a_range = (a_range.0.min(p.dot(along_u)), a_range.1.max(p.dot(along_u)));
+            u_range = (u_range.0.min(p.dot(up_u)), u_range.1.max(p.dot(up_u)));
+        }
+        if a_range.1 >= 0.0 && a_range.0 <= la && u_range.1 >= 0.0 && u_range.0 <= lu {
+            return true;
+        }
+    }
+    // The cone from the room through the exit rectangle.
+    let mut volume: Option<cadcraft_arch3d::Bounds3> = None;
+    for space in scene.spaces.iter().filter(|s| rooms.contains(&s.room)) {
+        for e in &space.edges {
+            let cell = cadcraft_arch3d::Bounds3::new([e[0], e[1], space.low], [e[2], e[3], ceiling_max(space)]);
+            volume = Some(match volume {
+                Some(v) => v.with(&cell),
+                None => cell,
+            });
+        }
+    }
+    let Some(volume) = volume else { return false };
+    let apex = Vec3::new(
+        volume.min[0].max(volume.max[0].min(corner.x)),
+        volume.min[1].max(volume.max[1].min(corner.y)),
+        volume.min[2].max(volume.max[2].min(corner.z)),
+    );
+    let rect = [corner, corner + along, corner + along + up, corner + up];
+    box_meets_pyramid(&bounds, apex, &rect)
+}
+
+/// Whether `bounds` meets the pyramid from `apex` through the rectangle `rect`
+/// (extended beyond the rectangle): a vertex of either inside the other, or an
+/// edge of one piercing the other. Both are convex, so that decides it.
+fn box_meets_pyramid(bounds: &cadcraft_arch3d::Bounds3, apex: Vec3, rect: &[Vec3; 4]) -> bool {
+    let corners = [
+        Vec3::new(bounds.min[0], bounds.min[1], bounds.min[2]),
+        Vec3::new(bounds.max[0], bounds.min[1], bounds.min[2]),
+        Vec3::new(bounds.max[0], bounds.max[1], bounds.min[2]),
+        Vec3::new(bounds.min[0], bounds.max[1], bounds.min[2]),
+        Vec3::new(bounds.min[0], bounds.min[1], bounds.max[2]),
+        Vec3::new(bounds.max[0], bounds.min[1], bounds.max[2]),
+        Vec3::new(bounds.max[0], bounds.max[1], bounds.max[2]),
+        Vec3::new(bounds.min[0], bounds.max[1], bounds.max[2]),
+    ];
+    let in_pyramid = |p: Vec3| {
+        let centre = (rect[0] + rect[2]) * 0.5;
+        let mut ok = true;
+        for i in 0..4 {
+            let (a, b) = (rect[i], rect[(i + 1) % 4]);
+            let normal = (b - a).cross(apex - a);
+            let inside = (centre - a).dot(normal);
+            if inside * (p - a).dot(normal) < 0.0 {
+                ok = false;
+            }
+        }
+        ok && (p - rect[0]).dot((rect[1] - rect[0]).cross(rect[3] - rect[0])) >= 0.0
+    };
+    if corners.iter().any(|&p| in_pyramid(p))
+        || rect.iter().any(|&p| {
+            p.x >= bounds.min[0]
+                && p.x <= bounds.max[0]
+                && p.y >= bounds.min[1]
+                && p.y <= bounds.max[1]
+                && p.z >= bounds.min[2]
+                && p.z <= bounds.max[2]
+        })
+    {
+        return true;
+    }
+    // Box edges against the pyramid, and pyramid edges against the box.
+    let edges: [(usize, usize); 12] = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)];
+    let segment_in_pyramid = |a: Vec3, b: Vec3| -> bool {
+        let mut lo: f64 = 0.0;
+        let mut hi: f64 = 1.0;
+        let centre = (rect[0] + rect[2]) * 0.5;
+        let mut planes: Vec<(Vec3, Vec3)> = Vec::new();
+        for i in 0..4 {
+            let (a, b) = (rect[i], rect[(i + 1) % 4]);
+            let normal = (b - a).cross(apex - a);
+            planes.push((a, normal));
+        }
+        planes.push((rect[0], (rect[1] - rect[0]).cross(rect[3] - rect[0])));
+        for (point, normal) in planes {
+            let inside = (centre - point).dot(normal);
+            if inside.abs() < 1e-12 {
+                continue;
+            }
+            // Keep t where dot(p(t) - point, normal) has the interior's sign.
+            let (fa, fb) = ((a - point).dot(normal) * inside.signum(), (b - point).dot(normal) * inside.signum());
+            if fa < 0.0 && fb < 0.0 {
+                return false;
+            }
+            if fa < 0.0 {
+                lo = lo.max(fa / (fa - fb));
+            } else if fb < 0.0 {
+                hi = hi.min(fa / (fa - fb));
+            }
+            if lo > hi {
+                return false;
+            }
+        }
+        lo <= hi
+    };
+    if edges.iter().any(|&(a, b)| segment_in_pyramid(corners[a], corners[b])) {
+        return true;
+    }
+    let segment_in_box = |a: Vec3, b: Vec3| -> bool {
+        let mut lo: f64 = 0.0;
+        let mut hi: f64 = 1.0;
+        for (from, to, bound) in
+            [(a.x, b.x, (bounds.min[0], bounds.max[0])), (a.y, b.y, (bounds.min[1], bounds.max[1])), (a.z, b.z, (bounds.min[2], bounds.max[2]))]
+        {
+            let d = to - from;
+            if d.abs() < 1e-12 {
+                if from < bound.0 || from > bound.1 {
+                    return false;
+                }
+            } else {
+                let mut t0 = (bound.0 - from) / d;
+                let mut t1 = (bound.1 - from) / d;
+                if t0 > t1 {
+                    std::mem::swap(&mut t0, &mut t1);
+                }
+                lo = lo.max(t0);
+                hi = hi.min(t1);
+                if lo > hi {
+                    return false;
+                }
+            }
+        }
+        lo <= hi
+    };
+    rect.iter().zip(rect.iter().cycle().skip(1)).any(|(a, b)| segment_in_box(*a, *b)) || rect.iter().any(|&r| segment_in_box(apex, r))
+}
+
 /// What probe grids were solved for: `scene_key` and `light_key`.
 pub(crate) type GridKey = (u64, u64);
 
-/// What a step of a [`GridJob`] finished: one room's grid after one pass, the rooms' joining
-/// (computed once the traces are in), or the end. The key drops a parcel of a scene that is no
-/// longer the one asked for.
+/// What a step of a [`GridJob`] finished: one room's grid after one pass, or a
+/// group done. The group key drops a parcel of a group that is no longer asked
+/// for. Groups are known before the first step, from the drawing, so no parcel
+/// has to tell who is joined to whom.
 #[derive(Clone, Debug)]
 pub enum GridParcel {
-    Room(GridKey, usize, u32, RoomGrid),
-    Shape(GridKey, Vec<Vec<usize>>),
-    Done(GridKey),
+    Room(u64, ArchId, u32, RoomGrid),
+    GroupDone(u64),
     /// Sixty-four traces are in: news for the watcher, not a new picture.
-    Progress(GridKey),
-    /// The content key the job hashed for itself in its first step.
-    Key(GridKey),
+    Progress(u64),
 }
 
 /// A hash of what of `scene` the grids depend on: the geometry, what every material sends back and lets
@@ -874,6 +1545,8 @@ struct SolverBuild {
     scene: Arc<Scene3d>,
     lighting: Arc<Lighting>,
     options: ProbeOptions,
+    /// Rooms of the group being built, when this build solves one group.
+    only: Option<Vec<ArchId>>,
     phase: BuildPhase,
     field: Option<Field>,
     field_next: usize,
@@ -901,10 +1574,16 @@ const GROWN_AT_A_TIME: usize = 100_000;
 
 impl SolverBuild {
     fn new(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions) -> Self {
+        Self::with_rooms(scene, lighting, options, None)
+    }
+
+    /// A build for one group of rooms, when `rooms` is given.
+    fn with_rooms(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions, rooms: Option<Vec<ArchId>>) -> Self {
         SolverBuild {
             scene,
             lighting,
             options,
+            only: rooms,
             phase: BuildPhase::Materials,
             field: None,
             field_next: 0,
@@ -988,7 +1667,12 @@ impl SolverBuild {
                 if next < field.len() {
                     return None;
                 }
-                self.rooms = room_ids(&self.scene);
+                let mut rooms = match &self.only {
+                    Some(only) => room_ids(&self.scene).into_iter().filter(|r| only.contains(r)).collect(),
+                    None => room_ids(&self.scene),
+                };
+                rooms.sort_by_key(|r| r.0);
+                self.rooms = rooms;
                 self.phase = BuildPhase::Rooms;
                 None
             }
@@ -1108,6 +1792,16 @@ impl Solver {
 
     fn build(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions) -> Option<Solver> {
         Self::build_arc(Arc::new(scene.clone()), Arc::new(lighting.clone()), options.clone())
+    }
+
+    /// [`build`] for one group of rooms: only those rooms get grids.
+    fn build_group(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions, rooms: &[ArchId]) -> Option<Solver> {
+        let mut build = SolverBuild::with_rooms(Arc::new(scene.clone()), Arc::new(lighting.clone()), options.clone(), Some(rooms.to_vec()));
+        loop {
+            if let Some(solver) = build.step() {
+                return (!solver.grids.is_empty()).then_some(solver);
+            }
+        }
     }
 
     /// The same pieces a [`GridJob`] steps, run to the end. `None` when no room has a box.
@@ -1661,11 +2355,11 @@ impl Solver {
 /// numbers as `solve_grids` to the bit: a pass reads only the traces and the pass before it,
 /// whatever the order of the steps.
 pub struct GridJob {
-    /// The content key, hashed in the first step beside the window.
-    content: Option<GridKey>,
-    /// The done grids this job was begun beside: if its first step hashes to one of
-    /// them, the job ends without solving.
-    already_done: Option<GridKey>,
+    /// The groups to solve, in order, each with its key. The caller has
+    /// already taken the groups whose key is done or in the stock.
+    groups: Vec<(u64, Vec<ArchId>)>,
+    /// The group being solved now.
+    group_index: usize,
     scene: Arc<Scene3d>,
     lighting: Arc<Lighting>,
     options: ProbeOptions,
@@ -1697,6 +2391,8 @@ struct GridState {
     room: usize,
     probe: usize,
     rays: u64,
+    /// The group is done; the next step moves on to the next group.
+    finished: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1724,11 +2420,11 @@ impl GridJob {
         options: ProbeOptions,
         generation: Arc<AtomicUsize>,
         own: usize,
-        already_done: Option<GridKey>,
+        groups: Vec<(u64, Vec<ArchId>)>,
     ) -> Self {
         GridJob {
-            content: None,
-            already_done,
+            groups,
+            group_index: 0,
             scene,
             lighting,
             options,
@@ -1740,9 +2436,33 @@ impl GridJob {
         }
     }
 
-    /// The content key, hashed in the first step; `(0, 0)` before it.
-    fn key(&self) -> GridKey {
-        self.content.unwrap_or_default()
+    /// The key of the group being solved now, or 0 when there is none.
+    fn key(&self) -> u64 {
+        self.groups.get(self.group_index).map_or(0, |g| g.0)
+    }
+
+    /// Begin the next group, or report that there is none.
+    fn next_group(&mut self) -> Option<(u64, Vec<ArchId>)> {
+        let (key, rooms) = self.groups.get(self.group_index)?.clone();
+        self.state = Some(GridState {
+            build: Some(SolverBuild::with_rooms(self.scene.clone(), self.lighting.clone(), self.options.clone(), Some(rooms.clone()))),
+            solver: None,
+            phase: GridPhase::Build,
+            patch_targets: Vec::new(),
+            patch_index: 0,
+            traces: Vec::new(),
+            jobs: Vec::new(),
+            next_job: 0,
+            traces_done: 0,
+            current: Vec::new(),
+            next: Vec::new(),
+            pass: 0,
+            room: 0,
+            probe: 0,
+            rays: 0,
+            finished: false,
+        });
+        Some((key, rooms))
     }
 
     /// The generation this job was begun under, so a parcel it computed before a
@@ -1781,31 +2501,18 @@ impl GridJob {
             panic!("a grids thread died mid-solve (test hook)");
         }
         if self.state.is_none() {
-            // Hash the scene here, beside the window, once: if the content is the grids
-            // already there, they stay and the job ends without solving.
-            let key = (scene_key(&self.scene), light_key(&self.lighting));
-            if self.already_done == Some(key) {
-                return (Some(GridParcel::Done(key)), false);
+            if self.next_group().is_some() {
+                return (None, true);
             }
-            self.content = Some(key);
-            self.state = Some(GridState {
-                build: Some(SolverBuild::new(self.scene.clone(), self.lighting.clone(), self.options.clone())),
-                solver: None,
-                phase: GridPhase::Build,
-                patch_targets: Vec::new(),
-                patch_index: 0,
-                traces: Vec::new(),
-                jobs: Vec::new(),
-                next_job: 0,
-                traces_done: 0,
-                current: Vec::new(),
-                next: Vec::new(),
-                pass: 0,
-                room: 0,
-                probe: 0,
-                rays: 0,
-            });
-            return (Some(GridParcel::Key(self.key())), true);
+            return (None, false);
+        }
+        if self.state.as_ref().is_some_and(|s| s.finished) {
+            self.group_index += 1;
+            self.state = None;
+            if self.next_group().is_some() {
+                return (None, true);
+            }
+            return (None, false);
         }
         let key = self.key();
         let Some(state) = &mut self.state else { return (None, false) };
@@ -1815,7 +2522,8 @@ impl GridJob {
                 let Some(solver) = build.step() else { return (None, true) };
                 state.build = None;
                 if solver.grids.is_empty() {
-                    return (Some(GridParcel::Done(key)), false);
+                    state.finished = true;
+                    return (Some(GridParcel::GroupDone(key)), self.group_index + 1 < self.groups.len());
                 }
                 if self.options.hit_light.is_none() {
                     state.patch_targets = solver.patch_targets();
@@ -1847,12 +2555,11 @@ impl GridJob {
             }
             GridPhase::Trace => {
                 let Some(&(grid_index, i, centre)) = state.jobs.get(state.next_job) else {
-                    // All traces in: tell who is joined to whom, then pass 0.
-                    let shape = joining(&state.traces);
+                    // All traces in: on to pass 0. The groups are known already.
                     let Some(solver) = state.solver.as_ref() else { return (None, false) };
                     state.next = solver.grids.clone();
                     state.phase = GridPhase::Pass;
-                    return (Some(GridParcel::Shape(key, shape)), true);
+                    return (None, true);
                 };
                 state.next_job += 1;
                 let Some(solver) = state.solver.as_ref() else { return (None, false) };
@@ -1874,7 +2581,8 @@ impl GridJob {
                         // The pass is complete: on to the next, or done, as `run` does.
                         let settled = state.pass > 0 && state.current.iter().zip(&state.next).all(|(a, b)| a.settled(b));
                         if settled || state.pass >= solver.options.bounces {
-                            (Some(GridParcel::Done(key)), false)
+                            state.finished = true;
+                            (Some(GridParcel::GroupDone(key)), self.group_index + 1 < self.groups.len())
                         } else {
                             state.current = std::mem::replace(&mut state.next, solver.grids.clone());
                             state.pass += 1;
@@ -1889,7 +2597,7 @@ impl GridJob {
                         }
                         if state.probe >= solver.grids[state.room].usable.len() {
                             state.next[state.room].fill();
-                            let parcel = GridParcel::Room(key, state.room, state.pass, state.next[state.room].clone());
+                            let parcel = GridParcel::Room(key, solver.grids[state.room].room, state.pass, state.next[state.room].clone());
                             state.room += 1;
                             state.probe = 0;
                             (Some(parcel), true)
@@ -2490,18 +3198,15 @@ mod tests {
         let options = ProbeOptions { bounces: 4, threads: 1, hit_light: Some(hook) };
         let (want, _) = solve_grids(&scene, &lighting, &options, 1);
         assert!(!want.is_empty(), "the box has a grid");
-        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, None);
-        let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
-        let (mut steps, mut parcels, mut shaped) = (0, 0, false);
+        let groups = group_keys(&scene, &lighting);
+        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, groups);
+        let mut got: Vec<(ArchId, u32, RoomGrid)> = Vec::new();
+        let (mut steps, mut parcels) = (0, 0);
         loop {
             let (parcel, more) = job.step();
             steps += 1;
             assert!(steps < 10_000, "the job never ends");
             match parcel {
-                Some(GridParcel::Shape(_, _)) => {
-                    shaped = true;
-                    parcels += 1;
-                }
                 Some(GridParcel::Room(_, room, pass, grid)) => {
                     parcels += 1;
                     if let Some(slot) = got.iter_mut().find(|(r, _, _)| *r == room) {
@@ -2511,15 +3216,15 @@ mod tests {
                         got.push((room, pass, grid));
                     }
                 }
-                Some(GridParcel::Done(_)) => break,
-                Some(GridParcel::Progress(_)) | Some(GridParcel::Key(_)) => {}
+                Some(GridParcel::GroupDone(_)) | Some(GridParcel::Progress(_)) => {}
                 None => {}
             }
-            assert!(more, "more was said false before the end");
+            if !more {
+                break;
+            }
         }
-        assert!(shaped, "the joining of the rooms was told");
         assert!(steps > parcels, "most steps trace a probe and send nothing");
-        got.sort_by_key(|(room, _, _)| *room);
+        got.sort_by_key(|(room, _, _)| room.0);
         assert_eq!(got.len(), want.len());
         for ((_, _, grid), want) in got.iter().zip(&want) {
             assert_eq!(
@@ -2547,7 +3252,7 @@ mod tests {
         let mut partition = Wall::new(Vec2::new(5.0, -0.1), Vec2::new(5.0, 4.1), 0.2);
         partition.height = 2.4;
         m.push_wall(partition);
-        let mut window = Opening::new(ArchId(0), 2.5, 1.4, 1.3, OpeningKind::Window);
+        let mut window = Opening::new(ArchId(0), 2.5, 1.4, 1.3, cadcraft_doc::arch::OpeningKind::Window);
         window.sill = 0.9;
         m.push_opening(window);
         let mut door = Opening::new(ArchId(4), 1.5, 0.9, 2.1, OpeningKind::Door);
@@ -2592,9 +3297,10 @@ mod tests {
         assert!(want.len() >= 2, "two rooms, two grids: {}", want.len());
         assert!(want.iter().any(|g| g.usable.contains(&false)), "the cupboard shuts a probe in");
         assert!(want.iter().any(|g| g.faces.iter().any(|f| f.iter().any(|v| v.iter().any(|x| *x != 0.0)))), "sun and lamp light some probe");
-        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, None);
-        let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
-        let (mut steps, mut shaped, mut progress, mut since_progress) = (0, false, 0, 0);
+        let groups = group_keys(&scene, &lighting);
+        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, groups);
+        let mut got: Vec<(ArchId, u32, RoomGrid)> = Vec::new();
+        let (mut steps, mut progress, mut since_progress) = (0, 0, 0);
         loop {
             let tracing = job.phase() == "trace";
             let (parcel, more) = job.step();
@@ -2604,8 +3310,6 @@ mod tests {
                 since_progress += 1;
             }
             match parcel {
-                Some(GridParcel::Shape(_, _)) => shaped = true,
-                Some(GridParcel::Key(_)) => {}
                 Some(GridParcel::Progress(_)) => {
                     progress += 1;
                     assert!(since_progress > 0 && since_progress <= 64, "progress after {since_progress} trace steps");
@@ -2619,14 +3323,15 @@ mod tests {
                         got.push((room, pass, grid));
                     }
                 }
-                Some(GridParcel::Done(_)) => break,
+                Some(GridParcel::GroupDone(_)) => {}
                 None => {}
             }
-            assert!(more, "more was said false before the end");
+            if !more {
+                break;
+            }
         }
         assert!(progress > 0, "a long trace sends no news");
-        assert!(shaped, "the joining of the rooms was told");
-        got.sort_by_key(|(room, _, _)| *room);
+        got.sort_by_key(|(room, _, _)| room.0);
         assert_eq!(got.len(), want.len());
         for ((_, _, grid), want) in got.iter().zip(&want) {
             assert_eq!(
@@ -2664,5 +3369,242 @@ mod tests {
         assert_ne!(scene_key(&other), first, "a wider cone");
         scene.materials.insert("paint".into(), cadcraft_arch3d::MaterialDef { base_color: [0.9, 0.1, 0.1, 1.0], ..Default::default() });
         assert_ne!(scene_key(&scene), first, "another paint under the same name");
+    }
+
+    // --- C4: groups from the drawing, and a key that holds everything a group reads.
+
+    /// Two rooms side by side, `ox` metres east, with an optional opening in the
+    /// partition wall and an optional window in the west room's south wall.
+    fn two_rooms(inner: Option<cadcraft_doc::arch::OpeningKind>, window: bool, ox: f64) -> Scene3d {
+        two_rooms_at(inner, window, ox, 10, 2.5)
+    }
+
+    fn two_rooms_id(inner: Option<cadcraft_doc::arch::OpeningKind>, window: bool, ox: f64, base: u32) -> Scene3d {
+        two_rooms_at(inner, window, ox, base, 2.5)
+    }
+
+    fn two_rooms_at(inner: Option<cadcraft_doc::arch::OpeningKind>, window: bool, ox: f64, base: u32, window_offset: f64) -> Scene3d {
+        use cadcraft_doc::ArchModel;
+        use cadcraft_doc::arch::{Level, Opening, Room, Wall};
+        let mut m = ArchModel::default();
+        let corners = [[ox, 0.0], [ox + 6.0, 0.0], [ox + 6.0, 4.0], [ox, 4.0]];
+        for i in 0..4 {
+            let mut w = Wall::new(Vec2::new(corners[i][0], corners[i][1]), Vec2::new(corners[(i + 1) % 4][0], corners[(i + 1) % 4][1]), 0.2);
+            w.height = 2.4;
+            m.push_wall(w);
+        }
+        let mut partition = Wall::new(Vec2::new(ox + 3.0, 0.0), Vec2::new(ox + 3.0, 4.0), 0.2);
+        partition.height = 2.4;
+        m.push_wall(partition);
+        m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        if let Some(kind) = inner {
+            let mut o = Opening::new(ArchId(4), 1.4, 0.9, 2.1, kind);
+            o.sill = 0.0;
+            m.push_opening(o);
+        }
+        if window {
+            let mut o = Opening::new(ArchId(0), window_offset, 1.4, 1.3, cadcraft_doc::arch::OpeningKind::Window);
+            o.sill = 0.9;
+            m.push_opening(o);
+        }
+        for (id, (x0, x1)) in [(base, (ox + 0.1, ox + 2.9)), (base + 1, (ox + 3.1, ox + 5.9))] {
+            let poly = [[x0, 0.1], [x1, 0.1], [x1, 3.9], [x0, 3.9]].map(|p| Vec2::new(p[0], p[1])).to_vec();
+            m.rooms.push(Room { id: ArchId(id), polygon: poly, ..Default::default() });
+        }
+        Scene3d::build(&m)
+    }
+
+    fn sun_lighting(dir: [f64; 3]) -> Lighting {
+        let mut lighting = Lighting {
+            sun: Some(crate::light::Light::from_sun(
+                &crate::light::Sun { dir: dir.map(|v| v as f32), ..crate::light::Sun::default() },
+                crate::light::Light::DEFAULT.ambient,
+            )),
+            ..Lighting::default()
+        };
+        lighting.look.sun.shadows = true;
+        lighting
+    }
+
+    #[test]
+    fn groups_are_from_the_drawing() {
+        let ids = |scene: &Scene3d| room_groups(scene).into_iter().map(|g| g.into_iter().map(|r| r.0).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(ids(&two_rooms(None, false, 0.0)), vec![vec![10], vec![11]], "closed partition: two groups");
+        assert_eq!(ids(&two_rooms(Some(cadcraft_doc::arch::OpeningKind::Door), false, 0.0)), vec![vec![10, 11]], "a closed door joins");
+        assert_eq!(ids(&two_rooms(Some(cadcraft_doc::arch::OpeningKind::Window), false, 0.0)), vec![vec![10, 11]], "an inner window joins");
+        assert_eq!(ids(&two_rooms(None, true, 0.0)), vec![vec![10, 11]], "a window straddling the partition serves both rooms");
+        assert_eq!(ids(&two_rooms_at(None, true, 0.0, 10, 1.5)), vec![vec![10], vec![11]], "a window clear of the partition joins nobody");
+        // Two houses 20 m apart: four groups, none shared.
+        let mut both = two_rooms(None, true, 0.0);
+        let second = two_rooms_id(None, true, 20.0, 30);
+        both.meshes.extend(second.meshes);
+        both.spaces.extend(second.spaces);
+        both.exits.extend(second.exits);
+        assert_eq!(ids(&both), vec![vec![10, 11], vec![30, 31]], "houses 20 m apart share no group");
+    }
+
+    #[test]
+    fn probe_joining_stays_inside_drawing_groups() {
+        // What the probes see may only join rooms of one drawing group: solve
+        // the whole scene, trace it, and compare the joining with the groups.
+        let check = |scene: &Scene3d, lighting: &Lighting| {
+            let solver = Solver::build(scene, lighting, &ProbeOptions::default()).expect("a solver");
+            let (traces, _) = solver.trace_all(1);
+            let joined: Vec<Vec<ArchId>> = joining(&traces).into_iter().map(|g| g.into_iter().map(|i| solver.grids[i].room).collect()).collect();
+            let groups = room_groups(scene);
+            for joined in &joined {
+                assert!(groups.iter().any(|g| joined.iter().all(|r| g.contains(r))), "probes join {joined:?} across drawing groups {groups:?}");
+            }
+        };
+        check(&two_rooms(None, true, 0.0), &sun_lighting([0.0, -0.5, 0.866]));
+        check(&two_rooms(Some(cadcraft_doc::arch::OpeningKind::Door), true, 0.0), &sun_lighting([0.0, -0.5, 0.866]));
+        check(&two_rooms(Some(cadcraft_doc::arch::OpeningKind::Window), true, 0.0), &sun_lighting([0.5, -0.5, 0.707]));
+        let mut both = two_rooms(None, true, 0.0);
+        let second = two_rooms_id(None, true, 20.0, 30);
+        both.meshes.extend(second.meshes);
+        both.spaces.extend(second.spaces);
+        both.exits.extend(second.exits);
+        check(&both, &sun_lighting([0.0, -0.5, 0.866]));
+    }
+
+    #[test]
+    fn a_group_key_changes_with_each_input_of_its_solve() {
+        let scene = two_rooms(None, true, 0.0);
+        let lighting = sun_lighting([0.0, -0.5, 0.866]);
+        let (west, east) = (group_key(&scene, &lighting, &[ArchId(10)]), group_key(&scene, &lighting, &[ArchId(11)]));
+        assert_ne!(west, east);
+        // Order of meshes and of spaces is not an input.
+        let mut shuffled = scene.clone();
+        shuffled.meshes.reverse();
+        shuffled.spaces.reverse();
+        assert_eq!(group_key(&shuffled, &lighting, &[ArchId(10)]), west, "mesh and space order");
+        // A wall taller: both keys (the wall bounds both rooms).
+        let mut taller = scene.clone();
+        for mesh in taller.meshes.iter_mut().filter(|m| m.object == ArchId(4)) {
+            for p in mesh.positions.iter_mut() {
+                p[2] *= 1.1;
+            }
+        }
+        assert_ne!(group_key(&taller, &lighting, &[ArchId(10)]), west, "wall geometry");
+        // A mesh moved inside one room only: the other's key stays.
+        let mut moved = scene.clone();
+        for mesh in moved.meshes.iter_mut().filter(|m| m.object == ArchId(11) && cadcraft_arch3d::probe::part_of(m) == "floor") {
+            for p in mesh.positions.iter_mut() {
+                p[0] += 0.01;
+            }
+        }
+        assert_eq!(group_key(&moved, &lighting, &[ArchId(10)]), west, "east floor does not touch west");
+        assert_ne!(group_key(&moved, &lighting, &[ArchId(11)]), east, "east floor touches east");
+        // Another hour of the sun: only the group with an exit.
+        let later = sun_lighting([0.5, -0.4, 0.75]);
+        assert_ne!(group_key(&scene, &later, &[ArchId(10)]), west, "sun hour");
+        assert_eq!(group_key(&scene, &later, &[ArchId(11)]), east, "a closed group takes no sun");
+        // A sky of another key: only the group with an exit.
+        let mut sky = crate::environment::Environment::uniform([200.0, 220.0, 260.0], 32, 16);
+        sky.rekey();
+        let mut lit = lighting.clone();
+        lit.environment = Some(Arc::new(sky));
+        assert_ne!(group_key(&scene, &lit, &[ArchId(10)]), west, "environment");
+        assert_eq!(group_key(&scene, &lit, &[ArchId(11)]), east, "a closed group takes no sky");
+        // A lamp in one room only.
+        let lamp = |x: f64| cadcraft_arch3d::light::SceneLight {
+            id: ArchId(50),
+            kind: cadcraft_doc::arch::LightKind::Spot,
+            position: Vec3::new(x, 2.0, 2.0),
+            direction: -Vec3::Z,
+            intensity: 100.0,
+            color: [1.0; 3],
+            cos_inner: 0.9,
+            cos_outer: 0.8,
+            ..Default::default()
+        };
+        let mut lamped = scene.clone();
+        lamped.lights.push(lamp(1.5));
+        assert_ne!(group_key(&lamped, &lighting, &[ArchId(10)]), west, "a lamp in west");
+        assert_eq!(group_key(&lamped, &lighting, &[ArchId(11)]), east, "a lamp in west does not touch east");
+        let mut brighter = lamped.clone();
+        brighter.lights[0].intensity = 200.0;
+        assert_ne!(group_key(&brighter, &lighting, &[ArchId(10)]), group_key(&lamped, &lighting, &[ArchId(10)]), "lamp brightness");
+        // An outside mesh behind the house does not touch the window group;
+        // one in front of the window does.
+        let tree = |x: f64, y: f64| {
+            let mut mesh = crate::types::Mesh::new("plant-crown", ArchId(60));
+            mesh.positions = [
+                [x, y, 0.0],
+                [x + 2.0, y, 0.0],
+                [x + 2.0, y + 2.0, 0.0],
+                [x, y + 2.0, 0.0],
+                [x, y, 3.0],
+                [x + 2.0, y, 3.0],
+                [x + 2.0, y + 2.0, 3.0],
+                [x, y + 2.0, 3.0],
+            ]
+            .iter()
+            .map(|p| p.map(|v| v as f32))
+            .collect();
+            mesh.indices = [[0, 1, 5, 0, 5, 4], [1, 2, 6, 1, 6, 5], [2, 3, 7, 2, 7, 6], [3, 0, 4, 3, 4, 7], [4, 5, 6, 4, 6, 7], [0, 3, 2, 0, 2, 1]]
+                .iter()
+                .flat_map(|t| t.iter().copied())
+                .collect();
+            mesh
+        };
+        let mut behind = scene.clone();
+        behind.meshes.push(tree(2.0, 25.0));
+        assert_eq!(group_key(&behind, &lighting, &[ArchId(10)]), west, "a tree behind the house");
+        let mut front = scene.clone();
+        front.meshes.push(tree(2.0, -2.0));
+        assert_ne!(group_key(&front, &lighting, &[ArchId(10)]), west, "a tree in front of the window");
+    }
+
+    #[test]
+    fn painting_one_side_starts_only_its_room() {
+        use cadcraft_doc::ArchModel;
+        use cadcraft_doc::arch::{Level, Paint, Room, Wall};
+        let build = |paint: Option<&str>| {
+            let mut m = ArchModel::default();
+            let corners = [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]];
+            for i in 0..4 {
+                let mut w = Wall::new(Vec2::new(corners[i][0], corners[i][1]), Vec2::new(corners[(i + 1) % 4][0], corners[(i + 1) % 4][1]), 0.2);
+                w.height = 2.4;
+                m.push_wall(w);
+            }
+            let mut partition = Wall::new(Vec2::new(3.0, 0.0), Vec2::new(3.0, 4.0), 0.2);
+            partition.height = 2.4;
+            m.push_wall(partition);
+            m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+            for (id, (x0, x1)) in [(10u32, (0.1, 2.9)), (11, (3.1, 5.9))] {
+                let poly = [[x0, 0.1], [x1, 0.1], [x1, 3.9], [x0, 3.9]].map(|p| Vec2::new(p[0], p[1])).to_vec();
+                m.rooms.push(Room { id: ArchId(id), polygon: poly, ..Default::default() });
+            }
+            if let Some(side) = paint {
+                m.paints.insert(
+                    format!("wall/w4/{side}"),
+                    Paint { material: Some(cadcraft_doc::arch::MaterialRef::Colour([200, 30, 30])), ..Default::default() },
+                );
+            }
+            Scene3d::build(&m)
+        };
+        let lighting = sun_lighting([0.0, -0.5, 0.866]);
+        let plain = build(None);
+        let west = group_key(&plain, &lighting, &[ArchId(10)]);
+        let east = group_key(&plain, &lighting, &[ArchId(11)]);
+        let painted = build(Some("left"));
+        assert_ne!(group_key(&painted, &lighting, &[ArchId(10)]), west, "paint on the west face");
+        assert_eq!(group_key(&painted, &lighting, &[ArchId(11)]), east, "paint on the west face does not touch east");
+    }
+
+    #[test]
+    fn solve_group_equals_solve_grids() {
+        let scene = two_rooms(Some(cadcraft_doc::arch::OpeningKind::Door), true, 0.0);
+        let lighting = sun_lighting([0.0, -0.5, 0.866]);
+        let (whole, _) = solve_grids(&scene, &lighting, &ProbeOptions { threads: 1, ..ProbeOptions::default() }, 1);
+        let mut by_group = Vec::new();
+        for group in room_groups(&scene) {
+            by_group.extend(solve_group(&scene, &lighting, &ProbeOptions { threads: 1, ..ProbeOptions::default() }, 1, &group).0);
+        }
+        assert_eq!(whole.len(), by_group.len());
+        for (a, b) in whole.iter().zip(&by_group) {
+            assert_eq!((a.room, a.faces.clone()), (b.room, b.faces.clone()), "room {}", a.room.0);
+        }
     }
 }

@@ -1161,3 +1161,227 @@ fn nothing_is_waited_for_from_a_lost_card() {
         assert!(off.problem().is_some());
     }
 }
+
+// --- C4: an edit re-solves only the groups it touches.
+
+/// One house of two closed rooms at `ox`, with a window in the west room's
+/// south wall at `window_offset`, and a furnishing symbol `a` placed at `chair`.
+fn c4_house(ox: f64, window_offset: f64, chair: [f64; 2]) -> ArchModel {
+    let mut m = ArchModel::default();
+    let corners = [[ox, 0.0], [ox + 6.0, 0.0], [ox + 6.0, 4.0], [ox, 4.0]];
+    for i in 0..4 {
+        let mut w = Wall::new(Vec2::new(corners[i][0], corners[i][1]), Vec2::new(corners[(i + 1) % 4][0], corners[(i + 1) % 4][1]), 0.2);
+        w.height = 2.4;
+        m.push_wall(w);
+    }
+    let mut partition = Wall::new(Vec2::new(ox + 3.0, 0.0), Vec2::new(ox + 3.0, 4.0), 0.2);
+    partition.height = 2.4;
+    m.push_wall(partition);
+    m.levels.push(cadcraft_doc::arch::Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+    let mut window = Opening::new(ArchId(0), window_offset, 1.4, 1.3, OpeningKind::Window);
+    window.sill = 0.9;
+    m.push_opening(window);
+    for (id, (x0, x1)) in [(10u32, (ox + 0.1, ox + 2.9)), (11, (ox + 3.1, ox + 5.9))] {
+        let poly = [[x0, 0.1], [x1, 0.1], [x1, 3.9], [x0, 3.9]].map(|p| Vec2::new(p[0], p[1])).to_vec();
+        m.rooms.push(Room { id: ArchId(id), polygon: poly, ..Default::default() });
+    }
+    m.symbols.insert("a".into(), symbol("a", [30, 90, 200], 1.0));
+    place(&mut m, "a", chair, 0.0);
+    m
+}
+
+/// Frames until the grids of `scene` under `l` are done.
+fn grids_until(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting) {
+    let start = Instant::now();
+    loop {
+        let s = off.settle(scene, (key, key), true, l, MeterView::of(&camera(), SIZE, l));
+        if s.whole && off.grids_done_for(scene, l) {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn c4_beside(threads: bool) -> Option<Offscreen> {
+    let mut off = renderer()?;
+    off.work_beside(Arc::new(|| {}), threads, FrameShare::default());
+    Some(off)
+}
+
+#[test]
+fn an_edit_in_one_house_solves_only_its_rooms() {
+    let merge = |first: Scene3d, second: Scene3d| -> Scene3d {
+        let mut scene = first;
+        scene.meshes.extend(second.meshes);
+        scene.spaces.extend(second.spaces);
+        scene.exits.extend(second.exits);
+        scene.lights.extend(second.lights);
+        scene
+    };
+    let second_model = {
+        let mut m = c4_house(20.0, 1.5, [21.0, 1.0]);
+        for room in m.rooms.iter_mut() {
+            room.id.0 += 20;
+        }
+        m
+    };
+    let second = Scene3d::build(&second_model);
+    let Some(mut off) = c4_beside(true) else { return };
+    let scene = Arc::new(merge(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])), second.clone()));
+    assert_eq!(crate::probes::group_keys(&scene, &lighting()).len(), 4, "four groups first time");
+    grids_until(&mut off, &scene, 1, &lighting());
+    assert_eq!(off.rooms_worked_out(), 4, "four rooms first time");
+    let mut edited_model = c4_house(0.0, 1.5, [1.0, 1.0]);
+    edited_model.furnishings[0].at[0] += 0.3;
+    let edited = Arc::new(merge(Scene3d::build(&edited_model), second));
+    grids_until(&mut off, &edited, 2, &lighting());
+    assert_eq!(off.rooms_worked_out(), 5, "only the chair's room is worked out again");
+    let (eye, l) = (camera().eye(), lighting());
+    let frame = off.lit_frame(&edited, 2, [eye.x, eye.y, eye.z], &l, true);
+    off.render_with(&edited, 2, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+    assert_eq!(off.read_rgba().unwrap(), fresh(&edited), "the edited picture differs");
+}
+
+#[test]
+fn painting_a_closed_room_starts_only_it_and_an_opening_starts_both() {
+    let Some(mut off) = c4_beside(true) else { return };
+    let scene = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])));
+    grids_until(&mut off, &scene, 1, &lighting());
+    assert_eq!(off.rooms_worked_out(), 2);
+    let mut painted = c4_house(0.0, 1.5, [1.0, 1.0]);
+    painted.paints.insert("wall/w4/left".into(), Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() });
+    let painted = Arc::new(Scene3d::build(&painted));
+    grids_until(&mut off, &painted, 2, &lighting());
+    assert_eq!(off.rooms_worked_out(), 3, "paint on the west face starts only the west room");
+    let mut opened = c4_house(0.0, 1.5, [1.0, 1.0]);
+    let mut door = Opening::new(ArchId(4), 1.4, 0.9, 2.1, OpeningKind::Door);
+    door.sill = 0.0;
+    opened.push_opening(door);
+    let opened = Arc::new(Scene3d::build(&opened));
+    grids_until(&mut off, &opened, 3, &lighting());
+    assert_eq!(off.rooms_worked_out(), 5, "a door joins the rooms: both are worked out");
+}
+
+#[test]
+fn undo_takes_the_light_from_the_stock() {
+    let Some(mut off) = c4_beside(true) else { return };
+    let scene = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])));
+    grids_until(&mut off, &scene, 1, &lighting());
+    let (eye, l) = (camera().eye(), lighting());
+    let draw = |off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64| {
+        let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &l, true);
+        off.render_with(scene, key, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+        off.read_rgba().unwrap()
+    };
+    let before = draw(&mut off, &scene, 1);
+    let solved_before = off.rooms_worked_out();
+    let mut edited_model = c4_house(0.0, 1.5, [1.0, 1.0]);
+    edited_model.furnishings[0].at[0] += 0.3;
+    let edited = Arc::new(Scene3d::build(&edited_model));
+    grids_until(&mut off, &edited, 2, &lighting());
+    assert!(off.rooms_worked_out() > solved_before, "the edit solved something");
+    let solved_after_edit = off.rooms_worked_out();
+    grids_until(&mut off, &scene, 3, &lighting());
+    assert_eq!(off.rooms_worked_out(), solved_after_edit, "undo works no room out");
+    assert_eq!(draw(&mut off, &scene, 3), before, "the picture of before, from the stock");
+}
+
+#[test]
+fn a_sun_hour_touches_only_groups_with_an_exit() {
+    let Some(mut off) = c4_beside(true) else { return };
+    let scene = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])));
+    grids_until(&mut off, &scene, 1, &lighting());
+    assert_eq!(off.rooms_worked_out(), 2);
+    let mut later = lighting();
+    later.sun = Some(Light { dir: [-0.3, -0.6, 0.74], ..Light::DEFAULT });
+    grids_until(&mut off, &scene, 2, &later);
+    assert_eq!(off.rooms_worked_out(), 3, "only the room with a window follows the sun");
+}
+
+#[test]
+fn a_kept_group_shows_from_the_first_frame() {
+    let Some(mut off) = c4_beside(true) else { return };
+    let scene = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])));
+    grids_until(&mut off, &scene, 1, &lighting());
+    let mut edited_model = c4_house(0.0, 1.5, [1.0, 1.0]);
+    edited_model.furnishings[0].at[0] += 0.3;
+    let edited = Arc::new(Scene3d::build(&edited_model));
+    off.settle(&edited, (2, 2), true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()));
+    let (shown, done, _) = off.beside_grids(&edited, &lighting()).expect("grids beside the window");
+    assert!(!done, "the edited group is not done yet");
+    assert!(shown.iter().any(|g| g.room == ArchId(11)), "the untouched room keeps its grids from the first frame");
+}
+
+#[test]
+fn the_stock_stays_under_its_limit_over_a_hundred_edits() {
+    let Some(mut off) = c4_beside(true) else { return };
+    let mut model = c4_house(0.0, 1.5, [1.0, 1.0]);
+    for edit in 0..100u64 {
+        model.furnishings[0].at[0] = 1.0 + 0.01 * (edit % 2) as f64;
+        let scene = Arc::new(Scene3d::build(&model));
+        grids_until(&mut off, &scene, edit + 1, &lighting());
+        assert!(off.grid_stock_bytes() <= crate::settle::GRID_STOCK_LIMIT, "edit {edit}: stock {} over the limit", off.grid_stock_bytes());
+    }
+    eprintln!("stock after 100 edits: {} bytes, rooms worked out {}", off.grid_stock_bytes(), off.rooms_worked_out());
+}
+
+#[test]
+fn the_end_of_a_group_solve_is_drawn_when_nothing_else_moves() {
+    let mut model = c4_house(0.0, 1.5, [1.0, 1.0]);
+    let l = lighting();
+    let Some(mut off) = beside_with(FrameShare { seconds: 0.0, pause: 0.0, ..FrameShare::default() }) else { return };
+    for key in 1..=2u64 {
+        let scene = Arc::new(Scene3d::build(&model));
+        let start = Instant::now();
+        let mut shown: Option<(u64, Vec<u8>)> = None;
+        while !off.grids_done_for(&scene, &l) || off.waits() {
+            let s = off.settle(&scene, (key, key), true, &l, MeterView::of(&camera(), SIZE, &l));
+            let now = off.details(Style::Shaded) ^ s.key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            if shown.as_ref().is_none_or(|(of, _)| *of != now) {
+                shown = Some((now, drawn(&mut off, &s.scene, s.key, &l, Style::Shaded)));
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+        }
+        let want = drawn(&mut renderer().unwrap(), &scene, 1, &l, Style::Shaded);
+        assert_eq!(shown.unwrap().1, want, "solve {key}: the window keeps an older picture");
+        model.furnishings[0].at[0] += 0.3;
+    }
+}
+
+/// Twenty edits in two orders that end in the same drawing: the finished
+/// pictures are equal to the pixel, and equal to a fresh renderer's.
+#[test]
+fn twenty_edits_in_two_orders_end_in_the_same_picture() {
+    let draw = |off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64| {
+        let (eye, l) = (camera().eye(), lighting());
+        let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &l, true);
+        off.render_with(scene, key, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+        off.read_rgba().unwrap()
+    };
+    // Order one: chair, paint, move, second chair, wall taller, move back.
+    let mut first = c4_house(0.0, 1.5, [1.0, 1.0]);
+    first.paints.insert("wall/w4/left".into(), Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() });
+    first.furnishings[0].at[0] += 0.3;
+    place(&mut first, "a", [2.0, 2.5], 30.0);
+    first.walls[4].height = 2.5;
+    // Order two: wall taller, second chair, paint, chair moved to the same place.
+    let mut second = c4_house(0.0, 1.5, [1.3, 1.0]);
+    second.walls[4].height = 2.5;
+    place(&mut second, "a", [2.0, 2.5], 30.0);
+    second.paints.insert("wall/w4/left".into(), Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() });
+    let first_scene = Arc::new(Scene3d::build(&first));
+    let second_scene = Arc::new(Scene3d::build(&second));
+    assert_eq!(
+        crate::probes::group_keys(&first_scene, &lighting()),
+        crate::probes::group_keys(&second_scene, &lighting()),
+        "the same drawing has the same group keys"
+    );
+    let Some(mut off) = c4_beside(true) else { return };
+    grids_until(&mut off, &first_scene, 1, &lighting());
+    let first_picture = draw(&mut off, &first_scene, 1);
+    grids_until(&mut off, &second_scene, 2, &lighting());
+    let second_picture = draw(&mut off, &second_scene, 2);
+    assert_eq!(first_picture, second_picture, "two orders, two pictures");
+    assert_eq!(second_picture, fresh(&second_scene), "not the picture of a fresh renderer");
+}

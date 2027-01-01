@@ -1397,20 +1397,49 @@ in a test, a render, an export and Render This Picture build and draw the comple
   `settle::Beside` and nowhere else; `Offscreen::probe_grids` still solves at once for stills, exports and sheets. A
   `Kind::Grids` job starts only when `Offscreen::settle` returns a whole scene (so the scene is whole, the light meter's
   `Kind::Field` has landed, and the sky is there) and `lighting.look.bounce_light` is on; the pane turns that off for
-  styles for which `Style::takes_grids` is false, so no job is begun for them. The job is keyed by
-  (`probes::scene_key`, `probes::light_key`); a new key stops the old job at once (its generation is bumped, and stale
-  parcels are dropped on arrival), and an edit in the middle therefore never shows a solve of the old scene. The solver
-  is split into owned pieces (`GridJob` holds an `Arc<Scene3d>`, an `Arc<Lighting>` and its own field, materials and
-  grids; no borrowed scene crosses a frame). The smallest step is one probe's trace; a pass is worked out one room at a
-  time and a `Parcel::GridPass(room, pass, grid)` is sent per room and pass, then `Parcel::GridsDone(key)`. A pass is
-  shown for a room only when every room joined to it (a trace of one hits a surface of the other) has that pass, so no
-  room flashes a pass behind its neighbour. Passes run to the same settled-or-maximum count as `solve_grids`, so the
-  finished grids are the same numbers to the bit, whatever the steps. Without threads a frame does at most
-  `FrameShare::seconds` (12 ms) of it, one probe at a time. A frame before the grids are there shows today's light and
-  is not whole (`lacks_details` counts grids in flight for the styles that take them); when a component is published the
-  picture's key changes (`details` counts publications), so the frame is drawn again. The exposure meter still reads no
-  grids until `GridsDone`, then moves once. A failed or panicked grids thread is refused like any other kind: the view
-  keeps the flat light and says so once (`take_notice`).
+  styles for which `Style::takes_grids` is false, so no job is begun for them. The job works group by group
+  (the next bullet): each group is keyed by `probes::group_key` before any trace, and a new set of group keys stops
+  the old job at once (its generation is bumped, and stale parcels are dropped on arrival), so an edit in the middle
+  never shows a solve of the old scene. The solver is split into owned pieces (`GridJob` holds an `Arc<Scene3d>`, an
+  `Arc<Lighting>` and its own field, materials and grids; no borrowed scene crosses a frame). The smallest step is
+  one probe's trace; a pass is worked out one room at a time and a `Parcel::GridPass(group key, room, pass, grid)` is
+  sent per room and pass, then `Parcel::GridsDone(group key)`. A pass is shown for a group only when every room of
+  the group has that pass, so no room flashes a pass behind its neighbour. Passes run to the same settled-or-maximum
+  count as `solve_grids`, so the finished grids are the same numbers to the bit, whatever the steps. Without threads
+  a frame does at most `FrameShare::seconds` (12 ms) of it, one probe at a time. A frame before the grids are there
+  shows today's light and is not whole (`lacks_details` counts grids in flight for the styles that take them); when a
+  group is published the picture's key changes (`details` counts publications), so the frame is drawn again. The
+  exposure meter still reads no grids until every group is done, then moves once. A failed or panicked grids thread
+  is refused like any other kind: the view keeps the flat light and says so once (`take_notice`).
+- **Groups of rooms (phase 41, C4).** A *group* is all rooms joined by openings, closed doors and inner windows
+  included, and by stairs and floor holes. It is worked out from the drawing before any ray is cast, never from what
+  probes see: two rooms are joined when an opening part (glass, leaf, sash, frame, casing, sill, header, …) stands on
+  the wall between them — its centre lies on the line midway between the closest points of the two outlines, across
+  the gap and not along it — or when an exit's rectangle straddles both outlines, or when a stair's box bridges the
+  two storeys, or when two rooms' outlines overlap in plan with their heights touching (a floor hole). What a probe trace joins
+  may only ever join rooms of one group; a test asserts that on houses built for it, and a trace that joined rooms of
+  two groups would be a fault in the rule above, not a reason to widen the group after the fact. The grids of a group
+  are a pure function of its *key*, made by one function (`probes::group_key`) from sorted contents, never from places
+  in a list: the rooms' outlines and heights; every mesh whose box meets the group's room volume (outlines extruded
+  between floor and ceiling, 0.01 m of slack for a paint plane on a face) with its material as the solver reads it;
+  the lamps standing in that volume; and, only when a room of the group has an exit, the sun and sky, the group's
+  exits, and every mesh outside that can change the light coming in through an exit. "Can change" is decided
+  geometrically, not by distance: a mesh outside counts when its box meets the sun's beam through the exit (the exit
+  rectangle extruded along the sun's direction) or the cone from the room through the exit rectangle. A mesh beyond
+  the exit plane but outside both is missed only if a ray through the exit could not have met it, which is the rule's
+  error: none for the sun, and for the diffuse sky the cone is taken from the point of the room nearest the exit, the
+  widest cone any probe can see through, so it over-counts rather than under-counts. A group without an exit takes
+  no sun, sky or outside mesh in its key, so another hour of the sun touches only groups with an exit, and a lamp
+  touches only its own group. A group whose envelope is not sealed — no ceiling or roof over a room, or a wall
+  that does not reach the ceiling — takes every mesh in its key instead, for probes there see the outside
+  directly. `probes::solve_grids` and the window's `GridJob` solve one group at a time through the
+  same `Solver` build with that group's rooms, so a still and the window have the same numbers to the bit. Done groups
+  are kept in a stock keyed by the group key (`settle::GridStock`, at most 32 MiB, least recently used out first):
+  an edit re-solves only the groups whose key changed, and undo takes the grids of before from the stock with no room
+  worked out. A frame shows kept groups from the first frame; a group being solved shows its passes as they come
+  under a fixed exposure, and under a metered exposure the frame keeps the previous done grids until every group is
+  done, as before. `Offscreen::rooms_worked_out` counts the rooms of groups actually solved, not those taken from
+  the stock, and is what the tests read.
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A

@@ -297,17 +297,15 @@ impl Offscreen {
         // exposure. With a fixed exposure the passes show as they come.
         let grids = if lighting.look.bounce_light {
             if self.beside.is_some() {
-                // Beside the window the job hashes the scene itself; here the provisional
-                // key (scene key, revision, mesh count, light key) is all that is known.
+                // Beside the window each group's key is made from the drawing,
+                // so the grids are known before any trace.
                 let probe = probe_scene.unwrap_or(scene);
-                let pending = (scene_key, probe.revision, probe.meshes.len(), crate::probes::light_key(lighting));
-                match self.beside_grids(pending) {
-                    Some((shown, done, version)) if done || !crate::frame_look::metered(lighting) => {
-                        Some((pending_id(pending), shown, done, version))
-                    }
+                let groups: Vec<u64> = crate::probes::group_keys(probe, lighting).into_iter().map(|(k, _)| k).collect();
+                match self.beside_grids(probe, lighting) {
+                    Some((shown, done, version)) if done || !crate::frame_look::metered(lighting) => Some((pending_id(groups), shown, done, version)),
                     // Metered, and the new grids are not done: the previous done
                     // grids (and their exposure) stay until they are.
-                    Some((_, _, version)) => self.beside_previous_grids().map(|shown| (pending_id(pending), shown, true, version)),
+                    Some((_, _, version)) => self.beside_previous_grids().map(|shown| (pending_id(groups), shown, true, version)),
                     None => None,
                 }
             } else {

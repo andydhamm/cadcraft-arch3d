@@ -5165,6 +5165,118 @@ pub(crate) mod tests {
         eprintln!("C3 kitchen longest frame without threads (grids progressing) {:.3}s", worst);
     }
 
+    /// The C4 stock and chair-move numbers for the kitchen and the modern
+    /// house, release only: `CADCRAFT_C4_MEASURE=1 cargo test --release -p
+    /// cadcraft-ui-egui --lib c4_sample_stock -- --nocapture`. Reports how
+    /// many rooms the first solve works out, what the stock of done groups
+    /// takes, and how long the light takes after a chair is moved.
+    #[test]
+    fn c4_sample_stock() {
+        if std::env::var_os("CADCRAFT_C4_MEASURE").is_none() {
+            return;
+        }
+        let Some((device, queue)) = test_device() else { return };
+        let load = |name: &str| -> cadcraft_doc::ArchModel {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+            let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let mut session = Session::empty();
+            session.new_drawing(true);
+            for step in steps.as_array().unwrap() {
+                let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                    continue;
+                }
+                let _ = session.execute(cmd, params);
+            }
+            session.state().expect("session state").doc.arch.clone()
+        };
+        let until_done = |off: &mut cadcraft_render3d::Offscreen,
+                          scene: &std::sync::Arc<cadcraft_arch3d::Scene3d>,
+                          key: u64,
+                          lighting: &cadcraft_render3d::Lighting| {
+            let start = std::time::Instant::now();
+            loop {
+                let settled = off.settle(
+                    scene,
+                    (key, key),
+                    true,
+                    lighting,
+                    cadcraft_render3d::frame_look::MeterView::of(
+                        &cadcraft_render3d::camera::Camera::Full(cadcraft_render3d::camera::FullCamera::new(
+                            cadcraft_geom::Vec3::new(3.0, -9.0, 5.0),
+                            cadcraft_geom::Vec3::new(3.0, 2.0, 0.8),
+                            55.0,
+                        )),
+                        (96, 72),
+                        lighting,
+                    ),
+                );
+                if settled.whole && !off.grids_pending() {
+                    return start.elapsed().as_secs_f64();
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(120), "the grids never arrive");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        for name in ["kitchen/kitchen", "modern/house"] {
+            let mut m = load(name);
+            // The bare shells place no furnishings without the model pack:
+            // put a chair of our own in the first room, so moving it is real.
+            {
+                use cadcraft_doc::arch::{Furnishing, ImageRgba, SymbolMesh, SymbolPart};
+                let p = [[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.9]];
+                let faces = [[0usize, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+                let part = SymbolPart {
+                    positions: faces.iter().flatten().map(|i| p[*i]).collect(),
+                    normals: vec![[0.0, -0.6, 0.8]; 12],
+                    uvs: faces.iter().flatten().map(|i| [p[*i][0] + 0.5, p[*i][2]]).collect(),
+                    indices: (0..12).collect(),
+                    base_color: [1.0; 4],
+                    texture: Some(0),
+                    ..Default::default()
+                };
+                let stripes = (0..64u32).flat_map(|i| if i % 8 < 4 { [90u8, 200, 40, 255] } else { [250, 250, 90, 255] }).collect();
+                m.symbols.insert("c4-chair".into(), SymbolMesh::new("c4-chair".into(), vec![part], vec![ImageRgba::new(8, 8, stripes)]));
+                let at = m.rooms.first().and_then(|r| r.polygon.first()).map_or([1.0, 1.0], |p| [p.x, p.y]);
+                m.push_furnishing(Furnishing { symbol: "c4-chair".into(), at, rotation: 0.0, size: [1.0, 1.0, 1.0], ..Default::default() });
+            }
+            eprintln!("C4 {name}: rooms {} furnishings {} walls {}", m.rooms.len(), m.furnishings.len(), m.walls.len());
+            let scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(&m));
+            let mut lighting = cadcraft_render3d::Lighting::default();
+            lighting.sun = Some(cadcraft_render3d::light::Light::from_sun(
+                &cadcraft_render3d::light::Sun { dir: [0.0, -0.5, 0.866], ..Default::default() },
+                cadcraft_render3d::light::Light::DEFAULT.ambient,
+            ));
+            let Some(mut off) = cadcraft_render3d::Offscreen::try_with_device(device.clone(), queue.clone(), (96, 72)) else { return };
+            off.work_beside(std::sync::Arc::new(|| {}), true, cadcraft_render3d::settle::FrameShare::default());
+            let first = until_done(&mut off, &scene, 1, &lighting);
+            let solved = off.rooms_worked_out();
+            let mut edited = m.clone();
+            if let Some(chair) = edited.furnishings.first_mut() {
+                chair.at[0] += 0.3;
+                let edited_scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(&edited));
+                let chair_time = until_done(&mut off, &edited_scene, 2, &lighting);
+                eprintln!(
+                    "C4 {name}: groups {} first solve {:.3}s rooms {solved} stock {} bytes (limit {}); chair move {:.3}s rooms worked out {} more",
+                    cadcraft_render3d::probes::group_keys(&scene, &lighting).len(),
+                    first,
+                    off.grid_stock_bytes(),
+                    cadcraft_render3d::settle::GRID_STOCK_LIMIT,
+                    chair_time,
+                    off.rooms_worked_out() - solved
+                );
+            } else {
+                eprintln!(
+                    "C4 {name}: groups {} first solve {:.3}s rooms {solved} stock {} bytes; no furnishing to move",
+                    cadcraft_render3d::probes::group_keys(&scene, &lighting).len(),
+                    first,
+                    off.grid_stock_bytes()
+                );
+            }
+            assert!(off.grid_stock_bytes() <= cadcraft_render3d::settle::GRID_STOCK_LIMIT);
+        }
+    }
+
     /// The longest step of a `GridJob` on the kitchen and the modern house, release only:
     /// `CADCRAFT_C3_STEPS=1 cargo test --release -p cadcraft-ui-egui --lib grid_job_steps -- --nocapture`.
     /// No step but a single probe's trace takes over 12 ms.
@@ -5193,13 +5305,15 @@ pub(crate) mod tests {
             [("kitchen", vec!["kitchen/kitchen".to_string()]), ("modern", vec!["modern/house".to_string(), "modern/day".to_string()])]
         {
             let scene = cadcraft_arch3d::Scene3d::build(&load(&names));
+            let lighting = cadcraft_render3d::Lighting::default();
+            let groups = cadcraft_render3d::probes::group_keys(&scene, &lighting);
             let mut job = cadcraft_render3d::probes::GridJob::new(
                 std::sync::Arc::new(scene),
-                std::sync::Arc::new(cadcraft_render3d::Lighting::default()),
+                std::sync::Arc::new(lighting),
                 cadcraft_render3d::probes::ProbeOptions::default(),
                 std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 0,
-                None,
+                groups,
             );
             let mut worst: std::collections::BTreeMap<&'static str, std::time::Duration> = Default::default();
             let mut steps = 0;
