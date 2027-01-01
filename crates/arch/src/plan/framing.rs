@@ -1144,25 +1144,24 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
         return;
     }
 
+    // Group by roof handle
     let mut by_handle: BTreeMap<Handle, Vec<Stick>> = BTreeMap::new();
     for s in truss_chords {
         by_handle.entry(s.handle).or_default().push(s);
     }
 
     for (handle, list) in by_handle {
-        if list.len() < 2 {
+        if list.is_empty() {
             continue;
         }
 
-        // Group chords into trusses by their position along the ridge.
-        // We project the midpoint of each chord onto the ridge direction (perpendicular to the slope).
-        // Chords close to each other in this projection belong to the same truss.
-        // Since a truss has two top chords (left and right slope), they share the same position along the ridge.
-
+        // Determine the ridge direction. Assume all top chords in a roof share the same slope direction.
         let slope_dir = list[0].dir;
         let ridge_dir = slope_dir.perp();
 
-        // Collect (position, index) pairs
+        // Group chords into trusses by their position along the ridge.
+        // We project the midpoint of each chord onto the ridge direction.
+        // Chords close to each other in this projection belong to the same truss.
         let mut positions: Vec<(f64, usize)> = list.iter().enumerate().map(|(i, s)| (s.middle().dot(ridge_dir), i)).collect();
         positions.sort_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -1200,6 +1199,7 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
                     let m1 = list[i1].middle();
                     let m2 = list[i2].middle();
                     let spot_at = m1.lerp(m2, 0.5);
+                    // The label should be aligned with the ridge
                     spots.push(Spot::new(spot_at, ridge_dir, (1.0, 1.0)));
                 }
             }
