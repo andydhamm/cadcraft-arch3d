@@ -453,7 +453,7 @@ fn truss_pitch(pieces: &[&Member]) -> Option<f64> {
     pieces
         .iter()
         .filter(|m| matches!(m.key.role, MemberRole::TopChord | MemberRole::Rafter))
-        .filter_map(truss_top_pitch)
+        .filter_map(|m| truss_top_pitch(m))
         .reduce(f64::max)
         .filter(|pitch| pitch.is_finite() && *pitch > 0.0)
 }
@@ -472,7 +472,7 @@ fn truss_span(pieces: &[&Member]) -> Option<f64> {
 }
 
 fn farthest_plan_distance(pieces: &[&Member]) -> Option<f64> {
-    let mut best = 0.0;
+    let mut best: f64 = 0.0;
     for a in pieces {
         for p in &a.board.ring {
             if !p.is_finite() {
@@ -481,7 +481,7 @@ fn farthest_plan_distance(pieces: &[&Member]) -> Option<f64> {
             for b in pieces {
                 for q in &b.board.ring {
                     if q.is_finite() {
-                        best = best.max((*p - *q).len());
+                        best = best.max(f64::from((*p - *q).len()));
                     }
                 }
             }
