@@ -15,7 +15,7 @@ use cadcraft_geom::Vec2;
 
 use super::place::{Drawn, Spot, TAKEN, text_height, text_width, upright};
 use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
-use crate::frame::{Framed, HouseFrame, Member, MemberRole, floor_level};
+use crate::frame::{Framed, HouseFrame, Member, MemberKey, MemberRole, floor_level};
 
 /// What every drawing of the frame says.
 pub const NOTICE: &str = "Drawing aid. Sizes are not calculated.";
@@ -739,6 +739,73 @@ pub fn named_sizes<'a>(sizes: impl Iterator<Item = &'a LumberSize>) -> Option<St
     (!told.is_empty()).then(|| format!("{} mm", told.join(", ")))
 }
 
+/// The unsigned area of a closed plan outline.
+fn outline_area(ring: &[Vec2]) -> f64 {
+    let mut area = 0.0;
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        area += a.cross(*b);
+    }
+    area.abs() * 0.5
+}
+
+/// The shortest distance from `p` to the boundary of `ring`.
+fn outline_distance(ring: &[Vec2], p: Vec2) -> f64 {
+    match ring {
+        [] => f64::INFINITY,
+        [one] => one.dist(p),
+        _ => ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| crate::poly::point_segment_dist(p, *a, *b)).fold(f64::INFINITY, f64::min),
+    }
+}
+
+fn better_piece(a: (u8, f64, f64), b: (u8, f64, f64)) -> bool {
+    if a.0 != b.0 {
+        return a.0 < b.0;
+    }
+    if a.0 == 0 { a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)).is_lt() } else { a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)).is_lt() }
+}
+
+/// The framing piece under `p`, for the tool and Properties.
+///
+/// Of the pieces `framing_plan` draws for `parts` — walls' studs as filled ends, joists and rafters as double lines —
+/// it returns the piece whose outline holds `p`; when none does, it returns the nearest piece within `reach`. Several
+/// outlines over one another are settled by the smallest outline. The pieces are taken from the house as it stands now.
+pub fn piece_at(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts: FrameParts, p: Vec2, reach: f64) -> Option<MemberKey> {
+    if !p.is_finite() || !reach.is_finite() || reach < 0.0 || !parts.any() {
+        return None;
+    }
+    let level = level.or_else(|| model.levels.iter().map(|l| l.index).min());
+    let mut best: Option<(u8, f64, f64, MemberKey)> = None;
+    for m in house.members() {
+        let host = m.key.host;
+        if host.framed == Framed::Wall
+            && model.wall(host.id).is_some_and(|w| model.effective_status("wall", w.id) == Some(cadcraft_doc::arch::ObjectStatus::Demolish))
+        {
+            continue;
+        }
+        let here = match host.framed {
+            Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
+            Framed::Roof => model.roofs.iter().any(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l) && r.id == host.id),
+            Framed::Dormer => level.is_none() || model.dormer(host.id).map(|d| d.level) == level,
+            Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
+            _ => level.is_none() || floor_level(model, m) == level,
+        };
+        let mlook = look(m);
+        if !here || !parts.shows(host.framed) || mlook == Look::Hidden || !m.board.ring.iter().all(|p| p.is_finite()) {
+            continue;
+        }
+        let ring = &m.board.ring;
+        let dist = outline_distance(ring, p);
+        let inside = cadcraft_geom::point_in_polygon(ring, p) || dist <= 1e-9;
+        let score = (u8::from(!inside), outline_area(ring), dist);
+        if inside || dist <= reach {
+            if best.as_ref().is_none_or(|b| better_piece(score, (b.0, b.1, b.2))) {
+                best = Some((score.0, score.1, score.2, m.key));
+            }
+        }
+    }
+    best.map(|(_, _, _, key)| key)
+}
+
 /// The planes of the roofs a plan shows. Seen from above, what lies under another roof does not show.
 struct Covers<'a>(Vec<(ArchId, &'a RoofPlane)>);
 
@@ -1033,6 +1100,22 @@ mod tests {
         m.push_room(Room { polygon: [(0.0, 0.0), (4.0, 0.0), (4.0, 5.0), (0.0, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec(), ..Default::default() });
         m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
         HouseFrame::make(&m, None).members().find(|x| x.key.role == MemberRole::Joist).unwrap().clone()
+    }
+
+    #[test]
+    fn a_point_on_a_joist_finds_it() {
+        let mut model = ArchModel::default();
+        model.push_room(Room {
+            polygon: [(0.0, 0.0), (4.0, 0.0), (4.0, 5.0), (0.0, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec(),
+            ..Default::default()
+        });
+        model.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        let house = HouseFrame::make(&model, None);
+        let joist = house.members().find(|m| m.key.role == MemberRole::Joist).expect("a joist");
+        let (x, y) = joist.board.ring.iter().fold((0.0, 0.0), |(x, y), p| (x + p.x, y + p.y));
+        let p = Vec2::new(x / joist.board.ring.len() as f64, y / joist.board.ring.len() as f64);
+        let parts = FrameParts { walls: false, floors: true, ceilings: false, roofs: false, labels: false, roof_level: None, inches: false };
+        assert_eq!(piece_at(&model, &house, None, parts, p, 0.0), Some(joist.key));
     }
 
     #[test]
