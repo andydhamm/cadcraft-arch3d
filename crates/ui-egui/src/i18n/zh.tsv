@@ -275,7 +275,6 @@
 	Extents	范围
 	Extrude	拉伸
 	File	文件
-	File Tab	文件选项卡
 	Fillet	圆角
 	Filter	筛选器
 	Filters	筛选器
@@ -1078,7 +1077,6 @@
 	Options	选项
 	Display	显示
 	Open and Save	打开和保存
-	Selection	选择
 	User Preferences	用户偏好
 	Profiles	配置文件
 	Interface theme	界面主题
@@ -2264,9 +2262,6 @@ menu	View	视图
 	Gable End works on one wall at a time	山墙一次只作用于一面墙
 	Select one object	选择一个对象
 	Open the Properties of the selection	打开所选内容的特性
-	Copy the selected objects	复制所选对象
-	Move the selected objects	移动所选对象
-	Delete the selected objects	删除所选对象
 	Save what is selected as the drawing's default of its kind	将所选内容存为该类型图形的默认值
 	Turn the furnishing	旋转家具
 	Replace from Library	从库中替换
@@ -2282,10 +2277,6 @@ menu	View	视图
 	Window box material	窗台花箱材质
 	Window box plants	窗台花箱植物
 	Edit Toolbar	编辑工具栏
-	{n} selected	已选择 {n} 项
-	More buttons	更多按钮
-	Rotate the selection	旋转所选内容
-	Mirror the selection	镜像所选内容
 	Join Two Doors	连接为双门
 	Join Windows at a Corner	在角落连接窗户
 	Take Corner Windows Apart	拆分角落窗户
@@ -2307,3 +2298,8 @@ menu	View	视图
 	A pair of shutters beside the frame, on the outside face	窗框旁的一对百叶窗，位于外侧面
 	A box under the sill, on the outside face	窗台下方的花箱，位于外侧面
 	Next Object Here	下一个对象
+	File Tab	文件标签页
+	Go to Edit Toolbar	转到编辑工具栏
+	Enter a number.	输入一个数字。
+	Not a number.	不是一个数字。
+	Enter x, y.	输入 x、y。
