@@ -5,6 +5,8 @@
 //! This ground segment leaves it empty: the panel says that it is not available yet until the
 //! segments that fill it in land.
 
+mod rows;
+
 use serde_json::{Value, json};
 
 use crate::CadApp;
@@ -40,7 +42,16 @@ mod tests {
     use cadcraft_doc::arch::project::{ProjectGroup, ProjectItem};
 
     fn item(group: ProjectGroup, name: &str) -> ProjectItem {
-        ProjectItem { group, name: name.to_string(), note: None, level: None, open: false, active: false, pinned: false }
+        ProjectItem {
+            group,
+            name: name.to_string(),
+            note: String::new(),
+            level: None,
+            open: false,
+            active: false,
+            pinned: false,
+            item: name.to_string(),
+        }
     }
 
     #[test]
