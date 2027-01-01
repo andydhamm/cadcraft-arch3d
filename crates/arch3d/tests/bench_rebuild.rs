@@ -414,10 +414,14 @@ fn a_hundred_changes_stay_within_the_framed_budget() {
         if model.walls[i].framing.is_none() {
             model.walls[i].framing = Some(Box::new(cadcraft_doc::arch::WallFraming::default()));
         }
-        model.walls[i].framing.as_mut().unwrap().edits.push(cadcraft_doc::arch::frame_edits::WallEdit {
-            part: "stud".to_string(),
-            at: 0.5,
-            shift: 0.1,
+        model.walls[i].framing.as_mut().unwrap().edits.push(cadcraft_doc::arch::frame_edits::MemberEdit::Change {
+            on: cadcraft_doc::arch::frame_edits::PieceRef {
+                role: "stud".to_string(),
+                place: cadcraft_doc::arch::frame_edits::EditPlace::Along(0.5),
+                nth: 0,
+            },
+            to: Some(cadcraft_doc::arch::frame_edits::EditPlace::Along(0.6)),
+            size: None,
         });
     }
 
