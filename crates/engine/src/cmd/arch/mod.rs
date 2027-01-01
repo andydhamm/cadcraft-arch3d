@@ -88,6 +88,7 @@ pub mod plan_inspect;
 pub mod plant;
 pub mod planview;
 pub mod project;
+pub(crate) mod project_order;
 pub mod project_seen;
 pub mod railing;
 pub mod render;
@@ -225,6 +226,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(terrain_query::specs());
     v.extend(plant::specs());
     v.extend(defaults::specs());
+    v.extend(project_order::specs());
     v.extend(opening_corner::specs());
     v.extend(opening_join::specs());
     v.extend(next::specs());

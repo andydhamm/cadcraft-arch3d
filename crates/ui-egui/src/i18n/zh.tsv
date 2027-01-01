@@ -1640,6 +1640,8 @@ menu	View	视图
 	Architecture>Delete Molding Line	建筑>删除装饰线
 	Sheet	图纸
 	Edit Sheet	编辑图纸
+	Order Project Item	排列项目条目
+	Pin Project Item	固定项目条目
 	Delete Sheet	删除图纸
 	List Sheets	图纸列表
 	Open Sheet	打开图纸

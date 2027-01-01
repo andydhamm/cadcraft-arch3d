@@ -1115,6 +1115,7 @@ impl Session {
             }
             // The sheet index lists the sheets there are now.
             cmd::arch::sheets::prune_sheets(self);
+            cmd::arch::project_order::settle(self, before);
             cmd::arch::schedule::refresh_schedules(self);
             cmd::arch::sheets::fit_index_views(self);
             cmd::arch::picture_notes::refresh(self, before);
