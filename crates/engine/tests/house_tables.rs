@@ -468,6 +468,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("planview.open", json!({"name": "Extra"})),
         ("planview.close", json!({"name": "Floor Plan"})),
         ("planview.list", json!({})),
+        ("project.list", json!({})),
         ("planview", json!({"name": "Staged", "stage": "demolition"})),
         ("planview.stages", json!({})),
         ("viewsheet", json!({"views": ["v0"], "paper": "ISO A0"})),

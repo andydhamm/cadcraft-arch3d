@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{ALL, Action, Does, Subject, edit};
+use super::{ALL, Action, Does, Subject, Unit, edit};
 use crate::icons::Icon;
 
 pub(super) const ROWS: &[Action] = &[
@@ -34,7 +34,7 @@ pub(super) const ROWS: &[Action] = &[
         kinds: ALL,
         several: true,
         command: "move",
-        does: start_move,
+        does: ask_move,
     },
     Action {
         id: "all.delete",
@@ -101,9 +101,9 @@ fn start_copy(_: &Subject) -> Does {
     Does::Start("copy")
 }
 
-/// A row that only starts Move.
-fn start_move(_: &Subject) -> Does {
-    Does::Start("move")
+/// Move asks for the way to move: dragging is there for the rest.
+fn ask_move(_: &Subject) -> Does {
+    Does::Ask { command: "move", params: json!({}), key: "delta", unit: Unit::Vector, value: "1, 0".to_string() }
 }
 
 /// A row that only starts Rotate.
