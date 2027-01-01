@@ -382,6 +382,12 @@ fn parse_dock_params(params: &Value) -> Result<ParsedDockParams, String> {
         return Err("Reset must be handled by the command wrapper".into());
     }
 
+    // `ui.dock` needs an operation or an action: with no parameters at all nothing is arranged and
+    // nothing changes.
+    if params.is_null() {
+        return Err("ui.dock needs an operation or an action".into());
+    }
+
     if let Some(action) = params.get("action") {
         let action: Action<Panel> = serde_json::from_value(action.clone()).map_err(|error| error.to_string())?;
         return Ok(ParsedDockParams { operation: None, action: Some(action) });
