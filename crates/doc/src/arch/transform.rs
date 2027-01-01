@@ -608,7 +608,7 @@ fn same_corners(a: &[Vec2], b: &[Vec2]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::frame_edits;
-    use super::super::{Opening, Wall, WallFraming};
+    use super::super::{Opening, OpeningKind, Wall, WallFraming};
     use super::*;
 
     /// A mirrored copy of a wall has its framing edits reversed, and the opening IDs
