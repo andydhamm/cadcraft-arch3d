@@ -128,6 +128,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         &[
             &[
                 may("name", "camera", "default: the active one"),
+                may("rename", "text", "new name"),
                 may("level", "name|index", ""),
                 may("lowerLevels", "bool", "also show the levels below"),
             ],

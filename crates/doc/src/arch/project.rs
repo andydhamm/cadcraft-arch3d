@@ -156,7 +156,7 @@ impl ProjectRef {
             ProjectKind::View => d.arch.view_by_label(&self.key).is_some(),
             ProjectKind::Camera => d.arch.camera_by_name(&self.key).is_some(),
             ProjectKind::Sheet => d.arch.sheet(&self.key).is_some(),
-            ProjectKind::Layout => layout_ref(&self.key).is_some(),
+            ProjectKind::Layout => d.layouts.iter().any(|l| l.name.eq_ignore_ascii_case(&self.key)),
             ProjectKind::Schedule => d.arch.schedule_by_ref(&self.key).is_some(),
             ProjectKind::Saved => d.views.iter().any(|v| v.name.eq_ignore_ascii_case(&self.key)),
         }
@@ -264,7 +264,7 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
             name: camera.name.clone(),
             note: camera_note(camera.kind),
             level: camera.level,
-            open: false,
+            open: active,
             active,
             pinned: false,
         });
@@ -326,6 +326,8 @@ pub fn project_items(d: &Drawing, space: &Space) -> Vec<ProjectItem> {
         });
     }
 
+    // Group by group, each in its own order: framing plans and framing views come from two places.
+    items.sort_by_key(|i| i.group);
     apply_pins(d, items)
 }
 
@@ -478,14 +480,6 @@ fn sheet_note(sheet: &Sheet) -> String {
         (true, false) => title.to_string(),
         (false, false) => format!("{number} {title}"),
     }
-}
-
-fn layout_ref(name: &str) -> Option<()> {
-    if name.trim().is_empty() { None } else { Some(()) }
-}
-
-fn space_is_model(space: &Space) -> bool {
-    !space.is_paper()
 }
 
 #[cfg(test)]
