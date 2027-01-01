@@ -399,6 +399,8 @@ pub struct Offscreen {
     pub(crate) failures: u64,
     /// The work beside the window ([`Offscreen::work_beside`]).
     pub(crate) beside: Option<crate::settle::Beside>,
+    /// Whether a room without any light keeps the flat one ([`Offscreen::keep_working_light`]).
+    pub(crate) working_light: bool,
     /// The triangles sharing a geometry must save ([`Copies::of`]).
     pub(crate) worth_sharing: usize,
     pub(crate) edges: Option<EdgePass>,
@@ -517,6 +519,7 @@ impl Offscreen {
             parcels: 0,
             failures: 0,
             beside: None,
+            working_light: false,
             worth_sharing: WORTH_SHARING,
             edges: None,
             backdrop: None,
