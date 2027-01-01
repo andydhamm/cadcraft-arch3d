@@ -1242,10 +1242,10 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
 
         // Place the label. Try the first spot, then others if blocked.
         let mut placed = false;
-        for spot in spots {
+        for spot in &spots {
             // Check if the spot is free enough
-            if labels.drawn.hits(&spot) < TAKEN {
-                labels.trusses(kind, best_spacing, spot, handle);
+            if labels.drawn.hits(spot) < TAKEN {
+                labels.trusses(kind, best_spacing, *spot, handle);
                 placed = true;
                 break;
             }
