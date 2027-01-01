@@ -633,6 +633,11 @@ impl CeilingIn {
         self.rooms.first().map_or(ArchId(0), |r| r.0)
     }
 
+    /// The rooms it is over.
+    pub fn rooms(&self) -> impl Iterator<Item = ArchId> + '_ {
+        self.rooms.iter().map(|r| r.0)
+    }
+
     pub fn level(&self) -> u32 {
         self.level
     }

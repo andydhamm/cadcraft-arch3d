@@ -78,6 +78,8 @@ fn decide(
     if dormers.iter().any(|b| b.roof == roof.id && b.kind != DormerKind::Skylight) {
         return no("a dormer stands in it");
     }
+    let holes: Vec<&[Vec2]> = dormers.iter().filter(|b| b.roof == roof.id).map(|b| b.hole.as_slice()).collect();
+    skylights_fit(&holes, slopes, d, gables(walls, roof, &outline, d))?;
 
     let last = slopes.last().unwrap_or(first);
     let low = bearing(walls, roof, (first, d, -1.0))?;
@@ -87,7 +89,7 @@ fn decide(
     }
     let span = (low.outer, high.outer);
 
-    let in_it = |p: Vec2| slopes.iter().any(|s| s.holds(p));
+    let in_it = |p: Vec2| is_under(slopes, d, p);
     let under = |r: &&Room| r.level == roof.level && r.room_type.has_ceiling() && r.polygon.len() >= 3 && in_it(crate::poly::centre(&r.polygon));
     let rooms: Vec<&Room> = model.rooms.iter().filter(under).collect();
     let vaulted = rooms.iter().filter(|r| !r.flat_ceiling).count();
@@ -128,6 +130,63 @@ fn decide(
     Ok(TrussPlan { kind, d, span, foot: foot.filter(|_| kind != TrussKind::Scissor), bearing: [low.id, high.id] })
 }
 
+/// Trusses stand two and two beside a skylight.
+pub(super) const DOUBLE: usize = 2;
+/// How much further apart than asked for trusses beside a skylight may stand (m).
+const WIDER: f64 = 0.05;
+
+/// The stretches along `n` that `holes` take, those as one that would have trusses `w` wide in common.
+pub(super) fn stretches(holes: &[&[Vec2]], n: Vec2, w: f64) -> Vec<(f64, f64)> {
+    let mut all: Vec<(f64, f64)> = holes.iter().map(|h| extent(h, n)).filter(|v| v.1 > v.0).collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for v in all {
+        match out.last_mut().filter(|last| v.0 - last.1 < 2.0 * DOUBLE as f64 * w) {
+            Some(last) => last.1 = last.1.max(v.1),
+            None => out.push(v),
+        }
+    }
+    out
+}
+
+/// Whether two trusses fit on each side of every one of `holes`, no further apart than trusses stand, and inside the
+/// gable walls, whose inner faces are at `within`.
+fn skylights_fit(holes: &[&[Vec2]], slopes: &[Slope], d: Vec2, within: (f64, f64)) -> Result<(), String> {
+    let Some(s) = slopes.first() else { return Ok(()) };
+    let w = s.size.width;
+    for (from, to) in stretches(holes, d.perp(), w) {
+        // From the middle of one inner truss to that of the other.
+        if to - from + w > s.spacing + WIDER {
+            return Err(format!("a skylight {:.2} m wide does not fit between trusses", to - from));
+        }
+        let pair = DOUBLE as f64 * w;
+        if from - pair < within.0 || to + pair > within.1 {
+            return Err("a skylight stands too near the gable".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Where the inner faces of the gable walls under `roof` are, along its ridge; the edge of the roof where there is none.
+fn gables(walls: &[WallAt], roof: &Roof, outline: &[Vec2], d: Vec2) -> (f64, f64) {
+    let n = d.perp();
+    let ((u0, u1), edges) = (extent(outline, d), extent(outline, n));
+    let mut within = edges;
+    let middle = (edges.0 + edges.1) / 2.0;
+    for w in walls.iter().filter(|w| w.wall.exterior && !w.wall.divider && w.wall.base_level == roof.level) {
+        for (a, b, half) in w.strips.iter().map(|t| t.timber()) {
+            let (v, u) = (a.mid(b).dot(n), a.mid(b).dot(d));
+            let across = (b - a).normalized().cross(d).abs() < SAME_WAY;
+            // The outermost one on each side.
+            let near = (v - edges.0).min(edges.1 - v) < roof.overhang.max(0.0) + PAST_THE_WALL;
+            if across && near && u > u0 && u < u1 {
+                if v < middle { within.0 = within.0.max(v + half) } else { within.1 = within.1.min(v - half) }
+            }
+        }
+    }
+    within
+}
+
 /// The kind asked for when it fits, else the one its span and its ceiling want.
 fn kind_of(asked: Option<Asked>, shed: bool, vaulted: bool, long: f64) -> Result<TrussKind, String> {
     let no = |text: &str| Err(text.to_string());
@@ -149,6 +208,17 @@ fn kind_of(asked: Option<Asked>, shed: bool, vaulted: bool, long: f64) -> Result
         None if long <= FINK => TrussKind::Fink,
         None => TrussKind::Howe,
     })
+}
+
+/// Whether `p` is under the rectangle that `slopes` fill along `d`. The middle of a room is often right under the ridge:
+/// each slope alone ends there, and the last digits say that it is under neither.
+pub(super) fn is_under(slopes: &[Slope], d: Vec2, p: Vec2) -> bool {
+    let all: Vec<Vec2> = slopes.iter().filter_map(|s| s.rings.first()).flatten().copied().collect();
+    let within = |n: Vec2| {
+        let (from, to) = extent(&all, n);
+        (from..=to).contains(&p.dot(n))
+    };
+    within(d) && within(d.perp())
 }
 
 /// Whether a side of `s` is neither level nor along its rafters.
@@ -333,7 +403,7 @@ mod tests {
         }
         assert_eq!(why(&house(&box_of(10.0, 7.0), 2.4, RoofStyle::Arched, 0.0)), "a curved roof is not framed with trusses");
         let mut m = house(&box_of(10.0, 7.0), 2.4, RoofStyle::Gable, 0.0);
-        m.push_dormer(Dormer { at: Vec2::new(5.0, 1.0), width: 1.2, ..Dormer::of(DormerKind::Skylight) });
+        m.push_dormer(Dormer { at: Vec2::new(5.0, 1.0), width: 0.5, ..Dormer::of(DormerKind::Skylight) });
         assert!(crate::dormer::standing_in(&m).len() == 1 && of(&m).is_some_and(|p| p.is_ok()), "a skylight alone does not keep the rafters");
         m.push_dormer(Dormer {
             at: Vec2::new(2.5, 0.8),

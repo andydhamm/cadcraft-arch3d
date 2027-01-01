@@ -41,12 +41,14 @@ struct Head {
     eave: (usize, f64),
 }
 
-/// The heights the framed outside walls end at under the foot of a slope. `ceilings` gives the flat ceilings beside a
+/// The heights the framed outside walls end at under the foot of a slope: for a roof with trusses at its one of `feet`,
+/// where their bottom chords lie. `ceilings` gives the flat ceilings beside a
 /// stretch of a wall.
 pub(in crate::frame) fn caps(
     model: &ArchModel,
     walls: &[WallAt],
     roofs: &[Slopes],
+    feet: &[Option<f64>],
     ceilings: impl Fn(&WallAt, Vec2) -> Option<f64>,
 ) -> BTreeMap<ArchId, Vec<Cap>> {
     let mut heads: Vec<Head> = Vec::new();
@@ -79,6 +81,10 @@ pub(in crate::frame) fn caps(
     let tops: Vec<(f64, f64)> = heads.iter().map(asked).collect();
     let mut out: BTreeMap<ArchId, Vec<Cap>> = BTreeMap::new();
     for (h, (top, ceiling)) in heads.iter().zip(&tops) {
+        if let Some(z) = feet.get(h.eave.0).copied().flatten() {
+            out.entry(h.wall).or_default().push(Cap::new(h.u, z, level(h.wall)));
+            continue;
+        }
         // The plates under slopes of unlike pitch lie at one height where the notches of all allow it.
         let others = heads.iter().zip(&tops).filter(|(o, _)| o.eave.0 == h.eave.0).map(|(_, t)| t.0);
         let one = others.filter(|z| *z >= h.lo && *z >= *ceiling).fold(*top, f64::min);

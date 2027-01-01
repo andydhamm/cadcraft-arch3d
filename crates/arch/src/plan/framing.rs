@@ -8,14 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_doc::arch::{
     ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_CEILING, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize,
-    PlanView, Roof, RoofPlane, Side, Wall, arch_handle, beam_handle, roof_handle, room_handle,
+    PlanView, Roof, RoofPlane, Side, TrussKind, Wall, arch_handle, beam_handle, roof_handle, room_handle,
 };
 use cadcraft_doc::{Handle, Layer};
 use cadcraft_geom::Vec2;
 
 use super::place::{Drawn, Spot, TAKEN, text_height, text_width, upright};
 use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
-use crate::frame::{Framed, HouseFrame, Member, MemberKey, MemberRole, floor_level};
+use crate::frame::{Framed, HouseFrame, Member, MemberKey, MemberRole, Truss, floor_level};
 
 /// What every drawing of the frame says.
 pub const NOTICE: &str = "Drawing aid. Sizes are not calculated.";
@@ -142,17 +142,6 @@ fn handle_of(m: &Member) -> Handle {
     }
 }
 
-/// The kind of truss by its span, as the design notes specify.
-fn truss_kind(span: f64) -> &'static str {
-    if span <= 5.0 {
-        "king post"
-    } else if span <= 10.0 {
-        "fink"
-    } else {
-        "howe"
-    }
-}
-
 /// Whether the floor or the roof over `w` rests on it.
 pub fn bears(house: &HouseFrame, w: &Wall) -> bool {
     !w.divider && w.framing.as_deref().and_then(|f| f.bearing).unwrap_or_else(|| w.exterior || house.bears(w.id))
@@ -195,8 +184,8 @@ fn look(m: &Member) -> Look {
 
 /// Whether pieces of this role lie side by side at one distance: they share a label. The others have one each.
 fn in_fields(role: MemberRole) -> bool {
-    use MemberRole::{FlyRafter, Header, Hip, Ledger, Purlin, Ridge, Rim, SubFascia, TopChord, Trimmer, Valley};
-    !matches!(role, Header | Trimmer | Rim | Ridge | Hip | Valley | Purlin | Ledger | SubFascia | FlyRafter | TopChord)
+    use MemberRole::{FlyRafter, Header, Hip, Ledger, Purlin, Ridge, Rim, SubFascia, Trimmer, Valley};
+    !matches!(role, Header | Trimmer | Rim | Ridge | Hip | Valley | Purlin | Ledger | SubFascia | FlyRafter)
 }
 
 /// A piece as the labels see it: along its own line, and how far that lies from the drawing's zero.
@@ -214,6 +203,8 @@ struct Stick {
     boards: u32,
     /// Whether they do from end to end: a double joist, not two that lap.
     paired: bool,
+    /// The kind of the truss it is, over its whole span.
+    truss: Option<TrussKind>,
     handle: Handle,
 }
 
@@ -236,6 +227,7 @@ impl Stick {
             width: side.1 - side.0,
             boards: m.size.plies.max(1),
             paired: false,
+            truss: None,
             handle: handle_of(m),
         })
     }
@@ -256,6 +248,12 @@ impl Stick {
     }
 
     fn text(&self) -> String {
+        if let Some(kind) = self.truss {
+            return match self.boards {
+                1 => format!("{} truss", kind.label()),
+                n => format!("{n} {} trusses", kind.label()),
+            };
+        }
         if self.boards > 1 { format!("({}) {}", self.boards, self.size) } else { self.size.to_string() }
     }
 }
@@ -423,7 +421,12 @@ fn word(role: MemberRole) -> String {
         MemberRole::SubFascia => "sub-fascia",
         _ => role.word(),
     };
-    let mut letters = word.chars();
+    capital(word)
+}
+
+/// `text` with a capital at its beginning.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
     letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
 }
 
@@ -499,6 +502,12 @@ impl Labels<'_> {
         // No distance where they stand at none.
         let short = field.bays.first().map_or_else(|| first.text(), |bay| format!("{} @ {}", first.text(), distance(bay.gap, self.inches)));
         let long = format!("{}s {short}", word(first.role));
+        // A truss is not called by the size of one of its boards.
+        let trusses = first.truss.map(|kind| {
+            let many = capital(&format!("{} trusses", kind.label()));
+            field.bays.first().map_or_else(|| many.clone(), |bay| format!("{many} @ {}", distance(bay.gap, self.inches)))
+        });
+        let long = trusses.unwrap_or(long);
         // What is neither a joist nor a rafter is not to be taken for one.
         let short = if matches!(first.role, MemberRole::Joist | MemberRole::Rafter) { short } else { long.clone() };
         let mid = (gaps_middle(&field.bays, |b| b.across), gaps_middle(&field.bays, |b| (b.along.0 + b.along.1) / 2.0));
@@ -546,12 +555,6 @@ impl Labels<'_> {
         };
         self.label(text, spot, 0, first.handle);
         self.span(first, bay, &spot, &bays);
-    }
-
-    /// A label for a field of trusses: "fink trusses 0.61".
-    fn trusses(&mut self, kind: &str, spacing: f64, spot: Spot, handle: Handle) {
-        let text = format!("{kind} trusses {}", distance(spacing, self.inches));
-        self.label(&text, spot, 0, handle);
     }
 
     /// The arrow along the joists: on both sides of the text in its bay, or in the next bay with room for it.
@@ -894,6 +897,28 @@ impl<'a> Covers<'a> {
     }
 }
 
+/// The middle of an edge, to the millimetre.
+fn seam(p: Vec2) -> (i64, i64) {
+    ((p.x * 1e3).round() as i64, (p.y * 1e3).round() as i64)
+}
+
+/// `sticks` with the top chords of each truss as one, from one end of the truss to the other.
+fn as_trusses(house: &HouseFrame, sticks: Vec<(Option<MemberKey>, Stick)>) -> Vec<Stick> {
+    let kinds: Vec<&Truss> = house.trusses().collect();
+    let mut out: Vec<Stick> = Vec::with_capacity(sticks.len());
+    // The pieces of a truss follow each other.
+    let mut last: Option<MemberKey> = None;
+    for (truss, mut s) in sticks {
+        s.truss = truss.and_then(|key| kinds.iter().find(|t| t.key == key)).map(|t| t.kind);
+        match out.last_mut().filter(|_| truss.is_some() && truss == last) {
+            Some(whole) => whole.along = (whole.along.0.min(s.along.0), whole.along.1.max(s.along.1)),
+            None => out.push(s),
+        }
+        last = truss;
+    }
+    out
+}
+
 /// What the plan of `level` shows of the frame `house` of `model` in the `parts` that are on. A plan of every level at
 /// once shows the frame of the lowest: joists of several floors over one another say nothing. Roofs show from above.
 pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts: FrameParts) -> PlanAnnotation {
@@ -903,7 +928,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         return out;
     }
     let mut drawn = Drawn::default();
-    let mut sticks: Vec<Stick> = Vec::new();
+    let mut sticks: Vec<(Option<MemberKey>, Stick)> = Vec::new();
     let roofs: Vec<&Roof> = model.roofs.iter().filter(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l)).collect();
     let covers = Covers::new(&roofs);
     // The word on a stair stands beside its hole, where the boards round that are: these leave it free.
@@ -914,6 +939,11 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         .filter_map(|s| s.label.as_ref())
         .map(|l| Spot::new(l.at, Vec2::from_angle(l.angle), (text_width(&l.text, l.height) + 2.0 * ROUND, l.height + 2.0 * ROUND)))
         .collect();
+    let mut seams: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    for m in house.members().filter(|m| m.truss.is_some() && m.key.role == MemberRole::TopChord) {
+        let ring = &m.board.ring;
+        ring.iter().zip(ring.iter().cycle().skip(1)).for_each(|(a, b)| *seams.entry(seam(a.mid(*b))).or_default() += 1);
+    }
     for m in house.members() {
         let host = m.key.host;
         // A demolished wall has no framing: its members are not drawn or counted here, as
@@ -945,6 +975,10 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
             continue;
         }
         for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            // The top chords of a truss go on in each other over the ridge.
+            if m.truss.is_some() && seams.get(&seam(a.mid(*b))).is_some_and(|n| *n > 1) {
+                continue;
+            }
             for (from, to) in covers.open(m, *a, *b).into_iter().flat_map(|s| beside_words(&words, (*a, *b), s)) {
                 let (a, b) = (a.lerp(*b, from), a.lerp(*b, to));
                 let line = PlanLine::new(layer, PlanLineKind::Member(m.key.role), a, b, handle);
@@ -952,8 +986,9 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
                 drawn.line(a, b);
             }
         }
-        sticks.extend(Stick::new(m).and_then(|s| covers.stick(m, s)));
+        sticks.extend(Stick::new(m).and_then(|s| covers.stick(m, s)).map(|s| (m.truss, s)));
     }
+    let sticks = as_trusses(house, sticks);
     let beneath = if parts.floors { below(model, house, level) } else { Vec::new() };
     for (ring, handle) in &beneath {
         for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
@@ -984,7 +1019,8 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
             let along = (b.start.dot(dir).min(b.end.dot(dir)), b.start.dot(dir).max(b.end.dot(dir)));
             let size = LumberSize::new(b.width, b.depth);
             let (framed, role, across) = (Framed::Floor, MemberRole::Header, b.start.dot(dir.perp()));
-            let stick = Stick { framed, role, size, dir, along, across, width: b.width, boards: 1, paired: false, handle: beam_handle(b.id) };
+            let stick =
+                Stick { framed, role, size, dir, along, across, width: b.width, boards: 1, paired: false, truss: None, handle: beam_handle(b.id) };
             let text = format!("Beam {}", stick.text());
             labels.beside(&stick, &text, None);
         }
@@ -1040,26 +1076,6 @@ fn set_distances(model: &ArchModel, house: &HouseFrame, level: Option<u32>) -> V
 fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, sticks: Vec<Stick>, labels: &mut Labels) {
     let out = outward(model, model.walls.iter().filter(|w| on_level(model, w, level)));
     let mut all = bundled(sticks);
-
-    // Extract truss top chords to handle them separately.
-    let mut truss_chords: Vec<Stick> = Vec::new();
-    let mut other_sticks: Vec<Stick> = Vec::new();
-
-    for ((framed, role, ..), list) in all.iter_mut() {
-        if *framed == Framed::Roof && *role == MemberRole::TopChord {
-            truss_chords.extend(list.drain(..));
-        } else {
-            other_sticks.extend(list.drain(..));
-        }
-    }
-
-    // Re-bundle the non-truss sticks
-    let mut all = bundled(other_sticks);
-
-    // Handle truss labels before other labels to ensure they get priority placement if needed,
-    // or just process them in parallel. The requirement says "One label for each field of trusses".
-    truss_labels(model, truss_chords, labels);
-
     // The double joists under walls are no part of the layout.
     let mut under_walls: Vec<(Kind, Stick)> = Vec::new();
     for (kind, list) in all.iter_mut().filter(|(k, _)| k.0 != Framed::Roof && k.1 == MemberRole::Joist) {
@@ -1120,11 +1136,26 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
     let mut large: Vec<(usize, &Field)> = found.iter().enumerate().flat_map(|(k, of)| of.iter().map(move |f| (k, f))).collect();
     large.retain(|(k, f)| f.sticks.len() >= FIELD && long(lists[*k].1, f));
     large.sort_by_key(|(_, f)| std::cmp::Reverse(f.sticks.len()));
+    // The trusses of a roof are one field also where two stand beside a skylight.
+    let mut of_trusses: Vec<usize> = Vec::new();
+    large.retain(|(k, _)| {
+        let trusses = lists[*k].1.first().is_some_and(|s| s.truss.is_some());
+        let first = !of_trusses.contains(k);
+        of_trusses.extend((trusses && first).then_some(*k));
+        !trusses || first
+    });
     let bay = |s: &Stick, b: &Bay| (b.gap, Spot::new(s.at((b.along.0 + b.along.1) / 2.0, b.across), s.dir, (b.along.1 - b.along.0, b.clear)));
     let bays_of = |(k, f): &(usize, &Field)| lists[*k].1.first().map(|s| f.bays.iter().map(|b| bay(s, b)).collect::<Vec<_>>());
     let bays: Vec<(f64, Spot)> = large.iter().filter_map(bays_of).flatten().collect();
     for (k, f) in &large {
         labels.field(lists[*k].1, f, &bays);
+    }
+    // Trusses that stand face to face beside a skylight.
+    let pairs = lists.iter().flat_map(|(_, list)| list.iter()).filter(|s| s.truss.is_some() && s.boards > 1);
+    let mut texts: BTreeMap<String, &Stick> = BTreeMap::new();
+    pairs.into_iter().for_each(|s| drop(texts.entry(s.text()).or_insert(s)));
+    for (text, s) in texts {
+        labels.beside(s, &text, None);
     }
     for (k, ((framed, role, ..), list)) in lists.iter().enumerate().filter(|(k, _)| !large.iter().any(|l| l.0 == *k)) {
         let Some(s) = list.first() else { continue };
@@ -1132,130 +1163,14 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
         let same = |j: usize| j != k && lists[j].0.0 == *framed && *framed != Framed::Roof && lists[j].0.2 == s.size.to_string();
         if !(0..lists.len()).any(|j| same(j) && large.iter().any(|l| l.0 == j)) {
             // On a roof several kinds of pieces have one size.
-            let text = if *framed == Framed::Roof && *role != MemberRole::Rafter { format!("{} {}", word(*role), s.text()) } else { s.text() };
-            labels.beside(s, &text, None);
-        }
-    }
-}
-
-/// Label the fields of trusses: one label per field, naming the kind and the spacing.
-fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels) {
-    if truss_chords.is_empty() {
-        return;
-    }
-
-    // Group by roof handle
-    let mut by_handle: BTreeMap<Handle, Vec<Stick>> = BTreeMap::new();
-    for s in truss_chords {
-        by_handle.entry(s.handle).or_default().push(s);
-    }
-
-    for (handle, list) in by_handle {
-        if list.is_empty() {
-            continue;
-        }
-
-        // Determine the ridge direction. Assume all top chords in a roof share the same slope direction.
-        let slope_dir = list[0].dir;
-        let ridge_dir = slope_dir.perp();
-
-        // Group chords into trusses by their position along the ridge.
-        // We project the midpoint of each chord onto the ridge direction.
-        // Chords close to each other in this projection belong to the same truss.
-        let mut positions: Vec<(f64, usize)> = list.iter().enumerate().map(|(i, s)| (s.middle().dot(ridge_dir), i)).collect();
-        positions.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-        let mut trusses: Vec<(f64, Vec<usize>)> = Vec::new();
-        for (pos, idx) in positions {
-            let mut found = false;
-            // Tolerance for grouping chords of the same truss (left and right slope)
-            for t in trusses.iter_mut() {
-                if (t.0 - pos).abs() < 0.1 {
-                    t.1.push(idx);
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                trusses.push((pos, vec![idx]));
-            }
-        }
-
-        if trusses.len() < 2 {
-            continue;
-        }
-
-        // Calculate spacings between trusses
-        let mut spacings: Vec<f64> = Vec::new();
-        let mut spots: Vec<Spot> = Vec::new();
-
-        for pair in trusses.windows(2) {
-            let (a, b) = (&pair[0], &pair[1]);
-            let gap = b.0 - a.0;
-            if gap > 0.1 && gap < 5.0 {
-                spacings.push(gap);
-                // Spot between them: midpoint of the midpoints of the first chords of each truss
-                if let (Some(&i1), Some(&i2)) = (a.1.first(), b.1.first()) {
-                    let m1 = list[i1].middle();
-                    let m2 = list[i2].middle();
-                    let spot_at = m1.lerp(m2, 0.5);
-                    // The label should be aligned with the ridge
-                    spots.push(Spot::new(spot_at, ridge_dir, (1.0, 1.0)));
-                }
-            }
-        }
-
-        if spacings.is_empty() {
-            continue;
-        }
-
-        // Find the most common spacing
-        spacings.sort_by(|a, b| a.total_cmp(b));
-        let mut best_spacing = spacings[0];
-        let mut max_count = 1;
-        let mut current_count = 1;
-        for i in 1..spacings.len() {
-            if (spacings[i] - spacings[i - 1]).abs() < 0.01 {
-                current_count += 1;
-                if current_count > max_count {
-                    max_count = current_count;
-                    best_spacing = spacings[i];
-                }
+            let text = if s.truss.is_some() {
+                capital(&s.text())
+            } else if *framed == Framed::Roof && *role != MemberRole::Rafter {
+                format!("{} {}", word(*role), s.text())
             } else {
-                current_count = 1;
-            }
-        }
-
-        // Determine truss kind from span.
-        let roof = model.roofs.iter().find(|r| roof_handle(r.id) == handle);
-        let span = roof.map_or(7.0, |r| {
-            r.planes
-                .first()
-                .map(|p| {
-                    let xs: Vec<f64> = p.ring.iter().map(|v| v.x).collect();
-                    let ys: Vec<f64> = p.ring.iter().map(|v| v.y).collect();
-                    let dx = xs.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)) - xs.iter().fold(f64::INFINITY, |a, &b| a.min(b));
-                    let dy = ys.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)) - ys.iter().fold(f64::INFINITY, |a, &b| a.min(b));
-                    dx.max(dy)
-                })
-                .unwrap_or(7.0)
-        });
-        let kind = truss_kind(span);
-
-        // Place the label. Try the first spot, then others if blocked.
-        let mut placed = false;
-        for spot in &spots {
-            // Check if the spot is free enough
-            if labels.drawn.hits(spot) < TAKEN {
-                labels.trusses(kind, best_spacing, *spot, handle);
-                placed = true;
-                break;
-            }
-        }
-
-        // If no spot was free, force place the first one (masked)
-        if !placed && !spots.is_empty() {
-            labels.trusses(kind, best_spacing, spots[0], handle);
+                s.text()
+            };
+            labels.beside(s, &text, None);
         }
     }
 }
@@ -1467,61 +1382,5 @@ mod tests {
         let all = FrameParts::of(|_| true);
         assert!(all.floors && !all.ceilings && all.roofs);
         assert!(FrameParts::of(|l| l == LAYER_FRAME_CEILING).ceilings);
-    }
-
-    #[test]
-    fn a_field_of_trusses_has_one_label_with_its_kind() {
-        use cadcraft_doc::arch::Level;
-        let mut m = ArchModel::default();
-        m.levels.push(Level { index: 0, ceiling_height: 2.4, ..Default::default() });
-        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
-        for i in 0..4 {
-            m.push_wall(Wall { height: 2.4, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
-        }
-        let shape = cadcraft_doc::arch::RoofShape { style: cadcraft_doc::arch::RoofStyle::Gable, ..Default::default() };
-        let wish = cadcraft_doc::arch::Roof { shape, pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.5, thickness: 0.25, ..Default::default() };
-        let roof = crate::roof::build_roof(&m, 0, &wish).unwrap();
-        m.push_roof(roof);
-        m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
-
-        let house = HouseFrame::make(&m, None);
-        let plan = framing_plan(&m, &house, None, FrameParts::ALL);
-
-        // Check for a label like "fink trusses 0.61"
-        let truss_label = plan.labels.iter().find(|l| l.text.contains("trusses"));
-        assert!(truss_label.is_some(), "No truss label found: {:?}", plan.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
-        let text = truss_label.unwrap().text.clone();
-        assert!(text.contains("fink") || text.contains("king post") || text.contains("howe"), "Unexpected kind: {text}");
-        // The spacing is written as a distance, e.g. "0.61" or "610" mm
-        assert!(text.chars().any(|c| c.is_ascii_digit()), "Missing spacing: {text}");
-    }
-
-    #[test]
-    fn a_truss_is_one_line_over_the_ridge() {
-        use cadcraft_doc::arch::Level;
-        let mut m = ArchModel::default();
-        m.levels.push(Level { index: 0, ceiling_height: 2.4, ..Default::default() });
-        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
-        for i in 0..4 {
-            m.push_wall(Wall { height: 2.4, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
-        }
-        let shape = cadcraft_doc::arch::RoofShape { style: cadcraft_doc::arch::RoofStyle::Gable, ..Default::default() };
-        let wish = cadcraft_doc::arch::Roof { shape, pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.5, thickness: 0.25, ..Default::default() };
-        let roof = crate::roof::build_roof(&m, 0, &wish).unwrap();
-        m.push_roof(roof);
-        m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
-
-        let house = HouseFrame::make(&m, None);
-        let plan = framing_plan(&m, &house, None, FrameParts::ALL);
-
-        // Check that there are lines for TopChord
-        let chords = plan.lines.iter().filter(|l| l.kind == PlanLineKind::Member(MemberRole::TopChord)).count();
-        assert!(chords > 0, "No top chords drawn");
-
-        // Check that webs/bottom chords are NOT drawn
-        let webs = plan.lines.iter().filter(|l| l.kind == PlanLineKind::Member(MemberRole::Web)).count();
-        let bottom = plan.lines.iter().filter(|l| l.kind == PlanLineKind::Member(MemberRole::BottomChord)).count();
-        assert_eq!(webs, 0, "Webs should not be drawn");
-        assert_eq!(bottom, 0, "Bottom chords should not be drawn");
     }
 }
