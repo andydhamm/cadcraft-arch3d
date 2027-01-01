@@ -1196,6 +1196,33 @@
 	Export Table	导出表格
 	A variable name starts with a letter and has only letters, digits and _	变量名必须以字母开头，且只能包含字母、数字和下划线
 	External References	外部参照
+	No drawing is open	没有打开的图形
+	Search the project	搜索项目
+	Floors	楼层
+	Elevations and Sections	立面图和剖面图
+	Cameras	相机
+	Sheets	图纸
+	Schedules	明细表
+	Framing Drawings	框架图
+	Saved Views	已保存的视图
+	Pinned	已固定
+	elevation	立面
+	section	剖面
+	interior	室内立面
+	orbit	环绕
+	full	人视
+	overview	鸟瞰
+	door	门
+	window	窗
+	cabinet	橱柜
+	room	房间
+	electrical	电气
+	fixture	洁具
+	sheet	图纸
+	legend	图例
+	material	材料
+	demolition	拆除
+	framing	框架
 	Variables	变量
 	Settings...	设置...
 	Set Current Viewport	设置当前视口
