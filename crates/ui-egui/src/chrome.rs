@@ -1202,6 +1202,9 @@ mod tests {
     #[test]
     fn the_layout_tabs_have_the_names_of_the_list() {
         let mut session = cadcraft_engine::Session::new();
+        if let Ok(doc) = session.doc_mut() {
+            doc.layouts.clear();
+        }
         let first = session.execute("layout.new", &json!({})).expect("the first layout")["name"].as_str().expect("a name").to_string();
         let second = session.execute("layout.new", &json!({})).expect("the second layout")["name"].as_str().expect("a name").to_string();
         if let Ok(doc) = session.doc_mut() {

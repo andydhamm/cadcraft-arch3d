@@ -289,13 +289,19 @@ pub fn toggle_view(session: &mut Session, tools: &mut ElectricalTools) -> Result
 pub fn level_choices(model: &ArchModel) -> Vec<(String, Value)> {
     let mut rows = vec![("All levels".to_string(), json!("all"))];
     let d = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
-    let names: Vec<String> = cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Floors)
+    let listed: Vec<String> = cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Floors)
         .into_iter()
         .map(|item| item.key.to_string())
         .rev()
         .filter(|name| !name.is_empty())
         .collect();
-    for label in names {
+    if listed.is_empty() {
+        let mut levels: Vec<&cadcraft_doc::arch::Level> = model.levels.iter().filter(|l| !l.name.is_empty()).collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then_with(|| a.index.cmp(&b.index)));
+        rows.extend(levels.into_iter().map(|l| (l.name.clone(), json!(l.index))));
+        return rows;
+    }
+    for label in listed {
         if let Some(level) = model.levels.iter().find(|l| l.name == label) {
             rows.push((label, json!(level.index)));
         }

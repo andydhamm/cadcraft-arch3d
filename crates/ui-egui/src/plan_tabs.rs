@@ -586,19 +586,19 @@ mod tests {
     #[test]
     fn the_plus_menu_offers_the_closed_views_of_the_list() {
         let mut app = app_with(&[]);
-        for name in ["Working", "Floor Plan", "Roof Plan", "Framing Plan", "Kitchen & Bath"] {
+        for name in ["Plan One", "Plan Two", "Framing One", "Plan Three", "Plan Four"] {
             app.run("planview", json!({ "name": name })).unwrap();
         }
         {
             let d = app.session.doc_mut().unwrap();
-            if let Some(view) = d.arch.plan_view_mut("Framing Plan") {
+            if let Some(view) = d.arch.plan_view_mut("Framing One") {
                 view.kind = cadcraft_doc::arch::PlanKind::Framing;
             }
             d.arch.plan_views.rotate_left(1);
         }
-        app.run("planview.open", json!({ "name": "Working" })).unwrap();
-        app.run("planview.edit", json!({ "name": "Roof Plan", "rename": "Roof" })).unwrap();
-        app.run("planview.delete", json!({ "name": "Kitchen & Bath" })).unwrap();
+        app.run("planview.open", json!({ "name": "Plan One" })).unwrap();
+        app.run("planview.edit", json!({ "name": "Plan Two", "rename": "Renamed Plan" })).unwrap();
+        app.run("planview.delete", json!({ "name": "Plan Four" })).unwrap();
 
         let d = app.session.doc().unwrap();
         let open = &d.arch.open_plan_views;
@@ -608,7 +608,11 @@ mod tests {
             .filter(|name| !open.iter().any(|o| o.eq_ignore_ascii_case(name)))
             .collect::<Vec<_>>();
         assert_eq!(closed_plan_views(d, open), listed);
-        assert!(closed_plan_views(d, open).contains(&"Framing Plan".to_string()));
-        assert!(!closed_plan_views(d, open).iter().any(|n| n == "Working" || n == "Roof"));
+        let closed = closed_plan_views(d, open);
+        assert!(closed.contains(&"Framing One".to_string()));
+        assert!(closed.contains(&"Plan Three".to_string()));
+        assert!(closed.contains(&"Renamed Plan".to_string()));
+        assert!(!closed.iter().any(|n| n == "Plan One"));
+        assert!(!closed.iter().any(|n| n == "Plan Four"));
     }
 }
