@@ -22,6 +22,8 @@
 //! `shaders/pt/bsdf.wgsl` does, the same for sun, lamps and sky.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
@@ -200,6 +202,15 @@ pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions,
     solver.run(threads)
 }
 
+/// What a step of a [`GridJob`] finished: one room's grid after one pass, the rooms' joining
+/// (computed once the traces are in), or the end.
+#[derive(Clone, Debug)]
+pub(crate) enum GridParcel {
+    Room(usize, u32, RoomGrid),
+    Shape(Vec<Vec<usize>>),
+    Done,
+}
+
 /// A hash of what of `scene` the grids depend on: the geometry, what every material sends back and lets
 /// through, the rooms, the exits and the lamps with all that says where they shine. The look, the camera and
 /// notes do not change it.
@@ -247,8 +258,7 @@ pub fn light_key(lighting: &Lighting) -> u64 {
 /// The direct light (sun, moon, lamps, shadows through glass) at `point` facing `normal`, with
 /// the ray count it cost. The solver's own `direct`, without solving any grid.
 pub fn direct_light(scene: &Scene3d, lighting: &Lighting, point: Vec3, normal: Vec3) -> ([f64; 3], u64) {
-    let options = ProbeOptions::default();
-    let solver = Solver::parts(scene, lighting, &options);
+    let solver = Solver::parts(Arc::new(scene.clone()), Arc::new(lighting.clone()), ProbeOptions::default());
     solver.direct(point, normal)
 }
 
@@ -776,14 +786,14 @@ struct ProbeTrace {
     sun: [[f64; 3]; 6],
 }
 
-struct Solver<'a> {
-    scene: &'a Scene3d,
+struct Solver {
+    scene: Arc<Scene3d>,
     field: Field,
     materials: Vec<GpuMaterial>,
     /// Per mesh, the part of the light from all round that its material sends back ([`reflectances`]).
     reflectance: Vec<[f64; 3]>,
-    lighting: &'a Lighting,
-    options: &'a ProbeOptions,
+    lighting: Arc<Lighting>,
+    options: ProbeOptions,
     grids: Vec<RoomGrid>,
     directions: Vec<Vec3>,
     directionals: Vec<Directional>,
@@ -797,23 +807,22 @@ struct Solver<'a> {
     env_ok: bool,
 }
 
-impl<'a> Solver<'a> {
+impl Solver {
     /// The solver without its grids: field, materials, directionals and lamps. [`build`] adds
     /// the grids and their exits; [`direct_light`] uses this alone.
-    fn parts(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Solver<'a> {
-        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect();
+    fn parts(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions) -> Solver {
+        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(&scene, &m.material)).collect();
         Solver {
-            scene,
+            field: Trees::default().over(&scene, &Copies::of(&scene, WORTH_SHARING)),
             reflectance: reflectances(&materials),
-            field: Trees::default().over(scene, &Copies::of(scene, WORTH_SHARING)),
             materials,
-            lighting,
+            lighting: lighting.clone(),
             options,
             grids: Vec::new(),
             exits: Vec::new(),
             patches: Vec::new(),
             directions: sphere_directions(),
-            directionals: directionals(lighting),
+            directionals: directionals(&lighting),
             lamps: scene
                 .lights
                 .iter()
@@ -824,14 +833,19 @@ impl<'a> Solver<'a> {
                 })
                 .collect(),
             env_ok: lighting.environment.as_deref().is_none_or(|e| e.is_valid()),
+            scene,
         }
     }
 
-    fn build(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Option<Solver<'a>> {
+    fn build(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions) -> Option<Solver> {
+        Self::build_arc(Arc::new(scene.clone()), Arc::new(lighting.clone()), options.clone())
+    }
+
+    fn build_arc(scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions) -> Option<Solver> {
         let mut grids: Vec<RoomGrid> = Vec::new();
-        for room in room_ids(scene) {
+        for room in room_ids(&scene) {
             let spaces: Vec<Space> = scene.spaces.iter().filter(|s| s.room == room).cloned().collect();
-            let floor = floor_top(scene, &spaces);
+            let floor = floor_top(&scene, &spaces);
             if let Some(grid) = room_grid(&spaces, floor) {
                 grids.push(grid);
             }
@@ -839,7 +853,7 @@ impl<'a> Solver<'a> {
         if grids.is_empty() {
             return None;
         }
-        let mut solver = Self::parts(scene, lighting, options);
+        let mut solver = Self::parts(scene.clone(), lighting.clone(), options.clone());
         solver.grids = grids;
         for exit in &scene.exits {
             if !exit.corner.iter().chain(&exit.along).chain(&exit.up).all(|v| v.is_finite()) {
@@ -1170,7 +1184,7 @@ impl<'a> Solver<'a> {
             if c <= 0.0 {
                 continue;
             }
-            let radiance = sky_radiance(self.lighting, d, self.env_ok);
+            let radiance = sky_radiance(&self.lighting, d, self.env_ok);
             for k in 0..3 {
                 out[k] += radiance[k] * c * 4.0 * std::f64::consts::PI / DIRECTIONS as f64;
             }
@@ -1260,7 +1274,7 @@ impl<'a> Solver<'a> {
                     rays += counted;
                     match traced {
                         Traced::Escape { weight } => {
-                            let radiance = sky_radiance(self.lighting, dir, self.env_ok);
+                            let radiance = sky_radiance(&self.lighting, dir, self.env_ok);
                             trace.raster.push((
                                 dir,
                                 solid,
@@ -1390,6 +1404,216 @@ impl<'a> Solver<'a> {
         }
         (current, rays)
     }
+}
+
+/// One probe grid solve beside the window: the same work as [`Solver::run`], but a step at a time.
+/// The smallest step is one probe's trace; a pass is worked out one room at a time, and each room's
+/// pass is sent as its own parcel. The finished grids are the same numbers as `solve_grids` to the
+/// bit: a pass reads only the traces and the pass before it, whatever the order of the steps.
+pub(crate) struct GridJob {
+    scene: Arc<Scene3d>,
+    lighting: Arc<Lighting>,
+    options: ProbeOptions,
+    /// Bumped when the scene this job was begun for is no longer the one asked for.
+    generation: Arc<AtomicUsize>,
+    own: usize,
+    /// Test hook: panic on the first step, as a thread that dies mid-solve.
+    pub(crate) panic_next: bool,
+    state: Option<GridState>,
+}
+
+struct GridState {
+    solver: Solver,
+    phase: GridPhase,
+    traces: Vec<Vec<Option<ProbeTrace>>>,
+    jobs: Vec<(usize, usize, Vec3)>,
+    next_job: usize,
+    /// The pass before the one being worked out.
+    current: Vec<RoomGrid>,
+    /// The pass being worked out, one room at a time.
+    next: Vec<RoomGrid>,
+    pass: u32,
+    room: usize,
+    probe: usize,
+    rays: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GridPhase {
+    Trace,
+    Pass,
+}
+
+impl GridJob {
+    pub(crate) fn new(
+        scene: Arc<Scene3d>,
+        lighting: Arc<Lighting>,
+        options: ProbeOptions,
+        generation: Arc<AtomicUsize>,
+        own: usize,
+    ) -> Self {
+        GridJob { scene, lighting, options, generation, own, panic_next: false, state: None }
+    }
+
+    /// Whether a newer job has taken this one's place.
+    fn stale(&self) -> bool {
+        self.generation.load(Ordering::Relaxed) != self.own
+    }
+
+    /// Do one step: what finished, and whether there is more. One probe's trace, or one probe's
+    /// faces, is the most a step does.
+    pub(crate) fn step(&mut self) -> (Option<GridParcel>, bool) {
+        if self.stale() {
+            return (None, false);
+        }
+        if self.panic_next {
+            self.panic_next = false;
+            panic!("a grids thread died mid-solve (test hook)");
+        }
+        if self.state.is_none() {
+            let Some(mut solver) = Solver::build_arc(self.scene.clone(), self.lighting.clone(), self.options.clone()) else {
+                return (Some(GridParcel::Done), false);
+            };
+            if self.options.hit_light.is_none() {
+                let (patches, rays) = solver.patches();
+                solver.patches = patches;
+                let jobs: Vec<(usize, usize, Vec3)> = solver
+                    .grids
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(g, grid)| grid.usable.iter().enumerate().filter(|(_, u)| **u).map(move |(i, _)| (g, i, grid.centre(i))))
+                    .collect();
+                let traces: Vec<Vec<Option<ProbeTrace>>> = solver.grids.iter().map(|g| vec![None; g.usable.len()]).collect();
+                self.state = Some(GridState {
+                    solver,
+                    phase: GridPhase::Trace,
+                    traces,
+                    jobs,
+                    next_job: 0,
+                    current: Vec::new(),
+                    next: Vec::new(),
+                    pass: 0,
+                    room: 0,
+                    probe: 0,
+                    rays,
+                });
+            } else {
+                let jobs: Vec<(usize, usize, Vec3)> = solver
+                    .grids
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(g, grid)| grid.usable.iter().enumerate().filter(|(_, u)| **u).map(move |(i, _)| (g, i, grid.centre(i))))
+                    .collect();
+                let traces: Vec<Vec<Option<ProbeTrace>>> = solver.grids.iter().map(|g| vec![None; g.usable.len()]).collect();
+                self.state = Some(GridState {
+                    solver,
+                    phase: GridPhase::Trace,
+                    traces,
+                    jobs,
+                    next_job: 0,
+                    current: Vec::new(),
+                    next: Vec::new(),
+                    pass: 0,
+                    room: 0,
+                    probe: 0,
+                    rays: 0,
+                });
+            }
+            return (None, true);
+        }
+        let Some(state) = &mut self.state else { return (None, false) };
+        match state.phase {
+            GridPhase::Trace => {
+                let Some(&(grid_index, i, centre)) = state.jobs.get(state.next_job) else {
+                    // All traces in: tell who is joined to whom, then pass 0.
+                    let shape = joining(&state.traces);
+                    state.next = state.solver.grids.clone();
+                    state.phase = GridPhase::Pass;
+                    return (Some(GridParcel::Shape(shape)), true);
+                };
+                state.next_job += 1;
+                let (trace, rays) = state.solver.trace_probe(grid_index, centre);
+                state.rays += rays;
+                if let Some(slot) = state.traces.get_mut(grid_index).and_then(|v| v.get_mut(i)) {
+                    *slot = Some(trace);
+                }
+                (None, true)
+            }
+            GridPhase::Pass => {
+                if state.room >= state.solver.grids.len() {
+                    // The pass is complete: on to the next, or done, as `run` does.
+                    let settled = state.pass > 0 && state.current.iter().zip(&state.next).all(|(a, b)| a.settled(b));
+                    if settled || state.pass >= state.solver.options.bounces {
+                        return (Some(GridParcel::Done), false);
+                    }
+                    state.current = std::mem::replace(&mut state.next, state.solver.grids.clone());
+                    state.pass += 1;
+                    state.room = 0;
+                    state.probe = 0;
+                    return (None, true);
+                }
+                // The next usable probe of this room.
+                while state.probe < state.solver.grids[state.room].usable.len() && !state.solver.grids[state.room].usable[state.probe] {
+                    state.probe += 1;
+                }
+                if state.probe >= state.solver.grids[state.room].usable.len() {
+                    state.next[state.room].fill();
+                    let parcel = GridParcel::Room(state.room, state.pass, state.next[state.room].clone());
+                    state.room += 1;
+                    state.probe = 0;
+                    return (Some(parcel), true);
+                }
+                let i = state.probe;
+                state.probe += 1;
+                let prev: Option<&[RoomGrid]> = (state.pass > 0).then(|| &state.current[..]);
+                let faces = state.traces[state.room][i]
+                    .as_ref()
+                    .map_or([[0.0; 3]; 6], |t| state.solver.faces_from_trace(t, prev));
+                state.next[state.room].faces[i] = faces;
+                (None, true)
+            }
+        }
+    }
+}
+
+/// The rooms joined by a hit: probe traces of one room that meet a surface of another. Rooms in
+/// one group must show a pass together; groups are independent.
+fn joining(traces: &[Vec<Option<ProbeTrace>>]) -> Vec<Vec<usize>> {
+    let mut parent: Vec<usize> = (0..traces.len()).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    for (g, probes) in traces.iter().enumerate() {
+        for trace in probes.iter().flatten() {
+            let mut link = |h: Option<usize>| {
+                if let Some(h) = h.filter(|h| *h != g && *h < traces.len()) {
+                    let (a, b) = (find(&mut parent, g), find(&mut parent, h));
+                    if a != b {
+                        parent[a] = b;
+                    }
+                }
+            };
+            trace.sphere.iter().for_each(|(_, hit)| link(hit.room));
+            trace.raster.iter().for_each(|(_, _, light)| {
+                if let RasterLight::Surface(hit) = light {
+                    link(hit.room);
+                }
+            });
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for x in 0..traces.len() {
+        let root = find(&mut parent, x);
+        match groups.iter_mut().find(|g| find(&mut parent, g[0]) == root) {
+            Some(g) => g.push(x),
+            None => groups.push(vec![x]),
+        }
+    }
+    groups
 }
 
 /// The sun and the moon as the path tracer's frame takes them: the sun when it is on, above the
@@ -1891,6 +2115,83 @@ mod tests {
             let scene = cupboard(open);
             let solver = Solver::build(&scene, &lighting, &options).unwrap();
             assert_eq!(solver.grids[0].usable.iter().filter(|u| **u).count(), want, "open: {open}");
+        }
+    }
+
+    /// The grids worked out one probe at a time are the same numbers as `solve_grids` to the bit,
+    /// whatever the steps: a pass reads only the traces and the pass before it.
+    #[test]
+    fn incremental_grids_match_solve_grids_to_the_bit() {
+        let quad = |a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]| -> Vec<[f32; 3]> {
+            [a, b, c, d].map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).to_vec()
+        };
+        let faces: [([f64; 3], [f64; 3], [f64; 3], [f64; 3]); 6] = [
+            ([-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]),
+            ([-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, -1.0, 1.0]),
+            ([-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, -1.0, -1.0]),
+            ([1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0], [1.0, -1.0, 1.0]),
+            ([-1.0, 1.0, -1.0], [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0]),
+            ([-1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [-1.0, 1.0, 1.0], [-1.0, -1.0, 1.0]),
+        ];
+        let mut meshes = Vec::new();
+        for (i, (a, b, c, d)) in faces.iter().enumerate() {
+            let mut m = cadcraft_arch3d::Mesh::new("energy", ArchId(i as u32));
+            m.positions = quad(*a, *b, *c, *d).into();
+            m.indices = vec![0, 1, 2, 0, 2, 3].into();
+            meshes.push(m);
+        }
+        let ring = vec![Vec2::new(-1.1, -1.1), Vec2::new(1.1, -1.1), Vec2::new(1.1, 1.1), Vec2::new(-1.1, 1.1)];
+        let space = Space::new(ArchId(0), &[&ring[..]], -1.1, [0.0, 0.0, 1.1]).unwrap();
+        let scene = Scene3d {
+            meshes,
+            spaces: vec![space],
+            materials: BTreeMap::from([("energy".to_string(), MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], ..Default::default() })]),
+            ..Default::default()
+        };
+        let hook = |albedo: [f64; 3]| {
+            let direct = albedo.map(|a| std::f64::consts::PI / a);
+            (direct, albedo)
+        };
+        let lighting = Lighting { sun: None, ..Lighting::default() };
+        let options = ProbeOptions { bounces: 4, threads: 1, hit_light: Some(hook) };
+        let (want, _) = solve_grids(&scene, &lighting, &options, 1);
+        assert!(!want.is_empty(), "the box has a grid");
+        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0);
+        let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
+        let (mut steps, mut parcels, mut shaped) = (0, 0, false);
+        loop {
+            let (parcel, more) = job.step();
+            steps += 1;
+            assert!(steps < 10_000, "the job never ends");
+            match parcel {
+                Some(GridParcel::Shape(_)) => {
+                    shaped = true;
+                    parcels += 1;
+                }
+                Some(GridParcel::Room(room, pass, grid)) => {
+                    parcels += 1;
+                    if let Some(slot) = got.iter_mut().find(|(r, _, _)| *r == room) {
+                        assert!(pass > slot.1, "a room's passes come in order");
+                        *slot = (room, pass, grid);
+                    } else {
+                        got.push((room, pass, grid));
+                    }
+                }
+                Some(GridParcel::Done) => break,
+                None => {}
+            }
+            assert!(more, "more was said false before the end");
+        }
+        assert!(shaped, "the joining of the rooms was told");
+        assert!(steps > parcels, "most steps trace a probe and send nothing");
+        got.sort_by_key(|(room, _, _)| *room);
+        assert_eq!(got.len(), want.len());
+        for ((_, _, grid), want) in got.iter().zip(&want) {
+            assert_eq!(
+                (grid.room, grid.min, grid.cell, grid.counts, grid.usable.clone()),
+                (want.room, want.min, want.cell, want.counts, want.usable.clone())
+            );
+            assert_eq!(grid.faces, want.faces, "room {}: the incremental faces differ", grid.room.0);
         }
     }
 
