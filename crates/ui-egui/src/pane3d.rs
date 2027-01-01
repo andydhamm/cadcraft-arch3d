@@ -5227,6 +5227,73 @@ pub(crate) mod tests {
         }
     }
 
+    /// C3R numbers, release only: `CADCRAFT_C3R_MEASURE=1 cargo test --release -p
+    /// cadcraft-ui-egui --lib c3r_numbers_measure -- --nocapture`. The modern house
+    /// until its light is there, and the kitchen's longest frame without threads,
+    /// with and without grids.
+    #[test]
+    fn c3r_numbers_measure() {
+        if std::env::var_os("CADCRAFT_C3R_MEASURE").is_none() {
+            return;
+        }
+        let Some((device, queue)) = test_device() else { return };
+        let load = |names: &[&str]| {
+            let mut session = Session::empty();
+            session.new_drawing(true);
+            for name in names {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+                let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for step in steps.as_array().unwrap() {
+                    let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                    if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                        continue;
+                    }
+                    let _ = session.execute(cmd, params);
+                }
+            }
+            session.state().expect("session state").doc.arch.clone()
+        };
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v[v.len() / 2]
+        };
+        let modern = load(&["modern/house", "modern/day"]);
+        let mut until = Vec::new();
+        for _ in 0..5 {
+            let mut rig = Rig::new(device.clone(), queue.clone(), SMALL);
+            let mut pane = slow_pane(true);
+            let start = std::time::Instant::now();
+            step(&mut pane, &mut rig, (1, 1), &modern);
+            while pane.loading().is_some() {
+                step(&mut pane, &mut rig, (1, 1), &modern);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            until.push(start.elapsed().as_secs_f64());
+        }
+        eprintln!("C3R modern until light (threads) median {:.3}s", median(until));
+        let kitchen = load(&["kitchen/kitchen"]);
+        let worst = |bounce: bool| {
+            let mut m = kitchen.clone();
+            m.look.bounce_light = bounce;
+            let mut worsts = Vec::new();
+            for _ in 0..5 {
+                let mut rig = Rig::new(device.clone(), queue.clone(), SMALL);
+                let mut pane = slow_pane(false);
+                step(&mut pane, &mut rig, (1, 1), &m);
+                let mut worst = 0.0f64;
+                while pane.loading().is_some() {
+                    let start = std::time::Instant::now();
+                    step(&mut pane, &mut rig, (1, 1), &m);
+                    worst = worst.max(start.elapsed().as_secs_f64());
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                worsts.push(worst);
+            }
+            median(worsts)
+        };
+        eprintln!("C3R kitchen longest frame without threads, with grids median {:.3}s; without grids median {:.3}s", worst(true), worst(false));
+    }
+
     /// An edit takes back what nobody has begun: what waits in the queue is what the house needs now, once.
     #[test]
     fn orders_of_earlier_edits_do_not_pile_up() {

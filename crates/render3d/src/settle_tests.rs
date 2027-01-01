@@ -564,18 +564,19 @@ fn a_sky_that_changes_with_every_frame() {
     }
 }
 
-/// A thread that fails every time is not begun again for ever: the scene is drawn at once.
+/// A thread that fails every time is not begun again for ever: the scene is drawn at once,
+/// and its grids start on that whole scene too.
 #[test]
 fn work_that_always_fails_is_given_up() {
     let scene = Arc::new(Scene3d::build(&house()));
     let l = under_a_sky(1.0);
     let Some(mut off) = beside(false) else { return };
-    let mut whole = 0;
     for _ in 0..10 {
         off.lose_a_thread(Kind::Slabs);
-        whole += usize::from(frame(&mut off, &scene, 1, &l, Style::ShadedEdges).1);
+        let got = ends(&mut off, &scene, 1, &l, Style::ShadedEdges).expect("it never ends");
+        assert_eq!(got, drawn(&mut renderer().unwrap(), &scene, 1, &l, Style::ShadedEdges));
     }
-    assert!(whole >= 9 && off.jobs() == 0, "{whole} of 10 frames are whole");
+    assert!(off.jobs() == 0, "{} jobs left", off.jobs());
 }
 
 /// Whatever work fails, every time it is tried: it is tried once for a drawing, told once, and the pictures are right. In
