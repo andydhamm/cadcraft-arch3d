@@ -58,9 +58,9 @@ fn rows(s: &Session) -> Vec<Value> {
 }
 
 /// The row of the project browser of one item.
-fn row_json(item: &cadcraft_doc::arch::project::Item) -> Value {
+fn row_json(item: &cadcraft_doc::arch::project::ProjectItem) -> Value {
     json!({
-        "item": item.item,
+        "item": item.item.as_str(),
         "group": item.group,
         "kind": item.kind,
         "name": item.name,
@@ -78,7 +78,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
     let space: Space = s.layout_space();
     let listed = cadcraft_doc::arch::project::project_items(&d, &space);
     let items: Vec<Value> = listed.iter().map(row_json).collect();
-    let groups: Vec<Value> = listed.groups().iter().map(|g| json!({"group": g.group, "name": g.name, "count": g.count})).collect();
+    let groups = group_rows(&listed);
     Ok(json!({"items": items, "groups": groups}))
 }
 
@@ -105,7 +105,7 @@ pub(super) fn item_param(cmd: &str, d: &Drawing, p: &Value) -> Result<ProjectRef
 /// Whether the project browser holds `item`.
 fn present(d: &Drawing, item: &ProjectRef) -> bool {
     let space: Space = Space::Model;
-    cadcraft_doc::arch::project::project_items(d, &space).iter().any(|i| i.item == item.item)
+    cadcraft_doc::arch::project::project_items(d, &space).iter().any(|i| i.item.as_str() == item.item)
 }
 
 /// The row of the project browser of `item`, as the other project commands report it.
@@ -117,6 +117,29 @@ pub(super) fn row_of(s: &Session, item: &ProjectRef) -> Value {
         .map(row_json)
         .find(|row| row.get("item").and_then(Value::as_str) == Some(item.as_str()))
         .unwrap_or_else(|| json!({"item": item.as_str()}))
+}
+
+const GROUP_ROWS: [(&str, &str); 9] = [
+    ("floors", "Floors"),
+    ("plans", "Plan Views"),
+    ("framing", "Framing Plans"),
+    ("views", "Views"),
+    ("cameras", "Cameras"),
+    ("sheets", "Sheets"),
+    ("layouts", "Layouts"),
+    ("schedules", "Schedules"),
+    ("savedViews", "Saved Views"),
+];
+
+/// The group summary for `items`: every group, in the project browser's order, with its count.
+fn group_rows(items: &[cadcraft_doc::arch::project::ProjectItem]) -> Vec<Value> {
+    let mut counts = [0_usize; GROUP_ROWS.len()];
+    for item in items {
+        if let Some(at) = GROUP_ROWS.iter().position(|(group, _)| item.group == *group) {
+            counts[at] += 1;
+        }
+    }
+    GROUP_ROWS.iter().zip(counts).map(|((group, name), count)| json!({"group": group, "name": name, "count": count})).collect()
 }
 
 #[cfg(test)]
@@ -135,7 +158,7 @@ mod tests {
     }
 
     /// The names the project browser lists under one item prefix, in its order.
-    fn listed(s: &Session, prefix: &str) -> Vec<String> {
+    fn listed(s: &mut Session, prefix: &str) -> Vec<String> {
         s.execute("project.list", &json!({})).unwrap()["items"]
             .as_array()
             .unwrap()
@@ -146,7 +169,7 @@ mod tests {
     }
 
     /// The names a group's own list command gives, in its order.
-    fn own(s: &Session, cmd: &str) -> Vec<String> {
+    fn own(s: &mut Session, cmd: &str) -> Vec<String> {
         let r = s.execute(cmd, &json!({})).unwrap();
         let key = match cmd {
             "planview.list" => "planViews",
@@ -175,9 +198,9 @@ mod tests {
             .filter(|r| r["item"].as_str().is_some_and(|i| i.starts_with("plan:")))
             .map(|r| r["name"].as_str().unwrap_or_default().to_string())
             .collect();
-        assert_eq!(plans, own(&s, "planview.list"), "the plan views are the same, in the same order");
-        assert_eq!(listed(&s, "sheet:"), own(&s, "sheet.list"), "the sheets are the same, in the same order");
-        assert_eq!(listed(&s, "camera:"), own(&s, "camera.list"), "the cameras are the same, in the same order");
+        assert_eq!(plans, own(&mut s, "planview.list"), "the plan views are the same, in the same order");
+        assert_eq!(listed(&mut s, "sheet:"), own(&mut s, "sheet.list"), "the sheets are the same, in the same order");
+        assert_eq!(listed(&mut s, "camera:"), own(&mut s, "camera.list"), "the cameras are the same, in the same order");
     }
 
     /// A change to the drawing is a change in the list: a plan view, a camera and a sheet join it,
@@ -185,22 +208,22 @@ mod tests {
     #[test]
     fn the_list_follows_every_change() {
         let mut s = house();
-        let before = listed(&s, "plan:");
+        let before = listed(&mut s, "plan:");
         s.execute("planview", &json!({"name": "My Plan", "open": false})).unwrap();
-        assert_eq!(listed(&s, "plan:").len(), before.len() + 1);
-        assert!(listed(&s, "plan:").contains(&"My Plan".to_string()));
+        assert_eq!(listed(&mut s, "plan:").len(), before.len() + 1);
+        assert!(listed(&mut s, "plan:").contains(&"My Plan".to_string()));
         s.execute("planview.delete", &json!({"name": "My Plan"})).unwrap();
-        assert_eq!(listed(&s, "plan:"), before, "a deleted plan view leaves the list");
+        assert_eq!(listed(&mut s, "plan:"), before, "a deleted plan view leaves the list");
 
         s.execute("camera", &json!({"name": "Side", "kind": "orbit", "azimuth": 30.0})).unwrap();
-        assert!(listed(&s, "camera:").contains(&"Side".to_string()));
+        assert!(listed(&mut s, "camera:").contains(&"Side".to_string()));
         s.execute("camera.delete", &json!({"name": "Side"})).unwrap();
-        assert!(!listed(&s, "camera:").contains(&"Side".to_string()));
+        assert!(!listed(&mut s, "camera:").contains(&"Side".to_string()));
 
         s.execute("sheet", &json!({"name": "A-1", "views": [{"view": "Floor Plan", "scale": 100}]})).unwrap();
-        assert!(listed(&s, "sheet:").contains(&"A-1".to_string()));
+        assert!(listed(&mut s, "sheet:").contains(&"A-1".to_string()));
         s.execute("sheet.delete", &json!({"name": "A-1"})).unwrap();
-        assert!(!listed(&s, "sheet:").contains(&"A-1".to_string()));
+        assert!(!listed(&mut s, "sheet:").contains(&"A-1".to_string()));
 
         // The groups are all there whatever the drawing holds, counts included.
         let g = s.execute("project.list", &json!({})).unwrap()["groups"].as_array().unwrap().clone();
@@ -215,7 +238,7 @@ mod tests {
         let mut s = house();
         s.execute("sheet", &json!({"name": "Plans", "views": [{"view": "Floor Plan", "scale": 100}]})).unwrap();
         s.execute("planview.open", &json!({"name": "Floor Plan"})).unwrap();
-        let row = |s: &Session, item: &str| {
+        let row = |s: &mut Session, item: &str| {
             s.execute("project.list", &json!({})).unwrap()["items"]
                 .as_array()
                 .unwrap()
@@ -224,11 +247,11 @@ mod tests {
                 .cloned()
                 .unwrap_or_else(|| panic!("no row for {item}"))
         };
-        assert!(row(&s, "plan:Floor Plan")["active"].as_bool().unwrap(), "the open plan view is active");
-        assert!(!row(&s, "sheet:Plans")["open"].as_bool().unwrap(), "the sheet is not open yet");
+        assert!(row(&mut s, "plan:Floor Plan")["active"].as_bool().unwrap(), "the open plan view is active");
+        assert!(!row(&mut s, "sheet:Plans")["open"].as_bool().unwrap(), "the sheet is not open yet");
         s.execute("sheet.open", &json!({"name": "Plans"})).unwrap();
-        assert!(!row(&s, "plan:Floor Plan")["active"].as_bool().unwrap(), "opening the sheet takes the plan out of active");
-        assert!(row(&s, "sheet:Plans")["open"].as_bool().unwrap(), "the sheet is open");
+        assert!(!row(&mut s, "plan:Floor Plan")["active"].as_bool().unwrap(), "opening the sheet takes the plan out of active");
+        assert!(row(&mut s, "sheet:Plans")["open"].as_bool().unwrap(), "the sheet is open");
     }
 
     /// A value that is not a name, a kind that is not known, or a name that is not in the drawing is
