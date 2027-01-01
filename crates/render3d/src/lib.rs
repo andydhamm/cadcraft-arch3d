@@ -36,6 +36,7 @@ pub mod offscreen;
 pub mod pathtrace;
 pub mod picture_sun;
 pub mod pipeline;
+pub mod probes;
 pub mod settle;
 pub mod sh;
 pub mod shader_registry;

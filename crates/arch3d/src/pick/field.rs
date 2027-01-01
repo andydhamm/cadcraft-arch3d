@@ -102,10 +102,49 @@ fn split(stands: &mut [Stand], first: usize, nodes: &mut Vec<Node>) -> Option<u3
     Some(id)
 }
 
+/// The nearest triangle a ray strikes, with the mesh it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldHit {
+    /// Index into `Scene3d::meshes`.
+    pub mesh: usize,
+    /// Triangle number within the mesh (every three indices).
+    pub tri: usize,
+    /// Distance along the (normalised) ray.
+    pub distance: f64,
+    /// World-space hit point.
+    pub point: Vec3,
+}
+
 impl Field {
     /// Nearest hit of the ray `origin + t * dir` with `0 < t <= max_t`, as [`Bvh::ray`](super::Bvh::ray) gives it.
     pub fn ray(&self, origin: Vec3, dir: Vec3, max_t: f64) -> Option<PickHit> {
         nearest(&self.meshes, origin, dir, max_t, |d, strike| self.strikes(origin, d, max_t, strike))
+    }
+
+    /// The nearest triangle of the ray `origin + t * dir` with `0 < t <= max_t`, with its mesh and
+    /// triangle number, so a caller can read the mesh's material and the triangle's normal.
+    pub fn ray_hit(&self, origin: Vec3, dir: Vec3, max_t: f64) -> Option<FieldHit> {
+        if !origin.is_finite() || !dir.is_finite() || !max_t.is_finite() || max_t <= 0.0 {
+            return None;
+        }
+        let len = dir.len();
+        if !(len > 0.0) || !len.is_finite() {
+            return None;
+        }
+        let d = dir * (1.0 / len);
+        let mut best: Option<(f64, u32, u32)> = None; // (distance, mesh, triangle)
+        self.strikes(origin, d, max_t, &mut |t, mesh, tri| {
+            let better = match best {
+                None => t <= max_t,
+                Some((bt, bm, btri)) => t < bt || (t == bt && (mesh, tri) < (bm, btri)),
+            };
+            if better {
+                best = Some((t, mesh, tri));
+            }
+            best.map_or(max_t, |(bt, _, _)| bt)
+        });
+        let (t, mesh, tri) = best?;
+        Some(FieldHit { mesh: usize::try_from(mesh).ok()?, tri: usize::try_from(tri).ok()?, distance: t, point: origin + d * t })
     }
 
     /// The corners of the meshes no ray came near yet.
@@ -251,6 +290,28 @@ mod tests {
         }
         let empty = Trees::default().over(&Scene3d::default(), &Copies::default());
         assert!(empty.ray(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 1e9).is_none());
+        assert!(empty.ray_hit(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 1e9).is_none());
+    }
+
+    #[test]
+    fn ray_hit_names_the_mesh_and_triangle_of_the_nearest_hit() {
+        let mut dice = Dice(3);
+        let scene = garden(&mut dice);
+        let field = Trees::default().over(&scene, &Copies::default());
+        let mut hits = 0;
+        for _ in 0..200 {
+            let origin = Vec3::new(dice.at(20.0), dice.at(20.0), dice.at(4.0));
+            let dir = Vec3::new(dice.at(30.0), dice.at(30.0), dice.at(4.0) + 1.0);
+            let Some(hit) = field.ray(origin, dir, 1e9) else { continue };
+            let got = field.ray_hit(origin, dir, 1e9).unwrap();
+            hits += 1;
+            assert_eq!((got.distance, got.point), (hit.distance, hit.point), "same nearest hit");
+            let mesh = &scene.meshes[got.mesh];
+            assert!(got.tri * 3 + 3 <= mesh.indices.len(), "triangle number inside the mesh");
+            assert!(mesh.indices[got.tri * 3..got.tri * 3 + 3].iter().all(|&i| (i as usize) < mesh.positions.len()));
+            assert_eq!(hit.object, mesh.object);
+        }
+        assert!(hits > 20, "the sweep struck something: {hits}");
     }
 
     #[test]
