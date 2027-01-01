@@ -918,6 +918,33 @@ fn exposure_and_grids_change_together() {
     assert!(*passes.last().unwrap() > passes[0] * 1.02, "fixed exposure means do not rise: {means:?}");
 }
 
+/// A new scene key for the same content (a camera renamed, a note moved) solves
+/// nothing: the job's first step hashes the scene, finds the grids already there,
+/// and ends. The hash is worked out beside the window, once.
+#[test]
+fn a_new_scene_key_for_the_same_content_solves_nothing() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let Some(mut off) = beside_with(FrameShare::default()) else { return };
+    let start = Instant::now();
+    while !off.grids_done_for(&scene, &lighting()) {
+        settle(&mut off, &scene, 7);
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+    }
+    let version = off.details(Style::Shaded);
+    let hashed = Instant::now();
+    let _ = crate::probes::scene_key(&scene);
+    eprintln!("scene_key of the lit house: {:?}", hashed.elapsed());
+    let s = settle(&mut off, &scene, 8);
+    assert!(s.whole);
+    let start = Instant::now();
+    while off.grids_pending() {
+        settle(&mut off, &scene, 8);
+        assert!(start.elapsed() < Duration::from_secs(10), "the job for the same content never ends");
+    }
+    assert!(off.grids_done_for(&scene, &lighting()));
+    assert_eq!(off.details(Style::Shaded), version, "nothing was shown anew");
+}
+
 /// A frame with no time for grids does one step of them and no more: the job stays queued.
 #[test]
 fn a_frame_does_one_grid_step_at_a_zero_budget() {

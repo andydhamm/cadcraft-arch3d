@@ -107,6 +107,11 @@ enum Job {
 
 type Wanted = Arc<Mutex<HashSet<u64>>>;
 
+/// What a grids job was begun for, before the scene is hashed: (scene key, revision,
+/// number of meshes, light key). A camera renamed or a note moved changes the scene
+/// key but not the content the job's first step hashes, so the done grids stay.
+pub(crate) type PendingKey = (u64, u64, usize, u64);
+
 /// What a job makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -134,6 +139,8 @@ enum Parcel {
     GridsDone(GridKey),
     /// Traces of the grids of `key` are in: news, not a new picture.
     GridsProgress(GridKey),
+    /// The content key the running grids job hashed for itself.
+    GridsKey(GridKey),
     /// The job that made it failed: why, when that is known.
     Lost(Kind, Option<Fault>),
 }
@@ -189,6 +196,7 @@ impl Job {
                     GridParcel::Shape(key, shape) => Parcel::GridsShape(key, shape),
                     GridParcel::Done(key) => Parcel::GridsDone(key),
                     GridParcel::Progress(key) => Parcel::GridsProgress(key),
+                    GridParcel::Key(key) => Parcel::GridsKey(key),
                 });
                 (parcel, more)
             }
@@ -267,9 +275,11 @@ pub(crate) struct Beside {
     settled: Option<((u64, bool), Settled)>,
     /// The probe grids being solved, and what of them has been shown.
     grids: Option<GridsState>,
-    /// The last scene asked about for grids, and its content key: the key is hashed once per scene.
-    grids_of: Option<((u64, u64, usize), u64)>,
-    /// The key the grids job was begun for, while it runs or has finished.
+    /// What the grids job was begun for, before its first step hashes the scene:
+    /// (scene key, revision, number of meshes, light key). The content key follows
+    /// in [`Beside::grids_key`], worked out beside the window, once.
+    pending: Option<PendingKey>,
+    /// The content key of the grids job that is running or has finished.
     grids_key: Option<GridKey>,
     /// Bumped when a new key takes the grids job's place; the job checks it each step.
     grids_gen: Arc<AtomicUsize>,
@@ -383,7 +393,7 @@ impl Beside {
             too_full: None,
             settled: None,
             grids: None,
-            grids_of: None,
+            pending: None,
             grids_key: None,
             grids_gen: Arc::new(AtomicUsize::new(0)),
             grids_version: 0,
@@ -523,13 +533,16 @@ impl Offscreen {
 
     /// Whether probe grids are on their way for a style that takes them, and not yet done.
     pub fn grids_pending(&self) -> bool {
-        self.beside.as_ref().is_some_and(|b| b.grids_key.is_some() && !b.refused.contains(&Kind::Grids) && b.grids.as_ref().is_none_or(|g| !g.done))
+        self.beside.as_ref().is_some_and(|b| {
+            b.pending.is_some() && !b.refused.contains(&Kind::Grids) && !b.grids.as_ref().is_some_and(|g| g.done && b.grids_key == Some(g.key))
+        })
     }
 
-    /// The probe grids shown so far for `key`, with whether they are done and what has been shown.
-    pub(crate) fn beside_grids(&self, key: GridKey) -> Option<(Arc<Vec<RoomGrid>>, bool, u64)> {
+    /// The probe grids shown so far for the job begun under `pending`, with whether they are
+    /// done and what has been shown. The content key is looked up, not hashed here.
+    pub(crate) fn beside_grids(&self, pending: PendingKey) -> Option<(Arc<Vec<RoomGrid>>, bool, u64)> {
         let b = self.beside.as_ref()?;
-        let g = b.grids.as_ref().filter(|g| g.key == key)?;
+        let g = b.grids.as_ref().filter(|g| b.pending == Some(pending) || b.grids_key == Some(g.key))?;
         Some((Arc::new(g.shown.iter().flatten().cloned().collect()), g.done, b.grids_version))
     }
 
@@ -550,7 +563,9 @@ impl Offscreen {
     /// waited for, they are refused for this drawing: the flat light stays, and the word is said once.
     pub fn draw_at_once(&mut self) {
         let Some(mut beside) = self.beside.take() else { return };
-        let waiting_for_grids = beside.grids_key.is_some() && beside.grids.as_ref().is_none_or(|g| !g.done) && !beside.refused.contains(&Kind::Grids);
+        let waiting_for_grids = beside.pending.is_some()
+            && !beside.grids.as_ref().is_some_and(|g| g.done && beside.grids_key == Some(g.key))
+            && !beside.refused.contains(&Kind::Grids);
         self.give_up(&mut beside);
         if waiting_for_grids {
             beside.refused.push(Kind::Grids);
@@ -727,7 +742,7 @@ impl Offscreen {
             return Ok(());
         }
         if let Parcel::GridsShape(key, shape) = &parcel {
-            if beside.grids_key == Some(*key) && beside.grids.is_none() {
+            if beside.grids_key == Some(*key) && beside.grids.as_ref().is_none_or(|g| g.key != *key) {
                 let mut state = GridsState::new(*key, shape.iter().map(Vec::len).sum());
                 state.components = Some(shape.clone());
                 beside.grids = Some(state);
@@ -735,6 +750,13 @@ impl Offscreen {
             return Ok(());
         }
         if let Parcel::GridsDone(key) = &parcel {
+            if beside.grids.as_ref().is_some_and(|g| g.done && g.key == *key) {
+                // The content is the grids already there: the job ended without solving.
+                // Keep `pending`: the done check is what makes this not pending, and
+                // `start_grids` must not begin the job again on the next frame.
+                beside.grids_key = Some(*key);
+                return Ok(());
+            }
             if beside.grids_key == Some(*key) {
                 match &mut beside.grids {
                     Some(state) => state.done = true,
@@ -745,7 +767,12 @@ impl Offscreen {
                         beside.grids = Some(state);
                     }
                 }
+                // Keep `pending`, as above: `grids_pending` is false once done.
             }
+            return Ok(());
+        }
+        if let Parcel::GridsKey(key) = &parcel {
+            beside.grids_key = Some(*key);
             return Ok(());
         }
         if let Parcel::GridsProgress(key) = &parcel {
@@ -790,7 +817,7 @@ impl Offscreen {
                 self.meter.take_field(&field);
             }
             // Handled above, before the match.
-            Parcel::GridPass(..) | Parcel::GridsShape(..) | Parcel::GridsDone(_) | Parcel::GridsProgress(_) => {}
+            Parcel::GridPass(..) | Parcel::GridsShape(..) | Parcel::GridsDone(_) | Parcel::GridsProgress(_) | Parcel::GridsKey(_) => {}
         }
         Ok(())
     }
@@ -965,25 +992,24 @@ impl Offscreen {
     }
 
     /// Begin solving the probe grids of a whole `scene` beside the window, when they are wanted
-    /// and not already begun for this scene and light. A new key stops the old job at once.
+    /// and not already begun for this scene and light. The job is begun under a provisional
+    /// key (scene key, revision, mesh count, light key) and hashes the scene itself in its
+    /// first step, beside the window; if that content is the grids already there, it ends.
+    /// A new provisional key stops the old job at once. What is shown stays until the new
+    /// solve's own shape arrives.
     fn start_grids(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, key: u64, lighting: &Lighting) {
         if beside.refused.contains(&Kind::Grids) {
             return;
         }
-        let of = (key, scene.revision, scene.meshes.len());
-        let content = match beside.grids_of {
-            Some((known, content)) if known == of => content,
-            _ => crate::probes::scene_key(scene),
-        };
-        beside.grids_of = Some((of, content));
-        let key = (content, crate::probes::light_key(lighting));
-        if beside.grids_key == Some(key) {
+        let pending = (key, scene.revision, scene.meshes.len(), crate::probes::light_key(lighting));
+        if beside.pending == Some(pending) {
             return;
         }
+        let already_done = beside.grids.as_ref().filter(|g| g.done).map(|g| g.key);
         let own = beside.grids_gen.fetch_add(1, Ordering::Relaxed) + 1;
-        beside.grids_key = Some(key);
-        beside.grids = None;
-        let job = GridJob::new(key, scene.clone(), Arc::new(lighting.clone()), ProbeOptions::default(), beside.grids_gen.clone(), own);
+        beside.pending = Some(pending);
+        beside.grids_key = None;
+        let job = GridJob::new(scene.clone(), Arc::new(lighting.clone()), ProbeOptions::default(), beside.grids_gen.clone(), own, already_done);
         beside.begin(Job::Grids(Box::new(job)), &self.device, &self.queue);
     }
 

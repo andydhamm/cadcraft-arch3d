@@ -5187,12 +5187,12 @@ pub(crate) mod tests {
         {
             let scene = cadcraft_arch3d::Scene3d::build(&load(&names));
             let mut job = cadcraft_render3d::probes::GridJob::new(
-                (0, 0),
                 std::sync::Arc::new(scene),
                 std::sync::Arc::new(cadcraft_render3d::Lighting::default()),
                 cadcraft_render3d::probes::ProbeOptions::default(),
                 std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 0,
+                None,
             );
             let mut worst: std::collections::BTreeMap<&'static str, std::time::Duration> = Default::default();
             let mut steps = 0;

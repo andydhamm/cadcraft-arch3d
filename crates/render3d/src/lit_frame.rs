@@ -45,7 +45,7 @@ pub struct LitState {
     /// The probe grids solved last, for this scene and light.
     grids: Option<(GridKey, Arc<Vec<RoomGrid>>)>,
     /// Those grids on the card, for the rooms of the scene under this key and this clip box.
-    probe_tex: Option<((GridKey, u64, Option<[[f32; 3]; 2]>, u64), wgpu::TextureView)>,
+    probe_tex: Option<((u64, u64, Option<[[f32; 3]; 2]>, u64), wgpu::TextureView)>,
     /// `probes::scene_key` of the scene last asked about: its key, its revision, how many meshes, whether it was the
     /// whole of a filtered one.
     grids_of: Option<((u64, u64, usize, bool), u64)>,
@@ -53,6 +53,14 @@ pub struct LitState {
 
 /// What probe grids were solved for: `probes::scene_key` and `probes::light_key`.
 type GridKey = (u64, u64);
+
+/// A number for a grids key (provisional or content) to cache the probe texture on.
+fn pending_id<K: std::hash::Hash>(key: K) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut h);
+    h.finish()
+}
 
 /// A hash of every light's shadow key and intensity.
 fn lights_hash(scene: &Scene3d) -> u64 {
@@ -283,12 +291,16 @@ impl Offscreen {
         // exposure. With a fixed exposure the passes show as they come.
         let grids = if lighting.look.bounce_light {
             if self.beside.is_some() {
-                let key = self.grid_key(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting);
-                self.beside_grids(key)
-                    .and_then(|(shown, done, version)| (done || !crate::frame_look::metered(lighting)).then_some((key, shown, done, version)))
+                // Beside the window the job hashes the scene itself; here the provisional
+                // key (scene key, revision, mesh count, light key) is all that is known.
+                let probe = probe_scene.unwrap_or(scene);
+                let pending = (scene_key, probe.revision, probe.meshes.len(), crate::probes::light_key(lighting));
+                self.beside_grids(pending).and_then(|(shown, done, version)| {
+                    (done || !crate::frame_look::metered(lighting)).then_some((pending_id(pending), shown, done, version))
+                })
             } else {
                 let (key, grids) = self.grids_for(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting);
-                Some((key, grids, true, 0u64))
+                Some((pending_id(key), grids, true, 0u64))
             }
         } else {
             None

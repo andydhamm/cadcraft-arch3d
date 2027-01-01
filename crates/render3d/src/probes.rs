@@ -215,6 +215,8 @@ pub enum GridParcel {
     Done(GridKey),
     /// Sixty-four traces are in: news for the watcher, not a new picture.
     Progress(GridKey),
+    /// The content key the job hashed for itself in its first step.
+    Key(GridKey),
 }
 
 /// A hash of what of `scene` the grids depend on: the geometry, what every material sends back and lets
@@ -1651,7 +1653,11 @@ impl Solver {
 /// numbers as `solve_grids` to the bit: a pass reads only the traces and the pass before it,
 /// whatever the order of the steps.
 pub struct GridJob {
-    key: GridKey,
+    /// The content key, hashed in the first step beside the window.
+    content: Option<GridKey>,
+    /// The done grids this job was begun beside: if its first step hashes to one of
+    /// them, the job ends without solving.
+    already_done: Option<GridKey>,
     scene: Arc<Scene3d>,
     lighting: Arc<Lighting>,
     options: ProbeOptions,
@@ -1704,9 +1710,17 @@ fn trace_work(solver: &Solver) -> (Vec<Vec<Option<ProbeTrace>>>, Vec<(usize, usi
 }
 
 impl GridJob {
-    pub fn new(key: GridKey, scene: Arc<Scene3d>, lighting: Arc<Lighting>, options: ProbeOptions, generation: Arc<AtomicUsize>, own: usize) -> Self {
+    pub fn new(
+        scene: Arc<Scene3d>,
+        lighting: Arc<Lighting>,
+        options: ProbeOptions,
+        generation: Arc<AtomicUsize>,
+        own: usize,
+        already_done: Option<GridKey>,
+    ) -> Self {
         GridJob {
-            key,
+            content: None,
+            already_done,
             scene,
             lighting,
             options,
@@ -1716,6 +1730,10 @@ impl GridJob {
             panic_next: false,
             state: None,
         }
+    }
+
+    fn key(&self) -> GridKey {
+        self.content.expect("the content key is hashed in the first step")
     }
 
     /// Whether a newer job has taken this one's place.
@@ -1748,6 +1766,13 @@ impl GridJob {
             panic!("a grids thread died mid-solve (test hook)");
         }
         if self.state.is_none() {
+            // Hash the scene here, beside the window, once: if the content is the grids
+            // already there, they stay and the job ends without solving.
+            let key = (scene_key(&self.scene), light_key(&self.lighting));
+            if self.already_done == Some(key) {
+                return (Some(GridParcel::Done(key)), false);
+            }
+            self.content = Some(key);
             self.state = Some(GridState {
                 build: Some(SolverBuild::new(self.scene.clone(), self.lighting.clone(), self.options.clone())),
                 solver: None,
@@ -1765,8 +1790,9 @@ impl GridJob {
                 probe: 0,
                 rays: 0,
             });
-            return (None, true);
+            return (Some(GridParcel::Key(self.key())), true);
         }
+        let key = self.key();
         let Some(state) = &mut self.state else { return (None, false) };
         match state.phase {
             GridPhase::Build => {
@@ -1774,7 +1800,7 @@ impl GridJob {
                 let Some(solver) = build.step() else { return (None, true) };
                 state.build = None;
                 if solver.grids.is_empty() {
-                    return (Some(GridParcel::Done(self.key)), false);
+                    return (Some(GridParcel::Done(key)), false);
                 }
                 if self.options.hit_light.is_none() {
                     state.patch_targets = solver.patch_targets();
@@ -1810,7 +1836,7 @@ impl GridJob {
                     let shape = joining(&state.traces);
                     state.next = state.solver.as_ref().expect("solver").grids.clone();
                     state.phase = GridPhase::Pass;
-                    return (Some(GridParcel::Shape(self.key, shape)), true);
+                    return (Some(GridParcel::Shape(key, shape)), true);
                 };
                 state.next_job += 1;
                 let (trace, rays) = state.solver.as_ref().expect("solver").trace_probe(grid_index, centre);
@@ -1820,7 +1846,7 @@ impl GridJob {
                 }
                 state.traces_done += 1;
                 if state.traces_done % 64 == 0 {
-                    return (Some(GridParcel::Progress(self.key)), true);
+                    return (Some(GridParcel::Progress(key)), true);
                 }
                 (None, true)
             }
@@ -1829,7 +1855,7 @@ impl GridJob {
                     // The pass is complete: on to the next, or done, as `run` does.
                     let settled = state.pass > 0 && state.current.iter().zip(&state.next).all(|(a, b)| a.settled(b));
                     if settled || state.pass >= state.solver.as_ref().expect("solver").options.bounces {
-                        return (Some(GridParcel::Done(self.key)), false);
+                        return (Some(GridParcel::Done(key)), false);
                     }
                     state.current = std::mem::replace(&mut state.next, state.solver.as_ref().expect("solver").grids.clone());
                     state.pass += 1;
@@ -1845,7 +1871,7 @@ impl GridJob {
                 }
                 if state.probe >= state.solver.as_ref().expect("solver").grids[state.room].usable.len() {
                     state.next[state.room].fill();
-                    let parcel = GridParcel::Room(self.key, state.room, state.pass, state.next[state.room].clone());
+                    let parcel = GridParcel::Room(key, state.room, state.pass, state.next[state.room].clone());
                     state.room += 1;
                     state.probe = 0;
                     return (Some(parcel), true);
@@ -2442,7 +2468,7 @@ mod tests {
         let options = ProbeOptions { bounces: 4, threads: 1, hit_light: Some(hook) };
         let (want, _) = solve_grids(&scene, &lighting, &options, 1);
         assert!(!want.is_empty(), "the box has a grid");
-        let mut job = GridJob::new((0, 0), Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0);
+        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, None);
         let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
         let (mut steps, mut parcels, mut shaped) = (0, 0, false);
         loop {
@@ -2464,7 +2490,7 @@ mod tests {
                     }
                 }
                 Some(GridParcel::Done(_)) => break,
-                Some(GridParcel::Progress(_)) => {}
+                Some(GridParcel::Progress(_)) | Some(GridParcel::Key(_)) => {}
                 None => {}
             }
             assert!(more, "more was said false before the end");
@@ -2544,7 +2570,7 @@ mod tests {
         assert!(want.len() >= 2, "two rooms, two grids: {}", want.len());
         assert!(want.iter().any(|g| g.usable.contains(&false)), "the cupboard shuts a probe in");
         assert!(want.iter().any(|g| g.faces.iter().any(|f| f.iter().any(|v| v.iter().any(|x| *x != 0.0)))), "sun and lamp light some probe");
-        let mut job = GridJob::new((0, 0), Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0);
+        let mut job = GridJob::new(Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0, None);
         let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
         let (mut steps, mut shaped, mut progress, mut since_progress) = (0, false, 0, 0);
         loop {
@@ -2557,6 +2583,7 @@ mod tests {
             }
             match parcel {
                 Some(GridParcel::Shape(_, _)) => shaped = true,
+                Some(GridParcel::Key(_)) => {}
                 Some(GridParcel::Progress(_)) => {
                     progress += 1;
                     assert!(since_progress > 0 && since_progress <= 64, "progress after {since_progress} trace steps");
