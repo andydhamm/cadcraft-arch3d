@@ -5342,6 +5342,109 @@ pub(crate) mod tests {
         }
     }
 
+    /// Time of a frame that changes nothing on the modern house, release
+    /// only: `CADCRAFT_C4R_MEASURE=1 cargo test --release -p cadcraft-ui-egui
+    /// --lib frame_that_changes_nothing -- --nocapture`. The pane is loaded
+    /// once, then frames of the same drawing are timed: with the groups
+    /// worked out once beside the window, a frame that changes nothing
+    /// recomputes nothing.
+    #[test]
+    fn frame_that_changes_nothing() {
+        if std::env::var_os("CADCRAFT_C4R_MEASURE").is_none() {
+            return;
+        }
+        let Some((device, queue)) = test_device() else { return };
+        let mut session = Session::empty();
+        session.new_drawing(true);
+        for name in ["modern/house", "modern/day"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+            let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            for step in steps.as_array().unwrap() {
+                let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                    continue;
+                }
+                let _ = session.execute(cmd, params);
+            }
+        }
+        let m = session.state().expect("session state").doc.arch.clone();
+        let mut rig = Rig::new(device.clone(), queue.clone(), SMALL);
+        let mut pane = slow_pane(true);
+        finish(&mut pane, &mut rig, (1, 1), &m);
+        let mut times = Vec::new();
+        for _ in 0..30 {
+            let start = std::time::Instant::now();
+            step(&mut pane, &mut rig, (1, 1), &m);
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        eprintln!(
+            "C4R modern frame that changes nothing: min {:.2} ms, median {:.2} ms, max {:.2} ms",
+            times.first().copied().unwrap_or(0.0),
+            times[times.len() / 2],
+            times.last().copied().unwrap_or(0.0)
+        );
+    }
+
+    /// The longest step of a `GroupsJob` on the kitchen and the modern house,
+    /// release only: `CADCRAFT_C3_STEPS=1 cargo test --release -p cadcraft-ui-egui
+    /// --lib groups_job_steps -- --nocapture`. The groups and their keys are
+    /// worked out beside the window, a piece at a time; no step but a single
+    /// group's key (its own cut) takes over 12 ms.
+    #[test]
+    fn groups_job_steps_under_twelve_ms() {
+        if std::env::var_os("CADCRAFT_C3_STEPS").is_none() {
+            return;
+        }
+        let load = |names: &[String]| {
+            let mut session = Session::empty();
+            session.new_drawing(true);
+            for name in names {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+                let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for step in steps.as_array().unwrap() {
+                    let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                    if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                        continue;
+                    }
+                    let _ = session.execute(cmd, params);
+                }
+            }
+            session.state().expect("session state").doc.arch.clone()
+        };
+        for (name, names) in
+            [("kitchen", vec!["kitchen/kitchen".to_string()]), ("modern", vec!["modern/house".to_string(), "modern/day".to_string()])]
+        {
+            let scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(&load(&names)));
+            let lighting = std::sync::Arc::new(cadcraft_render3d::Lighting::default());
+            let mut job = cadcraft_render3d::probes::GroupsJob::new(scene, lighting);
+            let mut worst: std::collections::BTreeMap<&'static str, std::time::Duration> = Default::default();
+            let mut steps = 0;
+            loop {
+                let phase = job.phase();
+                let start = std::time::Instant::now();
+                let done = job.step();
+                worst.entry(phase).and_modify(|d| *d = (*d).max(start.elapsed())).or_insert(start.elapsed());
+                steps += 1;
+                assert!(steps < 200_000, "{name}: the groups job never ends");
+                if done.is_some() {
+                    break;
+                }
+            }
+            eprintln!(
+                "C4R {name}: groups job {steps} steps, longest per phase (ms): {:?}",
+                worst.iter().map(|(p, d)| (*p, d.as_secs_f64() * 1000.0)).collect::<Vec<_>>()
+            );
+            if !cfg!(debug_assertions) {
+                for (phase, d) in &worst {
+                    if *phase != "keys" {
+                        assert!(d.as_secs_f64() * 1000.0 <= 12.0, "{name}: {phase} step took {d:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// C3R numbers, release only: `CADCRAFT_C3R_MEASURE=1 cargo test --release -p
     /// cadcraft-ui-egui --lib c3r_numbers_measure -- --nocapture`. The modern house
     /// until its light is there, and the kitchen's longest frame without threads,

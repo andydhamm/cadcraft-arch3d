@@ -345,7 +345,7 @@ fn drawn(off: &mut Offscreen, scene: &Scene3d, key: u64, l: &Lighting, style: St
 /// same `key` all the way: a whole scene drawn at once starts its grids under that key too.
 /// Edges may still be on their way.
 fn frame_with_grids(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting, style: Style) -> (Vec<u8>, u64) {
-    let ready = |off: &Offscreen| off.grids_done_for(scene, l) && !off.job_kinds().iter().any(|k| !matches!(k, Kind::Edges));
+    let ready = |off: &Offscreen| off.grids_done_for(key, scene, l) && !off.job_kinds().iter().any(|k| !matches!(k, Kind::Edges));
     let start = Instant::now();
     loop {
         let (p, whole) = frame(off, scene, key, l, style);
@@ -606,11 +606,11 @@ fn work_that_fails_is_done_in_the_frames_from_then_on() {
             let (mut end, key) = frame_with_grids(&mut off, &scene, edit, &sky, Style::ShadedEdges);
             while off.jobs() > 0 {
                 end = frame(&mut off, &scene, key, &sky, Style::ShadedEdges).0;
-                assert!(off.grids_done_for(&scene, &sky), "{kind:?}, edit {edit}: the grids went away");
+                assert!(off.grids_done_for(edit, &scene, &sky), "{kind:?}, edit {edit}: the grids went away");
             }
             let want = drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges);
             let diffs = end.iter().zip(&want).filter(|(a, b)| a != b).count();
-            assert!(end == want, "{kind:?}, edit {edit}: diffs={diffs} done_for={} jobs={:?}", off.grids_done_for(&scene, &sky), off.job_kinds());
+            assert!(end == want, "{kind:?}, edit {edit}: diffs={diffs} done_for={} jobs={:?}", off.grids_done_for(edit, &scene, &sky), off.job_kinds());
         }
         let begun = if kind == Kind::Edges { 1..=cadcraft_arch3d::at_once::threads() } else { 1..=1 };
         assert!(begun.contains(&failed) && told == 1, "{kind:?} failed {failed} times and was told {told} times");
@@ -978,7 +978,7 @@ fn a_new_scene_key_for_the_same_content_solves_nothing() {
     let scene = Arc::new(Scene3d::build(&lit_house()));
     let Some(mut off) = beside_with(FrameShare::default()) else { return };
     let start = Instant::now();
-    while !off.grids_done_for(&scene, &lighting()) {
+    while !off.grids_done_for(7, &scene, &lighting()) {
         settle(&mut off, &scene, 7);
         assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
     }
@@ -993,7 +993,7 @@ fn a_new_scene_key_for_the_same_content_solves_nothing() {
         settle(&mut off, &scene, 8);
         assert!(start.elapsed() < Duration::from_secs(10), "the job for the same content never ends");
     }
-    assert!(off.grids_done_for(&scene, &lighting()));
+    assert!(off.grids_done_for(8, &scene, &lighting()));
     assert_eq!(off.details(Style::Shaded), version, "nothing was shown anew");
 }
 
@@ -1011,7 +1011,7 @@ fn the_end_of_a_solve_is_drawn_when_nothing_else_moves() {
         let start = Instant::now();
         let mut shown: Option<(u64, Vec<u8>)> = None;
         // As the window does it: a frame is drawn when what it would show is another.
-        while !off.grids_done_for(&scene, &l) || off.waits() {
+        while !off.grids_done_for(key, &scene, &l) || off.waits() {
             let s = off.settle(&scene, (key, key), true, &l, MeterView::of(&camera(), SIZE, &l));
             let now = off.details(Style::Shaded) ^ s.key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             if shown.as_ref().is_none_or(|(of, _)| *of != now) {
@@ -1044,7 +1044,7 @@ fn a_cutaway_solves_on_the_whole_scene() {
         let eye = camera().eye();
         let frame = off.lit_frame_with_probes(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true, Some(&whole));
         off.render_with(&s.scene, s.key, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
-        if off.grids_done_for(&whole, &l) {
+        if off.grids_done_for(1, &whole, &l) {
             let mut fresh_off = renderer().unwrap();
             let frame = fresh_off.lit_frame_with_probes(&cut, 1, [eye.x, eye.y, eye.z], &l, true, Some(&whole));
             fresh_off.render_with(&cut, 1, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
@@ -1065,7 +1065,7 @@ fn an_edit_keeps_the_previous_grids_until_the_new_ones_are_there() {
     let edited = Arc::new(Scene3d::build(&edited_model));
     let Some(mut off) = beside_with(FrameShare::default()) else { return };
     let start = Instant::now();
-    while !off.grids_done_for(&scene, &lighting()) {
+    while !off.grids_done_for(1, &scene, &lighting()) {
         settle(&mut off, &scene, 1);
         assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
     }
@@ -1078,7 +1078,7 @@ fn an_edit_keeps_the_previous_grids_until_the_new_ones_are_there() {
     loop {
         let p = draw(&mut off, 2);
         assert_ne!(p, flat, "a frame fell back to the flat light");
-        if off.grids_done_for(&edited, &lighting()) {
+        if off.grids_done_for(2, &edited, &lighting()) {
             assert_eq!(p, drawn(&mut renderer().unwrap(), &edited, 1, &lighting(), Style::Shaded), "the edited picture differs");
             return;
         }
@@ -1219,7 +1219,7 @@ fn grids_until(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting
     let start = Instant::now();
     loop {
         let s = off.settle(scene, (key, key), true, l, MeterView::of(&camera(), SIZE, l));
-        if s.whole && off.grids_done_for(scene, l) {
+        if s.whole && off.grids_done_for(key, scene, l) {
             return;
         }
         assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
@@ -1332,7 +1332,9 @@ fn a_kept_group_shows_from_the_first_frame() {
     edited_model.furnishings[0].at[0] += 0.3;
     let edited = Arc::new(Scene3d::build(&edited_model));
     off.settle(&edited, (2, 2), true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()));
-    let (shown, done, _) = off.beside_grids(&edited, &lighting()).expect("grids beside the window");
+    let (shown, done, _) = off
+        .beside_grids((2, edited.revision, edited.meshes.len(), crate::probes::light_key(&lighting())))
+        .expect("grids beside the window");
     assert!(!done, "the edited group is not done yet");
     assert!(shown.iter().any(|g| g.room == ArchId(11)), "the untouched room keeps its grids from the first frame");
 }
@@ -1359,7 +1361,7 @@ fn the_end_of_a_group_solve_is_drawn_when_nothing_else_moves() {
         let scene = Arc::new(Scene3d::build(&model));
         let start = Instant::now();
         let mut shown: Option<(u64, Vec<u8>)> = None;
-        while !off.grids_done_for(&scene, &l) || off.waits() {
+        while !off.grids_done_for(key, &scene, &l) || off.waits() {
             let s = off.settle(&scene, (key, key), true, &l, MeterView::of(&camera(), SIZE, &l));
             let now = off.details(Style::Shaded) ^ s.key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             if shown.as_ref().is_none_or(|(of, _)| *of != now) {

@@ -837,6 +837,72 @@ fn group_key_with(scene: &Scene3d, lighting: &Lighting, rooms: &[ArchId], known_
     h.finish()
 }
 
+/// The groups and their keys of one scene, worked out a piece at a time
+/// beside the window: every mesh hashed once, in batches, then the groups
+/// from the drawing, then one group's key per step. A step is at most a
+/// batch of meshes or one group, so a frame never waits on the whole
+/// computation.
+pub struct GroupsJob {
+    scene: Arc<Scene3d>,
+    lighting: Arc<Lighting>,
+    /// Mesh hashes, in scene order, as far as they are done.
+    hashes: Vec<u64>,
+    groups: Option<Vec<Vec<ArchId>>>,
+    next_group: usize,
+    result: Vec<(u64, Vec<ArchId>)>,
+}
+
+impl GroupsJob {
+    pub fn new(scene: Arc<Scene3d>, lighting: Arc<Lighting>) -> Self {
+        GroupsJob { scene, lighting, hashes: Vec::new(), groups: None, next_group: 0, result: Vec::new() }
+    }
+
+    pub fn scene(&self) -> &Arc<Scene3d> {
+        &self.scene
+    }
+
+    pub fn lighting(&self) -> &Arc<Lighting> {
+        &self.lighting
+    }
+
+    /// The kind of work the next step does, for timing it.
+    pub fn phase(&self) -> &'static str {
+        if self.hashes.len() < self.scene.meshes.len() {
+            "meshes"
+        } else if self.groups.is_none() {
+            "groups"
+        } else {
+            "keys"
+        }
+    }
+
+    /// Do one piece: the finished groups and their keys when all are done.
+    pub fn step(&mut self) -> Option<Vec<(u64, Vec<ArchId>)>> {
+        if self.hashes.len() < self.scene.meshes.len() {
+            let start = Instant::now();
+            while self.hashes.len() < self.scene.meshes.len() {
+                let mesh = &self.scene.meshes[self.hashes.len()];
+                self.hashes.push(mesh_hash(&self.scene, mesh));
+                if self.hashes.len() % 64 == 0 && start.elapsed().as_secs_f64() >= 0.008 {
+                    break;
+                }
+            }
+            return None;
+        }
+        let Some(groups) = &self.groups else {
+            self.groups = Some(room_groups(&self.scene));
+            return None;
+        };
+        if self.next_group < groups.len() {
+            let group = &groups[self.next_group];
+            self.next_group += 1;
+            self.result.push((group_key_with(&self.scene, &self.lighting, group, Some(&self.hashes)), group.clone()));
+            return None;
+        }
+        Some(std::mem::take(&mut self.result))
+    }
+}
+
 /// `(group key, rooms)` for every group of `scene`, in [`room_groups`] order.
 /// Every mesh is hashed once, for the whole scene.
 pub fn group_keys(scene: &Scene3d, lighting: &Lighting) -> Vec<(u64, Vec<ArchId>)> {

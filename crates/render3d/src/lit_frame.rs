@@ -300,11 +300,12 @@ impl Offscreen {
         // exposure. With a fixed exposure the passes show as they come.
         let grids = if lighting.look.bounce_light {
             if self.beside.is_some() {
-                // Beside the window each group's key is made from the drawing,
-                // so the grids are known before any trace.
+                // Beside the window the groups and their keys were worked
+                // out once, beside the window; a frame reads the cache.
                 let probe = probe_scene.unwrap_or(scene);
-                let groups: Vec<u64> = crate::probes::group_keys(probe, lighting).into_iter().map(|(k, _)| k).collect();
-                match self.beside_grids(probe, lighting) {
+                let identity = (scene_key, probe.revision, probe.meshes.len(), crate::probes::light_key(lighting));
+                let groups = self.beside_group_keys();
+                match self.beside_grids(identity) {
                     Some((shown, done, version)) if done || !crate::frame_look::metered(lighting) => Some((pending_id(groups), shown, done, version)),
                     // Metered, and the new grids are not done: the previous done
                     // grids (and their exposure) stay until they are.

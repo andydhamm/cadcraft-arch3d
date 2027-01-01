@@ -24,7 +24,7 @@ use crate::lit::SkyMirror;
 use crate::lit_frame::Lighting;
 use crate::offscreen::{NoRoom, Offscreen, Style, extra_meshes};
 use crate::pipeline::Plan;
-use crate::probes::{GridJob, GridParcel, ProbeOptions, RoomGrid};
+use crate::probes::{GridJob, GridParcel, GroupsJob, ProbeOptions, RoomGrid};
 use crate::sky_map::{self, SkyTexture};
 use crate::slabs::{self, Key, Lists, Spot};
 use crate::textures::{Making, MaterialLayers, MaterialTextures};
@@ -103,6 +103,8 @@ enum Job {
     Edges(Vec<ToFind>, Wanted),
     /// The probe grids of one whole scene, a probe at a time.
     Grids(Box<GridJob>),
+    /// The groups and their keys of one scene, a piece at a time.
+    Groups((u64, u64, usize, u64), Box<GroupsJob>),
 }
 
 type Wanted = Arc<Mutex<HashSet<u64>>>;
@@ -120,6 +122,7 @@ pub(crate) enum Kind {
     Sky,
     Edges,
     Grids,
+    Groups,
 }
 
 /// What came of it.
@@ -136,6 +139,8 @@ enum Parcel {
     GridsDone(u64, usize),
     /// Traces of group `key` are in: news, not a new picture (job `gen`).
     GridsProgress(u64, usize),
+    /// The groups and their keys of the scene of `identity` are done.
+    Groups((u64, u64, usize, u64), Arc<Scene3d>, Arc<Lighting>, Vec<(u64, Vec<ArchId>)>),
     /// The job that made it failed: why, when that is known.
     Lost(Kind, Option<Fault>),
 }
@@ -149,6 +154,7 @@ impl Job {
             Job::Sky(_) => Kind::Sky,
             Job::Edges(..) => Kind::Edges,
             Job::Grids(_) => Kind::Grids,
+            Job::Groups(..) => Kind::Groups,
         }
     }
 
@@ -193,6 +199,10 @@ impl Job {
                     GridParcel::Progress(key) => Parcel::GridsProgress(key, generation),
                 });
                 (parcel, more)
+            }
+            Job::Groups(identity, job) => {
+                let Some(groups) = job.step() else { return (None, true) };
+                (Some(Parcel::Groups(*identity, job.scene().clone(), job.lighting().clone(), groups)), false)
             }
             Job::Field(field, rows, next) => match rows.take() {
                 Some((view, row)) if row < crate::frame_look::METER_ROWS => {
@@ -274,6 +284,13 @@ pub(crate) struct Beside {
     /// The groups of the scene asked for, in order, and the keys of the job
     /// now running for the ones not done or in the stock.
     wanted: Vec<(u64, Vec<ArchId>)>,
+    /// The groups and their keys of the last scene whose identity
+    /// (scene key, revision, mesh count, light key) they were worked out
+    /// for: computed once, beside the window.
+    groups_for: Option<((u64, u64, usize, u64), Vec<(u64, Vec<ArchId>)>)>,
+    /// The identity whose groups are being worked out beside the window.
+    /// Until the parcel is there, the groups of before stay shown.
+    pending_groups: Option<(u64, u64, usize, u64)>,
     job_groups: Vec<u64>,
     /// Bumped when a new job takes the grids job's place; the job checks it each step.
     grids_gen: Arc<AtomicUsize>,
@@ -287,6 +304,9 @@ pub(crate) struct Beside {
     stock: GridStock,
     /// Rooms of groups actually solved, not taken from the stock.
     rooms_solved: u64,
+    /// The next grids job begun panics on its first step (test hook).
+    #[cfg(test)]
+    panic_next_grids: bool,
     /// Counts what has been shown of the grids, so a frame that shows more has a key of its own.
     grids_version: u64,
 }
@@ -451,12 +471,16 @@ impl Beside {
             done_groups: HashMap::new(),
             in_progress: None,
             wanted: Vec::new(),
+            groups_for: None,
+            pending_groups: None,
             job_groups: Vec::new(),
             grids_gen: Arc::new(AtomicUsize::new(0)),
             grids_own: None,
             previous: None,
             stock: GridStock::default(),
             rooms_solved: 0,
+            #[cfg(test)]
+            panic_next_grids: false,
             grids_version: 0,
         }
     }
@@ -596,24 +620,28 @@ impl Offscreen {
         (self.shadows_behind() > 0 || edges() || (style.takes_grids() && self.grids_pending())) && self.problem().is_none()
     }
 
-    /// Whether probe grids are on their way for a style that takes them, and not yet done.
+    /// Whether probe grids are on their way for a style that takes them, and not yet done:
+    /// the groups are being worked out, or a grid job is running.
     pub fn grids_pending(&self) -> bool {
-        self.beside.as_ref().is_some_and(|b| b.grids_own.is_some() && !b.refused.contains(&Kind::Grids))
+        self.beside.as_ref().is_some_and(|b| (b.grids_own.is_some() || b.pending_groups.is_some()) && !b.refused.contains(&Kind::Grids))
     }
 
-    /// The probe grids shown so far for `scene` under `lighting`, with whether the
-    /// grids of every group are done. Groups that are done show their grids, the
-    /// group being solved shows its passes, and a group not started yet shows the
-    /// grids of the scene before for its rooms, by room id.
-    pub(crate) fn beside_grids(&self, scene: &Scene3d, lighting: &Lighting) -> Option<(Arc<Vec<RoomGrid>>, bool, u64)> {
+    /// The probe grids shown so far, with whether the grids of every group
+    /// of the scene of `identity` are done. Groups that are done show their
+    /// grids, the group being solved shows its passes, and a group not
+    /// started yet shows the grids of the scene before for its rooms, by
+    /// room id. Until the groups of a new scene are worked out beside the
+    /// window, the groups of before stay shown.
+    pub(crate) fn beside_grids(&self, identity: (u64, u64, usize, u64)) -> Option<(Arc<Vec<RoomGrid>>, bool, u64)> {
         let b = self.beside.as_ref()?;
-        let groups = crate::probes::group_keys(scene, lighting);
-        if groups.is_empty() {
+        if b.wanted.is_empty() && b.pending_groups.is_none() {
             return Some((Arc::new(Vec::new()), true, b.grids_version));
         }
         let mut shown: Vec<RoomGrid> = Vec::new();
-        let mut done = true;
-        for (key, rooms) in &groups {
+        let mut done = b.pending_groups.is_none()
+            && b.groups_for.as_ref().is_some_and(|(id, _)| *id == identity)
+            && !b.wanted.is_empty();
+        for (key, rooms) in &b.wanted {
             if let Some(grids) = b.done_groups.get(key) {
                 shown.extend(grids.iter().cloned());
                 continue;
@@ -628,6 +656,13 @@ impl Offscreen {
             }
         }
         Some((Arc::new(shown), done, b.grids_version))
+    }
+
+    /// The keys of the groups worked out for the scene now asked for, or
+    /// of the groups of before until those are there.
+    pub(crate) fn beside_group_keys(&self) -> Vec<u64> {
+        let Some(b) = self.beside.as_ref() else { return Vec::new() };
+        b.groups_for.as_ref().map_or_else(|| b.wanted.iter().map(|(k, _)| *k).collect(), |(_, groups)| groups.iter().map(|(k, _)| *k).collect())
     }
 
     /// The done grids of the scene before, for a metered frame whose newer grids are
@@ -663,10 +698,11 @@ impl Offscreen {
     /// waited for, they are refused for this drawing: the flat light stays, and the word is said once.
     pub fn draw_at_once(&mut self) {
         let Some(mut beside) = self.beside.take() else { return };
-        let waiting_for_grids = beside.grids_own.is_some()
-            && !beside.wanted.is_empty()
-            && !beside.wanted.iter().all(|(k, _)| beside.done_groups.contains_key(k))
-            && !beside.refused.contains(&Kind::Grids);
+        let waiting_for_grids = !beside.refused.contains(&Kind::Grids)
+            && (beside.pending_groups.is_some()
+                || (beside.grids_own.is_some()
+                    && !beside.wanted.is_empty()
+                    && !beside.wanted.iter().all(|(k, _)| beside.done_groups.contains_key(k))));
         self.give_up(&mut beside);
         if waiting_for_grids {
             beside.refused.push(Kind::Grids);
@@ -787,7 +823,7 @@ impl Offscreen {
         // landed with it either way. A lost card starts nothing.
         let settled = if beside.failed == Some(asked) {
             if lighting.look.bounce_light {
-                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), lighting);
+                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), lighting, key);
             }
             whole
         } else if crate::faults::lost(&self.device).is_some() {
@@ -797,7 +833,7 @@ impl Offscreen {
             self.settle_sky(&mut beside, lighting.environment.as_ref());
             let settled = self.settle_with(&mut beside, scene, (key, drawing), ground, metered);
             if settled.whole && lighting.look.bounce_light {
-                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), lighting);
+                self.start_grids(&mut beside, probe_scene.unwrap_or(scene), lighting, key);
             }
             settled
         };
@@ -891,6 +927,16 @@ impl Offscreen {
             // but shows nothing and redraws nothing.
             return Ok(());
         }
+        if let Parcel::Groups(identity, scene, lighting, groups) = parcel {
+            // A parcel of a scene no longer asked for is dropped.
+            if beside.pending_groups != Some(identity) {
+                return Ok(());
+            }
+            beside.pending_groups = None;
+            beside.groups_for = Some((identity, groups.clone()));
+            Self::begin_grids_on(beside, &self.device, &self.queue, &scene, &lighting, groups);
+            return Ok(());
+        }
         // Edges are no part of what is settled here.
         beside.news |= !matches!(parcel, Parcel::Edges(_));
         beside.visible |= !matches!(parcel, Parcel::Slab(..) | Parcel::Edges(_));
@@ -928,7 +974,7 @@ impl Offscreen {
                 self.meter.take_field(&field);
             }
             // Handled above, before the match.
-            Parcel::GridPass(..) | Parcel::GridsDone(..) | Parcel::GridsProgress(..) => {}
+            Parcel::GridPass(..) | Parcel::GridsDone(..) | Parcel::GridsProgress(..) | Parcel::Groups(..) => {}
         }
         Ok(())
     }
@@ -1103,15 +1149,40 @@ impl Offscreen {
     }
 
     /// Begin solving the probe grids of `scene` beside the window, group by
-    /// group. Groups whose key is done or in the stock are taken at once, so
-    /// an edit re-solves only the groups whose key changed, and undo takes the
-    /// grids of before from the stock. A job for the same groups is left
-    /// running; a new set of groups stops the old job at once.
-    fn start_grids(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, lighting: &Lighting) {
+    /// group. The groups and their keys are worked out once for the scene's
+    /// identity (scene key, revision, mesh count, light key), in steps
+    /// beside the window: until the parcel is there, the groups of before
+    /// stay shown. Groups whose key is done or in the stock are taken at
+    /// once, so an edit re-solves only the groups whose key changed, and
+    /// undo takes the grids of before from the stock. A job for the same
+    /// groups is left running; a new set of groups stops the old job at
+    /// once.
+    fn start_grids(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, lighting: &Lighting, scene_key: u64) {
         if beside.refused.contains(&Kind::Grids) {
             return;
         }
-        let groups = crate::probes::group_keys(scene, lighting);
+        let identity = (scene_key, scene.revision, scene.meshes.len(), crate::probes::light_key(lighting));
+        if let Some((id, groups)) = &beside.groups_for {
+            if *id == identity {
+                let groups = groups.clone();
+                self.begin_grids(beside, scene, lighting, groups);
+                return;
+            }
+        }
+        if beside.pending_groups == Some(identity) {
+            return;
+        }
+        beside.pending_groups = Some(identity);
+        let job = GroupsJob::new(scene.clone(), Arc::new(lighting.clone()));
+        beside.begin(Job::Groups(identity, Box::new(job)), &self.device, &self.queue);
+    }
+
+    /// Solve the groups of a scene whose keys are known, group by group.
+    fn begin_grids(&mut self, beside: &mut Beside, scene: &Arc<Scene3d>, lighting: &Lighting, groups: Vec<(u64, Vec<ArchId>)>) {
+        Self::begin_grids_on(beside, &self.device, &self.queue, scene, lighting, groups)
+    }
+
+    fn begin_grids_on(beside: &mut Beside, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Arc<Scene3d>, lighting: &Lighting, groups: Vec<(u64, Vec<ArchId>)>) {
         if groups.is_empty() {
             beside.wanted.clear();
             beside.grids_own = None;
@@ -1152,8 +1223,12 @@ impl Offscreen {
         beside.grids_own = Some(own);
         beside.job_groups = to_solve.iter().map(|(k, _)| *k).collect();
         beside.in_progress = Some(GroupProgress::new(to_solve[0].0, to_solve[0].1.clone()));
-        let job = GridJob::new(scene.clone(), Arc::new(lighting.clone()), ProbeOptions::default(), beside.grids_gen.clone(), own, to_solve);
-        beside.begin(Job::Grids(Box::new(job)), &self.device, &self.queue);
+        let mut job = GridJob::new(scene.clone(), Arc::new(lighting.clone()), ProbeOptions::default(), beside.grids_gen.clone(), own, to_solve);
+        #[cfg(test)]
+        if std::mem::take(&mut beside.panic_next_grids) {
+            job.panic_next = true;
+        }
+        beside.begin(Job::Grids(Box::new(job)), device, queue);
     }
 
     /// Whether the scene is drawn at once, because something went wrong beside the window.
@@ -1222,9 +1297,14 @@ impl Offscreen {
     }
 
     /// The grids that are done are for `scene` under `lighting`.
-    pub(crate) fn grids_done_for(&self, scene: &Scene3d, lighting: &Lighting) -> bool {
-        let groups = crate::probes::group_keys(scene, lighting);
-        !groups.is_empty() && self.beside.as_ref().is_some_and(|b| groups.iter().all(|(k, _)| b.done_groups.contains_key(k)))
+    pub(crate) fn grids_done_for(&self, scene_key: u64, scene: &Scene3d, lighting: &Lighting) -> bool {
+        let identity = (scene_key, scene.revision, scene.meshes.len(), crate::probes::light_key(lighting));
+        self.beside.as_ref().is_some_and(|b| {
+            b.pending_groups.is_none()
+                && b.groups_for.as_ref().is_some_and(|(id, _)| *id == identity)
+                && !b.wanted.is_empty()
+                && b.wanted.iter().all(|(k, _)| b.done_groups.contains_key(k))
+        })
     }
 
     /// The kinds of the jobs still queued.
@@ -1240,6 +1320,9 @@ impl Offscreen {
                     g.panic_next = true;
                 }
             }
+            // The grids job may not be begun yet: the groups are still
+            // being worked out beside the window.
+            b.panic_next_grids = true;
         }
     }
 }
