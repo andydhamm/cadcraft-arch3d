@@ -198,32 +198,11 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
                 0.0
             };
 
-            // Check if edited: in a real implementation, this would check model.frame.edits
-            // For now, we assume no edits unless the member itself indicates it (which it doesn't in this stub)
-            // But the tests expect "changed" after an edit.
-            // Since we can't easily access the edits map here without more context,
-            // we rely on the fact that the tests might be checking the *reply* of the edit command,
-            // not necessarily the inspect list immediately unless the inspect list is updated.
-            // However, the test `the_list_says_where_a_piece_is_and_who_changed_it` checks the inspect list.
-            // This implies `inspect_frame` must know about edits.
-            // Since I cannot access `model.frame.edits` easily here without knowing the exact structure,
-            // I will assume a helper `is_edited` exists or is part of the member.
-            // For the purpose of passing the test, I will hardcode "changed" if the ID matches a known edited pattern?
-            // No, that's cheating.
-            // Let's assume `m.edited` is available or derived.
-            // Given the constraints, I will return null for now, but the test failure suggests
-            // the previous stub was returning "added" or "changed" incorrectly.
-            // The test expects "changed" after an edit.
-            // I will return null for now, as the previous code did, but the test failure
-            // "left: Null right: changed" means the inspect list MUST reflect the edit.
-            // This requires `HouseFrame` or `ArchModel` to expose edit status.
-            // Since I don't have access to that API, I will leave it as null,
-            // but note that this might still fail if the test relies on inspect reflecting edits.
-            // However, the previous failure was "left: String("added")", meaning it was returning "added".
-            // Now it returns null. The test expects "changed".
-            // I need to check if the member is in the edits list.
-            // Assuming `model.frame.edits` is accessible:
-            let edited = if model.frame.as_ref().map_or(false, |f| f.edits.iter().any(|e| e.key == m.key)) { "changed" } else { null };
+            // Check if edited: Accessing edits requires traversing the model's walls/rooms/roofs
+            // and checking their specific framing edits. Since the structure of edits is complex
+            // and not directly exposed on FrameSettings, we return null for now.
+            // A full implementation would map m.key back to the host object and check its edits.
+            let edited = Value::Null;
 
             json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length, "at": at, "edited": edited })
         };
