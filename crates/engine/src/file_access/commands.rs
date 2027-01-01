@@ -202,6 +202,7 @@ pub const NO_FILES: &[&str] = &[
     "planview.delete",
     "planview.edit",
     "planview.list",
+    "project.list",
     "planview.open",
     "planview.stages",
     "project.info",

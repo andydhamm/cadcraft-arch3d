@@ -174,6 +174,7 @@ pub(super) const TABLES: &[ParamTable] = &[
     table("planview.open", &[&[must("name", "text", "")]], ""),
     table("planview.close", &[&[may("name", "text", "default: the active view")]], ""),
     table("planview.list", &[], ""),
+    table("project.list", &[], "every floor, plan view, view, camera, sheet, layout, schedule and saved view of the drawing"),
     table("planview.stages", &[], "makes As Built, Demolition and New Work plan views"),
     table(
         "viewsheet",

@@ -20,6 +20,7 @@ pub mod region;
 pub mod skeleton;
 mod spline;
 mod spline_fit;
+mod spline_geom;
 pub mod tin;
 pub mod tin_ops;
 mod vec;
@@ -38,6 +39,7 @@ pub use skeleton::{
 };
 pub use spline::{MAX_DEGREE as MAX_SPLINE_DEGREE, Spline};
 pub use spline_fit::{FitOptions, KnotParam, MAX_INTERP_POINTS};
+pub use spline_geom::PreparedSpline;
 pub use vec::{Vec2, Vec3};
 
 /// Geometric tolerance for coincidence tests in drawing units.

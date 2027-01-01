@@ -373,6 +373,11 @@ impl Place {
 }
 
 impl MemberKey {
+    /// A new piece key.
+    pub fn new(host: Host, role: MemberRole, place: Place, nth: u32) -> MemberKey {
+        MemberKey { host, role, place, nth }
+    }
+
     /// This piece as the object it belongs to stores it: the word its role has, where it is put and which of those that
     /// share a place it is. `None` for a piece laid by hand, which no layout has a place for.
     pub fn piece(&self) -> Option<PieceRef> {
@@ -418,6 +423,15 @@ pub fn edit_place(p: Place) -> Option<EditPlace> {
     }
 }
 
+/// What became of a piece that a change by hand landed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edited {
+    /// Moved, resized or cut again: its key is the laid-out place it came from.
+    Changed,
+    /// Made where the layout makes none.
+    Added,
+}
+
 /// One piece of lumber in the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
@@ -426,10 +440,12 @@ pub struct Member {
     /// Its longest edge, what one cuts from a board (m).
     pub length: f64,
     pub board: Board,
+    /// What a change by hand did to it; `None` as the layout laid it.
+    pub edited: Option<Edited>,
 }
 
 /// The longest edge of `b` along its grain.
-fn length_of(b: &Board) -> f64 {
+pub(super) fn length_of(b: &Board) -> f64 {
     let at = |plane: [f64; 3], p: &Vec2| plane[0] * p.x + plane[1] * p.y + plane[2];
     if b.along == Vec2::ZERO {
         return match b.tilt {
@@ -536,7 +552,7 @@ impl Laid {
         let key = MemberKey { host: self.host, role, place, nth: *count };
         *count += 1;
         let board = Board { part: role.part(self.host.framed), ..board };
-        self.out.push(Member { key, size, length: length_of(&board), board });
+        self.out.push(Member { key, size, length: length_of(&board), board, edited: None });
     }
 
     /// What was laid from the member `from` on.

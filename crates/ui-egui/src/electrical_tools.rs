@@ -283,18 +283,42 @@ pub fn toggle_view(session: &mut Session, tools: &mut ElectricalTools) -> Result
     Ok(r)
 }
 
-/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first, then the levels
-/// from the lowest up.
-/// Unnamed levels (typically the default ground level) are omitted from the picker.
+/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first, then
+/// the floors of the project browser's Floors group. Unnamed levels (typically the default ground
+/// level) are omitted from the picker.
 pub fn level_choices(model: &ArchModel) -> Vec<(String, Value)> {
     let mut rows = vec![("All levels".to_string(), json!("all"))];
-    let mut levels: Vec<_> = model.levels.iter().filter(|l| !l.name.is_empty()).collect();
-    levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then(a.index.cmp(&b.index)));
-    for l in levels {
-        let label = l.name.clone();
-        rows.push((label, json!(l.index)));
-    }
+    rows.extend(floor_rows(model).into_iter().map(|(name, index)| (name, json!(index))));
     rows
+}
+
+/// The levels the picker lists, lowest first.
+///
+/// Which ones they are comes from the project browser's Floors group, each of its entries read as the
+/// name of a level and, failing that, as the level's index; unnamed levels are left out, so the
+/// picker shows what the browser shows. A group that names no level of this drawing leaves the
+/// levels' own order in place, which is what a drawing whose floors the list does not hold yet gets.
+fn floor_rows(model: &ArchModel) -> Vec<(String, u32)> {
+    let by_height = |levels: Vec<&cadcraft_doc::arch::Level>| -> Vec<(String, u32)> {
+        let mut levels: Vec<_> = levels.into_iter().filter(|l| !l.name.is_empty()).collect();
+        levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then_with(|| a.index.cmp(&b.index)));
+        levels.into_iter().map(|l| (l.name.clone(), l.index)).collect()
+    };
+    let d = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
+    let listed: Vec<&cadcraft_doc::arch::Level> = cadcraft_doc::arch::project::group_of(&d, cadcraft_doc::arch::project::ProjectGroup::Floors)
+        .into_iter()
+        .filter_map(|item| {
+            model
+                .levels
+                .iter()
+                .find(|l| l.name == item.key)
+                .or_else(|| item.key.parse::<u32>().ok().and_then(|i| model.levels.iter().find(|l| l.index == i)))
+        })
+        .collect();
+    if listed.is_empty() {
+        return by_height(model.levels.iter().collect());
+    }
+    by_height(listed)
 }
 
 /// The row of [`level_choices`] showing now (0 = all levels).
@@ -911,5 +935,31 @@ mod tests {
         show_level(&mut s, &rows[2].1).expect("level.show");
         let model = s.doc().expect("doc").arch.clone();
         assert_eq!(level_selected(&model), 2);
+    }
+
+    #[test]
+    fn the_floor_control_has_the_floors_of_the_list() {
+        let mut s = session_with_wall();
+        if let Ok(doc) = s.doc_mut() {
+            doc.arch.levels.clear();
+            doc.arch.levels.push(Level { index: 0, name: "Ground".into(), ..Default::default() });
+            doc.arch.levels.push(Level { index: 1, name: "Upper".into(), elevation: 3.0, ..Default::default() });
+            doc.arch.levels.push(Level { index: 2, name: "".into(), elevation: 6.0, ..Default::default() });
+            doc.arch.levels.push(Level { index: 3, name: "Roof Terrace".into(), elevation: 9.0, ..Default::default() });
+        }
+        let model = s.doc().expect("doc").arch.clone();
+        let drawing = cadcraft_doc::Drawing { arch: model.clone(), ..Default::default() };
+        let listed: Vec<String> = cadcraft_doc::arch::project::group_of(&drawing, cadcraft_doc::arch::project::ProjectGroup::Floors)
+            .into_iter()
+            .map(|item| item.key.to_string())
+            .rev()
+            .filter(|name| !name.is_empty())
+            .collect();
+        let labels: Vec<String> = level_choices(&model).into_iter().skip(1).map(|r| r.0).collect();
+        assert_eq!(labels, ["Ground", "Upper", "Roof Terrace"], "the named floors of the list, lowest first");
+        assert!(!listed.is_empty(), "the list holds the floors of the drawing");
+        for label in &labels {
+            assert!(model.levels.iter().any(|l| &l.name == label), "{label} is a floor of the drawing");
+        }
     }
 }
