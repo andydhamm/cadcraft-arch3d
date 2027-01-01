@@ -1,226 +1,288 @@
-//! `project.open`, `project.rename` and `project.delete` (phase 36).
-//!
-//! The project browser ([`super::project`]) lists every floor, plan view, view, camera, sheet,
-//! layout, schedule, framing drawing and saved view of the drawing once, each with a name of its
-//! own. These three commands take any item and run the command of its own kind, so nothing has to
-//! be told of a change and the browser needs no second path.
-//!
-//! Each one goes through [`crate::cmd::run_within`] and never through `Session::execute`, which
-//! would make an undo step of its own. Every refusal happens before the first change, so a refused
-//! call leaves the drawing as it was.
-
-use serde_json::{Value, json};
+//! `project.open`, `project.rename` and `project.delete` (phase 36): one command for any item of the project
+//! browser ([`super::project`]). Each runs the command of the item's own kind through
+//! [`crate::cmd::run_within`], inside the same undo step, and passes its refusal on. Every refusal of its own
+//! comes before the first change.
 
 use cadcraft_doc::Drawing;
+use cadcraft_doc::arch::project::{ProjectKind, ProjectRef};
+use cadcraft_geom::Vec2;
+use serde_json::{Value, json};
 
-use super::{project, project_seen};
-use crate::{
-    EngineError, Session,
-    cmd::{CommandSpec, bad},
-};
+use super::project::{in_words, item_param, row_of};
+use super::project_seen::bounds_of;
+use crate::Session;
+use crate::cmd::{CommandSpec, bad, run_within};
+use crate::error::Result;
 
-/// Longest name a project item is given.
-const MAX_NAME: usize = 128;
+const OPEN: &str = "project.open";
+const RENAME: &str = "project.rename";
+const DELETE: &str = "project.delete";
+
+/// The longest name an item is given.
+const LONGEST: usize = 128;
+/// How much more than a view or a schedule is shown round it, of its longer side.
+const MARGIN: f64 = 0.05;
 
 /// `project.open`, `project.rename` and `project.delete`.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("project.open", "Open Project Item", run_open),
-        CommandSpec::new("project.rename", "Rename Project Item", run_rename),
-        CommandSpec::new("project.delete", "Delete Project Item", run_delete),
+        CommandSpec::new(OPEN, "Open Project Item", run_open),
+        CommandSpec::new(RENAME, "Rename Project Item", run_rename),
+        CommandSpec::new(DELETE, "Delete Project Item", run_delete),
     ]
 }
 
-/// Run the command of one kind inside this call, so that one call is one undo step.
-fn run(s: &mut Session, command: &'static str, params: &Value) -> Result<Value, EngineError> {
-    crate::cmd::run_within(s, command, params)
+/// The number of a floor, by which its own commands know it.
+fn level_of(item: &ProjectRef) -> u32 {
+    item.key.parse().unwrap_or_default()
 }
 
-/// The `name` a project item is given: trimmed, 1 to 128 characters, no control characters.
-fn checked_name(cmd: &str, params: &Value) -> Result<String, EngineError> {
-    let given = params.get("name").and_then(Value::as_str).unwrap_or_default();
-    let name = given.trim();
-    if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
-        return Err(bad(cmd, "`name` must hold 1 to 128 characters"));
-    }
-    Ok(name.to_string())
-}
-
-/// What follows the kind's prefix of an item's key (`"view:v0"` gives `"v0"`): the id the command of
-/// that kind takes.
-fn target_of(item: &project::Item) -> &str {
-    item.key.split_once(':').map_or(item.key.as_str(), |(_, rest)| rest)
-}
-
-/// The kind part of a project item key: everything before the first `:`. A bare key has no kind.
-fn kind_of(item: &project::Item) -> &str {
-    item.key.split_once(':').map_or("", |(kind, _)| kind)
-}
-
-/// Whether a project item is a saved view. Saved views are the one project kind whose key may be
-/// bare in older lists; newer lists spell it `"saved:<name>"`.
-fn is_saved(item: &project::Item) -> bool {
-    kind_of(item).is_empty() || kind_of(item) == "saved"
-}
-
-/// The item of the project under a name of its own, after it was renamed.
-fn under(item: &project::Item, _prefix: &str, name: &str) -> Value {
-    match item.key.split_once(':') {
-        // A view and a schedule are found by their id, which does not change.
-        Some((kind, _)) if kind == "view" || kind == "schedule" => json!({ "item": item.key }),
-        Some((kind, _)) => json!({ "item": format!("{kind}:{name}") }),
-        None => json!({ "item": name }),
-    }
-}
-
-/// The index of the floor an item names, found by its name.
-fn level_index(cmd: &str, doc: &Drawing, item: &project::Item) -> Result<usize, EngineError> {
-    doc.arch.levels.iter().position(|l| l.name == item.name).ok_or_else(|| bad(cmd, format!("`item`: no floor called `{}`", item.name)))
-}
-
-/// Whether a sheet or layout that is open is left before this kind is shown. A saved view that
-/// belongs to a layout goes there as `view restore` does itself, so it is left out of the list.
-fn leaves_the_sheet(item: &project::Item) -> bool {
-    matches!(kind_of(item), "level" | "plan" | "view" | "schedule")
-}
-
-/// Whether the drawing is shown in a sheet or a layout of its own.
-fn in_a_sheet(s: &Session) -> bool {
-    s.doc().is_ok_and(|d| d.active_layout.is_some())
-}
-
-/// Leave the sheet or layout that is open, so that what is opened shows in the plan.
-fn leave_sheet(s: &mut Session) -> Result<(), EngineError> {
-    if in_a_sheet(s) {
-        run(s, "layout.set", &json!({ "name": "Model" }))?;
-    }
-    Ok(())
-}
-
-/// The corners of what an item shows, grown by five per cent of the longer side. `zoom.object` does
-/// nothing for a view: it looks only among the drawing's entities.
-fn corners(cmd: &str, doc: &Drawing, item: &project::Item) -> Result<([f64; 2], [f64; 2]), EngineError> {
-    let [[x0, y0], [x1, y1]] = project_seen::bounds_of(doc, item).ok_or_else(|| bad(cmd, format!("`item`: {} has nothing to show", item.name)))?;
-    let grow = (x1 - x0).abs().max((y1 - y0).abs()) * 0.05;
-    Ok(([x0 - grow, y0 - grow], [x1 + grow, y1 + grow]))
-}
-
-/// `project.open {item}`: make one item of the project the shown one.
-fn run_open(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    const CMD: &str = "project.open";
-    let item = project::item_param(CMD, params)?;
-    // The item is read before the first change, so a view or a schedule is looked at for what it
-    // shows before the sheet that is open is left.
-    if matches!(kind_of(&item), "view" | "schedule") {
-        let (first, second) = {
-            let doc = s.doc()?;
-            corners(CMD, &doc, &item)?
-        };
-        leave_sheet(s)?;
-        // Nothing of the drawing changes here, so there is no undo step.
-        run(s, "zoom.window", &json!({ "p1": first, "p2": second }))?;
-        let doc = s.doc()?;
-        return Ok(project::row_of(&doc, &item));
-    }
-    if leaves_the_sheet(&item) {
-        leave_sheet(s)?;
-    }
-    let (command, own) = match kind_of(&item) {
-        "level" => {
-            let index = {
-                let doc = s.doc()?;
-                level_index(CMD, &doc, &item)?
+/// `project.open {item}`: show it.
+fn run_open(s: &mut Session, params: &Value) -> Result<Value> {
+    let d = s.doc()?;
+    let item = item_param(OPEN, d, params)?;
+    let (name, mut in_the_plan) = (item.key.as_str(), true);
+    let (command, own) = match item.kind {
+        ProjectKind::Level => ("level.show", json!({"level": level_of(&item)})),
+        ProjectKind::Plan => ("planview.open", json!({"name": name})),
+        ProjectKind::View | ProjectKind::Schedule => {
+            let b = bounds_of(d, &item).ok_or_else(|| bad(OPEN, format!("`item`: {name} has nothing to show")))?;
+            let more = MARGIN * b.width().max(b.height());
+            let (a, c) = (b.min - Vec2::new(more, more), b.max + Vec2::new(more, more));
+            ("zoom.window", json!({"p1": [a.x, a.y], "p2": [c.x, c.y]}))
+        }
+        ProjectKind::Saved => {
+            // One of a layout goes there by itself.
+            in_the_plan = d.views.iter().find(|v| v.name == name).is_some_and(|v| v.layout.is_none());
+            ("view", json!({"option": "restore", "name": name}))
+        }
+        ProjectKind::Camera | ProjectKind::Sheet | ProjectKind::Layout => {
+            in_the_plan = false;
+            let of_its_kind = match item.kind {
+                ProjectKind::Camera => "camera.use",
+                ProjectKind::Sheet => "sheet.open",
+                _ => "layout.set",
             };
-            ("level.show", json!({ "level": index }))
+            (of_its_kind, json!({"name": name}))
         }
-        "plan" => ("planview.open", json!({ "name": item.name })),
-        "camera" => ("camera.use", json!({ "name": item.name })),
-        "sheet" => ("sheet.open", json!({ "name": item.name })),
-        "layout" => ("layout.set", json!({ "name": item.name })),
-        // A saved view is restored by the command that restores it, which goes to its own layout.
-        "saved" | "" => ("view", json!({ "option": "restore", "name": item.name })),
-        other => return Err(bad(CMD, format!("`item`: unknown project item kind `{other}`"))),
     };
-    run(s, command, &own)?;
-    let doc = s.doc()?;
-    Ok(project::row_of(&doc, &item))
+    if in_the_plan && s.layout_space().is_paper() {
+        run_within(s, "layout.set", &json!({"name": "Model"}))?;
+    }
+    run_within(s, command, &own)?;
+    Ok(row_of(s, &item))
 }
 
-/// `project.rename {item, name}`: give one item a name of its own.
-fn run_rename(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    const CMD: &str = "project.rename";
-    let item = project::item_param(CMD, params)?;
-    let name = checked_name(CMD, params)?;
-    if is_saved(&item) {
-        return Err(bad(CMD, "a saved view cannot be renamed: save it again under the new name"));
+/// Whether another one of the kind of `item` is called `name`, for the kinds whose own commands do not look.
+fn taken(d: &Drawing, item: &ProjectRef, name: &str) -> bool {
+    let same = |n: &str| n.trim().eq_ignore_ascii_case(name);
+    let (arch, own) = (&d.arch, item.to_string());
+    let other = |kind: ProjectKind, key: String| ProjectRef { kind, key }.to_string() != own;
+    match item.kind {
+        ProjectKind::View => arch.views.iter().any(|v| same(&v.name) && other(item.kind, cadcraft_doc::arch::view_label(v.id))),
+        ProjectKind::Schedule => arch.schedules.iter().any(|v| same(&v.name) && other(item.kind, cadcraft_doc::arch::schedule_label(v.id))),
+        ProjectKind::Level => arch.levels.iter().any(|v| same(&v.name) && other(item.kind, v.index.to_string())),
+        _ => false,
     }
-    // A view, a schedule and a floor are looked for before the first change: their own commands do
-    // not look for a name another of the kind already has.
-    let taken = {
-        let doc = s.doc()?;
-        match kind_of(&item) {
-            "view" => doc.arch.views.iter().any(|v| v.name == name),
-            "schedule" => doc.arch.schedules.iter().any(|s| s.name == name),
-            "level" => doc.arch.levels.iter().any(|l| l.name == name),
-            _ => false,
-        }
-    };
-    if taken {
-        return Err(bad(CMD, format!("`name`: another of these is called `{name}`")));
-    }
-    let (command, own) = match kind_of(&item) {
-        "plan" => ("planview.edit", json!({ "name": item.name, "rename": name })),
-        "sheet" => ("sheet.edit", json!({ "name": item.name, "rename": name })),
-        "layout" => ("layout.rename", json!({ "from": item.name, "to": name })),
-        "view" => ("view.edit", json!({ "id": target_of(&item), "name": name })),
-        "schedule" => ("schedule.edit", json!({ "id": target_of(&item), "name": name })),
-        "level" => {
-            let index = {
-                let doc = s.doc()?;
-                level_index(CMD, &doc, &item)?
-            };
-            ("level.edit", json!({ "level": index, "name": name }))
-        }
-        // The camera's own command does the renaming, so the sheets that show it and the active
-        // camera follow its name.
-        "camera" => ("camera.edit", json!({ "name": item.name, "rename": name })),
-        other => return Err(bad(CMD, format!("`item`: unknown project item kind `{other}`"))),
-    };
-    run(s, command, &own)?;
-    // The pin follows the name, also when the command that ran did the renaming itself.
-    {
-        let mut doc = s.doc_mut()?;
-        doc.arch.rename_pin(&item.name, &name);
-    }
-    let params = under(&item, "kind", &name);
-    let item = project::item_param(CMD, &params)?;
-    let doc = s.doc()?;
-    Ok(json!({ "item": project::row_of(&doc, &item), "name": name }))
 }
 
-/// `project.delete {item}`: take one item out of the drawing.
-fn run_delete(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    const CMD: &str = "project.delete";
-    let item = project::item_param(CMD, params)?;
-    let name = item.name.clone();
-    let (command, own) = match kind_of(&item) {
-        "level" => {
-            let index = {
-                let doc = s.doc()?;
-                level_index(CMD, &doc, &item)?
-            };
-            ("level.delete", json!({ "level": index }))
-        }
-        "plan" => ("planview.delete", json!({ "name": item.name })),
-        "view" => ("view.delete", json!({ "id": target_of(&item) })),
-        "camera" => ("camera.delete", json!({ "name": item.name })),
-        "sheet" => ("sheet.delete", json!({ "name": item.name })),
-        "layout" => ("layout.delete", json!({ "name": item.name })),
-        "schedule" => ("schedule.delete", json!({ "id": target_of(&item) })),
-        "saved" | "" => ("view", json!({ "option": "delete", "names": [name] })),
-        other => return Err(bad(CMD, format!("`item`: unknown project item kind `{other}`"))),
+/// `project.rename {item, name}`.
+fn run_rename(s: &mut Session, params: &Value) -> Result<Value> {
+    let d = s.doc()?;
+    let item = item_param(RENAME, d, params)?;
+    let name = params.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    if !(1..=LONGEST).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+        return Err(bad(RENAME, "`name` must hold 1 to 128 characters"));
+    }
+    if taken(d, &item, &name) {
+        return Err(bad(RENAME, format!("`name`: another {} is called `{name}`", in_words(item.kind))));
+    }
+    let old = item.key.as_str();
+    let (command, own) = match item.kind {
+        ProjectKind::Plan => ("planview.edit", json!({"name": old, "rename": name})),
+        ProjectKind::Sheet => ("sheet.edit", json!({"name": old, "rename": name})),
+        ProjectKind::Camera => ("camera.edit", json!({"name": old, "rename": name})),
+        ProjectKind::Layout => ("layout.rename", json!({"from": old, "to": name})),
+        ProjectKind::View => ("view.edit", json!({"id": old, "name": name})),
+        ProjectKind::Schedule => ("schedule.edit", json!({"id": old, "name": name})),
+        ProjectKind::Level => ("level.edit", json!({"level": level_of(&item), "name": name})),
+        ProjectKind::Saved => return Err(bad(RENAME, "`item`: a saved view cannot be renamed: save it again under the new name")),
     };
-    // A refusal of the command of its own kind is passed on as it is.
-    run(s, command, &own)?;
-    Ok(json!({ "deleted": name }))
+    run_within(s, command, &own)?;
+    // Views, schedules and floors are known by what does not change.
+    let by_name = !matches!(item.kind, ProjectKind::View | ProjectKind::Schedule | ProjectKind::Level);
+    let now = ProjectRef { kind: item.kind, key: if by_name { name.clone() } else { item.key.clone() } };
+    if by_name && s.doc()?.arch.project_pins.contains(&item.to_string()) {
+        let doc = s.doc_mut()?;
+        doc.arch.rename_pin(item.kind, &item.key, &name);
+        doc.touch_arch();
+    }
+    Ok(json!({"item": now.to_string(), "name": name}))
+}
+
+/// `project.delete {item}`.
+fn run_delete(s: &mut Session, params: &Value) -> Result<Value> {
+    let item = item_param(DELETE, s.doc()?, params)?;
+    let name = item.key.as_str();
+    let (command, own) = match item.kind {
+        ProjectKind::Level => ("level.delete", json!({"level": level_of(&item)})),
+        ProjectKind::Plan => ("planview.delete", json!({"name": name})),
+        ProjectKind::View => ("view.delete", json!({"id": name})),
+        ProjectKind::Camera => ("camera.delete", json!({"name": name})),
+        ProjectKind::Sheet => ("sheet.delete", json!({"name": name})),
+        ProjectKind::Layout => ("layout.delete", json!({"name": name})),
+        ProjectKind::Schedule => ("schedule.delete", json!({"id": name})),
+        ProjectKind::Saved => ("view", json!({"option": "delete", "names": [name]})),
+    };
+    run_within(s, command, &own)?;
+    Ok(json!({"deleted": item.to_string()}))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    /// A house of two floors with something of every kind.
+    fn house() -> Session {
+        let mut s = Session::new();
+        for (c, p) in [
+            ("wall", json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "thickness": 0.2, "height": 2.7})),
+            ("roomdetect", json!({})),
+            ("level", json!({"above": 0, "name": "Upper"})),
+            ("planview", json!({"name": "Furniture", "open": false})),
+            ("section", json!({"from": [4, -2], "to": [4, 8], "name": "Cut A"})),
+            ("elevation", json!({"side": "south"})),
+            ("camera", json!({"name": "Front", "kind": "orbit", "azimuth": 200})),
+            ("camera", json!({"name": "Garden", "kind": "orbit", "azimuth": 20})),
+            ("schedule", json!({"kind": "room", "at": [20, 0]})),
+            ("sheet", json!({"name": "A1", "views": [{"view": "Furniture", "scale": 100}, {"camera": "Front", "width": 120}]})),
+            ("view", json!({"option": "save", "name": "Corner"})),
+        ] {
+            s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"));
+        }
+        s
+    }
+
+    const EVERY: [(&str, &str); 8] = [
+        ("plan:Furniture", "Beds"),
+        ("camera:Front", "Street"),
+        ("sheet:A1", "P1"),
+        ("layout:Layout1", "Sketch"),
+        ("view:v0", "Long cut"),
+        ("schedule:sc0", "All rooms"),
+        ("level:1", "First floor"),
+        ("saved:Corner", "X"),
+    ];
+
+    fn rows(s: &mut Session) -> Vec<Value> {
+        s.execute("project.list", &json!({})).unwrap()["items"].as_array().unwrap().clone()
+    }
+
+    fn active(s: &mut Session, item: &str) -> bool {
+        rows(s).iter().any(|r| r["item"] == item && r["active"] == true)
+    }
+
+    fn act(s: &mut Session, command: &str, p: Value) -> Result<Value> {
+        s.execute(command, &p)
+    }
+
+    #[test]
+    fn every_kind_opens() {
+        let mut s = house();
+        for (item, _) in EVERY {
+            let r = act(&mut s, OPEN, json!({"item": item})).unwrap_or_else(|e| panic!("{item}: {e}"));
+            assert_eq!(r["item"], item);
+            if ["plan", "camera", "sheet", "layout", "level"].contains(&item.split(':').next().unwrap()) {
+                assert!(active(&mut s, item), "{item}: {r}");
+            }
+        }
+        act(&mut s, OPEN, json!({"item": "sheet:A1"})).unwrap();
+        let e = act(&mut s, OPEN, json!({"item": "plan:Nope"})).unwrap_err().to_string();
+        assert!(e.contains("Nope") && active(&mut s, "sheet:A1"), "the sheet is not left for what is not there: {e}");
+    }
+
+    #[test]
+    fn every_kind_but_a_saved_view_is_renamed() {
+        let mut s = house();
+        act(&mut s, "camera.use", json!({"name": "Front"})).unwrap();
+        for (item, name) in EVERY {
+            let r = act(&mut s, RENAME, json!({"item": item, "name": name}));
+            if item == "saved:Corner" {
+                assert!(r.unwrap_err().to_string().contains("saved view"));
+                continue;
+            }
+            let (r, kind) = (r.unwrap_or_else(|e| panic!("{item}: {e}")), item.split(':').next().unwrap());
+            let now = if ["view", "schedule", "level"].contains(&kind) { item.to_string() } else { format!("{kind}:{name}") };
+            assert_eq!(r, json!({"item": now, "name": name}));
+            assert!(rows(&mut s).iter().any(|r| r["item"] == now.as_str() && r["name"] == name), "{now}");
+        }
+        assert!(active(&mut s, "camera:Street"));
+        let before = s.doc().unwrap().clone();
+        for (item, name, word) in [
+            ("view:v1", "Long cut", "another view"),
+            ("level:0", "first floor", "another floor"),
+            ("plan:Beds", " ", "`name`"),
+            ("camera:Street", "Garden", "Garden"),
+        ] {
+            let e = act(&mut s, RENAME, json!({"item": item, "name": name})).unwrap_err().to_string();
+            assert!(e.contains(word), "{item}: {e}");
+            assert_eq!(*s.doc().unwrap(), before, "{item}: a refusal changes nothing");
+        }
+    }
+
+    /// A camera keeps its sheet, its place and what was not saved of it when it is renamed.
+    #[test]
+    fn a_sheet_keeps_its_camera_when_that_is_renamed() {
+        let mut s = house();
+        act(&mut s, "camera.use", json!({"name": "Front"})).unwrap();
+        act(&mut s, "camera.orbit", json!({"azimuthBy": 15})).unwrap();
+        let mut want = s.doc().unwrap().arch.camera_by_name("Front").unwrap().clone();
+        act(&mut s, RENAME, json!({"item": "camera:Front", "name": "Street"})).unwrap();
+        want.name = "Street".into();
+        want.saved.as_mut().unwrap().name = "Street".into();
+        let arch = &s.doc().unwrap().arch;
+        assert_eq!(arch.camera_by_name("Street"), Some(&want));
+        assert_eq!(arch.active_camera.as_deref(), Some("Street"));
+        let shows =
+            |n: &str| arch.sheets[0].views.iter().any(|v| matches!(&v.source, cadcraft_doc::arch::SheetSource::Camera { name, .. } if name == n));
+        assert!(shows("Street") && !shows("Front"));
+    }
+
+    #[test]
+    fn a_section_opened_from_a_sheet_shows_in_the_plan() {
+        let mut s = house();
+        act(&mut s, OPEN, json!({"item": "sheet:A1"})).unwrap();
+        act(&mut s, OPEN, json!({"item": "view:v0"})).unwrap();
+        assert!(!s.layout_space().is_paper());
+        let item = ProjectRef::parse("view:v0").unwrap();
+        let (b, at) = (bounds_of(s.doc().unwrap(), &item).unwrap(), s.execute("view.get", &json!({})).unwrap());
+        for (k, want) in [(0, (b.min.x + b.max.x) / 2.0), (1, (b.min.y + b.max.y) / 2.0)] {
+            assert!((at["center"][k].as_f64().unwrap() - want).abs() < 1e-6, "{at}, {b:?}");
+        }
+        assert!(at["height"].as_f64().unwrap() > b.height());
+    }
+
+    /// (A saved view brings its layers back, which is a change.)
+    #[test]
+    fn opening_a_sheet_leaves_no_undo_step() {
+        for item in ["sheet:A1", "layout:Layout1", "view:v0", "schedule:sc0"] {
+            let mut s = house();
+            act(&mut s, OPEN, json!({"item": item})).unwrap();
+            s.undo().unwrap();
+            assert!(rows(&mut s).iter().all(|r| r["item"] != "saved:Corner"), "{item}: what is undone is the step before, the saved view");
+        }
+    }
+
+    #[test]
+    fn every_kind_is_deleted_and_comes_back_with_one_undo() {
+        for (item, _) in EVERY {
+            let mut s = house();
+            let r = act(&mut s, DELETE, json!({"item": item})).unwrap_or_else(|e| panic!("{item}: {e}"));
+            assert_eq!(r, json!({"deleted": item}));
+            assert!(rows(&mut s).iter().all(|r| r["item"] != item), "{item} is gone");
+            s.execute("u", &json!({})).unwrap();
+            assert!(rows(&mut s).iter().any(|r| r["item"] == item), "{item} is back");
+        }
+    }
 }
