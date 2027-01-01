@@ -1273,8 +1273,8 @@ fn truss_labels(model: &ArchModel, truss_chords: Vec<Stick>, labels: &mut Labels
                 .map(|p| {
                     let xs: Vec<f64> = p.ring.iter().map(|v| v.x).collect();
                     let ys: Vec<f64> = p.ring.iter().map(|v| v.y).collect();
-                    let dx = xs.iter().fold(f64::NEG_INFINITY, f64::max) - xs.iter().fold(f64::INFINITY, f64::min);
-                    let dy = ys.iter().fold(f64::NEG_INFINITY, f64::max) - ys.iter().fold(f64::INFINITY, f64::min);
+                    let dx = xs.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)) - xs.iter().fold(f64::INFINITY, |a, &b| a.min(b));
+                    let dy = ys.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)) - ys.iter().fold(f64::INFINITY, |a, &b| a.min(b));
                     dx.max(dy)
                 })
                 .unwrap_or(7.0)
