@@ -220,10 +220,7 @@ pub(super) const TABLES: &[ParamTable] = &[
     table(
         "project.place",
         &[&[
-            must("item", "", "the drawing to place").of(&[&[
-                may("view", "plan view|view name|schedule", "a floor and a sheet are refused"),
-                may("camera", "name", "a picture instead of a view"),
-            ]]),
+            must("item", "item key", "a plan view, view, schedule or camera"),
             may("sheet", "sheet name", "default the sheet whose layout is open"),
             may("at", "[x,y]", "mm on the paper; the middle of the view"),
             may("scale", "\"1:50\"|50", "default the view's own, else one that fits"),

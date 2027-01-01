@@ -5,13 +5,13 @@
 //! `at` is the middle of the viewport on the paper, in millimetres, and is moved inwards when the
 //! rectangle would stand over the edge of the paper.
 
-use super::level_ref::level_named;
+use super::project::{in_words, item_param};
 use super::sheets::{frame_of, paper_dims};
 use crate::Session;
-use crate::cmd::{CommandSpec, bad};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::error::Result;
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::ArchId;
+use cadcraft_doc::arch::project::{ProjectKind, ProjectRef};
 use cadcraft_doc::arch::sheet::SheetSource;
 use serde_json::{Map as JsonMap, Value, json};
 
@@ -27,20 +27,12 @@ const MAX_AT_MM: f64 = 1e5;
 
 /// Command specs for the project commands.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new(CMD, "Place on Sheet", run).params("{item: {view|camera, ...}, sheet?, at?, scale?}")]
+    vec![CommandSpec::new(CMD, "Place on Sheet", run)]
 }
 
 /// The value of `key` unless it is absent or null.
 fn present<'a>(p: &'a Value, key: &str) -> Option<&'a Value> {
     match p.get(key) {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(v),
-    }
-}
-
-/// The value of `key` in an object, unless it is absent or null.
-fn field<'a>(o: &'a JsonMap<String, Value>, key: &str) -> Option<&'a Value> {
-    match o.get(key) {
         None | Some(Value::Null) => None,
         Some(v) => Some(v),
     }
@@ -69,38 +61,19 @@ fn parse_scale(v: &Value) -> Option<f64> {
     n.filter(|n| n.is_finite() && (1.0..=10000.0).contains(n))
 }
 
-/// What the item names, and how `sheet.edit` is told of it.
-#[derive(Clone, Debug)]
-enum Thing {
-    /// A plan view, by its name.
-    Plan(String),
-    /// An elevation, section or interior view, by its id or label.
-    View(ArchId),
-    /// A schedule, by its id or name.
-    Schedule(ArchId),
-    /// A camera, by its name.
-    Camera(String),
-}
-
-/// Resolve an item's `view` name. A floor and a sheet are refused by name: neither is a drawing
-/// that can stand on a sheet.
-fn resolve(d: &Drawing, name: &str) -> Result<Thing> {
-    if d.arch.sheet(name).is_some() {
-        return Err(bad(CMD, "`item`: a sheet cannot stand on a sheet"));
-    }
-    if level_named(CMD, "`item`", &d.arch, &json!(name)).is_ok() {
-        return Err(bad(CMD, "`item`: a floor is no drawing: place one of its plan views"));
-    }
-    if let Some(pv) = d.arch.plan_view(name) {
-        return Ok(Thing::Plan(pv.name.clone()));
-    }
-    if let Some(v) = d.arch.view_by_ref(name) {
-        return Ok(Thing::View(v.id));
-    }
-    if let Some(sc) = d.arch.schedule_by_ref(name) {
-        return Ok(Thing::Schedule(sc.id));
-    }
-    Err(bad(CMD, format!("`item`: unknown drawing `{name}`")))
+/// The drawing `item` is, as a sheet has it. What is no drawing is refused.
+fn source_of(d: &Drawing, item: &ProjectRef) -> Result<SheetSource> {
+    let key = item.key.as_str();
+    let gone = || bad(CMD, format!("`item`: there is no {} `{key}`", in_words(item.kind)));
+    Ok(match item.kind {
+        ProjectKind::Plan => SheetSource::Plan { view: key.to_string(), level: None },
+        ProjectKind::View => SheetSource::View { id: d.arch.view_by_label(key).ok_or_else(gone)?.id },
+        ProjectKind::Schedule => SheetSource::Schedule { id: d.arch.schedule_by_ref(key).ok_or_else(gone)?.id },
+        ProjectKind::Camera => SheetSource::Camera { name: key.to_string(), width: CAMERA_WIDTH_MM, pixels: CAMERA_PIXELS },
+        ProjectKind::Level => return Err(bad(CMD, "`item`: a floor is no drawing: place one of its plan views")),
+        ProjectKind::Sheet | ProjectKind::Layout => return Err(bad(CMD, "`item`: a sheet cannot stand on a sheet")),
+        ProjectKind::Saved => return Err(bad(CMD, "`item`: a saved view is no drawing")),
+    })
 }
 
 /// How large the view's viewport is on the paper at `scale`, mm. A camera is its own width by the
@@ -138,9 +111,11 @@ fn put_on_paper(at: [f64; 2], size: [f64; 2], paper: (f64, f64)) -> [f64; 2] {
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    let item = match present(p, "item").and_then(Value::as_object) {
-        Some(o) => o,
-        None => return Err(bad(CMD, "`item` (object) is required")),
+    let (item, source) = {
+        let d = s.doc()?;
+        let item = item_param(CMD, d, p)?;
+        let source = source_of(d, &item)?;
+        (item, source)
     };
     let asked = opt_str(CMD, p, "sheet")?;
     let at = match present(p, "at") {
@@ -181,37 +156,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
 
-    let (source, own) = {
-        let d = s.doc()?;
-        let sheet = d.arch.sheet(&sheet_name).ok_or_else(|| bad(CMD, format!("unknown sheet `{sheet_name}`")))?;
-        let thing = match field(item, "camera") {
-            Some(c) => {
-                let name = c.as_str().ok_or_else(|| bad(CMD, "`item`: `camera` must be a camera name"))?;
-                if d.arch.camera_by_name(name).is_none() {
-                    return Err(bad(CMD, format!("`item`: unknown camera `{name}`")));
-                }
-                Thing::Camera(name.to_string())
-            }
-            None => match field(item, "view") {
-                Some(v) => {
-                    let name = v.as_str().ok_or_else(|| bad(CMD, "`item`: `view` must be a name"))?;
-                    resolve(d, name)?
-                }
-                None => return Err(bad(CMD, "`item`: give a `view` name or a `camera`")),
-            },
-        };
-        let source = match thing {
-            Thing::Plan(name) => SheetSource::Plan { view: name, level: None },
-            Thing::View(id) => SheetSource::View { id },
-            Thing::Schedule(id) => SheetSource::Schedule { id },
-            Thing::Camera(name) => SheetSource::Camera { name, width: CAMERA_WIDTH_MM, pixels: CAMERA_PIXELS },
-        };
-        // A view starts with a scale of its own; anything else starts at 50.
-        let own = match &source {
-            SheetSource::View { id } => d.arch.view(*id).and_then(|v| (v.scale > 0.0).then_some(v.scale)),
-            _ => None,
-        };
-        (source, own)
+    // A view starts with a scale of its own; anything else starts at 50.
+    let own = match &source {
+        SheetSource::View { id } => s.doc()?.arch.view(*id).and_then(|v| (v.scale > 0.0).then_some(v.scale)),
+        _ => None,
     };
 
     let scale = match (&source, scale) {
@@ -242,34 +190,22 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     let mut row = JsonMap::new();
-    match &source {
-        SheetSource::Camera { name, .. } => {
-            row.insert("camera".to_string(), json!(name));
-        }
-        SheetSource::Plan { view, .. } => {
-            row.insert("view".to_string(), json!(view));
-        }
-        SheetSource::View { id } => {
-            row.insert("view".to_string(), json!(format!("v{}", id.0)));
-        }
-        SheetSource::Schedule { id } => {
-            row.insert("view".to_string(), json!(format!("sc{}", id.0)));
-        }
-    }
+    let camera = matches!(source, SheetSource::Camera { .. });
+    row.insert(if camera { "camera" } else { "view" }.to_string(), json!(item.key));
     // A picture takes no scale: `sheet.edit` refuses one.
-    if !matches!(source, SheetSource::Camera { .. }) {
+    if !camera {
         row.insert("scale".to_string(), json!(scale));
     }
     if let Some([x, y]) = at {
         row.insert("at".to_string(), json!([x, y]));
     }
 
-    let reply = s.execute("sheet.edit", &json!({"name": sheet_name, "add": [Value::Object(row)]}))?;
+    let reply = run_within(s, "sheet.edit", &json!({"name": sheet_name, "add": [Value::Object(row)]}))?;
     let made = reply.get("views").and_then(Value::as_array).and_then(|a| a.last()).cloned().unwrap_or_default();
     Ok(json!({
         "sheet": sheet_name,
         "number": made.get("number").cloned().unwrap_or(Value::Null),
-        "scale": json!(scale),
+        "scale": if camera { Value::Null } else { json!(scale) },
         "at": made.get("at").cloned().unwrap_or(Value::Null),
     }))
 }
@@ -316,7 +252,7 @@ mod tests {
         let mut s = house();
         sheet_on_plan(&mut s);
         run(&mut s, "elevation", json!({"side": "south"}));
-        let r = run(&mut s, "project.place", json!({"item": {"view": "v0"}, "sheet": "S", "at": [500, 300], "scale": 50}));
+        let r = run(&mut s, "project.place", json!({"item": "view:v0", "sheet": "S", "at": [500, 300]}));
         assert_eq!(r["number"].as_u64(), Some(2), "{r}");
         assert!((r["scale"].as_f64().unwrap() - 50.0).abs() < 1e-9, "{r}");
         let at = r["at"].as_array().unwrap();
@@ -328,7 +264,7 @@ mod tests {
         let mut s = box_of(80.0, 60.0);
         sheet_on_plan(&mut s);
         // 85.2 x 65.2 m of frame: 50, 75 and 100 stand off the paper, 200 is the first that fits.
-        let r = run(&mut s, "project.place", json!({"item": {"view": "Floor Plan"}, "sheet": "S", "at": [400, 300]}));
+        let r = run(&mut s, "project.place", json!({"item": "plan:Floor Plan", "sheet": "S", "at": [400, 300]}));
         assert!((r["scale"].as_f64().unwrap() - 200.0).abs() < 1e-9, "{r}");
     }
 
@@ -336,7 +272,7 @@ mod tests {
     fn a_drop_at_the_edge_is_moved_onto_the_paper() {
         let mut s = box_of(80.0, 60.0);
         sheet_on_plan(&mut s);
-        let r = run(&mut s, "project.place", json!({"item": {"view": "Floor Plan"}, "sheet": "S", "at": [10, 300]}));
+        let r = run(&mut s, "project.place", json!({"item": "plan:Floor Plan", "sheet": "S", "at": [10, 300]}));
         let at = r["at"].as_array().unwrap();
         let x = at[0].as_f64().unwrap();
         assert!(x > 10.0, "{r}");
@@ -350,9 +286,9 @@ mod tests {
     #[test]
     fn no_open_sheet_is_said() {
         let mut s = house();
-        let e = refused(&mut s, json!({"item": {"view": "Floor Plan"}}));
+        let e = refused(&mut s, json!({"item": "plan:Floor Plan"}));
         assert!(e.contains("no sheet is open"), "{e}");
-        let e = refused(&mut s, json!({"item": {"view": "Floor Plan"}, "sheet": "Nope"}));
+        let e = refused(&mut s, json!({"item": "plan:Floor Plan", "sheet": "Nope"}));
         assert!(e.contains("unknown sheet"), "{e}");
     }
 
@@ -361,9 +297,9 @@ mod tests {
         let mut s = house();
         run(&mut s, "level", json!({"elevation": 3.0, "name": "Loft"}));
         sheet_on_plan(&mut s);
-        let e = refused(&mut s, json!({"item": {"view": "Loft"}, "sheet": "S"}));
+        let e = refused(&mut s, json!({"item": "level:1", "sheet": "S"}));
         assert!(e.contains("a floor is no drawing"), "{e}");
-        let e = refused(&mut s, json!({"item": {"view": "S"}, "sheet": "S"}));
+        let e = refused(&mut s, json!({"item": "sheet:S", "sheet": "S"}));
         assert!(e.contains("a sheet cannot stand on a sheet"), "{e}");
     }
 }

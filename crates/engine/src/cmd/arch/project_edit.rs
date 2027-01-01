@@ -145,6 +145,7 @@ mod tests {
 
     /// A house of two floors with something of every kind.
     fn house() -> Session {
+        crate::cmd::arch::sheet_camera::tests::ensure_renderer();
         let mut s = Session::new();
         for (c, p) in [
             ("wall", json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "thickness": 0.2, "height": 2.7})),
