@@ -592,8 +592,8 @@ mod tests {
         {
             let d = app.session.doc_mut().unwrap();
             if let Some(view) = d.arch.plan_view_mut("Framing One") {
-                // The framing kind is what the project list's Framing group reads.
-                view.kind = cadcraft_doc::arch::PlanKind::Framing;
+                // The framing flag is what the project list's Framing group reads.
+                view.framing = true;
             }
             d.arch.plan_views.rotate_left(1);
         }
