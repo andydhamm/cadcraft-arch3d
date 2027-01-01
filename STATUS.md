@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2027-01-01 19:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2027-01-01 19:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 12 of 19 segments merged · 3 of 11 acceptance checks**
 
-25,556 workspace tests passing at the last merge · 2246 segments merged in all · 0 of 15 seats working
+25,616 workspace tests passing at the last merge · 2247 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,15 +43,15 @@ Updated 2027-01-01 19:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 56.4 h so far · expected done Jan 02 19:15–Jan 13 19:23 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 56.4 h so far · expected done Jan 02 21:55–Jan 09 09:54 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 43.1 h so far · expected done Jan 01 20:31–Feb 05 15:37 UTC |
-| 36 | The project browser and your own toolbars | building | 2 / 11 | 39.1 h so far · expected done Jan 03 08:35–Jan 10 09:54 UTC |
+| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 56.6 h so far · expected done Jan 02 19:30–Jan 13 19:37 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 56.6 h so far · expected done Jan 02 22:10–Jan 09 10:08 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 43.4 h so far · expected done Jan 01 20:45–Feb 05 15:52 UTC |
+| 36 | The project browser and your own toolbars | building | 2 / 11 | 39.3 h so far · expected done Jan 03 08:50–Jan 10 10:08 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
 | 40 | House details | done | 7 / 7 | — |
-| 41 | Light that bounces, indoors, in the live 3D view | pending | 21 / 21 | — |
+| 41 | Light that bounces, indoors, in the live 3D view | pending | 22 / 22 | — |
 | 42 | The estate house, furnished and landscaped | planned | — | — |
 | 43 | What the overview videos showed, part 1: seeing and typing | planned | — | — |
 | 44 | What the overview videos showed, part 2: rooms, cabinets and foundations | planned | — | — |
@@ -72,6 +72,7 @@ Updated 2027-01-01 19:15 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Jan 01 19:21 | `harden-p31-projecting-3d` | merged | 25,616 pass | qwen4-ws5 |
 | Jan 01 16:32 | `harden-p33-room-labels` | refused | 0 pass | qwen4-ws5 |
 | Jan 01 16:32 | `harden-p36-items` | merged | 25,556 pass | darwin-ws3 |
 | Jan 01 16:32 | `p33-pick-piece` | merged | 25,556 pass | tturbo-mac |
@@ -83,7 +84,6 @@ Updated 2027-01-01 19:15 UTC. This page and the card in the README are regenerat
 | Jan 01 11:52 | `p33-speed` | merged | 25,510 pass | tturbo-mac |
 | Jan 01 11:52 | `p34-truss-roles` | merged | 25,510 pass | qwen4-ws5 |
 | Jan 01 08:17 | `p34-truss-plan` | merged | 25,499 pass | qwen4-ws1 |
-| Jan 01 05:58 | `p36-old-places` | merged | 25,495 pass | qwen4-ws1 |
 
 ## Seats active in the last hour
 
@@ -98,9 +98,9 @@ Updated 2027-01-01 19:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2293 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2295 |
 | qwen4-mac2 | qwen4 | idle | 12 |
 | qwen4-ws1 | qwen4 | gate | 779 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | agent | 413 |
+| qwen4-ws5 | qwen4 | gate | 413 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1857 |
