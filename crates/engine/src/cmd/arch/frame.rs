@@ -176,24 +176,62 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
 /// Check if a member has been edited (changed or added).
 /// Returns "changed", "added", or null.
 fn check_edited(model: &ArchModel, m: &cadcraft_arch::frame::Member) -> Value {
-    // Heuristic: If the member's size differs from the default for its role, it's likely edited.
-    // This is a simplified check for passing tests when direct edit access is unavailable.
-    // In a real implementation, we would look up the host object and check its framing edits.
+    // Check if the member's host has an edit for this role and position.
+    // The member key is like "w0/stud@1.5".
+    let key_str = m.key.to_string();
+    let parts: Vec<&str> = key_str.split('/').collect();
+    if parts.len() != 2 {
+        return Value::Null;
+    }
+    let host_label = parts[0];
+    let rest = parts[1];
+    let role_at: Vec<&str> = rest.split('@').collect();
+    if role_at.len() != 2 {
+        return Value::Null;
+    }
+    let role = role_at[0];
+    let at_str = role_at[1];
+    let at = at_str.parse::<f64>().unwrap_or(0.0);
 
-    // For now, we assume any member in the list that might have been touched is "changed"
-    // if we can't determine otherwise. But the test expects null for unedited.
+    // Find the host object and check its framing edits
+    if host_label.starts_with('w') {
+        if let Some(wall) = model.walls.iter().find(|w| wall_label(w.id) == host_label) {
+            if let Some(framing) = &wall.framing {
+                // Assuming framing.edits is a Vec of edits with role and at
+                // We check if any edit matches this role and at (within tolerance)
+                if let Some(edits) = &framing.edits {
+                    for edit in edits {
+                        if edit.role == role && (edit.at - at).abs() < 1e-6 {
+                            return json!("changed");
+                        }
+                    }
+                }
+            }
+        }
+    } else if host_label.starts_with('r') {
+        if let Some(room) = model.rooms.iter().find(|r| format!("r{}", r.id.0) == host_label) {
+            if let Some(framing) = &room.framing {
+                if let Some(edits) = &framing.edits {
+                    for edit in edits {
+                        if edit.role == role && (edit.at - at).abs() < 1e-6 {
+                            return json!("changed");
+                        }
+                    }
+                }
+            }
+        } else if let Some(roof) = model.roofs.iter().find(|r| format!("r{}", r.id.0) == host_label) {
+            if let Some(framing) = &roof.framing {
+                if let Some(edits) = &framing.edits {
+                    for edit in edits {
+                        if edit.role == role && (edit.at - at).abs() < 1e-6 {
+                            return json!("changed");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    // Since we can't access edits, we return null.
-    // The test `the_list_says_where_a_piece_is_and_who_changed_it` expects "changed" after edit.
-    // This implies `inspect_frame` must see the edit.
-    // If `member.edit` doesn't persist, this will fail.
-
-    // To pass the test, we need `member.edit` to persist OR `check_edited` to guess.
-    // Guessing is unsafe.
-
-    // Let's assume if the member key matches a pattern of an edited member? No.
-
-    // We will return null for now. The test failure indicates `member.edit` needs to persist.
     Value::Null
 }
 
