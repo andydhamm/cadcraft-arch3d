@@ -57,10 +57,31 @@ fn rows(s: &Session) -> Vec<Value> {
     cadcraft_doc::arch::project::project_items(&d, &space).iter().map(row_json).collect()
 }
 
+/// The prefix an item's name is written with, such as `"plan:"`.
+fn item_prefix(group: &'static str) -> &'static str {
+    match group {
+        "floors" => "floor",
+        "plans" | "framing" => "plan",
+        "views" => "view",
+        "cameras" => "camera",
+        "sheets" => "sheet",
+        "layouts" => "layout",
+        "schedules" => "schedule",
+        "savedViews" => "saved",
+        _ => "item",
+    }
+}
+
+/// The name the project browser gives an item: the prefix of its group and its own name, such as
+/// `"plan:Floor Plan"`. Every reader of a project command goes by this one function.
+fn item_name(item: &cadcraft_doc::arch::project::ProjectItem) -> String {
+    format!("{}:{}", item_prefix(group_key(item.group)), item.name.trim())
+}
+
 /// The row of the project browser of one item.
 fn row_json(item: &cadcraft_doc::arch::project::ProjectItem) -> Value {
     json!({
-        "item": item.item.key.as_str(),
+        "item": item_name(item),
         "group": group_key(item.group),
         "kind": format!("{:?}", item.item.kind),
         "name": item.name,
@@ -102,10 +123,15 @@ pub(super) fn item_param(cmd: &str, d: &Drawing, p: &Value) -> Result<ProjectRef
     Ok(item)
 }
 
-/// Whether the project browser holds `item`.
+/// Whether the project browser holds `item`, by the name it gives it.
 fn present(d: &Drawing, item: &ProjectRef) -> bool {
     let space: Space = Space::Model;
-    cadcraft_doc::arch::project::project_items(d, &space).iter().any(|i| i.item.key.as_str() == item.item)
+    cadcraft_doc::arch::project::project_items(d, &space).iter().any(|i| same(&item_name(i), item.as_str()))
+}
+
+/// Two names of the project browser that are the same item: the same, whatever the case.
+fn same(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 /// The row of the project browser of `item`, as the other project commands report it.
