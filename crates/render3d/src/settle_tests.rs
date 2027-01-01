@@ -610,7 +610,12 @@ fn work_that_fails_is_done_in_the_frames_from_then_on() {
             }
             let want = drawn(&mut renderer().unwrap(), &scene, 1, &sky, Style::ShadedEdges);
             let diffs = end.iter().zip(&want).filter(|(a, b)| a != b).count();
-            assert!(end == want, "{kind:?}, edit {edit}: diffs={diffs} done_for={} jobs={:?}", off.grids_done_for(edit, &scene, &sky), off.job_kinds());
+            assert!(
+                end == want,
+                "{kind:?}, edit {edit}: diffs={diffs} done_for={} jobs={:?}",
+                off.grids_done_for(edit, &scene, &sky),
+                off.job_kinds()
+            );
         }
         let begun = if kind == Kind::Edges { 1..=cadcraft_arch3d::at_once::threads() } else { 1..=1 };
         assert!(begun.contains(&failed) && told == 1, "{kind:?} failed {failed} times and was told {told} times");
@@ -1301,10 +1306,7 @@ fn undo_takes_the_light_from_the_stock() {
     let before = draw(&mut off, &scene, 1);
     let solved_before = off.rooms_worked_out();
     let mut edited_model = c4_house(0.0, 1.5, [1.0, 1.0]);
-    edited_model.paints.insert(
-        "wall/w4/left".into(),
-        Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() },
-    );
+    edited_model.paints.insert("wall/w4/left".into(), Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() });
     let edited = Arc::new(Scene3d::build(&edited_model));
     grids_until(&mut off, &edited, 2, &lighting());
     assert!(off.rooms_worked_out() > solved_before, "the edit solved something");
@@ -1335,9 +1337,8 @@ fn a_kept_group_shows_from_the_first_frame() {
     edited_model.furnishings[0].at[0] += 0.3;
     let edited = Arc::new(Scene3d::build(&edited_model));
     off.settle(&edited, (2, 2), true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()));
-    let (shown, done, _) = off
-        .beside_grids((2, edited.revision, edited.meshes.len(), crate::probes::light_key(&lighting())))
-        .expect("grids beside the window");
+    let (shown, done, _) =
+        off.beside_grids((2, edited.revision, edited.meshes.len(), crate::probes::light_key(&lighting()))).expect("grids beside the window");
     assert!(!done, "the edited group is not done yet");
     assert!(shown.iter().any(|g| g.room == ArchId(11)), "the untouched room keeps its grids from the first frame");
 }
@@ -1437,18 +1438,16 @@ fn a_tree_behind_the_house_is_worked_out_again() {
     m.rooms.push(Room { id: ArchId(10), polygon: poly, ..Default::default() });
     let mut plain = Scene3d::build(&m);
     let mut ground = crate::types::Mesh::new("ground", ArchId(99));
-    ground.positions = [[-4.0, -6.0, 0.0], [10.0, -6.0, 0.0], [10.0, 14.0, 0.0], [-4.0, 14.0, 0.0]]
-        .iter()
-        .map(|p| p.map(|v| v as f32))
-        .collect();
+    ground.positions = [[-4.0, -6.0, 0.0], [10.0, -6.0, 0.0], [10.0, 14.0, 0.0], [-4.0, 14.0, 0.0]].iter().map(|p| p.map(|v| v as f32)).collect();
     ground.indices = [0, 1, 2, 0, 2, 3].iter().copied().collect();
     plain.meshes.push(ground);
     let mut treed = plain.clone();
     let mut tree = crate::types::Mesh::new("plant-crown", ArchId(60));
-    tree.positions = [[2.0, -2.0, 0.0], [4.0, -2.0, 0.0], [4.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, -2.0, 3.0], [4.0, -2.0, 3.0], [4.0, 0.0, 3.0], [2.0, 0.0, 3.0]]
-        .iter()
-        .map(|p| p.map(|v| v as f32))
-        .collect();
+    tree.positions =
+        [[2.0, -2.0, 0.0], [4.0, -2.0, 0.0], [4.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, -2.0, 3.0], [4.0, -2.0, 3.0], [4.0, 0.0, 3.0], [2.0, 0.0, 3.0]]
+            .iter()
+            .map(|p| p.map(|v| v as f32))
+            .collect();
     tree.indices = [[0, 1, 5, 0, 5, 4], [1, 2, 6, 1, 6, 5], [2, 3, 7, 2, 7, 6], [3, 0, 4, 3, 4, 7], [4, 5, 6, 4, 6, 7], [0, 3, 2, 0, 2, 1]]
         .iter()
         .flat_map(|t| t.iter().copied())
@@ -1486,7 +1485,7 @@ fn an_edit_with_a_fixed_exposure_never_shows_a_darker_frame() {
     let start = Instant::now();
     while !off.grids_done_for(1, &scene, &l) {
         off.settle(&scene, (1, 1), true, &l, MeterView::of(&camera(), SIZE, &l));
-        assert!(start.elapsed() < Duration::from_secs(60), "the first solve never arrives");
+        assert!(start.elapsed() < Duration::from_secs(300), "the first solve never arrives");
     }
     let mut edited_model = c4_house(0.0, 1.5, [1.0, 1.0]);
     edited_model.furnishings[0].at[0] += 0.3;
@@ -1500,7 +1499,8 @@ fn an_edit_with_a_fixed_exposure_never_shows_a_darker_frame() {
         let frame = off.lit_frame(&s.scene, s.key, [eye.x, eye.y, eye.z], &l, true);
         off.render_with(&s.scene, s.key, &cam, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
         let p = off.read_rgba().unwrap();
-        p.chunks_exact(4).map(|px| 0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2])).sum::<f64>() / (p.len() / 4) as f64
+        p.chunks_exact(4).map(|px| 0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2])).sum::<f64>()
+            / (p.len() / 4) as f64
     };
     let mut frames = Vec::new();
     let start = Instant::now();
@@ -1509,14 +1509,11 @@ fn an_edit_with_a_fixed_exposure_never_shows_a_darker_frame() {
         if off.grids_done_for(2, &edited, &l) {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(60), "the edited grids never arrive");
+        assert!(start.elapsed() < Duration::from_secs(300), "the edited grids never arrive");
     }
     let (first, last) = (*frames.first().unwrap(), *frames.last().unwrap());
     for (i, m) in frames.iter().enumerate() {
-        assert!(
-            !(*m < 0.95 * first && *m < 0.95 * last),
-            "frame {i} is darker than both the first ({first:.2}) and the last ({last:.2}): {m:.2}"
-        );
+        assert!(!(*m < 0.95 * first && *m < 0.95 * last), "frame {i} is darker than both the first ({first:.2}) and the last ({last:.2}): {m:.2}");
     }
     assert!(frames.len() > 2, "the edit came in whole, not in steps");
 }

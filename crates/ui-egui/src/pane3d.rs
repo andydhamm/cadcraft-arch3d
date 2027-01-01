@@ -5264,13 +5264,14 @@ pub(crate) mod tests {
             let first = until_done(&mut off, &scene, 1, &lighting);
             let solved = off.rooms_worked_out();
             let mut key = 2u64;
-            let mut edit = |off: &mut cadcraft_render3d::Offscreen, model: &cadcraft_doc::ArchModel, lighting: &cadcraft_render3d::Lighting| -> (f64, u64) {
-                let before = off.rooms_worked_out();
-                let edited_scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(model));
-                let t = until_done(off, &edited_scene, key, lighting);
-                key += 1;
-                (t, off.rooms_worked_out() - before)
-            };
+            let mut edit =
+                |off: &mut cadcraft_render3d::Offscreen, model: &cadcraft_doc::ArchModel, lighting: &cadcraft_render3d::Lighting| -> (f64, u64) {
+                    let before = off.rooms_worked_out();
+                    let edited_scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(model));
+                    let t = until_done(off, &edited_scene, key, lighting);
+                    key += 1;
+                    (t, off.rooms_worked_out() - before)
+                };
             // Moving a chair.
             let mut moved = m.clone();
             moved.furnishings[0].at[0] += 0.3;

@@ -369,10 +369,7 @@ pub fn room_groups(scene: &Scene3d) -> Vec<Vec<ArchId>> {
                     let (Some((ax0, ay0, ax1, ay1)), Some((bx0, by0, bx1, by1))) = (room_box[a], room_box[b]) else {
                         continue;
                     };
-                    let (x_gap, y_gap) = (
-                        (bx0 - ax1).max(ax0 - bx1).max(0.0),
-                        (by0 - ay1).max(ay0 - by1).max(0.0),
-                    );
+                    let (x_gap, y_gap) = ((bx0 - ax1).max(ax0 - bx1).max(0.0), (by0 - ay1).max(ay0 - by1).max(0.0));
                     let (x_overlap, y_overlap) = (ax1 >= bx0 && bx1 >= ax0, ay1 >= by0 && by1 >= ay0);
                     if (x_gap <= reach && y_overlap) || (y_gap <= reach && x_overlap) {
                         pairs.insert((a, b));
@@ -579,11 +576,8 @@ fn wall_covers_mesh(mesh: &cadcraft_arch3d::Mesh, bounds: &cadcraft_arch3d::Boun
         return false;
     }
     mesh.indices.chunks_exact(3).any(|tri| {
-        let corners: Option<[[f64; 3]; 3]> = tri
-            .iter()
-            .map(|&i| mesh.positions.get(i as usize).map(|v| v.map(f64::from)))
-            .collect::<Option<Vec<_>>>()
-            .map(|v| [v[0], v[1], v[2]]);
+        let corners: Option<[[f64; 3]; 3]> =
+            tri.iter().map(|&i| mesh.positions.get(i as usize).map(|v| v.map(f64::from))).collect::<Option<Vec<_>>>().map(|v| [v[0], v[1], v[2]]);
         corners.is_some_and(|corners| point_triangle_distance(p, &corners) <= 0.11)
     })
 }
@@ -768,11 +762,7 @@ fn in_room_volume_slack(x: f64, y: f64, z: f64, space: &Space, slack: f64) -> bo
     if z < space.low - slack || z > ceiling + slack || !ceiling.is_finite() || !space.low.is_finite() {
         return false;
     }
-    point_in_outline(&space.edges, [x, y])
-        || space
-            .edges
-            .iter()
-            .any(|e| point_segment_distance([x, y], [e[0], e[1]], [e[2], e[3]]) <= VOLUME_GROW)
+    point_in_outline(&space.edges, [x, y]) || space.edges.iter().any(|e| point_segment_distance([x, y], [e[0], e[1]], [e[2], e[3]]) <= VOLUME_GROW)
 }
 
 fn point_segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -923,11 +913,8 @@ fn filter_mesh(mesh: &cadcraft_arch3d::Mesh, keep: &impl Fn(&[[f64; 3]; 3]) -> b
     let mut remap: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
     let mut dropped = false;
     for tri in mesh.indices.chunks_exact(3) {
-        let corners: Option<[[f64; 3]; 3]> = tri
-            .iter()
-            .map(|&i| mesh.positions.get(i as usize).map(|p| p.map(f64::from)))
-            .collect::<Option<Vec<_>>>()
-            .map(|v| [v[0], v[1], v[2]]);
+        let corners: Option<[[f64; 3]; 3]> =
+            tri.iter().map(|&i| mesh.positions.get(i as usize).map(|p| p.map(f64::from))).collect::<Option<Vec<_>>>().map(|v| [v[0], v[1], v[2]]);
         let Some(corners) = corners else {
             dropped = true;
             continue;
@@ -1131,10 +1118,7 @@ impl GroupsJob {
 /// Every mesh is hashed once, for the whole scene.
 pub fn group_keys(scene: &Scene3d, lighting: &Lighting) -> Vec<(u64, Vec<ArchId>)> {
     let hashes = mesh_hashes(scene);
-    room_groups(scene)
-        .into_iter()
-        .map(|group| (group_key_with(scene, lighting, &group, Some(&hashes)), group))
-        .collect()
+    room_groups(scene).into_iter().map(|group| (group_key_with(scene, lighting, &group, Some(&hashes)), group)).collect()
 }
 
 /// What probe grids were solved for: `scene_key` and `light_key`.
@@ -2708,12 +2692,7 @@ impl GridJob {
     fn next_group(&mut self) -> Option<(u64, Vec<ArchId>)> {
         let (key, rooms) = self.groups.get(self.group_index)?.clone();
         let (group_scene, closed) = group_scene_parts(&self.scene, &rooms);
-        let build = SolverBuild::with_rooms(
-            Arc::new(group_scene),
-            group_lighting(&self.lighting, closed),
-            self.options.clone(),
-            Some(rooms.clone()),
-        );
+        let build = SolverBuild::with_rooms(Arc::new(group_scene), group_lighting(&self.lighting, closed), self.options.clone(), Some(rooms.clone()));
         self.state = Some(GridState {
             build: Some(build),
             solver: None,
@@ -3906,18 +3885,24 @@ mod tests {
         m.rooms.push(Room { id: ArchId(10), polygon: poly, ..Default::default() });
         let mut scene = Scene3d::build(&m);
         let mut ground = crate::types::Mesh::new("ground", ArchId(99));
-        ground.positions = [[-4.0, -6.0, 0.0], [10.0, -6.0, 0.0], [10.0, 14.0, 0.0], [-4.0, 14.0, 0.0]]
-            .iter()
-            .map(|p| p.map(|v| v as f32))
-            .collect();
+        ground.positions = [[-4.0, -6.0, 0.0], [10.0, -6.0, 0.0], [10.0, 14.0, 0.0], [-4.0, 14.0, 0.0]].iter().map(|p| p.map(|v| v as f32)).collect();
         ground.indices = [0, 1, 2, 0, 2, 3].iter().copied().collect();
         scene.meshes.push(ground);
         let mut with_tree = scene.clone();
         let mut tree = crate::types::Mesh::new("plant-crown", ArchId(60));
-        tree.positions = [[2.0, -2.0, 0.0], [4.0, -2.0, 0.0], [4.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, -2.0, 3.0], [4.0, -2.0, 3.0], [4.0, 0.0, 3.0], [2.0, 0.0, 3.0]]
-            .iter()
-            .map(|p| p.map(|v| v as f32))
-            .collect();
+        tree.positions = [
+            [2.0, -2.0, 0.0],
+            [4.0, -2.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [2.0, -2.0, 3.0],
+            [4.0, -2.0, 3.0],
+            [4.0, 0.0, 3.0],
+            [2.0, 0.0, 3.0],
+        ]
+        .iter()
+        .map(|p| p.map(|v| v as f32))
+        .collect();
         tree.indices = [[0, 1, 5, 0, 5, 4], [1, 2, 6, 1, 6, 5], [2, 3, 7, 2, 7, 6], [3, 0, 4, 3, 4, 7], [4, 5, 6, 4, 6, 7], [0, 3, 2, 0, 2, 1]]
             .iter()
             .flat_map(|t| t.iter().copied())
@@ -4002,15 +3987,10 @@ mod tests {
     /// usable outline stays alone.
     #[test]
     fn room_groups_tolerates_hostile_spaces() {
-        let space = |id: u32, edges: Vec<[f64; 4]>, low: f64, ceiling: [f64; 3]| Space {
-            room: ArchId(id),
-            edges,
-            low,
-            ceiling,
-        };
-        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| -> Vec<[f64; 4]> {
-            vec![[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]]
-        };
+        let space =
+            |id: u32, edges: Vec<[f64; 4]>, low: f64, ceiling: [f64; 3]| Space { room: ArchId(id), edges, low, ceiling, ..Default::default() };
+        let rect =
+            |x0: f64, y0: f64, x1: f64, y1: f64| -> Vec<[f64; 4]> { vec![[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]] };
         let mut scene = Scene3d { ..Default::default() };
         scene.spaces = vec![
             space(1, Vec::new(), 0.0, [0.0, 0.0, 2.4]),
@@ -4072,6 +4052,7 @@ mod tests {
                     ],
                     low: 0.0,
                     ceiling: [0.0, 0.0, 2.4],
+                    ..Default::default()
                 });
                 scene.meshes.push(wall(col as f64 * 4.4 - 0.1, row as f64 * 4.4, col as f64 * 4.4 + 4.4, row as f64 * 4.4 + 0.2, wi));
                 wi += 1;
@@ -4183,16 +4164,14 @@ mod tests {
             edges: vec![[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]],
             low,
             ceiling: [0.0, 0.0, ceiling],
+            ..Default::default()
         }
     }
 
     /// Two storeys over one plan, with a stair when `stair` is set.
     fn stacked_scene(stair: bool) -> Scene3d {
         let mut scene = Scene3d { ..Default::default() };
-        scene.spaces = vec![
-            rect_space(10, 0.1, 0.1, 5.9, 3.9, 0.0, 2.4),
-            rect_space(11, 0.1, 0.1, 5.9, 3.9, 2.4, 4.8),
-        ];
+        scene.spaces = vec![rect_space(10, 0.1, 0.1, 5.9, 3.9, 0.0, 2.4), rect_space(11, 0.1, 0.1, 5.9, 3.9, 2.4, 4.8)];
         scene.meshes = vec![
             box_mesh("floor-wood", 10, [0.0, 0.0, -0.15], [6.0, 4.0, 0.0]),
             box_mesh("floor-wood", 11, [0.0, 0.0, 2.4], [6.0, 4.0, 2.55]),
@@ -4211,10 +4190,7 @@ mod tests {
     /// Two rooms at different levels, a partition wall of `wall_height`.
     fn split_level_scene(wall_height: f64) -> Scene3d {
         let mut scene = Scene3d { ..Default::default() };
-        scene.spaces = vec![
-            rect_space(10, 0.1, 0.1, 2.9, 3.9, 0.0, 2.4),
-            rect_space(11, 3.1, 0.1, 5.9, 3.9, 1.2, 3.6),
-        ];
+        scene.spaces = vec![rect_space(10, 0.1, 0.1, 2.9, 3.9, 0.0, 2.4), rect_space(11, 3.1, 0.1, 5.9, 3.9, 1.2, 3.6)];
         scene.meshes = vec![
             box_mesh("floor-wood", 10, [0.0, 0.0, -0.15], [6.0, 4.0, 0.0]),
             box_mesh("floor-wood", 11, [0.0, 0.0, 1.05], [6.0, 4.0, 1.2]),

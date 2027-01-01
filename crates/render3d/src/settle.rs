@@ -656,9 +656,7 @@ impl Offscreen {
             return Some((Arc::new(Vec::new()), true, b.grids_version));
         }
         let mut shown: Vec<RoomGrid> = Vec::new();
-        let mut done = b.pending_groups.is_none()
-            && b.groups_for.as_ref().is_some_and(|(id, _)| *id == identity)
-            && !b.wanted.is_empty();
+        let mut done = b.pending_groups.is_none() && b.groups_for.as_ref().is_some_and(|(id, _)| *id == identity) && !b.wanted.is_empty();
         for (key, rooms) in &b.wanted {
             if let Some(grids) = b.done_groups.get(key) {
                 shown.extend(grids.iter().cloned());
@@ -1208,7 +1206,14 @@ impl Offscreen {
         Self::begin_grids_on(beside, &self.device, &self.queue, scene, lighting, groups)
     }
 
-    fn begin_grids_on(beside: &mut Beside, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Arc<Scene3d>, lighting: &Lighting, groups: Vec<(u64, Vec<ArchId>)>) {
+    fn begin_grids_on(
+        beside: &mut Beside,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &Arc<Scene3d>,
+        lighting: &Lighting,
+        groups: Vec<(u64, Vec<ArchId>)>,
+    ) {
         if groups.is_empty() {
             beside.wanted.clear();
             beside.grids_own = None;
