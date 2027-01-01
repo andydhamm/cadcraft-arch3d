@@ -67,6 +67,11 @@ fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
     };
     if item.kind == ProjectKind::Layout {
         if let Some(before) = &before {
+            // A sheet keeps its tab before any layout, so this is the sheets-before-layouts rule and
+            // not a mismatch of kinds.
+            if before.kind == ProjectKind::Sheet {
+                return Err(bad(ORDER, format!("`before`: sheets stand before layouts: {item} cannot go before {before}")));
+            }
             if before.kind != ProjectKind::Layout {
                 return Err(bad(ORDER, format!("`before`: {} is in another kind than layout", before)));
             }
@@ -380,6 +385,10 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
     let mut places: Vec<usize> =
         d.layouts.iter().enumerate().filter(|(_, l)| !sheet_names.contains(&l.name.to_ascii_lowercase())).map(|(i, _)| i).collect();
     places.sort_by_key(|i| (d.layouts[*i].tab_order, *i));
+    // The tab orders the layouts hold between them, read before any of them moves: they stay with
+    // the layouts and stand in the new order.
+    let mut values: Vec<u32> = places.iter().map(|i| d.layouts[*i].tab_order).collect();
+    values.sort_unstable();
     let Some(old) = places.iter().position(|i| d.layouts[*i].name == item) else {
         return Err(bad(ORDER, format!("`item`: no layout `{item}`")));
     };
@@ -398,11 +407,6 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
     };
     let moved = places.remove(old);
     places.insert(new, moved);
-    let values: Vec<u32> = {
-        let mut values: Vec<u32> = places.iter().map(|i| d.layouts[*i].tab_order).collect();
-        values.sort_unstable();
-        values
-    };
     for (place, i) in places.into_iter().enumerate() {
         if let Some(l) = d.layouts.get_mut(i) {
             l.tab_order = values[place];
