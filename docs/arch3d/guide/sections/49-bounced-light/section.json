@@ -1,0 +1,252 @@
+{
+  "title": "Bounced light in the 3D view",
+  "summary": "Turn bounced light on and off in Render Look: a kitchen lit through its windows gets brighter near the window and darker in the corners, as light returns from the walls and floor.",
+  "reference": "Chief Architect X18 Reference Manual: 3D Rendering (CHIEF-REFERENCE.md section 7.3)",
+  "start": "A new home plan with a kitchen of 6.4 m by 5.4 m, windows in the west and south walls and cabinets along the north wall, seen from above in the 3D view with the roof left off, so the inside of the room is on show.",
+  "measurement": "metric",
+  "notes": "The switch is for the shaded 3D view only, not the path tracer: it has no mirror images in gloss and no sharp light through water. A room too dark to see in, such as one that has no window and no lamp yet, keeps the plain working light in the window, so you can still draw in it; a picture shows it as dark as it is. On a card with little room the view is drawn without bounced light and says so once. Clay, the drawing styles and the outside of the house do not change either way.",
+  "rules": 29,
+  "steps": [
+    {
+      "run": "home.new",
+      "setup": true
+    },
+    {
+      "key": "Escape",
+      "setup": true
+    },
+    {
+      "key": "Escape",
+      "setup": true
+    },
+    {
+      "run": "wall",
+      "params": {
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            6.4,
+            0
+          ],
+          [
+            6.4,
+            5.4
+          ],
+          [
+            0,
+            5.4
+          ]
+        ],
+        "closed": true,
+        "thickness": 0.2,
+        "height": 2.7,
+        "exterior": true
+      },
+      "setup": true
+    },
+    {
+      "run": "roomdetect",
+      "setup": true
+    },
+    {
+      "run": "window",
+      "params": {
+        "wall": "w3",
+        "offset": 1.5,
+        "width": 1.4,
+        "height": 1.9,
+        "sill": 0.5
+      },
+      "setup": true
+    },
+    {
+      "run": "window",
+      "params": {
+        "wall": "w3",
+        "offset": 3.3,
+        "width": 1.4,
+        "height": 1.9,
+        "sill": 0.5
+      },
+      "setup": true
+    },
+    {
+      "run": "window",
+      "params": {
+        "wall": "w0",
+        "offset": 3.2,
+        "width": 2.4,
+        "height": 2.15,
+        "sill": 0.05
+      },
+      "setup": true
+    },
+    {
+      "run": "cabinet",
+      "params": {
+        "kind": "base",
+        "wall": "w2",
+        "offset": 1.72,
+        "widths": [
+          0.75,
+          0.75
+        ],
+        "level": 0
+      },
+      "setup": true
+    },
+    {
+      "run": "cabinet",
+      "params": {
+        "kind": "base",
+        "wall": "w2",
+        "offset": 4,
+        "widths": [
+          0.7,
+          0.7,
+          0.7
+        ],
+        "level": 0
+      },
+      "setup": true
+    },
+    {
+      "shot": "kitchen",
+      "caption": "The kitchen from above, with the cabinets along the north wall and the windows in the west and south walls."
+    },
+    {
+      "scroll": "Tool Sets",
+      "to": "Render Look",
+      "say": "Scroll the tool set down to the Render group until **Render Look** is visible."
+    },
+    {
+      "label": "Render Look",
+      "in": "Tool Sets",
+      "say": "Click **Render Look** to change how the 3D view is lit."
+    },
+    {
+      "inspect": true
+    },
+    {
+      "expect": {
+        "at": "/reply/session/running",
+        "equals": "look"
+      }
+    },
+    {
+      "keyword": "Cutaway",
+      "say": "Click **Cutaway** in the command line, so the front walls come away and the inside of the room is on show."
+    },
+    {
+      "keyword": "on",
+      "say": "Click **on** for the cutaway. Bounced light is on by default: the light that comes back from walls, floor and ceiling is worked out for the room."
+    },
+    {
+      "key": "Enter",
+      "say": "Press **Enter** to finish Render Look and look into the room."
+    },
+    {
+      "see": "w2",
+      "in": "3d",
+      "say": "Look at the north wall through the cutaway."
+    },
+    {
+      "shot": "cutaway",
+      "caption": "The cutaway into the kitchen, with bounced light on: the west wall falls into shade under the ceiling, and the floor keeps its sun patch."
+    },
+    {
+      "label": "Render Look",
+      "in": "Tool Sets",
+      "say": "Open **Render Look** again to turn bounced light off."
+    },
+    {
+      "keyword": "Bounce light",
+      "say": "Click **Bounce light** in the command line."
+    },
+    {
+      "keyword": "off",
+      "say": "Click **off**. The room goes back to one flat room light, the same in every corner."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "look": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/look/bounceLight",
+        "equals": false
+      }
+    },
+    {
+      "see": "w2",
+      "in": "3d",
+      "say": "Look at the north wall above the cabinets, with bounced light off."
+    },
+    {
+      "key": "Enter",
+      "say": "Press **Enter** to finish Render Look and leave bounced light off for the picture."
+    },
+    {
+      "shot": "bounce-off",
+      "caption": "Bounced light off: one flat room light over the whole room, the west wall as white as the rest."
+    },
+    {
+      "label": "Render Look",
+      "in": "Tool Sets",
+      "say": "Open **Render Look** again to put bounced light back."
+    },
+    {
+      "keyword": "Bounce light",
+      "say": "Click **Bounce light** in the command line."
+    },
+    {
+      "keyword": "on",
+      "say": "Click **on**. The room is lit through its windows and the light returns from the walls, so the window side is brighter and the far corners fall away."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "look": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/look/bounceLight",
+        "exists": false
+      }
+    },
+    {
+      "key": "Enter",
+      "say": "Press **Enter** to finish Render Look and leave bounced light on."
+    },
+    {
+      "see": "w2",
+      "in": "3d",
+      "say": "Look at the west wall again, with bounced light on. Give the view a moment: the room is worked out beside the window and shown when it is there."
+    },
+    {
+      "see": "w1",
+      "in": "3d",
+      "say": "Look at the east wall, away from the windows."
+    },
+    {
+      "see": "w2",
+      "in": "3d",
+      "say": "Look at the north wall above the cabinets."
+    },
+    {
+      "see": "w2",
+      "in": "3d",
+      "say": "Look at the west wall one more time, now that the room is worked out."
+    },
+    {
+      "shot": "bounce-on",
+      "caption": "Bounced light on again: the west wall is dark where the windows do not reach it, and only the sun patch on the floor stays bright."
+    }
+  ]
+}

@@ -6045,6 +6045,42 @@ pub(crate) mod tests {
         Some(lit)
     }
 
+    /// Toggling `bounceLight` in the look changes the view: the same frame, with and without the grids.
+    #[test]
+    fn bounce_light_switch_changes_the_view() {
+        use cadcraft_doc::arch::{Opening, OpeningKind, Room};
+        let (device, queue) = test_device().expect("device");
+        let mut arch = house();
+        let corners: Vec<cadcraft_geom::Vec2> =
+            [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].into_iter().map(|(x, y)| cadcraft_geom::Vec2::new(x, y)).collect();
+        arch.rooms.push(Room { id: cadcraft_doc::ArchId(0), polygon: corners, ..Default::default() });
+        let mut window = Opening::new(cadcraft_doc::ArchId(0), 5.0, 1.4, 1.3, OpeningKind::Window);
+        window.sill = 0.9;
+        arch.push_opening(window);
+        let mut shots = Vec::new();
+        for bounce in [true, false] {
+            let mut m = arch.clone();
+            m.look.bounce_light = bounce;
+            let mut pane = Pane3d::new();
+            pane.available = true;
+            assert!(pane.sync(1, Some(&m)));
+            pane.full = Some(cadcraft_render3d::camera::FullCamera::new(
+                cadcraft_geom::Vec3::new(5.0, 1.0, 1.4),
+                cadcraft_geom::Vec3::new(5.0, 7.5, 1.2),
+                60.0,
+            ));
+            let size = (96u32, 64u32);
+            let mut rig = Rig::new(device.clone(), queue.clone(), size);
+            let mut cb = callback_for(&pane, size);
+            let l = pane.lighting();
+            eprintln!("bounce {bounce}: lighting.bounce_light={} env={} sun={}", l.look.bounce_light, l.environment.is_some(), l.sun.is_some());
+            cb.lighting = l;
+            rig.frame(&cb);
+            shots.push(rig.pixels());
+        }
+        assert_ne!(shots[0], shots[1], "bounce on and off draw the same picture");
+    }
+
     /// While the picture of the sky is missing, a plain sky and the sun the look names light the house, and the exposure
     /// that was set for the picture waits for it.
     #[test]

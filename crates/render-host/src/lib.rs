@@ -464,6 +464,9 @@ fn in_light_of(render: FinalRender, off: &mut Offscreen, whole: Option<&Scene3d>
 }
 
 fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option<Watcher>) -> Result<Value, String> {
+    // Wall time of the whole still (scene work, grids, draw, PNG write), reported as "seconds"
+    // for every mode; a path still keeps its own, from the trace alone.
+    let started = std::time::Instant::now();
     let revision = req.drawing.arch_revision;
     let want_path = req.final_render && req.final_mode == FinalMode::Path;
     let compute = if want_path { compute_of(state, req.path.rt)? } else { None };
@@ -680,6 +683,7 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
     });
     still_notes(&mut reply, off, final_mode);
     if let Some(map) = reply.as_object_mut() {
+        map.entry("seconds").or_insert_with(|| json!(started.elapsed().as_secs_f64()));
         map.extend(path_info);
         map.extend(exposure_info);
         let mut warnings = Vec::new();

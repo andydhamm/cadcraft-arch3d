@@ -33,6 +33,9 @@ from the Architecture menu, from `execute` / `command_line` and from the CLI as
 | 6 | The 3D view: sun and shadows, display styles, saved cameras, walkthrough, 3D picking | `sun`, `camera`, `walkthrough`, `pick3d` |
 | 7 | Linked elevation and section views, placed on sheets and plotted | `elevation`, `section`, `view.delete`, `viewsheet` (then `exportpdf` / `plot`) |
 | 8 | Detecting walls, openings and rooms in plain linework (a plan drawn without arch objects), reviewed and accepted as arch objects | `archdetect` |
+| 39 | Remodelling: mark objects existing, to be demolished or new, with as-built, demolition and new-work plan views | `arch.status`, `arch.demolition`, `planview.stages` |
+| 40 | House details: shutters, window boxes, gutters, dormers and corner windows without a post | `opening.edit`, `opening.corner`, `dormer`, `roof.edit` |
+| 41 | Light that bounces, indoors, in the live 3D view: probe grids per room, on by default, proved against the path tracer on the kitchen sample | `look` (`bounceLight`), `render`, `illuminance` (`method: "probes"`) |
 
 ## Command line
 

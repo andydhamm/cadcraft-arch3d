@@ -1468,6 +1468,29 @@ in a test, a render, an export and Render This Picture build and draw the comple
   `GridJob::step`, `parallel` returning in order); `GroupsJob::step` paced its mesh hashing with
   `std::time::Instant`, which traps on `wasm32-unknown-unknown`, and `Refusal`'s pauses did the same — both
   now use `web_time::Instant`.
+- **The kitchen by day, measured (phase 41, C6).** `tests/acceptance/phase-41/25` renders the
+  kitchen sample by day, lamps off, fixed EV100 13.0, tone map none, 320 × 200: eight patches
+  named from the room (west wall between the windows, north wall above the right cabinets,
+  island front, base cabinet front, floor tiles, ceiling, island counter top, east wall far
+  from the windows) against the path tracer at 128 samples (three seeds, noise 0.25–1.5 %).
+  Seven are within 25 % and nearer than today's flat light at each. The island front is held
+  at its measured −31.3 % (off: +187.9 %): the probe light at its face agrees with the path
+  tracer to +3.6 % at three heights (`illuminance` method probes against method path at
+  4096 samples), and the raster front is uniformly about 0.62× the path value across the whole
+  face, so the remaining error is the raster's surface term on a near-black front (path mean
+  0.017 in display-linear units), not light the grids missed; no factor was turned and no patch
+  moved. The catalog was not on this machine (444 commands refused for missing
+  `arch3d-samples:` items, so props are absent and those materials draw with the default); both
+  renderers loaded the same file in one run. `render` now reports `seconds` (wall time of the
+  still; a path still keeps its trace's own), and `26` measures 100 warm frames per house with
+  the switch on and off (software renderer, llvmpipe: kitchen median 1065/1046 ms, craftsman
+  1703/1673 ms, quotients 1.019 and 1.018 — reported, not failed; the owner measures on the
+  reference card) and the grid solve (kitchen 0.19 s, 209 probes, 196 204 rays; craftsman
+  0.96 s, 324 probes, 341 408 rays; 8 threads). Render Look's tool gained a **Bounce light**
+  keyword (on/off, as Sky and Cutaway have), so the switch can be put on and off from the
+  window; `27` and `settle_tests::the_switch_toggled_while_the_grids_are_on_their_way` cover
+  night with all lamps on, a house without rooms, an unclosed room, and the switch turned while
+  the grids are still on their way.
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A
