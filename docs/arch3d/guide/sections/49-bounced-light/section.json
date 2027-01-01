@@ -1,10 +1,10 @@
 {
   "title": "Bounced light in the 3D view",
-  "summary": "Turn bounced light on and off in Render Look: a kitchen lit through its windows gets brighter near the window and darker in the corners, as light returns from the walls and floor.",
+  "summary": "Stand inside a kitchen at eye height and look at the cabinets with bounced light on and off: the room is brighter by the windows and darker in the far corners when the light returns from the walls and floor.",
   "reference": "Chief Architect X18 Reference Manual: 3D Rendering (CHIEF-REFERENCE.md section 7.3)",
-  "start": "A new home plan with a kitchen of 6.4 m by 5.4 m, windows in the west and south walls and cabinets along the north wall, seen from above in the 3D view with the roof left off, so the inside of the room is on show.",
+  "start": "A new home plan with a kitchen of 6.4 m by 5.4 m at [8, 5] to [14.4, 10.4], windows in the west and south walls and cabinets along the north wall, seen from above in the 3D view with the roof left off, so the inside of the room is on show.",
   "measurement": "metric",
-  "notes": "The switch is for the shaded 3D view only, not the path tracer: it has no mirror images in gloss and no sharp light through water. A room too dark to see in, such as one that has no window and no lamp yet, keeps the plain working light in the window, so you can still draw in it; a picture shows it as dark as it is. On a card with little room the view is drawn without bounced light and says so once. Clay, the drawing styles and the outside of the house do not change either way.",
+  "notes": "The view is taken from inside the room through a saved camera placed with the Camera tool (eye 1.6 m, 60 degree lens), as in section 09: saving a camera makes it the 3D view's current one, and it saves the drawing's look with it, so bounced light is on in the first picture. A saved camera keeps its own look, so the Bounce light checkbox in the 3D panel's More menu changes the camera's switch (camera.edit), not the drawing's; Render Look changes only the drawing's look, and the tool says so while a camera with its own look is active. The switch is for the shaded 3D view only, not the path tracer: it has no mirror images in gloss and no sharp light through water. A room too dark to see in, such as one that has no window and no lamp yet, keeps the plain working light in the window, so you can still draw in it; a picture shows it as dark as it is. On a card with little room the view is drawn without bounced light and says so once. Clay, the drawing styles and the outside of the house do not change either way.",
   "rules": 29,
   "steps": [
     {
@@ -24,20 +24,20 @@
       "params": {
         "points": [
           [
-            0,
-            0
+            8,
+            5
           ],
           [
-            6.4,
-            0
+            14.4,
+            5
           ],
           [
-            6.4,
-            5.4
+            14.4,
+            10.4
           ],
           [
-            0,
-            5.4
+            8,
+            10.4
           ]
         ],
         "closed": true,
@@ -115,17 +115,17 @@
     },
     {
       "shot": "kitchen",
-      "caption": "The kitchen from above, with the cabinets along the north wall and the windows in the west and south walls."
+      "caption": "The kitchen plan, with the cabinets along the north wall and the windows in the west and south walls."
     },
     {
       "scroll": "Tool Sets",
-      "to": "Render Look",
-      "say": "Scroll the tool set down to the Render group until **Render Look** is visible."
+      "to": "Camera",
+      "say": "Scroll the tool set down to the Views and Sheets group until **Camera** is visible."
     },
     {
-      "label": "Render Look",
+      "label": "Camera",
       "in": "Tool Sets",
-      "say": "Click **Render Look** to change how the 3D view is lit."
+      "say": "Click **Camera** to place a saved camera inside the kitchen."
     },
     {
       "inspect": true
@@ -133,85 +133,118 @@
     {
       "expect": {
         "at": "/reply/session/running",
-        "equals": "look"
+        "equals": "camera"
       }
     },
     {
-      "keyword": "Cutaway",
-      "say": "Click **Cutaway** in the command line, so the front walls come away and the inside of the room is on show."
+      "keyword": "Height",
+      "say": "Click **Height** in the command line to set how high the camera's eye is."
     },
     {
-      "keyword": "on",
-      "say": "Click **on** for the cutaway. Bounced light is on by default: the light that comes back from walls, floor and ceiling is worked out for the room."
+      "click": [
+        500,
+        845
+      ],
+      "say": "Click the command line so the keyboard goes there."
+    },
+    {
+      "text": "1.6",
+      "say": "Type **1.6**: an eye 1.6 m above the floor, as somebody stands in the room."
     },
     {
       "key": "Enter",
-      "say": "Press **Enter** to finish Render Look and look into the room."
+      "say": "Press **Enter** to accept the height."
     },
     {
-      "see": "w2",
-      "in": "3d",
-      "say": "Look at the north wall through the cutaway."
+      "keyword": "Lens",
+      "say": "Click **Lens** to set how wide the camera sees."
     },
     {
-      "shot": "cutaway",
-      "caption": "The cutaway into the kitchen, with bounced light on: the west wall falls into shade under the ceiling, and the floor keeps its sun patch."
+      "click": [
+        500,
+        845
+      ],
+      "say": "Click the command line so the keyboard goes there."
     },
     {
-      "label": "Render Look",
-      "in": "Tool Sets",
-      "say": "Open **Render Look** again to turn bounced light off."
+      "text": "60",
+      "say": "Type **60** for a 60 degree field of view, wide enough for the cabinets and a window."
     },
     {
-      "keyword": "Bounce light",
-      "say": "Click **Bounce light** in the command line."
+      "key": "Enter",
+      "say": "Press **Enter** to accept the lens."
     },
     {
-      "keyword": "off",
-      "say": "Click **off**. The room goes back to one flat room light, the same in every corner."
+      "plan": [
+        13.3,
+        5.9
+      ],
+      "say": "Click in the south-east corner of the kitchen, well inside the room: the camera stands there."
+    },
+    {
+      "plan": [
+        10.6,
+        9.9
+      ],
+      "say": "Click toward the north wall above the cabinets: the camera looks at the cabinets, with the west windows in sight on the left."
+    },
+    {
+      "key": "Enter",
+      "say": "Press **Enter** to save the camera. It becomes the current one, so the 3D view now looks through it from inside the room, with bounced light on as the camera saved the drawing's look."
     },
     {
       "run": "arch.inspect",
       "params": {
+        "cameras": true
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/cameras",
+        "len": 1
+      }
+    },
+    {
+      "expect": {
+        "at": "/reply/cameras/0/eyeHeight",
+        "equals": 1.6
+      }
+    },
+    {
+      "see": "cb0",
+      "in": "3d",
+      "say": "Look at the first run of cabinets along the north wall."
+    },
+    {
+      "shot": "bounce-on",
+      "caption": "From inside the kitchen at eye height, looking at the cabinets along the north wall with a west window in sight, with bounced light on: the room is brighter by the windows and darker in the far corners."
+    },
+    {
+      "label": "More",
+      "in": "3D View",
+      "say": "Open **More** in the 3D panel, where the look settings live."
+    },
+    {
+      "label": "Bounce light",
+      "in": "3D View",
+      "say": "Click **Bounce light** to turn it off. A saved camera keeps its own look, so the panel changes this camera's switch, not the drawing's."
+    },
+    {
+      "label": "More",
+      "in": "3D View",
+      "say": "Click **More** again to close the menu."
+    },
+    {
+      "run": "arch.inspect",
+      "params": {
+        "cameras": true,
         "look": true
       }
     },
     {
       "expect": {
-        "at": "/reply/look/bounceLight",
+        "at": "/reply/cameras/0/look/bounceLight",
         "equals": false
-      }
-    },
-    {
-      "see": "w2",
-      "in": "3d",
-      "say": "Look at the north wall above the cabinets, with bounced light off."
-    },
-    {
-      "key": "Enter",
-      "say": "Press **Enter** to finish Render Look and leave bounced light off for the picture."
-    },
-    {
-      "shot": "bounce-off",
-      "caption": "Bounced light off: one flat room light over the whole room, the west wall as white as the rest."
-    },
-    {
-      "label": "Render Look",
-      "in": "Tool Sets",
-      "say": "Open **Render Look** again to put bounced light back."
-    },
-    {
-      "keyword": "Bounce light",
-      "say": "Click **Bounce light** in the command line."
-    },
-    {
-      "keyword": "on",
-      "say": "Click **on**. The room is lit through its windows and the light returns from the walls, so the window side is brighter and the far corners fall away."
-    },
-    {
-      "run": "arch.inspect",
-      "params": {
-        "look": true
       }
     },
     {
@@ -221,32 +254,13 @@
       }
     },
     {
-      "key": "Enter",
-      "say": "Press **Enter** to finish Render Look and leave bounced light on."
-    },
-    {
-      "see": "w2",
+      "see": "cb0",
       "in": "3d",
-      "say": "Look at the west wall again, with bounced light on. Give the view a moment: the room is worked out beside the window and shown when it is there."
+      "say": "Look at the same run of cabinets along the north wall, with bounced light off for this camera."
     },
     {
-      "see": "w1",
-      "in": "3d",
-      "say": "Look at the east wall, away from the windows."
-    },
-    {
-      "see": "w2",
-      "in": "3d",
-      "say": "Look at the north wall above the cabinets."
-    },
-    {
-      "see": "w2",
-      "in": "3d",
-      "say": "Look at the west wall one more time, now that the room is worked out."
-    },
-    {
-      "shot": "bounce-on",
-      "caption": "Bounced light on again: the west wall is dark where the windows do not reach it, and only the sun patch on the floor stays bright."
+      "shot": "bounce-off",
+      "caption": "The same view from inside the kitchen with bounced light off for this camera: one flat room light over the whole room, the same in every corner."
     }
   ]
 }

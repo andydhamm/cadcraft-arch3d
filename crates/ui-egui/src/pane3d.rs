@@ -2219,6 +2219,15 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
                 pane.look_cmds.push(look_edit(pane, "nearClip", desired.map_or(serde_json::Value::Null, |v| serde_json::json!(v))));
             }
         }
+
+        ui.separator();
+        let mut bounce = pane.view.look.bounce_light;
+        let response = ui.checkbox(&mut bounce, crate::i18n::t("Bounce light"));
+        pane.note_control(crate::i18n::t("Bounce light"), &response);
+        if response.changed() {
+            pane.view.look.bounce_light = bounce;
+            pane.look_cmds.push(look_edit(pane, "bounceLight", serde_json::json!(bounce)));
+        }
     });
 }
 
@@ -9489,6 +9498,39 @@ pub(crate) mod tests {
         let (id2, params2) = &h.state().look_cmds[before + 1];
         assert_eq!(*id2, "look");
         assert_eq!(params2["cutaway"].as_bool(), Some(false));
+    }
+
+    /// The Bounce light checkbox in More > Look turns the switch off and on again, and with a
+    /// camera loaded it edits that camera's own look, not the drawing's.
+    #[test]
+    fn more_menu_bounce_light_checkbox_edits_the_loaded_camera() {
+        let mut h = narrow_harness(900.0);
+        h.run();
+        h.get_by_label("More").click();
+        h.run();
+        let before = h.state().look_cmds.len();
+        h.get_by_label("Bounce light").click();
+        h.run();
+        assert_eq!(h.state().look_cmds.len(), before + 1, "Bounce light click queues one command");
+        let (id, params) = &h.state().look_cmds[before];
+        assert_eq!(*id, "look");
+        assert_eq!(params["bounceLight"].as_bool(), Some(false), "bounce light was on by default");
+        h.get_by_label("Bounce light").click();
+        h.run();
+        assert_eq!(h.state().look_cmds.len(), before + 2);
+        assert_eq!(h.state().look_cmds[before + 1].1["bounceLight"].as_bool(), Some(true));
+        // A loaded camera takes the same click through camera.edit.
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({"name": "a", "azimuth": 20})).expect("save camera");
+        let cam = session.doc().expect("doc").arch.camera_by_name("a").cloned().expect("saved camera");
+        h.state_mut().loaded_camera = Some(cam);
+        h.run();
+        h.get_by_label("Bounce light").click();
+        h.run();
+        let (id, params) = h.state().look_cmds.last().expect("camera click queues a command");
+        assert_eq!(*id, "camera.edit");
+        assert_eq!(params["name"].as_str(), Some("a"));
+        assert_eq!(params["bounceLight"].as_bool(), Some(false));
     }
 
     /// Clicking the Reset-camera button with no saved camera queues nothing, so a
