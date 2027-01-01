@@ -132,6 +132,8 @@ enum Parcel {
     GridsShape(GridKey, Vec<Vec<usize>>),
     /// The grids of `key` are all there.
     GridsDone(GridKey),
+    /// Traces of the grids of `key` are in: news, not a new picture.
+    GridsProgress(GridKey),
     /// The job that made it failed: why, when that is known.
     Lost(Kind, Option<Fault>),
 }
@@ -186,6 +188,7 @@ impl Job {
                     GridParcel::Room(key, room, pass, grid) => Parcel::GridPass(key, room, pass, grid),
                     GridParcel::Shape(key, shape) => Parcel::GridsShape(key, shape),
                     GridParcel::Done(key) => Parcel::GridsDone(key),
+                    GridParcel::Progress(key) => Parcel::GridsProgress(key),
                 });
                 (parcel, more)
             }
@@ -745,6 +748,11 @@ impl Offscreen {
             }
             return Ok(());
         }
+        if let Parcel::GridsProgress(key) = &parcel {
+            // News that a long trace is not silence: it counts as arrived in `take_in`,
+            // but shows nothing and redraws nothing.
+            return Ok(());
+        }
         // Edges are no part of what is settled here.
         beside.news |= !matches!(parcel, Parcel::Edges(_));
         beside.visible |= !matches!(parcel, Parcel::Slab(..) | Parcel::Edges(_));
@@ -782,7 +790,7 @@ impl Offscreen {
                 self.meter.take_field(&field);
             }
             // Handled above, before the match.
-            Parcel::GridPass(..) | Parcel::GridsShape(..) | Parcel::GridsDone(_) => {}
+            Parcel::GridPass(..) | Parcel::GridsShape(..) | Parcel::GridsDone(_) | Parcel::GridsProgress(_) => {}
         }
         Ok(())
     }

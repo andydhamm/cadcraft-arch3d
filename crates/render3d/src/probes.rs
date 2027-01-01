@@ -213,6 +213,8 @@ pub enum GridParcel {
     Room(GridKey, usize, u32, RoomGrid),
     Shape(GridKey, Vec<Vec<usize>>),
     Done(GridKey),
+    /// Sixty-four traces are in: news for the watcher, not a new picture.
+    Progress(GridKey),
 }
 
 /// A hash of what of `scene` the grids depend on: the geometry, what every material sends back and lets
@@ -1671,6 +1673,8 @@ struct GridState {
     traces: Vec<Vec<Option<ProbeTrace>>>,
     jobs: Vec<(usize, usize, Vec3)>,
     next_job: usize,
+    /// Traces done in this solve, for the progress parcels.
+    traces_done: usize,
     /// The pass before the one being worked out.
     current: Vec<RoomGrid>,
     /// The pass being worked out, one room at a time.
@@ -1753,6 +1757,7 @@ impl GridJob {
                 traces: Vec::new(),
                 jobs: Vec::new(),
                 next_job: 0,
+                traces_done: 0,
                 current: Vec::new(),
                 next: Vec::new(),
                 pass: 0,
@@ -1812,6 +1817,10 @@ impl GridJob {
                 state.rays += rays;
                 if let Some(slot) = state.traces.get_mut(grid_index).and_then(|v| v.get_mut(i)) {
                     *slot = Some(trace);
+                }
+                state.traces_done += 1;
+                if state.traces_done % 64 == 0 {
+                    return (Some(GridParcel::Progress(self.key)), true);
                 }
                 (None, true)
             }
@@ -2455,6 +2464,7 @@ mod tests {
                     }
                 }
                 Some(GridParcel::Done(_)) => break,
+                Some(GridParcel::Progress(_)) => {}
                 None => {}
             }
             assert!(more, "more was said false before the end");
@@ -2536,13 +2546,22 @@ mod tests {
         assert!(want.iter().any(|g| g.faces.iter().any(|f| f.iter().any(|v| v.iter().any(|x| *x != 0.0)))), "sun and lamp light some probe");
         let mut job = GridJob::new((0, 0), Arc::new(scene), Arc::new(lighting), options, Arc::new(AtomicUsize::new(0)), 0);
         let mut got: Vec<(usize, u32, RoomGrid)> = Vec::new();
-        let (mut steps, mut shaped) = (0, false);
+        let (mut steps, mut shaped, mut progress, mut since_progress) = (0, false, 0, 0);
         loop {
+            let tracing = job.phase() == "trace";
             let (parcel, more) = job.step();
             steps += 1;
             assert!(steps < 100_000, "the job never ends");
+            if tracing {
+                since_progress += 1;
+            }
             match parcel {
                 Some(GridParcel::Shape(_, _)) => shaped = true,
+                Some(GridParcel::Progress(_)) => {
+                    progress += 1;
+                    assert!(since_progress > 0 && since_progress <= 64, "progress after {since_progress} trace steps");
+                    since_progress = 0;
+                }
                 Some(GridParcel::Room(_, room, pass, grid)) => {
                     if let Some(slot) = got.iter_mut().find(|(r, _, _)| *r == room) {
                         assert!(pass > slot.1, "a room's passes come in order");
@@ -2556,6 +2575,7 @@ mod tests {
             }
             assert!(more, "more was said false before the end");
         }
+        assert!(progress > 0, "a long trace sends no news");
         assert!(shaped, "the joining of the rooms was told");
         got.sort_by_key(|(room, _, _)| *room);
         assert_eq!(got.len(), want.len());
