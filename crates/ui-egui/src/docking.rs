@@ -410,6 +410,105 @@ fn apply_action(workspace: &mut Workspace, action: Action<Panel>) -> Result<(), 
     Ok(())
 }
 
+/// Parsed `ui.dock` parameters. The raw params stay with it because opening or activating a panel
+/// may need to reveal that panel before the action is applied.
+struct ParsedDockParams {
+    raw: Value,
+    operation: Option<DockOperation>,
+    action: Option<Action<Panel>>,
+}
+
+/// Parse `ui.dock` parameters without touching the workspace. An unknown panel, invalid zone or
+/// malformed operation is refused here, before `ui.dock` synchronises panel visibility.
+fn parse_dock_params(params: &Value) -> Result<ParsedDockParams, String> {
+    if params.get("reset").and_then(Value::as_bool).unwrap_or(false) {
+        return Err("Reset must be handled by the command wrapper".into());
+    }
+
+    if let Some(action) = params.get("action") {
+        let action = serde_json::from_value(action.clone()).map_err(|error| error.to_string())?;
+        return Ok(ParsedDockParams { raw: params.clone(), operation: None, action: Some(action) });
+    }
+
+    let operation: DockOperation = serde_json::from_value(params.clone()).map_err(|error| error.to_string())?;
+    Ok(ParsedDockParams { raw: params.clone(), operation: Some(operation), action: None })
+}
+
+/// Apply already parsed `ui.dock` parameters after the layout has been synchronised.
+fn apply_parsed_dock_params(workspace: &mut Workspace, parsed: ParsedDockParams) -> Result<(), String> {
+    if let Some(action) = parsed.action {
+        return apply_action(workspace, action);
+    }
+
+    let Some(operation) = parsed.operation else {
+        return Err("ui.dock has neither an action nor an operation".into());
+    };
+
+    if let DockOperation::Open { panel } | DockOperation::Activate { panel } = &operation
+        && !workspace.layout().contains(panel)
+    {
+        let mut next = workspace.clone();
+        reveal_panel(&mut next, *panel)?;
+        validate(&next)?;
+        *workspace = next;
+        return Ok(());
+    }
+
+    if let DockOperation::Move { panel: Panel::View3d, target: Panel::Canvas, zone: None | Some(ZoneName::Center | ZoneName::Tab), .. } = &operation {
+        let action = operation.action(workspace.layout()).map_err(|error| error.to_string())?;
+        let mut next = workspace.clone();
+        next.apply(action, false, plan_tab_permissions).map_err(|error| error.to_string())?;
+        // Keep the plan active when tabbing the 3D view with it.
+        next.apply(Action::activate(Panel::Canvas), false, plan_tab_permissions).map_err(|error| error.to_string())?;
+        validate(&next)?;
+        *workspace = next;
+        return Ok(());
+    }
+
+    let action = operation.action(workspace.layout()).map_err(|error| error.to_string())?;
+    apply_action(workspace, action)
+}
+
+/// Parse `ui.dock` parameters without touching the workspace. An unknown panel, invalid zone or
+/// malformed operation is refused here, before `ui.dock` synchronises panel visibility.
+fn parse_dock_params(params: &Value) -> Result<ParsedDockParams, String> {
+    if params.get("reset").and_then(Value::as_bool).unwrap_or(false) {
+        return Err("Reset must be handled by the command wrapper".into());
+    }
+
+    let parsed = if let Some(action) = params.get("action") {
+        serde_json::from_value(action.clone()).map_err(|error| error.to_string())?
+    } else {
+        let operation: DockOperation = serde_json::from_value(params.clone()).map_err(|error| error.to_string())?;
+        if let DockOperation::Move { panel: Panel::View3d, target: Panel::Canvas, zone: None | Some(ZoneName::Center | ZoneName::Tab), .. } =
+            &operation
+        {
+            // The parsed action is checked against the current layout by the caller after sync.
+            return Ok(ParsedDockParams { raw: params.clone(), operation: Some(operation), action: None });
+        }
+        if let DockOperation::Open { panel } | DockOperation::Activate { panel } = &operation {
+            return Ok(ParsedDockParams { raw: params.clone(), operation: Some(operation), action: None });
+        }
+        ParsedDockParams { raw: params.clone(), operation: Some(operation), action: None }
+    };
+    Ok(ParsedDockParams { raw: params.clone(), operation: None, action: Some(parsed) })
+}
+
+/// Apply already parsed `ui.dock` parameters after the layout has been synchronised.
+fn apply_parsed_dock_params(workspace: &mut Workspace, params: &Value, parsed: ParsedDockParams) -> Result<(), String> {
+    if let Some(action) = parsed.action {
+        return apply_command(workspace, params);
+    }
+    apply_command(workspace, params)
+}
+
+/// Parsed `ui.dock` parameters. Keeping the parse apart from the sync keeps an invalid request from
+/// changing the layout before it is refused.
+struct ParsedDockParams {
+    params: &'a Value,
+    action: Action<Panel>,
+}
+
 /// A drop zone by name, as `ui.dock` writes it. PascalCase names also parse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -677,13 +776,17 @@ pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<V
         // Only the active workspace: the other one's saved arrangement stays as it is.
         workspace.replace(crate::workspaces::default_docking(app.ui.workspace));
     } else {
-        sync(&mut workspace, app)?;
         if !params.is_null() {
-            apply_command(&mut workspace, params)?;
+            // Parse before the sync, so a request that is refused changes no layout.
+            let parsed = parse_dock_params(params)?;
+            sync(&mut workspace, app)?;
+            apply_parsed_dock_params(&mut workspace, params, parsed)?;
             // An opened panel's floating window comes to the front, in its own OS window too.
             if matches!(params.get("operation").and_then(Value::as_str), Some("open" | "activate")) {
                 app.dock.raise = params.get("panel").and_then(|panel| serde_json::from_value(panel.clone()).ok());
             }
+        } else {
+            sync(&mut workspace, app)?;
         }
     }
     publish_visibility(app, &workspace);
