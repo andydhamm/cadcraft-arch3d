@@ -54,6 +54,16 @@ impl Host {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MemberRole {
     Stud,
+    /// The upper sloping chord of a roof truss.
+    TopChord,
+    /// The lower chord of a roof truss.
+    BottomChord,
+    /// A web member inside a roof truss.
+    Web,
+    /// The upright over a truss heel.
+    Heel,
+    /// A whole truss. No member itself has this role; it is the key of the truss as one piece.
+    Truss,
     /// A stud of the corner where two walls meet.
     Corner,
     /// A stud another wall is fixed to that runs into the side of this one.
@@ -93,7 +103,7 @@ pub enum MemberRole {
 }
 
 /// Every role in its part of the house, with the word the names of its meshes end in.
-const PARTS: [(Framed, MemberRole, &str); 50] = [
+const PARTS: [(Framed, MemberRole, &str); 55] = [
     (Framed::Wall, MemberRole::Stud, "stud"),
     (Framed::Wall, MemberRole::Corner, "corner"),
     (Framed::Wall, MemberRole::Backing, "backing"),
@@ -140,6 +150,11 @@ const PARTS: [(Framed, MemberRole, &str); 50] = [
     (Framed::Roof, MemberRole::Hip, "hip"),
     (Framed::Roof, MemberRole::Valley, "valley"),
     (Framed::Roof, MemberRole::Purlin, "purlin"),
+    (Framed::Roof, MemberRole::TopChord, "top-chord"),
+    (Framed::Roof, MemberRole::BottomChord, "bottom-chord"),
+    (Framed::Roof, MemberRole::Web, "web"),
+    (Framed::Roof, MemberRole::Heel, "heel"),
+    (Framed::Roof, MemberRole::Truss, "truss"),
     (Framed::Dormer, MemberRole::Rafter, "dormer-rafter"),
     (Framed::Dormer, MemberRole::Ridge, "dormer-ridge"),
     (Framed::Dormer, MemberRole::Hip, "dormer-hip"),
@@ -195,6 +210,11 @@ impl MemberRole {
             MemberRole::Hip => "hip",
             MemberRole::Valley => "valley",
             MemberRole::Purlin => "purlin",
+            MemberRole::TopChord => "topChord",
+            MemberRole::BottomChord => "bottomChord",
+            MemberRole::Web => "web",
+            MemberRole::Heel => "heel",
+            MemberRole::Truss => "truss",
         }
     }
 
@@ -209,6 +229,7 @@ impl MemberRole {
             MemberRole::Trimmer => "STUD",
             MemberRole::Plate | MemberRole::SillPlate => "PLATE",
             MemberRole::Rafter | MemberRole::FlyRafter => "RAFTER",
+            MemberRole::TopChord | MemberRole::BottomChord => "CHORD",
             MemberRole::Purlin => "PURLIN",
             MemberRole::Blocking
             | MemberRole::Lookout
@@ -222,7 +243,10 @@ impl MemberRole {
             | MemberRole::Ledger
             | MemberRole::Ridge
             | MemberRole::Hip
-            | MemberRole::Valley => "MEMBER",
+            | MemberRole::Valley
+            | MemberRole::Truss => "MEMBER",
+            MemberRole::Web => "STRUT",
+            MemberRole::Heel => "POST",
         }
     }
 }
@@ -440,6 +464,8 @@ pub struct Member {
     /// Its longest edge, what one cuts from a board (m).
     pub length: f64,
     pub board: Board,
+    /// The whole truss this piece is part of; `None` for a member that is not one piece of a truss.
+    pub truss: Option<MemberKey>,
     /// What a change by hand did to it; `None` as the layout laid it.
     pub edited: Option<Edited>,
 }
@@ -539,6 +565,15 @@ impl Laid {
     }
 
     pub(super) fn add(&mut self, role: MemberRole, place: Place, size: LumberSize, board: Board) {
+        self.add_with(None, role, place, size, board);
+    }
+
+    /// Add one piece of a whole truss, keeping the truss key beside the piece.
+    pub(super) fn add_to(&mut self, truss: MemberKey, role: MemberRole, place: Place, size: LumberSize, board: Board) {
+        self.add_with(Some(truss), role, place, size, board);
+    }
+
+    fn add_with(&mut self, truss: Option<MemberKey>, role: MemberRole, place: Place, size: LumberSize, board: Board) {
         // Places a millimetre apart are told apart; the opening's id goes below every distance.
         let mm = |v: f64| (v * 1000.0).round() as i64;
         let (a, b) = match place {
@@ -552,7 +587,7 @@ impl Laid {
         let key = MemberKey { host: self.host, role, place, nth: *count };
         *count += 1;
         let board = Board { part: role.part(self.host.framed), ..board };
-        self.out.push(Member { key, size, length: length_of(&board), board, edited: None });
+        self.out.push(Member { key, size, length: length_of(&board), board, truss, edited: None });
     }
 
     /// What was laid from the member `from` on.
@@ -650,6 +685,31 @@ mod tests {
     }
 
     /// Every piece of a two-storey house is called by a name that reads back to the very piece it names.
+    #[test]
+    fn the_names_of_the_pieces_of_a_truss_read_back() {
+        let truss = MemberKey::new(Host::new(Framed::Roof, ArchId(2)), MemberRole::Truss, Place::At(Vec2::new(4.0, 3.0)), 0);
+        assert_eq!(truss.to_string(), "r2/truss@4.000,3.000");
+        let read_truss = truss.to_string().parse::<MemberKey>().expect("truss key reads back");
+        assert_eq!(read_truss, truss);
+        assert_eq!(read_truss.role.word(), "truss");
+        assert_eq!(read_truss.piece().map(|piece| piece.role).as_deref(), Some("truss"));
+
+        for (role, part, word) in [
+            (MemberRole::TopChord, "top-chord", "topChord"),
+            (MemberRole::BottomChord, "bottom-chord", "bottomChord"),
+            (MemberRole::Web, "web", "web"),
+            (MemberRole::Heel, "heel", "heel"),
+        ] {
+            let key = MemberKey::new(Host::new(Framed::Roof, ArchId(2)), role, Place::Along(1.25), 0);
+            assert!(key.to_string().starts_with(&format!("r2/{part}@1.250")), "{key}");
+            let read = key.to_string().parse::<MemberKey>().expect("piece key reads back");
+            assert_eq!(read, key);
+            assert_eq!(read.role.word(), word);
+            assert_eq!(read.to_string(), key.to_string());
+            assert!(read.piece().is_some());
+        }
+    }
+
     #[test]
     fn every_piece_reads_back_from_its_name() {
         let m = two_storey();
