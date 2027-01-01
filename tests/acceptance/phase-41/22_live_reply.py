@@ -24,3 +24,16 @@ for what, reply, want in [('shaded raster', rs[0], 'done'), ('bounce light off',
                           ('path', rs[4], 'off' if rs[4].get('finalMode') == 'path' else 'done')]:
     if reply.get('bounceLight') != want:
         fail(f'{what}: bounceLight is {reply.get("bounceLight")!r}, want {want!r}: {json.dumps(reply)[:300]}')
+
+# Looked into from above, without its roof, a room is lit by the open sky and not by its grid: the exposure is metered on
+# what is drawn. In the evening it was metered on the lamp's bounced light, which was not in the picture: that was black.
+OV = dict(kind='overview', level=0, cutaway=True)
+EVENING = [cmd('lightfixture', {'room': 'r0', 'rows': 1, 'cols': 1}), cmd('sunangle', {'name': 'late', 'azimuth': 310, 'elevation': -1}),
+           cmd('look', {'sun': {'angle': 'late'}, 'sky': True}), cmd('camera', {'name': 'over', **OV})]
+above = [cmd('render', {'path': os.path.join(tmp, f'over{k}.png'), 'camera': 'over', 'size': [160, 120], 'final': f, 'bounceLight': b})
+         for k, (f, b) in enumerate([('raster', True), ('raster', False), (False, True), (False, False)])]
+rr, rs = rendered(R_SETUP + EVENING + above, 'an overview in the evening')
+ev = [round(r['ev100'], 6) for r in rs]
+if len(ev) != 4 or ev[0] != ev[1] or ev[2] != ev[3]:
+    fail(f'the overview has the exposure of what it shows, with bounce light and without: {ev}')
+print('PASS 22')

@@ -455,13 +455,12 @@ struct Patch {
     spread: f64,
 }
 
-/// A room with less light than this everywhere (lux) has none: no window, no lamp, no open door to a room with one.
-const NO_LIGHT: f64 = 1e-3;
-
 impl RoomGrid {
-    /// Whether any light at all comes into the room.
-    pub fn has_light(&self) -> bool {
-        self.faces.iter().flatten().flatten().any(|lux| *lux > NO_LIGHT)
+    /// The light on a middling place in the room: half of all there is less than this (lux).
+    pub fn middling_light(&self) -> f64 {
+        let mut lux: Vec<f64> = self.faces.iter().flatten().map(|f| luminance(*f)).collect();
+        let half = lux.len() / 2;
+        if lux.is_empty() { 0.0 } else { *lux.select_nth_unstable_by(half, f64::total_cmp).1 }
     }
 
     /// The centre of probe `index`.
