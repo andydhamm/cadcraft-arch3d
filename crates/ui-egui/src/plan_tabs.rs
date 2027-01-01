@@ -592,7 +592,10 @@ mod tests {
         {
             let d = app.session.doc_mut().unwrap();
             if let Some(view) = d.arch.plan_view_mut("Framing One") {
+                // A framing plan is stored as a floor plan with the framing flag, which is what the
+                // project list's Framing group reads.
                 view.kind = cadcraft_doc::arch::PlanKind::Framing;
+                view.framing = true;
             }
             d.arch.plan_views.rotate_left(1);
         }
