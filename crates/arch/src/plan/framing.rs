@@ -1052,7 +1052,7 @@ mod tests {
                 ring: ring.clone(),
                 z: (2.4, 2.64),
                 along,
-                part: crate::frame::part_word(role, Framed::Roof),
+                part: crate::frame::part_word(Framed::Roof, role),
                 ..Default::default()
             },
             ..base.clone()
