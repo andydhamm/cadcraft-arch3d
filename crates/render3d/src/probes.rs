@@ -192,6 +192,56 @@ pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions,
     solver.run(threads)
 }
 
+/// A hash of what the grids depend on: the geometry, the spaces, the exits and the lamps.
+/// Camera and look edits do not change it, so a solved texture survives them; a wall, a
+/// window or a lamp does. Cheaper than solving, which is what it guards.
+pub fn scene_key(scene: &Scene3d) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    scene.meshes.len().hash(&mut h);
+    for m in &scene.meshes {
+        m.material.hash(&mut h);
+        m.object.hash(&mut h);
+        m.positions.len().hash(&mut h);
+        for p in &m.positions {
+            for v in p {
+                v.to_bits().hash(&mut h);
+            }
+        }
+        m.indices.len().hash(&mut h);
+        for i in &m.indices {
+            i.hash(&mut h);
+        }
+    }
+    for s in &scene.spaces {
+        s.room.hash(&mut h);
+        s.low.to_bits().hash(&mut h);
+        for v in s.ceiling {
+            v.to_bits().hash(&mut h);
+        }
+        for e in &s.edges {
+            for v in e {
+                v.to_bits().hash(&mut h);
+            }
+        }
+    }
+    for e in &scene.exits {
+        for v in e.corner.iter().chain(&e.along).chain(&e.up) {
+            v.to_bits().hash(&mut h);
+        }
+    }
+    for l in &scene.lights {
+        l.position.x.to_bits().hash(&mut h);
+        l.position.y.to_bits().hash(&mut h);
+        l.position.z.to_bits().hash(&mut h);
+        l.intensity.to_bits().hash(&mut h);
+        for c in l.color {
+            c.to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 /// The direct light (sun, moon, lamps, shadows through glass) at `point` facing `normal`, with
 /// the ray count it cost. The solver's own `direct`, without solving any grid.
 pub fn direct_light(scene: &Scene3d, lighting: &Lighting, point: Vec3, normal: Vec3) -> ([f64; 3], u64) {
@@ -329,9 +379,15 @@ fn sky_gradient(d: Vec3) -> [f64; 3] {
 
 /// The radiance of the sky along unit `d`: the environment's when there is one, else the
 /// gradient when the path tracer would draw it (a sun is present and the sky is on), else black.
-fn sky_radiance(lighting: &Lighting, d: Vec3) -> [f64; 3] {
+/// `env_ok` is the environment's `is_valid()` worked out once by the solver: `radiance` would
+/// rescan every texel on each of the thousands of calls a probe makes.
+fn sky_radiance(lighting: &Lighting, d: Vec3, env_ok: bool) -> [f64; 3] {
     if let Some(environment) = &lighting.environment {
-        return environment.radiance([d.x as f32, d.y as f32, d.z as f32]).map(f64::from);
+        return if env_ok {
+            environment.radiance_unchecked([d.x as f32, d.y as f32, d.z as f32]).map(f64::from)
+        } else {
+            [0.0; 3]
+        };
     }
     if lighting.sun.is_some() && lighting.look.sky.on { sky_gradient(d) } else { [0.0; 3] }
 }
@@ -701,6 +757,8 @@ struct Solver<'a> {
     directionals: Vec<Directional>,
     /// Per fixture light of `scene.lights`: its RGB per lux (colour over its luminance) and its place.
     lamps: Vec<([f64; 3], Vec3)>,
+    /// Whether the lighting's environment is valid, worked out once (see [`sky_radiance`]).
+    env_ok: bool,
 }
 
 impl<'a> Solver<'a> {
@@ -727,6 +785,7 @@ impl<'a> Solver<'a> {
                     (tint, light.position)
                 })
                 .collect(),
+            env_ok: lighting.environment.as_deref().is_none_or(|e| e.is_valid()),
         }
     }
 
@@ -978,7 +1037,7 @@ impl<'a> Solver<'a> {
             if c <= 0.0 {
                 continue;
             }
-            let radiance = sky_radiance(self.lighting, d);
+            let radiance = sky_radiance(self.lighting, d, self.env_ok);
             for k in 0..3 {
                 out[k] += radiance[k] * c * 4.0 * std::f64::consts::PI / DIRECTIONS as f64;
             }
@@ -1054,7 +1113,7 @@ impl<'a> Solver<'a> {
                     rays += counted;
                     match traced {
                         Traced::Escape { weight } => {
-                            let radiance = sky_radiance(self.lighting, dir);
+                            let radiance = sky_radiance(self.lighting, dir, self.env_ok);
                             trace.raster.push((
                                 dir,
                                 solid,

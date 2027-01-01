@@ -46,9 +46,9 @@ pub struct LitState {
 
 /// What a solved probe texture was made for: the grids depend on the scene and the light,
 /// not on the camera, so camera moves reuse them.
-fn probe_key(scene_key: u64, lighting: &Lighting) -> (u64, Option<[u32; 3]>, Option<([f64; 3], f32)>, bool, u64, bool, bool, Option<u64>) {
+fn probe_key(scene: &Scene3d, lighting: &Lighting) -> (u64, Option<[u32; 3]>, Option<([f64; 3], f32)>, bool, u64, bool, bool, Option<u64>) {
     (
-        scene_key,
+        crate::probes::scene_key(scene),
         lighting.sun.map(|l| l.normalized().dir.map(f32::to_bits)),
         lighting.moon,
         lighting.look.sun.on,
@@ -235,7 +235,9 @@ impl Offscreen {
         match lighting.sun.filter(|_| lighting.sun_shadow || lighting.look.bounce_light) {
             Some(sun) => {
                 let d = sun.normalized().dir;
-                let sk = (scene_key, ground, [d[0].to_bits(), d[1].to_bits(), d[2].to_bits()], clip);
+                // What the map shadows is the geometry, not the drawing's revision: camera
+                // and look edits reuse it (the probe grids key the same way).
+                let sk = (crate::probes::scene_key(scene), ground, [d[0].to_bits(), d[1].to_bits(), d[2].to_bits()], clip);
                 if self.lit_state.sun_key != Some(sk) {
                     self.lit_state.sun_map = self.build_shadow(scene, scene_key, &sun, ground);
                     self.lit_state.sun_key = Some(sk);
@@ -294,7 +296,7 @@ impl Offscreen {
         // The probe grids, solved once per scene and light (not per camera move). The first
         // frame of a new light waits for them; the window's live preview comes next.
         let probe_view = if lighting.look.bounce_light {
-            let key = probe_key(scene_key, lighting);
+            let key = probe_key(scene, lighting);
             if self.lit_state.probe_tex.as_ref().is_none_or(|(k, _, _)| *k != key) {
                 let (grids, _) = crate::probes::solve_grids(scene, lighting, &crate::probes::ProbeOptions::default(), 0);
                 let tex = crate::probes::pack_probe_texture(&grids, &rooms);
