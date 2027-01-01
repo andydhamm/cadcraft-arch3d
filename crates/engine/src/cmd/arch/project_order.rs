@@ -354,7 +354,8 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
 
 fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
     let _row = find_item(s.doc()?, item)?;
-    Ok(project::row_of(s, &project::ProjectRef { kind: item.kind, key: item.key.clone() }))
+    let named = project::item_param(ORDER, s.doc()?, &json!({"item": item.to_string()}))?;
+    Ok(project::row_of(s, &named))
 }
 
 fn renamed(before: &Drawing, now: &Drawing, missing: &ProjectRef) -> Option<ProjectRef> {
