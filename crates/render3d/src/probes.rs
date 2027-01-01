@@ -304,12 +304,7 @@ pub fn pack_probe_texture(grids: &[RoomGrid], indoors: &crate::indoors::Indoors)
         let at = 1 + gi * 3;
         data[at] = [grid.min[0] as f32, grid.min[1] as f32, grid.min[2] as f32, grid.cell[0] as f32];
         data[at + 1] = [grid.cell[1] as f32, grid.cell[2] as f32, grid.counts[0] as f32, grid.counts[1] as f32];
-        data[at + 2] = [
-            grid.counts[2] as f32,
-            (offset % w) as f32,
-            (PROBE_HEADER_ROWS as usize + offset / w) as f32,
-            0.0,
-        ];
+        data[at + 2] = [grid.counts[2] as f32, (offset % w) as f32, (PROBE_HEADER_ROWS as usize + offset / w) as f32, 0.0];
         firsts.push(offset);
         for (pi, usable) in grid.usable.iter().enumerate() {
             let base = PROBE_HEADER_ROWS as usize * w + (offset + pi * 6);
@@ -327,15 +322,7 @@ pub fn pack_probe_texture(grids: &[RoomGrid], indoors: &crate::indoors::Indoors)
     }
     // Row 1: space index -> grid index, or -1.
     for i in 0..128 {
-        data[w + i] = [
-            indoors
-                .room_of(i)
-                .and_then(|room| kept.iter().position(|g| g.room == room))
-                .map_or(-1.0, |gi| gi as f32),
-            0.0,
-            0.0,
-            0.0,
-        ];
+        data[w + i] = [indoors.room_of(i).and_then(|room| kept.iter().position(|g| g.room == room)).map_or(-1.0, |gi| gi as f32), 0.0, 0.0, 0.0];
     }
     ProbeTexture { width: PROBE_TEX_W, height: height as u32, data }
 }
@@ -383,11 +370,7 @@ fn sky_gradient(d: Vec3) -> [f64; 3] {
 /// rescan every texel on each of the thousands of calls a probe makes.
 fn sky_radiance(lighting: &Lighting, d: Vec3, env_ok: bool) -> [f64; 3] {
     if let Some(environment) = &lighting.environment {
-        return if env_ok {
-            environment.radiance_unchecked([d.x as f32, d.y as f32, d.z as f32]).map(f64::from)
-        } else {
-            [0.0; 3]
-        };
+        return if env_ok { environment.radiance_unchecked([d.x as f32, d.y as f32, d.z as f32]).map(f64::from) } else { [0.0; 3] };
     }
     if lighting.sun.is_some() && lighting.look.sky.on { sky_gradient(d) } else { [0.0; 3] }
 }
@@ -1530,6 +1513,43 @@ mod tests {
         assert!((grid.counts[0] as f64) * grid.cell[0] <= 200.0);
     }
 
+    /// A solved grid packs and reads back as itself: a 4 x 4 room under the sun, where the
+    /// solver's faces are all zero (no window), through `pack_probe_texture` and the decode
+    /// the shader does.
+    #[test]
+    fn a_solved_grid_packs_as_itself() {
+        use cadcraft_doc::arch::{ArchModel, Level, Room, Wall};
+        let mut m = ArchModel::default();
+        let c = [(-0.1, -0.1), (4.1, -0.1), (4.1, 4.1), (-0.1, 4.1)];
+        for k in 0..4 {
+            let mut w = Wall::new(Vec2::new(c[k].0, c[k].1), Vec2::new(c[(k + 1) % 4].0, c[(k + 1) % 4].1), 0.2);
+            w.height = 2.4;
+            m.push_wall(w);
+        }
+        m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        m.rooms = cadcraft_arch::room::detect_rooms(&m);
+        let scene = Scene3d::build(&m);
+        let mut lighting = Lighting {
+            sun: Some(crate::light::Light::from_sun(
+                &crate::light::Sun { dir: [0.0, -0.5, 0.866], ..crate::light::Sun::default() },
+                crate::light::Light::DEFAULT.ambient,
+            )),
+            ..Lighting::default()
+        };
+        lighting.look.sun.shadows = true;
+        let (grids, _) = solve_grids(&scene, &lighting, &ProbeOptions { threads: 1, ..ProbeOptions::default() }, 1);
+        assert_eq!(grids.len(), 1, "one room, one grid");
+        assert!(grids[0].faces.iter().all(|p| p.iter().all(|f| f.iter().all(|v| *v == 0.0))), "a closed room has no light");
+        let indoors = crate::indoors::Indoors::of(&scene, None);
+        assert_eq!(indoors.room_of(0), Some(ArchId(0)));
+        let tex = pack_probe_texture(&grids, &indoors);
+        for p in [Vec3::new(2.0, 3.95, 1.2), Vec3::new(2.0, 2.0, 1.2), Vec3::new(0.5, 0.5, 0.4)] {
+            let want = grids[0].interpolate(p).expect("in the grid");
+            let got = from_texture(&tex, 0, p).expect("in the texture");
+            assert_eq!(want, got.map(|f| f.map(f64::from)), "{p:?}: {want:?} vs {got:?}");
+        }
+    }
+
     /// A point in no room says so.
     #[test]
     fn outside_a_room_says_so() {
@@ -1556,11 +1576,7 @@ mod tests {
         let d0 = load(1 + gi * 3, 0);
         let d1 = load(2 + gi * 3, 0);
         let d2 = load(3 + gi * 3, 0);
-        let (mn, cell, counts) = (
-            [d0[0], d0[1], d0[2]],
-            [d0[3], d1[0], d1[1]],
-            [d1[2] as usize, d1[3] as usize, d2[0] as usize],
-        );
+        let (mn, cell, counts) = ([d0[0], d0[1], d0[2]], [d0[3], d1[0], d1[1]], [d1[2] as usize, d1[3] as usize, d2[0] as usize]);
         let first = d2[1] as usize + (d2[2] as usize) * w;
         let face_at = |idx: usize, face: usize| {
             let lin = first + idx * 6 + face;
@@ -1607,9 +1623,13 @@ mod tests {
                     if !usable(idx) {
                         continue;
                     }
-                    let wgt = [if a == 0 { pairs[0].2 } else { pairs[0].3 }, if b == 0 { pairs[1].2 } else { pairs[1].3 }, if c == 0 { pairs[2].2 } else { pairs[2].3 }]
-                        .iter()
-                        .product::<f32>();
+                    let wgt = [
+                        if a == 0 { pairs[0].2 } else { pairs[0].3 },
+                        if b == 0 { pairs[1].2 } else { pairs[1].3 },
+                        if c == 0 { pairs[2].2 } else { pairs[2].3 },
+                    ]
+                    .iter()
+                    .product::<f32>();
                     weight_sum += wgt;
                     for face in 0..6 {
                         let t = face_at(idx, face);
@@ -1629,7 +1649,18 @@ mod tests {
                 continue;
             }
             let (i, j, kk) = (idx / (counts[1] * counts[2]), idx / counts[2] % counts[1], idx % counts[2]);
-            let centre = [0, 1, 2].map(|k| mn[k] + (if k == 0 { i } else if k == 1 { j } else { kk } as f32 + 0.5) * cell[k]);
+            let centre = [0, 1, 2].map(|k| {
+                mn[k]
+                    + (if k == 0 {
+                        i
+                    } else if k == 1 {
+                        j
+                    } else {
+                        kk
+                    } as f32
+                        + 0.5)
+                        * cell[k]
+            });
             let d = centre.iter().zip([p.x as f32, p.y as f32, p.z as f32]).map(|(a, b)| (a - b) * (a - b)).sum::<f32>();
             if best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, idx));

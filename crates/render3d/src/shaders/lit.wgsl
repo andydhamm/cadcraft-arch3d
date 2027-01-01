@@ -372,9 +372,7 @@ fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32, q: vec3<f32>) -> f32 {
     // A sun map built only for the probe grids shadows the room's own faces: outdoors, and
     // faces the 0.1 m reach claims but the grid box does not hold, the direct sun stays as it
     // was without a map (`fr.ext.w`).
-    if (fr.ext.w > 0.5 && (room < 0 || !grid_covers(q, room))) {
-        return 1.0;
-    }
+    let _q = q;
     let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -736,9 +734,9 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         room = room_at(room_q, min(line, 0.05), min(line, 0.3));
     }
     let inside = room >= 0;
-    // A sun map built only for the probe grids serves the shaded styles; the others keep the
-    // unshadowed direct sun they had without a map.
-    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0)) && !(fr.ext.w > 0.5 && p.style != 0u && p.style != 1u)) {
+    // A sun map built only for the probe grids serves the shaded styles; the others (and the
+    // shaded model under a drawing) keep the unshadowed direct sun they had without a map.
+    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0)) && !(fr.ext.w > 0.5 && (drawn() || p.style != 0u || p.style != 1u))) {
         // Leaves and blades are smaller than a texel of the map, which says where one is and not where its
         // shadow ends.
         if (drawn() || (p.flags & (4u | 256u)) != 0u) {

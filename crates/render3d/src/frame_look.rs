@@ -67,7 +67,8 @@ pub struct Meter {
     indoors: Option<(Option<[[f32; 3]; 2]>, crate::indoors::Indoors)>,
     /// The probe grids solved for this scene and light, so the meter reads the same light
     /// as the shader (the key is the scene, the sun, the moon, the look and the environment).
-    probe_grids: Option<((u64, u64, usize, Option<[u32; 3]>, Option<([f64; 3], f32)>, bool, u64, bool, bool, Option<u64>), Vec<crate::probes::RoomGrid>)>,
+    probe_grids:
+        Option<((u64, u64, usize, Option<[u32; 3]>, Option<([f64; 3], f32)>, bool, u64, bool, bool, Option<u64>), Vec<crate::probes::RoomGrid>)>,
 }
 
 impl Default for Meter {
@@ -294,20 +295,20 @@ impl Meter {
             let mut irradiance = match grid_lum {
                 Some(lum) => lum,
                 None => match &sh {
-                // The environment lights the surface instead of the stand-in ambient.
-                Some(sh) => {
-                    let off = hit.point + n * 0.05;
-                    let rooms = self.indoors.as_ref().map(|(_, r)| r);
-                    let inside = rooms.is_some_and(|r| r.holds([off.x as f32, off.y as f32, off.z as f32]));
-                    // As `room_light` in lit.wgsl.
-                    let (toward, share) = if inside {
-                        ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.15 * n.z))
-                    } else {
-                        ([n.x as f32, n.y as f32, n.z as f32], 1.0)
-                    };
-                    f64::from(luminance(crate::sh::irradiance(sh, toward)).max(0.0)) * share
-                }
-                None => f64::from(f.ambient_lux),
+                    // The environment lights the surface instead of the stand-in ambient.
+                    Some(sh) => {
+                        let off = hit.point + n * 0.05;
+                        let rooms = self.indoors.as_ref().map(|(_, r)| r);
+                        let inside = rooms.is_some_and(|r| r.holds([off.x as f32, off.y as f32, off.z as f32]));
+                        // As `room_light` in lit.wgsl.
+                        let (toward, share) = if inside {
+                            ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.15 * n.z))
+                        } else {
+                            ([n.x as f32, n.y as f32, n.z as f32], 1.0)
+                        };
+                        f64::from(luminance(crate::sh::irradiance(sh, toward)).max(0.0)) * share
+                    }
+                    None => f64::from(f.ambient_lux),
                 },
             };
             if let Some(s) = sun {
@@ -316,8 +317,7 @@ impl Meter {
                     // In a room with a grid the shader shadows the direct sun indoors (the
                     // sun map is built for the grids), so the meter does too; outdoors the
                     // meter keeps its unshadowed assumption, as before.
-                    let blocked = (lighting.sun_shadow || grid_lum.is_some())
-                        && field.ray(hit.point + n * 1.0e-3, s, 1.0e6).is_some();
+                    let blocked = (lighting.sun_shadow || grid_lum.is_some()) && field.ray(hit.point + n * 1.0e-3, s, 1.0e6).is_some();
                     if !blocked {
                         irradiance += f64::from(f.sun_lux) * ndl;
                     }

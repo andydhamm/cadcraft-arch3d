@@ -239,8 +239,12 @@ impl LitFrame {
         let rooms_buf = buf("render3d lit rooms", &rooms, crate::indoors::ROOMS_UNIFORM_SIZE);
         let no_sky = sky.is_none().then(|| stand_in(device));
         let sky_view = sky.map(|s| &s.texture.view).or(no_sky.as_ref()).unwrap_or(atlas);
-        let no_probe = probes.is_none().then(|| probe_stand_in(device));
-        let probes_view = probes.or_else(|| no_probe.as_ref()).expect("a probe view or its stand-in");
+        // A 1x1 stand-in (the sky's placeholder does the same, every frame).
+        let stand_in = probe_stand_in(device);
+        let probes_view: &wgpu::TextureView = match probes {
+            Some(view) => view,
+            None => &stand_in,
+        };
         let sun_view = sun.unwrap_or(atlas);
         let sampler = crate::shadow::comparison_sampler(device);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -613,19 +617,8 @@ mod tests {
                 ..Default::default()
             });
             let frame_bytes = frame_uniform(None, &params, 1);
-            let frame = LitFrame::new(
-                &device,
-                &pipelines.layout,
-                &frame_bytes,
-                None,
-                &packed,
-                &atlas_view,
-                &params,
-                &Default::default(),
-                None,
-                None,
-                (1, 0),
-            );
+            let frame =
+                LitFrame::new(&device, &pipelines.layout, &frame_bytes, None, &packed, &atlas_view, &params, &Default::default(), None, None, (1, 0));
             (frame, atlas)
         };
         frame.lighting =
@@ -667,6 +660,21 @@ mod tests {
             (Some(first), Some(second)) => assert_eq!(first, second, "the lit: None path must retain the phase-6 pixels"),
             _ => assert!(false, "the unlit reference renders failed"),
         }
+    }
+
+    /// The composed lit shader parses and validates in naga, and the probe grids are read only
+    /// with `textureLoad` (GLSL ES 3.00 has no sampled read of a non-filterable texture, and
+    /// no sampler is bound for binding 7). A broken grid function fails here before any GPU.
+    #[test]
+    fn lit_shader_validates_in_naga() {
+        let source = lit_shader_source().expect("the lit shader assembles");
+        assert!(source.contains("@group(2) @binding(7) var probe_tex: texture_2d<f32>"));
+        assert!(!source.contains("textureSample(probe_tex"), "the probe texture is read by load only");
+        assert!(!source.contains("textureSampleLevel(probe_tex"), "the probe texture is read by load only");
+        let module = naga::front::wgsl::parse_str(&source).expect("the lit shader parses");
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module)
+            .expect("the lit shader validates");
     }
 
     /// The comparison the shaders now make (reference `depth_from_linear(z - bias)` against the

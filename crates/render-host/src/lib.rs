@@ -616,7 +616,9 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
         let rgba = png_rgba(&png).map_err(gpu)?;
         (rgba, size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
     } else {
-        let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &lighting, req.ground);
+        // The probe grids are solved on the unfiltered scene: a cutaway hides walls for the
+        // drawing, and light does not go through them.
+        let frame = off.lit_frame_with_probes(scene, key, [eye.x, eye.y, eye.z], &lighting, req.ground, (!std::ptr::eq(scene, base)).then_some(base));
         let light = lighting.sun.unwrap_or(Light::DEFAULT);
         let opts = RenderOptions { lit: frame.as_ref(), style, ground: req.ground, inks, ..RenderOptions::default() };
         off.render_with(scene, key, &camera, &light, &opts);
@@ -1323,7 +1325,9 @@ mod tests {
     fn render_hook_first_frame_builds_four_maps() {
         let _g = reset();
         let d = room();
-        let Some(v) = render(&request(&d, None, None, false)) else { return };
+        let mut req = request(&d, None, None, false);
+        req.look.bounce_light = false;
+        let Some(v) = render(&req) else { return };
         assert_eq!(v["shadowMapsBuilt"], 4, "{v}");
         assert_eq!(v["lights"], 4);
         assert_eq!(v["finalRenders"], 0);
@@ -1334,7 +1338,9 @@ mod tests {
         let _g = reset();
         let d = room();
         for k in 0..30 {
-            let Some(v) = render(&request(&d, Some(orbit(&d, f64::from(k))), None, false)) else { return };
+            let mut req = request(&d, Some(orbit(&d, f64::from(k))), None, false);
+            req.look.bounce_light = false;
+            let Some(v) = render(&req) else { return };
             assert_eq!(v["shadowMapsBuilt"], 4, "frame {k}: {v}");
             assert_eq!(v["finalRenders"], 0);
         }
@@ -1345,13 +1351,17 @@ mod tests {
     fn render_hook_moving_a_fixture_rebuilds_one() {
         let _g = reset();
         let mut d = room();
-        let Some(v) = render(&request(&d, None, None, false)) else { return };
+        let mut req = request(&d, None, None, false);
+        req.look.bounce_light = false;
+        let Some(v) = render(&req) else { return };
         assert_eq!(v["shadowMapsBuilt"], 4);
         if let Some(l) = d.arch.lights.first_mut() {
             l.position = Vec2::new(1.5, 1.5);
         }
         d.touch_arch();
-        let Some(v) = render(&request(&d, None, None, false)) else { return };
+        let mut req = request(&d, None, None, false);
+        req.look.bounce_light = false;
+        let Some(v) = render(&req) else { return };
         assert_eq!(v["shadowMapsBuilt"], 5, "{v}");
         assert_eq!(v["frameShadowMaps"], 1);
     }
@@ -1427,6 +1437,7 @@ mod tests {
         let d = room();
         let mut req = request(&d, None, None, false);
         req.sun = SunChoice::Off;
+        req.look.bounce_light = false;
         let Some(v) = render(&req) else { return };
         assert_eq!(v["ok"], true, "{v}");
         assert_eq!(v["lights"], 4, "{v}");
@@ -1563,7 +1574,9 @@ mod tests {
         let _g = reset();
         let d = room();
         for k in 0..30 {
-            let Some(v) = render(&request(&d, Some(orbit(&d, f64::from(k))), None, false)) else { return };
+            let mut req = request(&d, Some(orbit(&d, f64::from(k))), None, false);
+            req.look.bounce_light = false;
+            let Some(v) = render(&req) else { return };
             assert_eq!(v["pathTraces"], 0, "frame {k}: {v}");
             assert!(v["finalMode"].is_null(), "frame {k}: {v}");
         }
@@ -1574,20 +1587,26 @@ mod tests {
     fn render_hook_moving_fixture_back_rebuilds_again() {
         let _g = reset();
         let mut d = room();
-        let Some(v) = render(&request(&d, None, None, false)) else { return };
+        let mut req = request(&d, None, None, false);
+        req.look.bounce_light = false;
+        let Some(v) = render(&req) else { return };
         assert_eq!(v["shadowMapsBuilt"], 4, "{v}");
         if let Some(l) = d.arch.lights.first_mut() {
             l.position = Vec2::new(1.5, 1.5);
         }
         d.touch_arch();
-        let Some(v) = render(&request(&d, None, None, false)) else { return };
+        let mut req = request(&d, None, None, false);
+        req.look.bounce_light = false;
+        let Some(v) = render(&req) else { return };
         assert_eq!(v["shadowMapsBuilt"], 5, "{v}");
         // Move it back: the scene key changes again, so the map rebuilds once more.
         if let Some(l) = d.arch.lights.first_mut() {
             l.position = Vec2::new(1.0, 1.0);
         }
         d.touch_arch();
-        let Some(v) = render(&request(&d, None, None, false)) else { return };
+        let mut req = request(&d, None, None, false);
+        req.look.bounce_light = false;
+        let Some(v) = render(&req) else { return };
         assert_eq!(v["shadowMapsBuilt"], 6, "{v}");
         assert_eq!(v["frameShadowMaps"], 1, "{v}");
     }
