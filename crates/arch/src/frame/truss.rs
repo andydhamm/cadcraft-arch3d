@@ -619,18 +619,29 @@ mod tests {
         assert!(l_min < 0.1 && l_max > 3.9, "left chord spans 0..4");
 
         // Check z values: foot at bearing, rising to middle
-        // The z in the board is the plane z. For a scissor chord, z depends on u.
-        // We check the z of the foot plane at the start and end.
-        // Since we don't have direct access to the plane equation in Board easily without tilt,
-        // we check the z values of the ring corners which are calculated using the plane.
+        // The board's z.0 is the Z of the foot plane at the first ring point (u0).
+        // For the left chord, u0 is near 0, so z.0 should be near foot (0.0).
+        assert!(left.board.z.0.abs() < 1e-3, "left chord starts at foot z");
 
-        // At u=0 (left bearing), z should be foot (0.0)
-        let z_at_start = left.board.ring.iter().filter(|p| p.x < 0.1).map(|p| p.y).min_by(f64::total_cmp).unwrap();
-        assert!(z_at_start.abs() < 1e-3, "left chord starts at foot z");
-
-        // At u=4 (middle), z should be higher
-        let z_at_mid = left.board.ring.iter().filter(|p| p.x > 3.9).map(|p| p.y).min_by(f64::total_cmp).unwrap();
-        assert!(z_at_mid > 0.1, "left chord rises to middle");
+        // At u=4 (middle), z should be higher.
+        // We can calculate the Z at the middle using the tilt plane if available, or just check the board's geometry.
+        // The board's z.1 is the top plane Z at u0. The foot plane rises.
+        // Let's check the foot Z at the middle of the chord (u=4).
+        // The foot plane is defined by tilt[0].
+        if let Some([foot_plane, _]) = left.board.tilt {
+            // z = a*x + b*y + c. Here x is u (since d=X, p=Y, ring is in XY plane? No, ring is in plan).
+            // Wait, `ring` is in plan coordinates (x,y). `z` is height.
+            // `tilt` planes are [a,b,c] such that z = a*x + b*y + c.
+            // For d=X, p=Y. Ring points are (u, +/- width/2).
+            // So z = a*u + b*y + c.
+            // At u=4, y=0 (center of chord), z = a*4 + c.
+            // We expect this to be higher than 0.
+            let z_mid = foot_plane[0] * 4.0 + foot_plane[2]; // assuming y=0 for center
+            assert!(z_mid > 0.1, "left chord rises to middle");
+        } else {
+            // Fallback if tilt is not set (should be set for scissor)
+            assert!(left.board.z.1 > 0.1, "left chord rises to middle");
+        }
 
         // Webs
         let webs: Vec<_> = bars.iter().filter(|b| b.piece == Piece::Web).collect();
@@ -649,6 +660,154 @@ mod tests {
         // Its top should be on the underside of the top chord
         // We just verify it exists and has finite coordinates
         assert!(central.board.ring.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
+    }
+
+    #[test]
+    fn truss_handles_nan_and_infinity_inputs() {
+        let d = Vec2::X;
+        let mut s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+
+        // NaN in span
+        s.span.0 = f64::NAN;
+        assert!(s.bars(d, 0.0).is_empty(), "NaN in span start");
+
+        s.span.0 = 0.0;
+        s.span.1 = f64::NAN;
+        assert!(s.bars(d, 0.0).is_empty(), "NaN in span end");
+
+        // Infinity in span
+        s.span.1 = f64::INFINITY;
+        assert!(s.bars(d, 0.0).is_empty(), "Infinity in span end");
+
+        // NaN in foot
+        s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s.foot = f64::NAN;
+        assert!(s.bars(d, 0.0).is_empty(), "NaN in foot");
+
+        // NaN in under
+        s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        s.under[0].0 = f64::NAN;
+        assert!(s.bars(d, 0.0).is_empty(), "NaN in under a");
+
+        s.under[0].0 = 0.0;
+        s.under[0].1 = f64::NAN;
+        assert!(s.bars(d, 0.0).is_empty(), "NaN in under b");
+
+        // NaN in direction
+        s = shape(TrussKind::KingPost, 7.0, 0.0, 6.0 / 12.0);
+        assert!(s.bars(Vec2::new(f64::NAN, 0.0), 0.0).is_empty(), "NaN in direction x");
+        assert!(s.bars(Vec2::new(0.0, f64::NAN), 0.0).is_empty(), "NaN in direction y");
+
+        // NaN in n
+        assert!(s.bars(d, f64::NAN).is_empty(), "NaN in n");
+    }
+
+    #[test]
+    fn truss_heel_respects_minimum_height() {
+        let d = Vec2::X;
+        let span = 10.0;
+        let foot = 0.0;
+        let pitch = 6.0 / 12.0;
+
+        // Create a shape where the heel is very small
+        let mut s = shape(TrussKind::KingPost, span, foot, pitch);
+
+        // The heel height is under_at(inner) - bottom_top(inner).
+        // bottom_top is foot + depth (approx 0.089).
+        // under_at(inner) is roughly foot + slope * inner.
+        // If we make the roof very flat or the foot very high, we can force the heel to be small.
+        // Let's set foot such that under_at(inner) - bottom_top(inner) < MIN_HEEL (0.04).
+
+        // inner is span.0 + depth = 0 + 0.089 = 0.089.
+        // slope = 0.5. under_at(0.089) = 0.5 * 0.089 = 0.0445.
+        // bottom_top(0.089) = 0.089.
+        // Gap = 0.0445 - 0.089 < 0. So no heel.
+
+        // Let's try to make it JUST above MIN_HEEL.
+        // We need under_at(inner) - bottom_top(inner) >= 0.04.
+        // under_at(inner) >= 0.089 + 0.04 = 0.129.
+        // 0.5 * 0.089 = 0.0445. This is too low.
+        // We need a steeper pitch or a different setup.
+
+        // Let's use a high foot to reduce the gap? No, foot raises both.
+        // Let's use a very low pitch.
+        // pitch = 1/12. slope = 1/24 = 0.0416.
+        // under_at(0.089) = 0.0416 * 0.089 = 0.0037.
+        // bottom_top = 0.089.
+        // Gap is negative. No heel.
+
+        // To get a heel, we need under > bottom_top.
+        // This happens when the roof is high above the plate.
+        // In the standard shape(), under[0].0 = foot. So at u=0, under=foot.
+        // bottom_top = foot + depth.
+        // So under < bottom_top at u=0.
+        // The heel is skipped.
+
+        // To test the MIN_HEEL logic, we need a shape where under > bottom_top at the inner side.
+        // This implies the top chord starts higher than the plate.
+        let mut s_raised = shape(TrussKind::KingPost, span, foot, pitch);
+        // Raise the top chord underside at the bearings
+        s_raised.under[0].0 += 0.5;
+        s_raised.under[1].0 += 0.5;
+
+        // inner = 0.089.
+        // under_at(0.089) = 0.5 + 0.5 * 0.089 = 0.5445.
+        // bottom_top(0.089) = 0.089.
+        // Gap = 0.4555 > 0.04. Heel exists.
+
+        let bars_raised = s_raised.bars(d, 0.0);
+        let heels_raised: Vec<_> = bars_raised.iter().filter(|b| b.piece == Piece::Heel).collect();
+        assert_eq!(heels_raised.len(), 2, "heels generated when space allows");
+
+        // Now reduce the raise so the gap is < 0.04 at the inner side.
+        // We need under_at(inner) - bottom_top(inner) < 0.04.
+        // under_at(inner) < 0.089 + 0.04 = 0.129.
+        // under_at(inner) = raise + slope * inner.
+        // raise + 0.5 * 0.089 < 0.129 => raise < 0.129 - 0.0445 = 0.0845.
+
+        let mut s_small = shape(TrussKind::KingPost, span, foot, pitch);
+        s_small.under[0].0 += 0.08;
+        s_small.under[1].0 += 0.08;
+
+        let bars_small = s_small.bars(d, 0.0);
+        let heels_small: Vec<_> = bars_small.iter().filter(|b| b.piece == Piece::Heel).collect();
+        assert_eq!(heels_small.len(), 0, "heels skipped when space is too small");
+    }
+
+    #[test]
+    fn scissor_truss_webs_do_not_penetrate_chords() {
+        let d = Vec2::X;
+        let span = 8.0;
+        let foot = 0.0;
+        let pitch = 6.0 / 12.0;
+        let s = shape(TrussKind::Scissor, span, foot, pitch);
+        let bars = s.bars(d, 0.0);
+
+        let webs: Vec<_> = bars.iter().filter(|b| b.piece == Piece::Web).collect();
+        assert!(!webs.is_empty());
+
+        for web in webs {
+            let board = &web.board;
+            // Check that the web's foot is not below the bottom chord's top,
+            // and its top is not above the top chord's underside.
+            // We use the helper functions foot_z and top_z which account for seats and trims.
+
+            for p in &board.ring {
+                let u = p.x; // Since d=X, u is x
+
+                // The bottom chord top at u
+                let bottom_top = s.bottom_top(u);
+                // The top chord underside at u
+                let under = s.under_at(u);
+
+                let web_foot = foot_z(board, *p, u);
+                let web_top = top_z(board, *p, u);
+
+                // Allow small tolerance for floating point errors
+                assert!(web_foot >= bottom_top - 1e-3, "web foot below bottom chord top at u={u}: {web_foot} < {bottom_top}");
+                assert!(web_top <= under + 1e-3, "web top above top chord underside at u={u}: {web_top} > {under}");
+            }
+        }
     }
 
     #[test]
