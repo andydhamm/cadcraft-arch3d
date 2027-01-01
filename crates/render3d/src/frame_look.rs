@@ -313,7 +313,11 @@ impl Meter {
             if let Some(s) = sun {
                 let ndl = n.dot(s).max(0.0);
                 if ndl > 0.0 && f.sun_lux > 0.0 {
-                    let blocked = lighting.sun_shadow && field.ray(hit.point + n * 1.0e-3, s, 1.0e6).is_some();
+                    // In a room with a grid the shader shadows the direct sun indoors (the
+                    // sun map is built for the grids), so the meter does too; outdoors the
+                    // meter keeps its unshadowed assumption, as before.
+                    let blocked = (lighting.sun_shadow || grid_lum.is_some())
+                        && field.ray(hit.point + n * 1.0e-3, s, 1.0e6).is_some();
                     if !blocked {
                         irradiance += f64::from(f.sun_lux) * ndl;
                     }

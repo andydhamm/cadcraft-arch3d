@@ -101,6 +101,31 @@ fn probe_texel(lin: i32) -> vec4<f32> {
     return textureLoad(probe_tex, vec2<i32>(lin % width, lin / width), 0);
 }
 
+// Whether `q` lies in the grid box of `room`'s probes (the header's min and counts x cell).
+// A face in the wall's thickness that `room_at` claims through its 0.1 m reach (a floor slab's
+// side, the wall's outer skin) is not in the box, so a sun map built for the grids does not
+// shadow it: outdoors stays as it was without a map.
+fn grid_covers(q: vec3<f32>, room: i32) -> bool {
+    let head = probe_texel(0);
+    if (head.x < 1.0 || head.y < 0.5) {
+        return false;
+    }
+    let map = probe_texel(1024 + room);
+    if (map.x < 0.0) {
+        return false;
+    }
+    let g = u32(map.x);
+    let d0 = probe_texel(1 + i32(g * 3u));
+    let d1 = probe_texel(2 + i32(g * 3u));
+    let d2 = probe_texel(3 + i32(g * 3u));
+    let mn = d0.xyz;
+    let cell = vec3<f32>(d0.w, d1.x, d1.y);
+    let counts = vec3<f32>(d1.z, d1.w, d2.x);
+    // The floors and walls span the wall's thickness, so x and y reach 0.15 past the space's
+    // edges, and z reaches below the floor (a slab's side face) but not above the ceiling.
+    return all(q >= mn - vec3<f32>(0.15, 0.15, 0.15)) && all(q <= mn + counts * cell + vec3<f32>(0.15, 0.15, 0.001));
+}
+
 // Texel `face` of probe `idx`, whose first texel is at linear `first`.
 fn probe_face(first: i32, idx: u32, face: u32) -> vec4<f32> {
     return probe_texel(first + i32(idx * 6u + face));
@@ -343,10 +368,11 @@ fn to_ceiling(q: vec3<f32>, ceiling: vec4<f32>, climb: f32) -> f32 {
 // ceiling, where the same wall may go on in the sun. What is hardly nearer, for how far off it lies, may be a
 // lit face that meets this one and counts a quarter; what is no higher than `wpos` cannot shade it. In the rim of
 // the map, which holds only shadows of things the map was not fitted to (shadow.rs `FIT_MARGIN`), they fade.
-fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
-    // A sun map built only for the probe grids shadows indoors only: outdoors the direct sun
-    // stays as it was without a map (`fr.ext.w`).
-    if (room < 0 && fr.ext.w > 0.5) {
+fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32, q: vec3<f32>) -> f32 {
+    // A sun map built only for the probe grids shadows the room's own faces: outdoors, and
+    // faces the 0.1 m reach claims but the grid box does not hold, the direct sun stays as it
+    // was without a map (`fr.ext.w`).
+    if (fr.ext.w > 0.5 && (room < 0 || !grid_covers(q, room))) {
         return 1.0;
     }
     let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
@@ -532,7 +558,7 @@ fn or_ground(seen: vec3<f32>, r: vec3<f32>, rough: f32, sky: vec3<f32>) -> vec3<
 fn surroundings(r: vec3<f32>, rough: f32, wpos: vec3<f32>, room: i32, n: vec3<f32>) -> vec3<f32> {
     let sky = fr.ext.y > 0.5;
     if (room >= 0) {
-        if (sky && grid_on(room)) {
+        if (sky && grid_on(room) && grid_covers(wpos + n * 0.05, room)) {
             let faces = grid_faces(wpos + n * 0.05, room);
             if (grid_has) {
                 return grid_weighted(faces, r) / LIT_PI * room_shade(r, rough, wpos, room);
@@ -597,7 +623,7 @@ fn drawn() -> bool {
 // stepped 5 cm along the normal first, and only the room's own probes are read.
 fn lit_ambient(albedo: vec3<f32>, metallic: f32, n: vec3<f32>, wpos: vec3<f32>, room: i32) -> vec3<f32> {
     if (physical()) {
-        if (room >= 0 && grid_on(room)) {
+        if (room >= 0 && grid_on(room) && grid_covers(wpos + n * 0.05, room)) {
             let faces = grid_faces(wpos + n * 0.05, room);
             if (grid_has) {
                 return albedo / LIT_PI * grid_weighted(faces, n) * (1.0 - metallic * 0.5);
@@ -701,11 +727,13 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     // Just off the face, on the side that is seen; a pane sits deep in its wall. A glass house shows all
     // rooms at once.
     var room = -1;
+    var room_q = v.wpos;
     if (p.style != 3u) {
         // Fills are drawn a little farther off than they are, the ceiling at a slant most: of a wall that goes on
         // behind it a line of a pixel or two shows. It is on the camera's side of the ceiling.
         let line = select(0.0, 3.0 * (abs(across.z) + abs(along.z)), abs(face.z) < 0.5);
-        room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), min(line, 0.05), min(line, 0.3));
+        room_q = v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on());
+        room = room_at(room_q, min(line, 0.05), min(line, 0.3));
     }
     let inside = room >= 0;
     // A sun map built only for the probe grids serves the shaded styles; the others keep the
@@ -718,7 +746,7 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         } else {
             // Of a wall that shows below the ceiling it stands on, what would be seen of it on the ceiling.
             let lift = select(0.0, sunk + 0.002, sunk > 0.0 && room < 0);
-            direct = direct * sun_share(v.wpos + vec3<f32>(0.0, 0.0, lift), face, room);
+            direct = direct * sun_share(v.wpos + vec3<f32>(0.0, 0.0, lift), face, room, room_q);
         }
     }
     if (glass_on()) {
