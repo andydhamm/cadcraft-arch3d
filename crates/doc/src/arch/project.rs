@@ -690,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn project_ref_parse_rejects_empty_key() {
+    fn project_ref_parse_rejects_empty_key_2() {
         assert_eq!(ProjectRef::parse("plan:"), None);
         assert_eq!(ProjectRef::parse("level:"), None);
         assert_eq!(ProjectRef::parse(":"), None);
@@ -698,14 +698,14 @@ mod tests {
     }
 
     #[test]
-    fn project_kind_from_key_is_case_sensitive() {
+    fn project_kind_from_key_is_case_sensitive_2() {
         assert_eq!(ProjectKind::from_key("plan"), Some(ProjectKind::Plan));
         assert_eq!(ProjectKind::from_key("PLAN"), None);
         assert_eq!(ProjectKind::from_key("Plan"), None);
     }
 
     #[test]
-    fn empty_drawing_has_no_items() {
+    fn empty_drawing_has_no_items_2() {
         let mut d = Drawing::new_metric();
         // A new metric drawing has a default level and default plan views. Clear them to test truly empty.
         d.arch.levels.clear();
@@ -713,6 +713,66 @@ mod tests {
         let items = project_items(&d, &Space::Model);
         assert!(items.is_empty(), "items: {:?}", items);
         assert!(group_of(&d, ProjectGroup::Floors).is_empty());
+    }
+
+    #[test]
+    fn pins_with_invalid_utf8_or_empty_are_passed_over() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+
+        // Empty pin
+        d.arch.project_pins = vec!["".into()];
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty(), "empty pin should be ignored");
+
+        // Pin with just colon
+        d.arch.project_pins = vec![":".into()];
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty(), "colon-only pin should be ignored");
+
+        // Pin with invalid kind
+        d.arch.project_pins = vec!["invalid:Floor".into()];
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty(), "invalid kind pin should be ignored");
+    }
+
+    #[test]
+    fn pin_order_is_preserved_even_if_items_are_removed_from_groups() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "A", false);
+        plan(&mut d, "B", false);
+        plan(&mut d, "C", false);
+
+        // Pin B, then A, then C
+        d.arch.project_pins = vec!["plan:B".into(), "plan:A".into(), "plan:C".into()];
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should be in pin order: B, A, C
+        assert_eq!(pinned, vec!["plan:B", "plan:A", "plan:C"]);
+
+        // Plans group should be empty because all are pinned
+        let plans = refs(&items, ProjectGroup::Plans);
+        assert!(plans.is_empty(), "pinned items should not appear in their own group");
+    }
+
+    #[test]
+    fn duplicate_pins_are_passed_over() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+
+        // Pin Floor twice
+        d.arch.project_pins = vec!["plan:Floor".into(), "plan:Floor".into()];
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should only appear once
+        assert_eq!(pinned, vec!["plan:Floor"]);
     }
 
     #[test]
@@ -843,7 +903,7 @@ mod tests {
         d.layouts.clear();
         d.layouts.push(crate::Layout::new("MyLayout", 0));
         d.views.clear();
-        d.views.push(crate::SavedView { name: "MySaved".into(), ..Default::default() });
+        d.views.push(crate::NamedView { name: "MySaved".into(), ..Default::default() });
 
         // Plan
         assert!(ProjectRef::find(&d, "plan:myplan").is_some());
