@@ -260,6 +260,15 @@ mitre; inside corners are cut on the mitre. There are no downspouts yet.
 | `sunangle.list` | List Sun Angles |  |
 | `sunstudy` | Sun Study |  |
 
+`look` and `render` take `bounceLight` (on by default, saved only when off): the shaded styles
+light each room from probe grids worked out for that room — sky through its windows plus what
+bounced — instead of one flat room light. Render Look's tool has a **Bounce light** keyword
+(on/off). `render`'s reply says `bounceLight`: `done` when the grids lit the picture, `off`
+when they did not, `fallback` when the card had no room for the probe texture and today's light
+was drawn instead. `illuminance` with `method: "probes"` answers the same grids at a point
+(lux, rooms, probes, rays and seconds). Clay, the drawing styles, hidden-line, technical,
+glass-house and the outdoors do not move with the switch, and a saved camera keeps its own look.
+
 ## Architecture › Library
 
 | Command | Name | Aliases |
