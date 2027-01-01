@@ -217,6 +217,51 @@ impl Bars {
         out
     }
 
+    /// Change one bar and store it: a program's bar goes to `changed`, and out of there again when
+    /// it is the program's bar once more; an own bar is changed where it stands.
+    fn change(
+        &mut self,
+        place: Place,
+        name: Option<&str>,
+        f: impl FnOnce(&mut Bar) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut bar = match self.find(place, name)? {
+            Found::Program(_) => Bar {
+                place,
+                name: program::program_bar(place).name.to_string(),
+                program: true,
+                groups: Vec::new(),
+                left_out: Vec::new(),
+            },
+            Found::Own(i, _) => Bar {
+                place,
+                name: self.own[i].name.clone(),
+                program: false,
+                groups: Vec::new(),
+                left_out: Vec::new(),
+            },
+        };
+        f(&mut bar)?;
+        if bar.program {
+            if bar == *program::program_bar(place) {
+                self.changed.remove(&place);
+                self.shown.remove(&place);
+            } else {
+                self.shown
+                    .entry(place)
+                    .or_insert_with(|| program::program_bar(place).clone());
+                self.changed.insert(place, bar);
+            }
+        } else if let Some(i) = self
+            .own
+            .iter()
+            .position(|b| b.place == place && eq_name(&b.name, &bar.name))
+        {
+            self.own[i] = bar;
+        }
+        Ok(())
+    }
+
     fn find(&self, place: Place, name: Option<&str>) -> Result<Found<'_>, String> {
         let want = match name {
             None => return Ok(Found::Program(self.standing(place))),
@@ -370,72 +415,139 @@ impl Bars {
                 return Err(format!("`label`: too long"));
             }
         }
-        let found = self.find(place, bar)?;
-        let total: usize = match found {
-            Found::Program(bar) => bar.groups.iter().map(|g| g.buttons.len()).sum(),
-            Found::Own(_, bar) => bar.groups.iter().map(|g| g.buttons.len()).sum(),
-        };
-        let at = at.unwrap_or(total);
-        if at > total {
-            return Err(format!("`at` must be from 0 to {total}"));
-        }
-        let group_at = match group {
-            Some(g) if g < 40 => g,
-            _ => {
-                let mut best = None;
-                for (i, g) in (0..).enumerate() {
-                    let _ = (i, g);
-                }
-                best
+        self.change(place, bar, |b| {
+            let total = b.groups.iter().map(|g| g.buttons.len()).sum();
+            let at = at.unwrap_or(total);
+            if at > total {
+                return Err(format!("`at` must be from 0 to {total}"));
             }
-        };
-        let _ = group_at;
-        Ok(())
+            if total >= BUTTONS {
+                return Err(format!("there are already {BUTTONS} buttons on the bar"));
+            }
+            if b.groups.is_empty() {
+                b.groups.push(Group { name: String::new(), buttons: Vec::new() });
+            }
+            if b.groups.len() >= GROUPS {
+                return Err(format!("there are already {GROUPS} groups on the bar"));
+            }
+            let g = match group {
+                Some(g) => g,
+                None => group_of(b, at),
+            };
+            let slot = b
+                .groups
+                .get_mut(g)
+                .ok_or_else(|| format!("`group`: there is no group {g}"))?;
+            slot.buttons.push(Button {
+                command: command.to_string(),
+                label: label.map(|l| l.to_string()),
+                large,
+            });
+            if b.program {
+                b.left_out.retain(|c| c != command);
+            }
+            Ok(())
+        })
     }
 
     fn remove(&mut self, place: Place, bar: Option<&str>, which: Which) -> Result<(), String> {
-        let found = self.find(place, bar)?;
-        let total: usize = match found {
-            Found::Program(bar) => bar.groups.iter().map(|g| g.buttons.len()).sum(),
-            Found::Own(_, bar) => bar.groups.iter().map(|g| g.buttons.len()).sum(),
-        };
-        let at = match &which {
-            Which::At(i) => *i,
-            Which::Command(c) => {
-                let hits: Vec<usize> = match found {
-                    Found::Program(bar) => bar.groups.iter().enumerate().flat_map(|(gi, g)| g.buttons.iter().enumerate().filter(|(_, b)| b.command == *c).map(|(bi, _)| (gi, bi))).collect(),
-                    Found::Own(_, bar) => bar.groups.iter().enumerate().flat_map(|(gi, g)| g.buttons.iter().enumerate().filter(|(_, b)| b.command == *c).map(|(bi, _)| (gi, bi))).collect(),
-                };
-                if hits.len() > 1 {
-                    return Err(format!("`command`: table is on the bar twice: say `at`"));
-                }
-                match hits.first() {
-                    Some((_, bi)) => {
-                        let _ = bi;
-                        0
+        self.change(place, bar, |b| {
+            let total = b.groups.iter().map(|g| g.buttons.len()).sum();
+            let at = match &which {
+                Which::At(i) => *i,
+                Which::Command(c) => {
+                    let mut hits = 0;
+                    let mut found = None;
+                    for (gi, g) in b.groups.iter().enumerate() {
+                        for (bi, button) in g.buttons.iter().enumerate() {
+                            if button.command == *c {
+                                hits += 1;
+                                found = Some((gi, bi));
+                            }
+                        }
                     }
-                    None => return Err(format!("`command`: there is no command on the bar")),
+                    if hits > 1 {
+                        return Err(format!("`command`: table is on the bar twice: say `at`"));
+                    }
+                    match found {
+                        Some((gi, bi)) => {
+                            let mut left = 0;
+                            for g in b.groups.iter().take(gi) {
+                                left += g.buttons.len();
+                            }
+                            left + bi
+                        }
+                        None => return Err("`command`: there is no command on the bar".to_string()),
+                    }
                 }
+            };
+            if at >= total {
+                return Err(format!("`at` must be from 0 to {total}"));
             }
-        };
-        if at >= total {
-            return Err(format!("`at` must be from 0 to {total}"));
-        }
-        let _ = at;
-        Ok(())
+            let mut left = at;
+            let mut gone = None;
+            for g in b.groups.iter_mut() {
+                if left < g.buttons.len() {
+                    gone = g.buttons.remove(left);
+                    break;
+                }
+                left -= g.buttons.len();
+            }
+            let gone = gone.ok_or_else(|| format!("`at` must be from 0 to {total}"))?;
+            if b.program {
+                b.left_out.push(gone.command);
+            }
+            if b.groups.len() > 1 {
+                b.groups.retain(|g| !g.buttons.is_empty());
+            }
+            Ok(())
+        })
     }
 
-    fn move_button(&mut self, place: Place, bar: Option<&str>, at: usize, to: usize) -> Result<(), String> {
-        let found = self.find(place, bar)?;
-        let total: usize = match found {
-            Found::Program(bar) => bar.groups.iter().map(|g| g.buttons.len()).sum(),
-            Found::Own(_, bar) => bar.groups.iter().map(|g| g.buttons.len()).sum(),
-        };
-        if at >= total {
-            return Err(format!("`at` must be from 0 to {total}"));
-        }
-        let _ = to;
-        Ok(())
+    fn move_button(
+        &mut self,
+        place: Place,
+        bar: Option<&str>,
+        at: usize,
+        to: usize,
+    ) -> Result<(), String> {
+        self.change(place, bar, |b| {
+            let total = b.groups.iter().map(|g| g.buttons.len()).sum();
+            if at >= total {
+                return Err(format!("`at` must be from 0 to {total}"));
+            }
+            let mut left = at;
+            let mut gone = None;
+            for g in b.groups.iter_mut() {
+                if left < g.buttons.len() {
+                    gone = g.buttons.remove(left);
+                    break;
+                }
+                left -= g.buttons.len();
+            }
+            let button = gone.ok_or_else(|| format!("`at` must be from 0 to {total}"))?;
+            let left_over = total - 1;
+            if to > left_over {
+                return Err(format!("`to` must be from 0 to {left_over}"));
+            }
+            let mut rest = to;
+            let mut put = false;
+            for g in b.groups.iter_mut() {
+                if rest <= g.buttons.len() {
+                    g.buttons.insert(rest, button.clone());
+                    put = true;
+                    break;
+                }
+                rest -= g.buttons.len();
+            }
+            if !put {
+                return Err(format!("`to` must be from 0 to {left_over}"));
+            }
+            if b.groups.len() > 1 {
+                b.groups.retain(|g| !g.buttons.is_empty());
+            }
+            Ok(())
+        })
     }
 
     fn take_slot(&mut self, _place: Place) -> Result<(), String> {
@@ -444,6 +556,18 @@ impl Bars {
         }
         Ok(())
     }
+}
+
+/// The group a flat position stands in, or the last one when the position is past the end.
+fn group_of(bar: &Bar, at: usize) -> usize {
+    let mut left = at;
+    for (i, g) in bar.groups.iter().enumerate() {
+        if left < g.buttons.len() {
+            return i;
+        }
+        left -= g.buttons.len();
+    }
+    bar.groups.len().saturating_sub(1)
 }
 
 fn eq_name(a: &str, b: &str) -> bool {
