@@ -1413,10 +1413,12 @@ in a test, a render, an export and Render This Picture build and draw the comple
   is refused like any other kind: the view keeps the flat light and says so once (`take_notice`).
 - **Groups of rooms (phase 41, C4).** A *group* is all rooms joined by openings, closed doors and inner windows
   included, and by stairs and floor holes. It is worked out from the drawing before any ray is cast, never from what
-  probes see: two rooms are joined when an opening part (glass, leaf, sash, frame, casing, sill, header, …) stands on
-  the wall between them — its centre lies on the line midway between the closest points of the two outlines, across
-  the gap and not along it — or when an exit's rectangle straddles both outlines, or when a stair's box bridges the
-  two storeys, or when two rooms' outlines overlap in plan with their heights touching (a floor hole). What a probe trace joins
+  probes see: two rooms are joined when there is a way through the wall between them: where an edge
+  of the one outline faces an edge of the other (up to 0.8 m apart), some place at a height both have is hidden by no
+  triangle of a wall. The corners of the wall's triangles say where a hole begins and ends, so it is found wherever it
+  is and not only where a sample falls (`probes::uncovered`, holes of 10 cm and more); what stands in it (a leaf, glass,
+  nothing) does not matter. Two storeys are joined by the same rule seen from above, by a hole in the floors and ceilings
+  between them, not by lying on each other. An exit whose rectangle touches both rooms and a stair's box join too. What a probe trace joins
   may only ever join rooms of one group; a test asserts that on houses built for it, and a trace that joined rooms of
   two groups would be a fault in the rule above, not a reason to widen the group after the fact. A group is first
   cut out of the scene (`probes::group_scene`), then hashed, then solved on exactly that cut and nothing else, so
@@ -1424,9 +1426,10 @@ in a test, a render, an export and Render This Picture build and draw the comple
   wholly in the volume of a room of another group (its outline grown by 2 cm, floor to ceiling) and not wholly in
   this group's is left out; the far face of a shared wall goes with it, so painting the far side changes nothing
   here. What stands outdoors stays, and lamps stay when they stand in this group's rooms or outdoors; the exits
-  are this group's. A group with no exit and a ceiling over every room is closed: it keeps only what lies in or
-  on its own rooms, and is solved with no sun and no sky, so another hour touches only groups with an exit and a
-  lamp only its own group. The key (`probes::group_key`) hashes exactly that cut: the rooms' outlines and heights,
+  are this group's. A group with no exit, and with walls (or solid doors in them) round every room and a ceiling
+  over it without a gap, is closed: it keeps only what comes into the box of its own rooms (a wall that runs past them
+  too, though none of its corners is there), and is solved with no sun and no sky. What is not surely closed is not.
+  Hence another hour touches only groups that are not closed, and a lamp only its own group. The key (`probes::group_key`) hashes exactly that cut: the rooms' outlines and heights,
   each mesh's triangles in order with its material as the solver reads it, the lamps, the exits, and, when the
   group is not closed, the sun and sky. The meshes of the cut are sorted by their content hash before the trees
   are made, so the solve sees no order either. Consequence: what stands outdoors starts every group with an

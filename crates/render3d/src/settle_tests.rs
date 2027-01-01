@@ -1517,3 +1517,68 @@ fn an_edit_with_a_fixed_exposure_never_shows_a_darker_frame() {
     }
     assert!(frames.len() > 2, "the edit came in whole, not in steps");
 }
+
+/// Undo takes the light from the stock, and the window is told: nothing else moves, and the picture is that of before.
+#[test]
+fn undo_is_drawn_when_nothing_else_moves() {
+    let l = lighting();
+    let Some(mut off) = beside_with(FrameShare { seconds: 0.0, pause: 0.0, ..FrameShare::default() }) else { return };
+    let before = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])));
+    let mut painted = c4_house(0.0, 1.5, [1.0, 1.0]);
+    painted.paints.insert("wall/w4/left".into(), Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() });
+    let painted = Arc::new(Scene3d::build(&painted));
+    for (key, scene) in [(1u64, &before), (2, &painted), (3, &before)] {
+        let solved = off.rooms_worked_out();
+        let start = Instant::now();
+        let mut shown: Option<(u64, Vec<u8>)> = None;
+        while !off.grids_done_for(key, scene, &l) || off.waits() {
+            let s = off.settle(scene, (key, key), true, &l, MeterView::of(&camera(), SIZE, &l));
+            let now = off.details(Style::Shaded) ^ s.key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            if shown.as_ref().is_none_or(|(of, _)| *of != now) {
+                shown = Some((now, drawn(&mut off, &s.scene, s.key, &l, Style::Shaded)));
+            }
+            assert!(start.elapsed() < Duration::from_secs(120), "the grids never arrive");
+        }
+        let want = drawn(&mut renderer().unwrap(), scene, 1, &l, Style::Shaded);
+        assert!(shown.unwrap().1 == want, "scene {key}: the window keeps an older picture");
+        assert!(key != 3 || off.rooms_worked_out() == solved, "undo works no room out");
+    }
+}
+
+/// Without threads an edit in the middle of a solve does not wait for the end of it: nobody will see what comes of that.
+#[test]
+fn an_edit_in_the_middle_of_a_solve_does_not_wait_for_it() {
+    let l = lighting();
+    let Some(mut off) = beside_with(FrameShare { seconds: 0.0, pause: 0.0, ..FrameShare::default() }) else { return };
+    let view = || MeterView::of(&camera(), SIZE, &l);
+    let first = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0])));
+    let start = Instant::now();
+    while !off.job_kinds().contains(&Kind::Grids) {
+        off.settle(&first, (1, 1), true, &l, view());
+        assert!(start.elapsed() < Duration::from_secs(60), "the solve never begins");
+    }
+    let edited = Arc::new(Scene3d::build(&c4_house(0.0, 1.5, [1.3, 1.0])));
+    grids_until(&mut off, &edited, 2, &l);
+    assert_eq!(off.rooms_worked_out(), 2, "the two rooms of the edited house, and none of the one before");
+}
+
+/// The groups cannot be worked out beside the window: the flat light, one word, and no further try for this drawing.
+#[test]
+fn groups_that_cannot_be_worked_out_are_not_tried_for_ever() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let Some(mut off) = beside_with(FrameShare { seconds: 0.0, ..FrameShare::default() }) else { return };
+    let start = Instant::now();
+    while off.fail_all(Kind::Groups) == 0 {
+        settle(&mut off, &scene, 1);
+        assert!(start.elapsed() < Duration::from_secs(60), "the groups are never begun");
+    }
+    settle(&mut off, &scene, 1);
+    assert!(off.take_notice().is_some(), "nobody is told");
+    for _ in 0..20 {
+        settle(&mut off, &scene, 1);
+        assert!(!off.grids_pending() && !off.job_kinds().iter().any(|k| matches!(k, Kind::Groups | Kind::Grids)), "it is tried again");
+    }
+    assert!(off.take_notice().is_none());
+    let got = ends(&mut off, &scene, 1, &lighting(), Style::Shaded).expect("it never ends");
+    assert!(got == drawn(&mut renderer().unwrap(), &scene, 1, &flat_lighting(), Style::Shaded), "not the flat light");
+}

@@ -553,16 +553,26 @@ impl Beside {
     /// Begin `job`. Without a thread for it, it is done in the frames.
     fn begin(&mut self, job: Job, device: &wgpu::Device, queue: &wgpu::Queue) {
         if !self.threads {
-            self.jobs.push_back(job);
+            self.queue(job);
             return (self.wake)();
         }
         self.on_a_thread(job, device, queue);
     }
 
+    /// Put `job` where it is done in the frames. The groups of a scene come first, and those of a scene nobody asks for
+    /// any more not at all: they say whether the solve that is going on is still wanted.
+    fn queue(&mut self, job: Job) {
+        if job.kind() == Kind::Groups {
+            self.jobs.retain(|j| j.kind() != Kind::Groups);
+            return self.jobs.push_front(job);
+        }
+        self.jobs.push_back(job);
+    }
+
     /// A browser has no threads, and what stands for the card there cannot leave its own.
     #[cfg(target_arch = "wasm32")]
     fn on_a_thread(&mut self, job: Job, _: &wgpu::Device, _: &wgpu::Queue) {
-        self.jobs.push_back(job);
+        self.queue(job);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -885,6 +895,8 @@ impl Offscreen {
     /// Work of `kind` failed: for this drawing it is done in the frames from now on. The first time that is worth a word.
     fn refuse_beside(&mut self, kind: Kind, why: Option<Fault>) {
         let Some(beside) = &mut self.beside else { return };
+        // Without the groups there are no grids.
+        let kind = if kind == Kind::Groups { Kind::Grids } else { kind };
         if beside.refused.is_empty() {
             self.notice = Some(why.map_or_else(String::new, |f| f.brief()));
         }
@@ -1221,6 +1233,11 @@ impl Offscreen {
             beside.in_progress = None;
             return;
         }
+        let same = beside.wanted.iter().map(|(k, _)| k).eq(groups.iter().map(|(k, _)| k));
+        if same && beside.grids_own.is_none() && groups.iter().all(|(k, _)| beside.done_groups.contains_key(k)) {
+            return;
+        }
+        let mut from_stock = false;
         beside.done_groups.retain(|k, _| groups.iter().any(|(gk, _)| gk == k));
         let mut to_solve: Vec<(u64, Vec<ArchId>)> = Vec::new();
         for (key, rooms) in &groups {
@@ -1229,6 +1246,7 @@ impl Offscreen {
             }
             if let Some(grids) = beside.stock.take(*key) {
                 beside.done_groups.insert(*key, grids);
+                from_stock = true;
                 continue;
             }
             to_solve.push((*key, rooms.clone()));
@@ -1237,11 +1255,9 @@ impl Offscreen {
             beside.grids_own = None;
             beside.job_groups.clear();
             beside.in_progress = None;
-            let all: Vec<RoomGrid> = groups.iter().filter_map(|(k, _)| beside.done_groups.get(k)).flat_map(|g| g.iter().cloned()).collect();
-            if beside.previous.as_ref().is_none_or(|p| p.len() != all.len() || p.iter().zip(&all).any(|(a, b)| a.room != b.room)) {
-                beside.previous = Some(all);
-                beside.show_grids();
-            }
+            beside.previous = Some(groups.iter().filter_map(|(k, _)| beside.done_groups.get(k)).flat_map(|g| g.iter().cloned()).collect());
+            // Nothing else says that the light is another now: no solve ends.
+            beside.show_grids();
             beside.wanted = groups;
             return;
         }
@@ -1251,6 +1267,9 @@ impl Offscreen {
         }
         let own = beside.grids_gen.fetch_add(1, Ordering::Relaxed) + 1;
         beside.wanted = groups;
+        if from_stock {
+            beside.show_grids();
+        }
         beside.grids_own = Some(own);
         beside.job_groups = to_solve.iter().map(|(k, _)| *k).collect();
         beside.in_progress = Some(GroupProgress::new(to_solve[0].0, to_solve[0].1.clone(), beside.previous.as_ref()));
