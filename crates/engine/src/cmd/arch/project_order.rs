@@ -1,502 +1,250 @@
-//! Order and pins of the project browser's list.
+//! `project.order` and `project.pin`: the order of what the project browser lists, and what stands at its top; and the
+//! pins of things that other commands rename or delete ([`settle`]).
 //!
-//! Everything here refers to a project item by its kind and stored name, id or label, never by a
-//! stored position. `position` calls in this module only find the current list entry at the moment
-//! of a command; no position is written into the drawing.
+//! The order of a group is that of the drawing's own list of such things. Everything that refers to one of them does
+//! so by its name or its id, never by its place in the list, so moving one breaks nothing. The places looked up here
+//! are used at once and never stored.
 
 use std::sync::Arc;
 
 use cadcraft_doc::arch::project::{ProjectGroup, ProjectItem, ProjectKind, ProjectRef, project_items};
-use cadcraft_doc::arch::{PlanKind, Schedule, ScheduleKind, Sheet, schedule_label, view_label};
-use cadcraft_doc::{Drawing, Layout, Space};
-use serde_json::{Map, Value, json};
+use cadcraft_doc::arch::{ArchModel, PlanKind, schedule_label, view_label};
+use cadcraft_doc::{Drawing, Space};
+use serde_json::{Value, json};
 
-use super::project;
-use crate::cmd::{CommandSpec, bad};
+use super::project::{item_param, item_under, row_of};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::{Result, Session};
 
 const ORDER: &str = "project.order";
 const PIN: &str = "project.pin";
 
-/// The specs of the project order and pin commands.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new(ORDER, "Order Project Item", run_order).params("{item, before?}"),
-        CommandSpec::new(PIN, "Pin Project Item", run_pin).params("{item, on?}"),
-    ]
+    vec![CommandSpec::new(ORDER, "Order Project Item", run_order), CommandSpec::new(PIN, "Pin Project Item", run_pin)]
 }
 
-/// Keep pins after commands that rename what they point at. A missing pin whose old place has a
-/// new name in a list of the same length is a rename; any other missing pin is dropped.
-pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>) {
-    let pins: Vec<String> = s.doc().map_or(&[][..], |d| d.arch.project_pins.as_slice()).to_vec();
-    if pins.is_empty() {
-        return;
+/// The row of `item`, which is in the drawing.
+fn listed(d: &Drawing, item: &ProjectRef) -> Option<ProjectItem> {
+    project_items(d, &Space::Model).into_iter().find(|i| i.item == *item)
+}
+
+/// `list` with the one at `from` put directly before the one at `before`, or behind the last one that is `like` it.
+/// `None` when that is where it stands.
+fn moved<T: Clone>(list: &[T], from: usize, before: Option<usize>, like: impl Fn(&T) -> bool) -> Option<Vec<T>> {
+    let to = match before {
+        // Counted after it is taken out.
+        Some(at) if at > from => at - 1,
+        Some(at) => at,
+        None => list.iter().rposition(like)?,
+    };
+    if to == from {
+        return None;
     }
-    let mut out: Vec<String> = Vec::with_capacity(pins.len());
-    let mut changed = false;
-    for pin in pins {
-        let Some(item) = ProjectRef::parse(&pin) else {
-            out.push(pin);
-            continue;
-        };
-        let now = s.doc().ok();
-        if now.as_ref().is_some_and(|d| item.exists(d)) {
-            out.push(pin);
-            continue;
-        }
-        match before.and_then(|old| now.as_ref().and_then(|now| renamed(old, now, &item))) {
-            Some(new) => {
-                out.push(new.to_string());
-                changed = true;
-            }
-            None => changed = true,
-        }
-    }
-    if changed && let Ok(d) = s.doc_mut() {
-        d.arch.project_pins = out;
-    }
+    let mut out = list.to_vec();
+    let one = out.remove(from);
+    out.insert(to, one);
+    Some(out)
+}
+
+/// The same for a list whose things are told apart by `key`.
+fn reordered<T: Clone>(
+    list: &[T],
+    key: impl Fn(&T) -> String,
+    (item, before): (&ProjectRef, Option<&ProjectRef>),
+    like: impl Fn(&T, &T) -> bool,
+) -> Option<Vec<T>> {
+    let place = |of: &ProjectRef| list.iter().position(|x| key(x) == of.key);
+    let from = place(item)?;
+    let one = list.get(from)?;
+    moved(list, from, before.and_then(place), |x| like(x, one))
 }
 
 fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
-    let m = params(ORDER, p)?;
-    let item = ref_param(ORDER, "item", m.get("item").unwrap_or(&Value::Null))?;
-    let before = match m.get("before") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(ref_param(ORDER, "before", v)?),
-    };
-    if item.kind == ProjectKind::Layout {
-        if let Some(before) = &before {
-            // A sheet keeps its tab before any layout, so this is the sheets-before-layouts rule and
-            // not a mismatch of kinds.
-            if before.kind == ProjectKind::Sheet {
-                return Err(bad(ORDER, format!("`before`: sheets stand before layouts: {item} cannot go before {before}")));
-            }
-            if before.kind != ProjectKind::Layout {
-                return Err(bad(ORDER, format!("`before`: {} is in another kind than layout", before)));
-            }
-        }
-        {
-            let d = s.doc()?;
-            let pinned_item = is_pinned(d, &item);
-            if let Some(before) = &before {
-                if !layout_names(d).iter().any(|n| n.eq_ignore_ascii_case(before.key.as_str())) {
-                    return Err(bad(ORDER, format!("`before`: no layout `{}`", before.key)));
-                }
-                let pinned_target = is_pinned(d, before);
-                if pinned_item || pinned_target {
-                    if !pinned_target {
-                        return Err(bad(ORDER, format!("`before`: {} is not pinned", before)));
-                    }
-                    if !pinned_item {
-                        return Err(bad(ORDER, format!("`item`: {} is not pinned", item)));
-                    }
-                    order_pins(&mut s.doc_mut()?.arch.project_pins, &item, Some(before));
-                    return row_of(s, &item);
-                }
-            } else if pinned_item {
-                order_pins(&mut s.doc_mut()?.arch.project_pins, &item, None);
-                return row_of(s, &item);
-            }
-        }
-        let before_layout = before.as_ref().map(|b| b.key.as_str());
-        order_layouts(s, &item.key, before_layout)?;
-        return row_of(s, &item);
+    let d = s.doc()?;
+    let item = item_param(ORDER, d, p)?;
+    let before = p.get("before").filter(|v| !v.is_null()).map(|_| item_under(ORDER, d, p, "before")).transpose()?;
+    if item.kind == ProjectKind::Level {
+        return Err(bad(ORDER, "`item`: floors stand in the order of their height"));
     }
-    {
-        let d = s.doc()?;
-        let current = find_item(d, &item)?;
-        if item.kind == ProjectKind::Level {
-            return Err(bad(ORDER, "`item`: floors stand in the order of their height"));
-        }
-        let pinned_item = is_pinned(d, &item);
-        if let Some(before) = &before {
-            if before.kind == ProjectKind::Level {
-                return Err(bad(ORDER, "`before`: floors stand in the order of their height"));
-            }
-            let target = find_item(d, before)?;
-            if pinned_item || is_pinned(d, before) {
-                if !is_pinned(d, before) {
-                    return Err(bad(ORDER, format!("`before`: {} is not pinned", before)));
-                }
-                if !pinned_item {
-                    return Err(bad(ORDER, format!("`item`: {} is not pinned", item)));
-                }
-                order_pins(&mut s.doc_mut()?.arch.project_pins, &item, Some(before));
-                return row_of(s, &item);
-            }
-            check_place(&current, &target)?;
-        } else if pinned_item {
-            order_pins(&mut s.doc_mut()?.arch.project_pins, &item, None);
-            return row_of(s, &item);
-        }
+    let row = |of: &ProjectRef, key: &str| listed(d, of).ok_or_else(|| bad(ORDER, format!("`{key}`: {of} is not in the list")));
+    let one = row(&item, "item")?;
+    if let Some(before) = &before {
+        may_stand_before(&one, &row(before, "before")?).map_err(|why| bad(ORDER, format!("`before`: {why}")))?;
     }
-    if let Some(before) = before {
-        if before.kind == item.kind && before.kind != ProjectKind::Sheet && before.kind != ProjectKind::Layout {
-            order_same_kind(s, &item, Some(&before))?;
-            return row_of(s, &item);
+    let to = (&item, before.as_ref());
+    let arch = &d.arch;
+    if one.pinned {
+        let pin = |p: &String| ProjectRef::parse(p).map_or_else(String::new, |r| r.to_string());
+        let (one, next) = (item.to_string(), before.as_ref().map(ToString::to_string));
+        let place = |of: &str| arch.project_pins.iter().position(|p| pin(p) == of);
+        if let Some(pins) = place(&one).and_then(|from| moved(&arch.project_pins, from, next.as_deref().and_then(place), |_| true)) {
+            s.doc_mut()?.arch.project_pins = pins;
         }
-        if item.kind == ProjectKind::Sheet || item.kind == ProjectKind::Layout {
-            order_sheets(s, &item, Some(&before))?;
-            return row_of(s, &item);
-        }
-        order_same_kind(s, &item, Some(&before))?;
-    } else {
-        order_same_kind(s, &item, None)?;
+        return Ok(row_of(s, &item));
     }
-    row_of(s, &item)
+    match item.kind {
+        ProjectKind::Plan => {
+            let same =
+                |a: &cadcraft_doc::arch::PlanView, b: &cadcraft_doc::arch::PlanView| (a.kind == PlanKind::Framing) == (b.kind == PlanKind::Framing);
+            if let Some(list) = reordered(&arch.plan_views, |v| v.name.clone(), to, same) {
+                s.doc_mut()?.arch.plan_views = list;
+            }
+        }
+        ProjectKind::View => {
+            if let Some(list) = reordered(&arch.views, |v| view_label(v.id), to, |a, b| a.framing == b.framing) {
+                s.doc_mut()?.arch.views = list;
+            }
+        }
+        ProjectKind::Camera => {
+            if let Some(list) = reordered(&arch.cameras, |c| c.name.clone(), to, |_, _| true) {
+                s.doc_mut()?.arch.cameras = list;
+            }
+        }
+        ProjectKind::Schedule => {
+            if let Some(list) = reordered(&arch.schedules, |x| schedule_label(x.id), to, |_, _| true) {
+                s.doc_mut()?.arch.schedules = list;
+            }
+        }
+        ProjectKind::Saved => {
+            if let Some(list) = reordered(&d.views, |v| v.name.clone(), to, |_, _| true) {
+                s.doc_mut()?.views = list;
+            }
+        }
+        ProjectKind::Sheet => {
+            // Its tab goes with it.
+            let names: Vec<String> = arch.sheets.iter().map(|x| x.name.clone()).collect();
+            let place = reordered(&names, Clone::clone, to, |_, _| true).and_then(|list| list.iter().position(|n| *n == item.key));
+            if let Some(place) = place {
+                run_within(s, "sheet.edit", &json!({ "name": item.key, "order": place }))?;
+            }
+        }
+        ProjectKind::Layout => order_layouts(s, to)?,
+        ProjectKind::Level => {}
+    }
+    Ok(row_of(s, &item))
+}
+
+/// Why `item` cannot stand directly before `next`.
+fn may_stand_before(item: &ProjectItem, next: &ProjectItem) -> std::result::Result<(), String> {
+    let (one, other) = (&item.item, &next.item);
+    if item.pinned != next.pinned {
+        let (is, not) = if item.pinned { (one, other) } else { (other, one) };
+        return Err(format!("{is} is pinned and {not} is not"));
+    }
+    if item.pinned {
+        return Ok(());
+    }
+    if (one.kind, other.kind) == (ProjectKind::Layout, ProjectKind::Sheet) {
+        return Err(format!("sheets stand before layouts: {one} cannot go before {other}"));
+    }
+    if item.group != next.group {
+        return Err(format!("{other} is in another group than {one}"));
+    }
+    if one.kind != other.kind {
+        return Err(format!("{other} is not of the kind of {one}"));
+    }
+    Ok(())
+}
+
+/// The layouts that are no sheet, by their places in the drawing's list, in the order of their tabs.
+fn own_layouts(d: &Drawing) -> Vec<usize> {
+    let is_sheet = |name: &str| d.arch.sheets.iter().any(|x| x.name.eq_ignore_ascii_case(name));
+    let mut out: Vec<usize> = d.layouts.iter().enumerate().filter(|(_, l)| !is_sheet(&l.name)).map(|(i, _)| i).collect();
+    out.sort_by_key(|i| d.layouts[*i].tab_order);
+    out
+}
+
+/// The layouts exchange their tabs among one another, so that every sheet keeps its own.
+fn order_layouts(s: &mut Session, to: (&ProjectRef, Option<&ProjectRef>)) -> Result<()> {
+    let d = s.doc()?;
+    let now = own_layouts(d);
+    let Some(list) = reordered(&now, |i| d.layouts[*i].name.clone(), to, |_, _| true) else { return Ok(()) };
+    let mut tabs: Vec<u32> = now.iter().map(|i| d.layouts[*i].tab_order).collect();
+    // Two with one tab would stay as they stand in the drawing.
+    for k in 1..tabs.len() {
+        tabs[k] = tabs[k].max(tabs[k - 1].saturating_add(1));
+    }
+    let d = s.doc_mut()?;
+    for (i, tab) in list.into_iter().zip(tabs) {
+        d.layouts[i].tab_order = tab;
+    }
+    Ok(())
 }
 
 fn run_pin(s: &mut Session, p: &Value) -> Result<Value> {
-    let m = params(PIN, p)?;
-    let item = ref_param(PIN, "item", m.get("item").unwrap_or(&Value::Null))?;
-    let on = match m.get("on") {
-        None | Some(Value::Null) => true,
+    let d = s.doc()?;
+    let item = item_param(PIN, d, p)?;
+    let on = match p.get("on").filter(|v| !v.is_null()) {
+        None => true,
         Some(v) => v.as_bool().ok_or_else(|| bad(PIN, "`on` must be true or false"))?,
     };
-    if item.kind == ProjectKind::Layout {
-        if !layout_names(s.doc()?).iter().any(|n| n.eq_ignore_ascii_case(item.key.as_str())) {
-            return Err(bad(PIN, format!("`item`: no layout `{}`", item.key)));
-        }
-        {
-            let d = s.doc()?;
-            let has = is_pinned(d, &item);
-            if on == has {
-                return row_of(s, &item);
-            }
-            if on && d.arch.project_pins.len() >= cadcraft_doc::arch::ArchModel::MAX_PINS {
-                return Err(bad(PIN, format!("a drawing holds at most {} pins", cadcraft_doc::arch::ArchModel::MAX_PINS)));
-            }
-        }
-        {
-            let d = s.doc_mut()?;
-            let pin = item.to_string();
-            if on {
-                d.arch.project_pins.push(pin);
-            } else {
-                d.arch.project_pins.retain(|p| p != &pin);
-            }
-        }
-        return row_of(s, &item);
+    if item.kind == ProjectKind::Level {
+        return Err(bad(PIN, "`item`: floors are at the top anyway: they are not pinned"));
     }
-    {
-        let d = s.doc()?;
-        find_item(d, &item)?;
-        if item.kind == ProjectKind::Level {
-            return Err(bad(PIN, "`item`: floors are at the top anyway: they are not pinned"));
+    if listed(d, &item).is_some_and(|i| i.pinned) != on {
+        if on && d.arch.project_pins.len() >= ArchModel::MAX_PINS {
+            return Err(bad(PIN, format!("`item`: a drawing has at most {} pins", ArchModel::MAX_PINS)));
         }
-        let has = is_pinned(d, &item);
-        if on == has {
-            return row_of(s, &item);
-        }
-        if on && d.arch.project_pins.len() >= cadcraft_doc::arch::ArchModel::MAX_PINS {
-            return Err(bad(PIN, format!("a drawing holds at most {} pins", cadcraft_doc::arch::ArchModel::MAX_PINS)));
-        }
-    }
-    {
-        let d = s.doc_mut()?;
+        let pins = &mut s.doc_mut()?.arch.project_pins;
         let pin = item.to_string();
-        if on {
-            d.arch.project_pins.push(pin);
-        } else {
-            d.arch.project_pins.retain(|p| p != &pin);
-        }
+        if on { pins.push(pin) } else { pins.retain(|p| *p != pin) }
     }
-    row_of(s, &item)
+    Ok(row_of(s, &item))
 }
 
-fn params<'a>(cmd: &str, p: &'a Value) -> Result<&'a Map<String, Value>> {
-    p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))
-}
-
-fn ref_param(cmd: &str, key: &str, v: &Value) -> Result<ProjectRef> {
-    let s = v.as_str().ok_or_else(|| bad(cmd, format!("`{key}` must be a string")))?;
-    ProjectRef::parse(s.trim()).ok_or_else(|| bad(cmd, format!("`{key}` must be <kind>:<key> such as plan:Floor Plan")))
-}
-
-fn find_item(d: &Drawing, item: &ProjectRef) -> Result<ProjectItem> {
-    let mut items = project_items(d, &Space::Model);
-    for layout in &d.layouts {
-        items.extend(project_items(d, &Space::Paper(layout.name.clone())));
-    }
-    items.into_iter().find(|i| &i.item == item).ok_or_else(|| bad(ORDER, format!("`item`: no project item `{}`", item)))
-}
-
-fn is_pinned(d: &Drawing, item: &ProjectRef) -> bool {
-    let pin = item.to_string();
-    d.arch.project_pins.iter().take(cadcraft_doc::arch::ArchModel::MAX_PINS).any(|p| p == &pin)
-}
-
-fn check_place(item: &ProjectItem, before: &ProjectItem) -> Result<()> {
-    if item.item.kind == ProjectKind::Layout && before.item.kind == ProjectKind::Sheet {
-        return Err(bad(ORDER, format!("`before`: sheets stand before layouts: {} cannot go before {}", item.item, before.item)));
-    }
-    if item.group != before.group {
-        return Err(bad(ORDER, format!("`before`: {} is in another group than {}", item.item, before.item)));
-    }
-    if item.item.kind != before.item.kind {
-        return Err(bad(ORDER, format!("`before`: {} is in another kind than {}", item.item, before.item)));
-    }
-    Ok(())
-}
-
-fn order_pins(pins: &mut Vec<String>, item: &ProjectRef, before: Option<&ProjectRef>) {
-    let pin = item.to_string();
-    let before = before.map(ProjectRef::to_string);
-    let Some(old) = pins.iter().position(|p| *p == pin) else {
-        return;
-    };
-    let now = match before {
-        Some(target) => {
-            let Some(target) = pins.iter().position(|p| p == target.as_str()) else {
-                return;
-            };
-            match target.cmp(&old) {
-                std::cmp::Ordering::Less => target,
-                std::cmp::Ordering::Greater => target - 1,
-                std::cmp::Ordering::Equal => return,
-            }
-        }
-        None => pins.len() - 1,
-    };
-    if now == old {
-        return;
-    }
-    let moved = pins.remove(old);
-    pins.insert(now, moved);
-}
-
-fn order_same_kind(s: &mut Session, item: &ProjectRef, before: Option<&ProjectRef>) -> Result<()> {
-    let d = s.doc_mut()?;
-    match item.kind {
-        ProjectKind::Plan => {
-            move_key(
-                &mut d.arch.plan_views,
-                |v: &cadcraft_doc::arch::PlanView| v.name.clone(),
-                |v| if v.kind == PlanKind::Framing { ProjectGroup::Framing } else { ProjectGroup::Plans },
-                &item.key,
-                before.map(|b| b.key.as_str()),
-            );
-        }
-        ProjectKind::View => {
-            move_key(
-                &mut d.arch.views,
-                |v: &cadcraft_doc::arch::ArchView| view_label(v.id),
-                |v| if v.framing { ProjectGroup::Framing } else { ProjectGroup::Views },
-                &item.key,
-                before.map(|b| b.key.as_str()),
-            );
-        }
-        ProjectKind::Camera => {
-            move_key(
-                &mut d.arch.cameras,
-                |c: &cadcraft_doc::arch::Camera3d| c.name.clone(),
-                |_| ProjectGroup::Cameras,
-                &item.key,
-                before.map(|b| b.key.as_str()),
-            );
-        }
-        ProjectKind::Schedule => {
-            move_key(
-                &mut d.arch.schedules,
-                |x: &Schedule| schedule_label(x.id),
-                |_| ProjectGroup::Schedules,
-                &item.key,
-                before.map(|b| b.key.as_str()),
-            );
-        }
-        ProjectKind::Saved => {
-            move_key(&mut d.views, |v: &cadcraft_doc::NamedView| v.name.clone(), |_| ProjectGroup::Saved, &item.key, before.map(|b| b.key.as_str()));
-        }
-        ProjectKind::Sheet | ProjectKind::Layout | ProjectKind::Level => {}
-    }
-    Ok(())
-}
-
-fn move_key<T, K, G>(items: &mut Vec<T>, key: K, group: G, item: &str, before: Option<&str>) -> bool
-where
-    K: Fn(&T) -> String,
-    G: Fn(&T) -> ProjectGroup,
-{
-    let Some(old) = items.iter().position(|x| key(x) == item) else { return false };
-    let new = match before {
-        Some(target) if target != item => {
-            let Some(at) = items.iter().position(|x| key(x) == target) else { return false };
-            if at == old {
-                return false;
-            }
-            if at < old { at } else { at - 1 }
-        }
-        Some(_) => return false,
-        None => {
-            let end =
-                items.iter().enumerate().filter(|(_, x)| group(x) == group(&items[old])).map(|(i, _)| i + 1).next_back().unwrap_or(items.len()) - 1;
-            end
-        }
-    };
-    if new == old {
-        return false;
-    }
-    let moved = items.remove(old);
-    items.insert(new, moved);
-    true
-}
-
-fn order_sheets(s: &mut Session, item: &ProjectRef, before: Option<&ProjectRef>) -> Result<()> {
-    if item.kind != before.map_or(item.kind, |b| b.kind) && item.kind != ProjectKind::Sheet && item.kind != ProjectKind::Layout {
-        return Ok(());
-    }
-    if item.kind == ProjectKind::Layout {
-        let before_layout = before.as_ref().map(|b| b.key.as_str());
-        order_layouts(s, &item.key, before_layout)?;
-        return Ok(());
-    }
-    let before_list = s.doc().map(|d| sheet_order(d)).unwrap_or_default();
-    let place = {
-        let d = s.doc()?;
-        let names: Vec<String> = d.arch.sheets.iter().map(|x| x.name.clone()).collect();
-        let old = names.iter().position(|n| n.eq_ignore_ascii_case(&item.key));
-        let Some(old) = old else { return Err(bad(ORDER, format!("`item`: no sheet `{}`", item.key))) };
-        match before {
-            None => names.len() - 1,
-            Some(b) if b.kind == ProjectKind::Sheet => {
-                let target = names.iter().position(|n| n.eq_ignore_ascii_case(&b.key));
-                let Some(target) = target else { return Err(bad(ORDER, format!("`before`: no sheet `{}`", b.key))) };
-                if target < old { target } else { target - 1 }
-            }
-            Some(b) => return Err(bad(ORDER, format!("`before`: {} is not a sheet", b))),
-        }
-    };
-    let params = json!({"name": item.key, "order": place});
-    let _ = s.execute("sheet.edit", &params);
-    let after_list = s.doc().map(sheet_order).unwrap_or_default();
-    let _ = before_list;
-    let _ = after_list;
-    Ok(())
-}
-
-fn sheet_order(d: &Drawing) -> Vec<String> {
-    d.arch.sheets.iter().map(|s: &Sheet| s.name.clone()).collect()
-}
-
-fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()> {
-    let d = s.doc_mut()?;
-    let sheet_names: Vec<String> = d.arch.sheets.iter().map(|x| x.name.to_ascii_lowercase()).collect();
-    let mut places: Vec<usize> =
-        d.layouts.iter().enumerate().filter(|(_, l)| !sheet_names.contains(&l.name.to_ascii_lowercase())).map(|(i, _)| i).collect();
-    places.sort_by_key(|i| (d.layouts[*i].tab_order, *i));
-    // The tab orders the layouts hold between them, read before any of them moves: they stay with
-    // the layouts and stand in the new order.
-    let mut values: Vec<u32> = places.iter().map(|i| d.layouts[*i].tab_order).collect();
-    values.sort_unstable();
-    let Some(old) = places.iter().position(|i| d.layouts[*i].name == item) else {
-        return Err(bad(ORDER, format!("`item`: no layout `{item}`")));
-    };
-    let new = match before {
-        Some(target) if target != item => {
-            let Some(at) = places.iter().position(|i| d.layouts[*i].name == target) else {
-                return Err(bad(ORDER, format!("`before`: no layout `{target}`")));
-            };
-            if at == old {
-                return Ok(());
-            }
-            if at < old { at } else { at - 1 }
-        }
-        Some(_) => return Err(bad(ORDER, "`before`: layouts can stand before layouts only")),
-        None => places.len() - 1,
-    };
-    let moved = places.remove(old);
-    places.insert(new, moved);
-    for (place, i) in places.into_iter().enumerate() {
-        if let Some(l) = d.layouts.get_mut(i) {
-            l.tab_order = values[place];
-        }
-    }
-    Ok(())
-}
-
-/// The reply of both commands: the item they name, as `<kind>:<key>`. The engine's own
-/// `project::row_of` takes its own `ProjectRef`, so the one this module works with (the drawing's)
-/// is named here instead.
-fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
-    let found = find_item(s.doc()?, item).is_ok();
-    let named = found.then(|| item.to_string()).unwrap_or_else(|| item.to_string());
-    Ok(json!({"item": named, "found": found}))
-}
-
-fn project_ref_for(kind: ProjectKind, key: &str) -> Option<ProjectRef> {
-    let prefix = match kind {
-        ProjectKind::Level => return None,
-        ProjectKind::Plan => "plan",
-        ProjectKind::View => "view",
-        ProjectKind::Camera => "camera",
-        ProjectKind::Sheet => "sheet",
-        ProjectKind::Layout => "layout",
-        ProjectKind::Schedule => "schedule",
-        ProjectKind::Saved => "saved",
-    };
-    ProjectRef::parse(&format!("{prefix}:{key}"))
-}
-
-fn layout_names(d: &Drawing) -> Vec<String> {
-    let sheets: Vec<String> = d.arch.sheets.iter().map(|s| s.name.to_ascii_lowercase()).collect();
-    d.layouts.iter().filter(|l| !sheets.contains(&l.name.to_ascii_lowercase())).map(|l| l.name.clone()).collect()
-}
-
-fn renamed(before: &Drawing, now: &Drawing, missing: &ProjectRef) -> Option<ProjectRef> {
-    let kind = missing.kind;
+/// The keys of everything of `kind`, in the order of the drawing's own list.
+fn keys(d: &Drawing, kind: ProjectKind) -> Vec<String> {
+    let arch = &d.arch;
     match kind {
-        ProjectKind::Plan => {
-            let old = before.arch.plan_views.iter().position(|v| v.name.eq_ignore_ascii_case(&missing.key))?;
-            if before.arch.plan_views.len() != now.arch.plan_views.len() || old >= now.arch.plan_views.len() {
-                return None;
-            }
-            project_ref_for(kind, &now.arch.plan_views[old].name)
-        }
-        ProjectKind::View => {
-            let old = before.arch.views.iter().position(|v| view_label(v.id).eq_ignore_ascii_case(&missing.key))?;
-            if before.arch.views.len() != now.arch.views.len() || old >= now.arch.views.len() {
-                return None;
-            }
-            project_ref_for(kind, &view_label(now.arch.views[old].id))
-        }
-        ProjectKind::Schedule => {
-            let old = before.arch.schedules.iter().position(|x| schedule_label(x.id).eq_ignore_ascii_case(&missing.key))?;
-            if before.arch.schedules.len() != now.arch.schedules.len() || old >= now.arch.schedules.len() {
-                return None;
-            }
-            project_ref_for(kind, &schedule_label(now.arch.schedules[old].id))
-        }
-        ProjectKind::Camera => {
-            let old = before.arch.cameras.iter().position(|c| c.name.eq_ignore_ascii_case(&missing.key))?;
-            if before.arch.cameras.len() != now.arch.cameras.len() || old >= now.arch.cameras.len() {
-                return None;
-            }
-            project_ref_for(kind, &now.arch.cameras[old].name)
-        }
-        ProjectKind::Sheet => {
-            let old = before.arch.sheets.iter().position(|x| x.name.eq_ignore_ascii_case(&missing.key))?;
-            if before.arch.sheets.len() != now.arch.sheets.len() || old >= now.arch.sheets.len() {
-                return None;
-            }
-            project_ref_for(kind, &now.arch.sheets[old].name)
-        }
+        ProjectKind::Level => arch.levels.iter().map(|l| l.index.to_string()).collect(),
+        ProjectKind::Plan => arch.plan_views.iter().map(|v| v.name.clone()).collect(),
+        ProjectKind::View => arch.views.iter().map(|v| view_label(v.id)).collect(),
+        ProjectKind::Camera => arch.cameras.iter().map(|c| c.name.clone()).collect(),
+        ProjectKind::Sheet => arch.sheets.iter().map(|x| x.name.clone()).collect(),
+        // By their places in the list: a renamed one keeps that, whatever its tab.
         ProjectKind::Layout => {
-            let (old_names, new_names) = (layout_names(before), layout_names(now));
-            let old = old_names.iter().position(|name| name.eq_ignore_ascii_case(&missing.key))?;
-            if old_names.len() != new_names.len() || old >= new_names.len() {
-                return None;
-            }
-            project_ref_for(kind, &new_names[old])
+            d.layouts.iter().map(|l| l.name.clone()).filter(|n| !arch.sheets.iter().any(|x| x.name.eq_ignore_ascii_case(n))).collect()
         }
-        ProjectKind::Saved => {
-            let old = before.views.iter().position(|v| v.name.eq_ignore_ascii_case(&missing.key))?;
-            if before.views.len() != now.views.len() || old >= now.views.len() {
-                return None;
-            }
-            project_ref_for(kind, &now.views[old].name)
-        }
-        ProjectKind::Level => None,
+        ProjectKind::Schedule => arch.schedules.iter().map(|x| schedule_label(x.id)).collect(),
+        ProjectKind::Saved => d.views.iter().map(|v| v.name.clone()).collect(),
+    }
+}
+
+/// What `pin` is called after a command: itself, its new name, or nothing when what it was on is gone.
+fn follows(pin: &ProjectRef, before: Option<&Drawing>, now: &Drawing) -> Option<ProjectRef> {
+    let names = keys(now, pin.kind);
+    let called = |key: &String| Some(ProjectRef { kind: pin.kind, key: key.clone() });
+    if names.contains(&pin.key) {
+        return Some(pin.clone());
+    }
+    if let Some(same) = names.iter().find(|n| n.eq_ignore_ascii_case(&pin.key)) {
+        return called(same);
+    }
+    // A view and a schedule are called by their ids, which no command changes.
+    if matches!(pin.kind, ProjectKind::View | ProjectKind::Schedule | ProjectKind::Level) {
+        return None;
+    }
+    let old = keys(before?, pin.kind);
+    let new = names.get(old.iter().position(|n| *n == pin.key)?)?;
+    // In its place in a list as long as before stands one that was not there: it has got another name.
+    if old.len() == names.len() && !old.contains(new) { called(new) } else { None }
+}
+
+/// After every command: a pin on something that was renamed gets the new name, one on something that is gone goes.
+pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>) {
+    let Ok(now) = s.doc() else { return };
+    if now.arch.project_pins.is_empty() {
+        return;
+    }
+    let one = |text: &String| match ProjectRef::parse(text) {
+        Some(pin) => follows(&pin, before.map(|b| &**b), now).map(|r| r.to_string()),
+        None => None,
+    };
+    let pins: Vec<String> = now.arch.project_pins.iter().filter_map(one).collect();
+    if pins != now.arch.project_pins
+        && let Ok(d) = s.doc_mut()
+    {
+        d.arch.project_pins = pins;
     }
 }
 
@@ -505,106 +253,168 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use super::*;
-    use cadcraft_doc::arch::{ArchModel, Camera3d, CameraKind, Sheet, SheetSource, SheetView};
 
-    fn session() -> Session {
-        Session::new()
+    /// A house with plan views, cameras, two sheets, two layouts and a schedule.
+    fn house() -> Session {
+        let mut s = Session::new();
+        for (id, p) in [
+            ("wall", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true })),
+            ("roomdetect", json!({})),
+            ("planview", json!({ "name": "Alpha", "open": false })),
+            ("planview", json!({ "name": "Beta", "open": false })),
+            ("camera", json!({ "name": "Side", "kind": "full", "eye": [1, 1, 2], "target": [0, 0, 1] })),
+            ("camera", json!({ "name": "Back", "kind": "full", "eye": [1, 9, 2], "target": [0, 0, 1] })),
+            ("sheet", json!({ "name": "A1", "camera": "Side" })),
+            ("sheet", json!({ "name": "A2", "camera": "Back" })),
+        ] {
+            s.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"));
+        }
+        s
     }
 
-    fn plans(s: &mut Session) {
-        s.execute("planview", &json!({"name": "Alpha", "open": false})).unwrap();
-        s.execute("planview", &json!({"name": "Beta", "open": false})).unwrap();
+    fn items(s: &mut Session, start: &str) -> Vec<String> {
+        let r = s.execute("project.list", &json!({})).unwrap();
+        let all = r["items"].as_array().unwrap().iter().map(|i| i["item"].as_str().unwrap().to_string());
+        all.filter(|i| i.starts_with(start)).collect()
+    }
+
+    fn order(s: &mut Session, item: &str, before: Option<&str>) -> Value {
+        s.execute(ORDER, &json!({ "item": item, "before": before })).unwrap_or_else(|e| panic!("{item}: {e}"))
+    }
+
+    fn pins(s: &Session) -> Vec<String> {
+        s.doc().unwrap().arch.project_pins.clone()
     }
 
     #[test]
     fn an_item_goes_before_another_of_its_group() {
-        let mut s = session();
-        plans(&mut s);
-        s.execute(ORDER, &json!({"item": "plan:Beta", "before": "plan:Alpha"})).unwrap();
-        let names: Vec<_> = s.doc().unwrap().arch.plan_views.iter().map(|v| v.name.as_str()).filter(|n| ["Alpha", "Beta"].contains(n)).collect();
-        assert_eq!(names, ["Beta", "Alpha"]);
+        let mut s = house();
+        for (start, one, next) in
+            [("plan:", "plan:Beta", "plan:Alpha"), ("camera:", "camera:Back", "camera:Side"), ("sheet:", "sheet:A2", "sheet:A1")]
+        {
+            let was = items(&mut s, start);
+            let r = order(&mut s, one, Some(next));
+            assert_eq!(r["item"], one);
+            let now = items(&mut s, start);
+            let at = |list: &[String], of: &str| list.iter().position(|i| i == of).unwrap();
+            assert_eq!(at(&now, one) + 1, at(&now, next), "{now:?}");
+            // Where it is already: no step to undo.
+            let here = s.doc().unwrap().arch.clone();
+            order(&mut s, one, Some(next));
+            order(&mut s, one, Some(one));
+            s.execute("undo", &json!({})).unwrap();
+            assert_ne!(s.doc().unwrap().arch, here);
+            assert_eq!(items(&mut s, start), was);
+        }
+        // To the end of its own group: the framing plans behind it stay where they are.
+        s.execute("framing", &json!({ "enabled": true })).unwrap();
+        s.execute("framing.plan", &json!({})).unwrap();
+        s.execute("planview", &json!({ "name": "Gamma", "open": false })).unwrap();
+        order(&mut s, "plan:Alpha", None);
+        let r = s.execute("project.list", &json!({})).unwrap();
+        let plans: Vec<&str> = r["items"].as_array().unwrap().iter().filter(|i| i["group"] == "plans").map(|i| i["item"].as_str().unwrap()).collect();
+        assert_eq!(plans.last(), Some(&"plan:Alpha"), "{plans:?}");
     }
 
     #[test]
     fn floors_and_other_groups_are_refused() {
-        let mut s = session();
-        plans(&mut s);
-        s.execute("camera", &json!({"name": "Side", "kind": "full", "eye": [1, 1, 2], "target": [0, 0, 1]})).unwrap();
-        let e = s.execute(ORDER, &json!({"item": "level:0", "before": "plan:Working"})).unwrap_err().to_string();
-        assert!(e.contains("floors stand in the order of their height"), "{e}");
-        let e = s.execute(ORDER, &json!({"item": "camera:Side", "before": "plan:Working"})).unwrap_err().to_string();
-        assert!(e.contains("another group"), "{e}");
-        {
-            let d = s.doc_mut().unwrap();
-            d.arch.sheets.push(Sheet { name: "A1".into(), number: "1".into(), ..Default::default() });
-            d.layouts.push(Layout::new("Layout1", 0));
+        let mut s = house();
+        let layout = items(&mut s, "layout:").first().cloned().unwrap();
+        s.execute(PIN, &json!({ "item": "plan:Beta" })).unwrap();
+        for (item, before, words) in [
+            ("level:0", "level:0", "floors stand in the order of their height"),
+            ("camera:Side", "plan:Alpha", "`before`: plan:Alpha is in another group than camera:Side"),
+            (layout.as_str(), "sheet:A1", "sheets stand before layouts"),
+            ("sheet:A1", layout.as_str(), "is not of the kind of sheet:A1"),
+            ("plan:Alpha", "plan:Beta", "plan:Beta is pinned and plan:Alpha is not"),
+            ("plan:Alpha", "plan:Nope", "`before`: there is no"),
+            ("plan:Nope", "plan:Alpha", "`item`: there is no"),
+        ] {
+            let e = s.execute(ORDER, &json!({ "item": item, "before": before })).unwrap_err().to_string();
+            assert!(e.contains(words), "{item} before {before}: {e}");
         }
-        let e = s.execute(ORDER, &json!({"item": "layout:Layout1", "before": "sheet:A1"})).unwrap_err().to_string();
-        assert!(e.contains("sheets stand before layouts"), "{e}");
+        let e = s.execute(PIN, &json!({ "item": "level:0" })).unwrap_err().to_string();
+        assert!(e.contains("floors are at the top anyway"), "{e}");
     }
 
     #[test]
     fn a_pin_follows_a_rename_by_the_old_command() {
-        let mut s = session();
-        plans(&mut s);
-        s.execute(PIN, &json!({"item": "plan:Alpha"})).unwrap();
-        s.execute("planview.edit", &json!({"name": "Alpha", "rename": "Alpha2"})).unwrap();
-        assert_eq!(s.doc().unwrap().arch.project_pins, vec!["plan:Alpha2"]);
+        let mut s = house();
+        for item in ["plan:Alpha", "sheet:A1", "camera:Side", "plan:Beta"] {
+            s.execute(PIN, &json!({ "item": item })).unwrap();
+            s.execute(PIN, &json!({ "item": item })).unwrap();
+        }
+        s.execute("planview.edit", &json!({ "name": "Alpha", "rename": "Other" })).unwrap();
+        s.execute("sheet.edit", &json!({ "name": "A1", "rename": "P1" })).unwrap();
+        s.execute("camera.edit", &json!({ "name": "Side", "rename": "Street" })).unwrap();
+        // Only its letters change.
+        s.execute("planview.edit", &json!({ "name": "Beta", "rename": "BETA" })).unwrap();
+        let want = ["plan:Other", "sheet:P1", "camera:Street", "plan:BETA"];
+        assert_eq!(pins(&s), want);
+        assert_eq!(items(&mut s, "")[..4], want);
+        // Pins stand in an order of their own.
+        order(&mut s, "plan:BETA", Some("sheet:P1"));
+        order(&mut s, "plan:Other", None);
+        assert_eq!(pins(&s), ["plan:BETA", "sheet:P1", "camera:Street", "plan:Other"]);
+        s.execute("undo", &json!({})).unwrap();
+        s.execute("undo", &json!({})).unwrap();
+        s.execute("undo", &json!({})).unwrap();
+        assert_eq!(pins(&s), ["plan:Other", "sheet:P1", "camera:Street", "plan:Beta"], "the rename and its pin are one step");
     }
 
     #[test]
     fn a_deleted_item_loses_its_pin_and_undo_brings_both_back() {
-        let mut s = session();
-        plans(&mut s);
-        s.execute(PIN, &json!({"item": "plan:Alpha"})).unwrap();
-        s.execute("planview.delete", &json!({"name": "Alpha"})).unwrap();
-        assert!(s.doc().unwrap().arch.project_pins.is_empty());
-        s.execute("undo", &Value::Null).unwrap();
-        assert_eq!(s.doc().unwrap().arch.project_pins, vec!["plan:Alpha"]);
+        let mut s = house();
+        s.execute(PIN, &json!({ "item": "plan:Alpha" })).unwrap();
+        s.execute("planview.delete", &json!({ "name": "Alpha" })).unwrap();
+        assert!(pins(&s).is_empty());
+        s.execute("undo", &json!({})).unwrap();
+        assert_eq!(pins(&s), ["plan:Alpha"]);
         assert!(s.doc().unwrap().arch.plan_view("Alpha").is_some());
+        // Deleted and another one made in one command: that is no rename.
+        let old = s.doc().unwrap().clone();
+        let mut now = old.clone();
+        now.arch.plan_views.retain(|v| v.name != "Alpha");
+        let made = now.arch.plan_views[0].clone();
+        now.arch.plan_views.push(cadcraft_doc::arch::PlanView { name: "New".into(), ..made });
+        assert_eq!(follows(&ProjectRef { kind: ProjectKind::Plan, key: "Alpha".into() }, Some(&old), &now), None);
     }
 
     #[test]
     fn the_order_of_the_plan_views_is_saved() {
-        let mut s = session();
-        plans(&mut s);
-        s.execute(ORDER, &json!({"item": "plan:Beta", "before": "plan:Alpha"})).unwrap();
-        let before = serde_json::to_value(&s.doc().unwrap().arch).unwrap();
-        let back: ArchModel = serde_json::from_value(before).unwrap();
-        let names: Vec<_> = back.plan_views.iter().map(|v| v.name.as_str()).filter(|n| ["Alpha", "Beta"].contains(n)).collect();
-        assert_eq!(names, ["Beta", "Alpha"]);
+        let mut s = Session::new();
+        let names = |a: &ArchModel| a.plan_views.iter().map(|v| v.name.clone()).collect::<Vec<_>>();
+        let first = names(&s.doc().unwrap().arch);
+        // Those a new drawing has, in another order.
+        order(&mut s, &format!("plan:{}", first[1]), Some(&format!("plan:{}", first[0])));
+        let arch = s.doc().unwrap().arch.clone();
+        let back: ArchModel = serde_json::from_value(serde_json::to_value(&arch).unwrap()).unwrap();
+        assert_eq!((&names(&back)[0], &names(&back)[1]), (&first[1], &first[0]));
+        assert_eq!(names(&back), names(&arch));
     }
 
-    /// Two layouts of the test's own, since a fresh drawing already holds the paper space ones: the
-    /// swap is told by their names and their orders, not by a place in a list.
     #[test]
     fn layouts_keep_their_place_behind_the_sheets() {
-        let (first, second) = ("Own One", "Own Two");
-        let mut s = session();
-        {
-            let d = s.doc_mut().unwrap();
-            d.arch.sheets.push(Sheet {
-                name: "A1".into(),
-                number: "1".into(),
-                views: vec![SheetView {
-                    number: 1,
-                    source: SheetSource::Camera { name: "Front".into(), width: 100.0, pixels: [64, 32] },
-                    ..Default::default()
-                }],
-                ..Default::default()
-            });
-            let mut a = Layout::new(first, 0);
-            a.tab_order = 5;
-            let mut b = Layout::new(second, 0);
-            b.tab_order = 9;
-            d.layouts.push(a);
-            d.layouts.push(b);
+        let mut s = house();
+        for name in ["One", "Two", "Three"] {
+            s.execute("layout.new", &json!({ "name": name })).unwrap();
         }
-        s.execute(ORDER, &json!({"item": format!("layout:{second}"), "before": format!("layout:{first}")})).unwrap();
-        let d = s.doc().unwrap();
-        let orders = |name: &str| d.layouts.iter().find(|l| l.name == name).map(|l| l.tab_order).unwrap_or(usize::MAX as u32);
-        assert_eq!(orders(first), 9, "`{first}` must take the order of `{second}`");
-        assert_eq!(orders(second), 5, "`{second}` must take the order of `{first}`");
-        assert!(d.arch.sheets.iter().any(|x| x.name == "A1"), "the sheet keeps its place among the layouts");
+        let tab = |s: &Session, name: &str| s.doc().unwrap().layouts.iter().find(|l| l.name == name).unwrap().tab_order;
+        let sheets = [tab(&s, "A1"), tab(&s, "A2")];
+        let was = items(&mut s, "layout:");
+        order(&mut s, "layout:Three", Some("layout:One"));
+        let now = items(&mut s, "layout:");
+        let want: Vec<String> = was.iter().filter(|i| !["layout:One", "layout:Two", "layout:Three"].contains(&i.as_str())).cloned().collect();
+        assert_eq!(now[..want.len()], want);
+        assert_eq!(now[want.len()..], ["layout:Three", "layout:One", "layout:Two"]);
+        assert_eq!([tab(&s, "A1"), tab(&s, "A2")], sheets, "the sheets keep their tabs");
+        order(&mut s, "layout:Three", None);
+        assert_eq!(items(&mut s, "layout:"), was);
+        // Two with the same tab.
+        s.doc_mut().unwrap().layouts.iter_mut().filter(|l| ["One", "Two"].contains(&l.name.as_str())).for_each(|l| l.tab_order = 7);
+        order(&mut s, "layout:Two", Some("layout:One"));
+        let now = items(&mut s, "layout:");
+        let at = |of: &str| now.iter().position(|i| i == of).unwrap();
+        assert_eq!(at("layout:Two") + 1, at("layout:One"), "{now:?}");
     }
 }
