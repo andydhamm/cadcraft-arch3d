@@ -275,6 +275,9 @@ pub(crate) struct Beside {
     settled: Option<((u64, bool), Settled)>,
     /// The probe grids being solved, and what of them has been shown.
     grids: Option<GridsState>,
+    /// The done grids of the scene before, kept while a newer solve runs: rooms that
+    /// still exist by their id keep their light until the new grids are there.
+    grids_before: Option<GridsState>,
     /// What the grids job was begun for, before its first step hashes the scene:
     /// (scene key, revision, number of meshes, light key). The content key follows
     /// in [`Beside::grids_key`], worked out beside the window, once.
@@ -393,6 +396,7 @@ impl Beside {
             too_full: None,
             settled: None,
             grids: None,
+            grids_before: None,
             pending: None,
             grids_key: None,
             grids_gen: Arc::new(AtomicUsize::new(0)),
@@ -538,12 +542,40 @@ impl Offscreen {
         })
     }
 
-    /// The probe grids shown so far for the job begun under `pending`, with whether they are
-    /// done and what has been shown. The content key is looked up, not hashed here.
+    /// The probe grids shown so far for the job begun under `pending`, with whether the
+    /// new grids are done and what has been shown. While a newer solve runs, rooms that
+    /// have no pass yet show the previous done grids of the same room id. The content
+    /// key is looked up, not hashed here.
     pub(crate) fn beside_grids(&self, pending: PendingKey) -> Option<(Arc<Vec<RoomGrid>>, bool, u64)> {
         let b = self.beside.as_ref()?;
         let g = b.grids.as_ref().filter(|g| b.pending == Some(pending) || b.grids_key == Some(g.key))?;
-        Some((Arc::new(g.shown.iter().flatten().cloned().collect()), g.done, b.grids_version))
+        let shown = if g.done {
+            g.shown.iter().flatten().cloned().collect()
+        } else {
+            let mut merged: Vec<RoomGrid> =
+                b.grids_before.as_ref().and_then(|prev| prev.done.then(|| prev.shown.iter().flatten().cloned().collect())).unwrap_or_default();
+            for grid in g.shown.iter().flatten() {
+                match merged.iter_mut().find(|m| m.room == grid.room) {
+                    Some(slot) => *slot = grid.clone(),
+                    None => merged.push(grid.clone()),
+                }
+            }
+            merged
+        };
+        Some((Arc::new(shown), g.done, b.grids_version))
+    }
+
+    /// The done grids of the scene before, for a metered frame whose newer grids are
+    /// not done yet: the old exposure stays until the new grids are done.
+    pub(crate) fn beside_previous_grids(&self) -> Option<Arc<Vec<RoomGrid>>> {
+        let b = self.beside.as_ref()?;
+        let shown = b
+            .grids_before
+            .as_ref()
+            .filter(|g| g.done)
+            .or_else(|| b.grids.as_ref().filter(|g| g.done))
+            .map(|g| g.shown.iter().flatten().cloned().collect::<Vec<_>>())?;
+        Some(Arc::new(shown))
     }
 
     /// Changes when a frame of the same scene in the same `style` would show more details than the last one.
@@ -743,6 +775,11 @@ impl Offscreen {
         }
         if let Parcel::GridsShape(key, shape) = &parcel {
             if beside.grids_key == Some(*key) && beside.grids.as_ref().is_none_or(|g| g.key != *key) {
+                if let Some(old) = beside.grids.take() {
+                    if old.done {
+                        beside.grids_before = Some(old);
+                    }
+                }
                 let mut state = GridsState::new(*key, shape.iter().map(Vec::len).sum());
                 state.components = Some(shape.clone());
                 beside.grids = Some(state);
@@ -750,6 +787,12 @@ impl Offscreen {
             return Ok(());
         }
         if let Parcel::GridsDone(key) = &parcel {
+            if beside.grids_before.as_ref().is_some_and(|g| g.done && g.key == *key) {
+                // The content is the grids of the scene before: bring them back.
+                beside.grids = beside.grids_before.take();
+                beside.grids_key = Some(*key);
+                return Ok(());
+            }
             if beside.grids.as_ref().is_some_and(|g| g.done && g.key == *key) {
                 // The content is the grids already there: the job ended without solving.
                 // Keep `pending`: the done check is what makes this not pending, and
@@ -767,6 +810,7 @@ impl Offscreen {
                         beside.grids = Some(state);
                     }
                 }
+                beside.grids_before = None;
                 // Keep `pending`, as above: `grids_pending` is false once done.
             }
             return Ok(());
@@ -1005,7 +1049,7 @@ impl Offscreen {
         if beside.pending == Some(pending) {
             return;
         }
-        let already_done = beside.grids.as_ref().filter(|g| g.done).map(|g| g.key);
+        let already_done = beside.grids.as_ref().filter(|g| g.done).or_else(|| beside.grids_before.as_ref().filter(|g| g.done)).map(|g| g.key);
         let own = beside.grids_gen.fetch_add(1, Ordering::Relaxed) + 1;
         beside.pending = Some(pending);
         beside.grids_key = None;

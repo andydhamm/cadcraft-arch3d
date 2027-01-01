@@ -945,6 +945,37 @@ fn a_new_scene_key_for_the_same_content_solves_nothing() {
     assert_eq!(off.details(Style::Shaded), version, "nothing was shown anew");
 }
 
+/// An edit in the middle: until the edited scene's grids are there, the grids of the
+/// scene before stay in use, so no frame is the flat picture.
+#[test]
+fn an_edit_keeps_the_previous_grids_until_the_new_ones_are_there() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let mut edited_model = lit_house();
+    edited_model.furnishings[0].at[0] += 0.4;
+    let edited = Arc::new(Scene3d::build(&edited_model));
+    let Some(mut off) = beside_with(FrameShare::default()) else { return };
+    let start = Instant::now();
+    while !off.grids_done_for(&scene, &lighting()) {
+        settle(&mut off, &scene, 1);
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+    }
+    let flat = drawn(&mut renderer().unwrap(), &edited, 1, &flat_lighting(), Style::Shaded);
+    let draw = |off: &mut Offscreen, key: u64| {
+        let s = off.settle(&edited, (key, key), true, &lighting(), MeterView::of(&camera(), SIZE, &lighting()));
+        drawn(off, &s.scene, s.key, &lighting(), Style::Shaded)
+    };
+    let start = Instant::now();
+    loop {
+        let p = draw(&mut off, 2);
+        assert_ne!(p, flat, "a frame fell back to the flat light");
+        if off.grids_done_for(&edited, &lighting()) {
+            assert_eq!(p, drawn(&mut renderer().unwrap(), &edited, 1, &lighting(), Style::Shaded), "the edited picture differs");
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the edited grids never arrive");
+    }
+}
+
 /// A frame with no time for grids does one step of them and no more: the job stays queued.
 #[test]
 fn a_frame_does_one_grid_step_at_a_zero_budget() {

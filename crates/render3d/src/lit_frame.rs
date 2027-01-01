@@ -295,9 +295,15 @@ impl Offscreen {
                 // key (scene key, revision, mesh count, light key) is all that is known.
                 let probe = probe_scene.unwrap_or(scene);
                 let pending = (scene_key, probe.revision, probe.meshes.len(), crate::probes::light_key(lighting));
-                self.beside_grids(pending).and_then(|(shown, done, version)| {
-                    (done || !crate::frame_look::metered(lighting)).then_some((pending_id(pending), shown, done, version))
-                })
+                match self.beside_grids(pending) {
+                    Some((shown, done, version)) if done || !crate::frame_look::metered(lighting) => {
+                        Some((pending_id(pending), shown, done, version))
+                    }
+                    // Metered, and the new grids are not done: the previous done
+                    // grids (and their exposure) stay until they are.
+                    Some((_, _, version)) => self.beside_previous_grids().map(|shown| (pending_id(pending), shown, true, version)),
+                    None => None,
+                }
             } else {
                 let (key, grids) = self.grids_for(probe_scene.unwrap_or(scene), scene_key, probe_scene.is_some(), lighting);
                 Some((pending_id(key), grids, true, 0u64))
