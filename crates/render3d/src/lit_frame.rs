@@ -202,6 +202,12 @@ impl Offscreen {
         false
     }
 
+    /// The rooms whose own light the last frame drew.
+    #[cfg(test)]
+    pub(crate) fn probe_rooms_shown(&self) -> Vec<crate::types::ArchId> {
+        self.lit_state.seen.as_ref().map_or(Vec::new(), |(_, seen)| seen.iter().map(|g| g.room).collect())
+    }
+
     /// Whether the last picture that asked for the probe grids was drawn without them:
     /// the card could not hold the texture, so today's light was used instead.
     pub fn probe_light_fell_back(&self) -> bool {
@@ -359,17 +365,22 @@ impl Offscreen {
             // A window leaves out what nobody could see anything by; and a room looked into from above, its ceiling cut
             // away, is lit by the open sky: its grid is not drawn, and the exposure must not be metered on it.
             let least = if self.working_light { crate::exposure::too_dark_to_see(lighting) } else { 0.0 };
-            let of = (key, version, done, pending_id((least.to_bits(), scene_key)), clip);
+            // Nor the grid of a room with a wall cut away, for who looks into it from outside.
+            let within = probe_scene.map(|_| crate::indoors::eye_room(scene, eye));
+            let of = (key, version, done, pending_id((least.to_bits(), scene_key, within)), clip);
             let seen = match self.lit_state.seen.take().filter(|(k, _)| *k == of) {
                 Some((_, seen)) => seen,
                 None => {
                     let rooms = self.lit_state.rooms.as_ref().map(|(_, rooms)| rooms);
-                    let shows = |g: &&RoomGrid| rooms.is_some_and(|r| r.has(g.room)) && (least == 0.0 || g.middling_light() >= least);
+                    let opened = probe_scene.map(|whole| crate::indoors::opened(scene, whole, eye)).unwrap_or_default();
+                    let shows = |g: &&RoomGrid| {
+                        rooms.is_some_and(|r| r.has(g.room)) && !opened.contains(&g.room) && (least == 0.0 || g.middling_light() >= least)
+                    };
                     if grids.iter().all(|g| shows(&g)) { grids } else { Arc::new(grids.iter().filter(shows).cloned().collect()) }
                 }
             };
             self.lit_state.seen = Some((of, seen.clone()));
-            (pending_id((key, least.to_bits())), seen, done, version)
+            (pending_id((key, least.to_bits(), within)), seen, done, version)
         });
         // The probe texture, before the sun map is decided: a texture the card cannot hold
         // (too tall for it, a fault while written, a lost card) is refused, and the frame

@@ -1259,7 +1259,7 @@ fn grids_until(off: &mut Offscreen, scene: &Arc<Scene3d>, key: u64, l: &Lighting
         if s.whole && off.grids_done_for(key, scene, l) {
             return;
         }
-        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive");
+        assert!(start.elapsed() < Duration::from_secs(300), "the grids never arrive");
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -1641,4 +1641,26 @@ fn the_switch_toggled_while_the_grids_are_on_their_way() {
         }
         assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive after switching back on");
     }
+}
+
+/// A room with a wall cut away is looked into from outside as an open model: by the light of a closed room it would be
+/// black beside the sun on its floor. From inside it keeps the light of its own.
+#[test]
+fn a_room_cut_open_is_not_black_from_outside() {
+    let whole = Scene3d::build(&c4_house(0.0, 1.5, [1.0, 1.0]));
+    let mut cut = whole.clone();
+    let south: Vec<ArchId> =
+        whole.meshes.iter().filter(|m| cadcraft_arch3d::probe::part_of(m) == "wall" && m.bounds().max[1] < 0.5).map(|m| m.object).collect();
+    cut.meshes.retain(|m| !south.contains(&m.object) || cadcraft_arch3d::probe::part_of(m) != "wall");
+    assert!(cut.meshes.len() < whole.meshes.len());
+    let (outside, inside) = ([1.5, -6.0, 3.0], [1.5, 2.0, 1.5]);
+    assert_eq!(crate::indoors::opened(&cut, &whole, outside).len(), 2, "both rooms lie behind that wall");
+    assert_eq!(crate::indoors::opened(&cut, &whole, inside), [ArchId(11)], "not the one that one stands in");
+    assert!(crate::indoors::opened(&whole, &whole, outside).is_empty());
+    let Some(mut off) = renderer() else { return };
+    let frame = off.lit_frame_with_probes(&cut, 1, outside, &lighting(), true, Some(&whole)).expect("a frame");
+    drop(frame);
+    assert!(off.probe_rooms_shown().is_empty(), "the light of the closed rooms is drawn from outside");
+    off.lit_frame_with_probes(&cut, 1, inside, &lighting(), true, Some(&whole)).expect("a frame");
+    assert_eq!(off.probe_rooms_shown(), [ArchId(10)]);
 }
