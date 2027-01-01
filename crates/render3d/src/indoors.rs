@@ -113,6 +113,11 @@ impl Indoors {
         })
     }
 
+    /// Whether `room` is indoors here, with a ceiling over it.
+    pub fn has(&self, room: ArchId) -> bool {
+        self.room_of.contains(&room)
+    }
+
     /// The room of space `index` (the index `room_at` in lit.wgsl returns), or `None`.
     pub fn room_of(&self, index: usize) -> Option<ArchId> {
         self.room_of.get(index).copied()

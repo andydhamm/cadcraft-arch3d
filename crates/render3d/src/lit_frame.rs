@@ -44,6 +44,9 @@ pub struct LitState {
     rooms: Option<((u64, Option<[[f32; 3]; 2]>), crate::indoors::Indoors)>,
     /// The probe grids solved last, for this scene and light.
     grids: Option<(GridKey, Arc<Vec<RoomGrid>>)>,
+    /// The grids of the rooms that are drawn with them, for their key, what has been shown of them, whether they are
+    /// done, the least light ([`Offscreen::keep_working_light`]) with the scene, and the clip box.
+    seen: Option<((u64, u64, bool, u64, Option<[[f32; 3]; 2]>), Arc<Vec<RoomGrid>>)>,
     /// Those grids on the card, for the rooms of the scene under this key and this clip box.
     probe_tex: Option<((u64, u64, Option<[[f32; 3]; 2]>, u64), wgpu::TextureView)>,
     /// `probes::scene_key` of the scene last asked about: its key, its revision, how many meshes, whether it was the
@@ -208,8 +211,8 @@ impl Offscreen {
         }
     }
 
-    /// For a window in which a house is drawn: a room that has no window and no lamp yet keeps the flat light to work
-    /// in. A picture shows it as dark as it is.
+    /// For a window in which a house is drawn: a room too dark to see anything in ([`crate::exposure::too_dark_to_see`]),
+    /// as one that has no window and no lamp yet, keeps the flat light to work in. A picture shows it as dark as it is.
     pub fn keep_working_light(&mut self) {
         self.working_light = true;
     }
@@ -315,10 +318,24 @@ impl Offscreen {
         } else {
             None
         };
+        if self.lit_state.rooms.as_ref().is_none_or(|(k, _)| *k != (scene_key, clip)) {
+            self.lit_state.rooms = Some(((scene_key, clip), crate::indoors::Indoors::of(scene, clip)));
+        }
         let grids = grids.map(|(key, grids, done, version)| {
-            let dark = self.working_light && !grids.iter().all(RoomGrid::has_light);
-            let grids = if dark { Arc::new(grids.iter().filter(|g| g.has_light()).cloned().collect()) } else { grids };
-            (key, grids, done, version)
+            // A window leaves out what nobody could see anything by; and a room looked into from above, its ceiling cut
+            // away, is lit by the open sky: its grid is not drawn, and the exposure must not be metered on it.
+            let least = if self.working_light { crate::exposure::too_dark_to_see(lighting) } else { 0.0 };
+            let of = (key, version, done, pending_id((least.to_bits(), scene_key)), clip);
+            let seen = match self.lit_state.seen.take().filter(|(k, _)| *k == of) {
+                Some((_, seen)) => seen,
+                None => {
+                    let rooms = self.lit_state.rooms.as_ref().map(|(_, rooms)| rooms);
+                    let shows = |g: &&RoomGrid| rooms.is_some_and(|r| r.has(g.room)) && (least == 0.0 || g.middling_light() >= least);
+                    if grids.iter().all(|g| shows(&g)) { grids } else { Arc::new(grids.iter().filter(shows).cloned().collect()) }
+                }
+            };
+            self.lit_state.seen = Some((of, seen.clone()));
+            (pending_id((key, least.to_bits())), seen, done, version)
         });
         let grids_on = grids.is_some();
 
@@ -378,9 +395,6 @@ impl Offscreen {
         let environment = sky_now.as_deref();
         if self.lit_state.sky.as_ref().map(|s| s.key) != environment.map(|e| e.key) {
             self.lit_state.sky = environment.and_then(|e| crate::lit::SkyMirror::of(&self.device, &self.queue, e));
-        }
-        if self.lit_state.rooms.as_ref().is_none_or(|(k, _)| *k != (scene_key, clip)) {
-            self.lit_state.rooms = Some(((scene_key, clip), crate::indoors::Indoors::of(scene, clip)));
         }
         let rooms = &self.lit_state.rooms.as_ref()?.1;
         if let Some((key, grids, _, version)) = &grids {

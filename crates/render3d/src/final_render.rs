@@ -377,7 +377,14 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             probe_view.as_ref(),
             (job.drawn.len(), job.slots.len()),
         );
-        frame.grids = grids;
+        // The exposure is metered on what is drawn: a room looked into from above is lit by the open sky.
+        frame.grids = grids.map(|grids| {
+            if grids.iter().all(|g| indoors.has(g.room)) {
+                grids
+            } else {
+                std::sync::Arc::new(grids.iter().filter(|g| indoors.has(g.room)).cloned().collect())
+            }
+        });
         // The frame's look (exposure, tone map, ambient) comes from the lighting, as in the pane.
         frame.lighting = job.lighting.clone();
         let opts = crate::offscreen::RenderOptions { lit: Some(&frame), ground: job.ground, style: job.style, inks: job.inks, ..Default::default() };

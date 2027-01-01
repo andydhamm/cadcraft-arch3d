@@ -946,6 +946,30 @@ fn a_room_without_any_light_keeps_the_flat_light_in_the_window() {
     }
 }
 
+/// A room looked into from above, its ceiling cut away, is lit by the open sky and not by its grid: the exposure is
+/// metered on what is drawn, so the picture and its exposure are those without grids.
+#[test]
+fn a_room_without_its_ceiling_is_metered_as_it_is_drawn() {
+    let whole = Arc::new(Scene3d::build(&lit_house()));
+    let cut = Arc::new(whole.with_meshes_of(|_, m| cadcraft_arch3d::probe::part_of(m) != "ceiling"));
+    assert!(cut.meshes.len() < whole.meshes.len());
+    let mut night = lighting();
+    (night.sun, night.meter_night) = (None, true);
+    night.environment = None;
+    for l in [lighting(), night] {
+        let shot = |l: &Lighting| {
+            let mut off = renderer().unwrap();
+            let eye = camera().eye();
+            let frame = off.lit_frame_with_probes(&cut, 1, [eye.x, eye.y, eye.z], l, true, Some(&whole));
+            off.render_with(&cut, 1, &camera(), &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ground: true, ..Default::default() });
+            off.last_frame_look().exposure
+        };
+        let mut flat = l.clone();
+        flat.look.bounce_light = false;
+        assert_eq!(shot(&l), shot(&flat));
+    }
+}
+
 /// A new scene key for the same content (a camera renamed, a note moved) solves
 /// nothing: the job's first step hashes the scene, finds the grids already there,
 /// and ends. The hash is worked out beside the window, once.
