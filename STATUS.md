@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2027-01-01 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2027-01-01 16:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 11 of 19 segments merged · 3 of 11 acceptance checks**
 
@@ -43,10 +43,10 @@ Updated 2027-01-01 16:00 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 53.2 h so far · expected done Jan 02 13:20–Jan 08 18:38 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 53.1 h so far · expected done Jan 03 05:43–Jan 15 10:07 UTC |
-| 35 | The edit toolbar | building | 0 / 11 | 39.9 h so far · expected done Jan 01 17:15–Feb 05 12:22 UTC |
-| 36 | The project browser and your own toolbars | building | 2 / 11 | 35.8 h so far · expected done Jan 02 14:24–Jan 05 06:06 UTC |
+| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 53.4 h so far · expected done Jan 02 19:41–Jan 14 02:52 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 53.4 h so far · expected done Jan 03 05:58–Jan 15 10:22 UTC |
+| 35 | The edit toolbar | building | 0 / 11 | 40.1 h so far · expected done Jan 01 17:30–Feb 05 12:37 UTC |
+| 36 | The project browser and your own toolbars | building | 2 / 11 | 36.1 h so far · expected done Jan 02 14:39–Jan 05 06:21 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
@@ -59,11 +59,11 @@ Updated 2027-01-01 16:00 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-11 merged, 4 merging, 3 queued, 1 gate, 1 replaced, 1 abandoned
+11 merged, 5 merging, 3 queued, 1 replaced, 1 abandoned
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p33-member-commands` | member, member.edit, member.delete, framing.reset | gate | qwen4-ws5 |
+| `p33-member-commands` | member, member.edit, member.delete, framing.reset | merging | qwen4-ws5 |
 | `p33-schedule-framing` | The framing table | merging | qwen4-ws1 |
 | `p33-ifc-pieces` | IFC piece by piece | merging | tturbo-mac |
 | `p33-pick-piece` | The piece under the pointer | merging | tturbo-mac |
@@ -100,8 +100,8 @@ Updated 2027-01-01 16:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2284 |
-| qwen4-mac2 | qwen4 | agent | 10 |
+| qwen4-mac2 | qwen4 | gate | 10 |
 | qwen4-ws1 | qwen4 | merging | 774 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | gate | 404 |
+| qwen4-ws5 | qwen4 | gate | 405 |
 | tturbo-mac | tturbo-ultraheretic | agent | 1851 |
