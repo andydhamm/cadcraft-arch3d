@@ -26,13 +26,12 @@ pub fn command(app: &mut CadApp, params: &Value) -> Result<Value, String> {
     Err("toolbars: not available yet".to_string())
 }
 
-/// `ui.inspect`'s `toolbars`: the toolbars that differ from the program's, in the order the places
-/// are. Empty while nothing differs.
+/// The five places a toolbar can live in, in the order they are shown.
+const PLACES: [&str; 5] = ["toolBar", "draftingTab", "homeDesignTab", "modelingTab", "editBar"];
+
+/// `ui.inspect`'s `toolbars`: each place with the number of the user's own toolbars it holds, in
+/// the order the places are. Nothing is stored yet, so every count is 0.
 pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
     let _ = (app, ctx);
-    Value::Array(vec![json!({"place": "toolBar", "own": 0})])
-        .as_array()
-        .filter(|places| !app.ui.toolbars != Bars::default())
-        .cloned()
-        .unwrap_or_default()
+    Value::Array(PLACES.iter().map(|place| json!({"place": place, "own": 0})).collect())
 }
