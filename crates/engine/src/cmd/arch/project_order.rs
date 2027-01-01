@@ -87,7 +87,7 @@ fn run_order(s: &mut Session, p: &Value) -> Result<Value> {
                 order_pins(&mut s.doc_mut()?.arch.project_pins, &item, Some(before));
                 return row_of(s, &item);
             }
-            check_place(&row, &target)?;
+            check_place(&item, &target)?;
         } else if pinned_item {
             order_pins(&mut s.doc_mut()?.arch.project_pins, &item, None);
             return row_of(s, &item);
@@ -161,7 +161,7 @@ fn is_pinned(d: &Drawing, item: &ProjectRef) -> bool {
 }
 
 fn check_place(item: &ProjectItem, before: &ProjectItem) -> Result<()> {
-    if item.group == ProjectGroup::Sheets && before.group == ProjectGroup::Sheets && item.item.kind != before.item.kind {
+    if item.item.kind == ProjectKind::Layout && before.item.kind == ProjectKind::Sheet {
         return Err(bad(ORDER, format!("`before`: sheets stand before layouts: {} cannot go before {}", item.item, before.item)));
     }
     if item.group != before.group {
@@ -176,16 +176,21 @@ fn check_place(item: &ProjectItem, before: &ProjectItem) -> Result<()> {
 fn order_pins(pins: &mut Vec<String>, item: &ProjectRef, before: Option<&ProjectRef>) {
     let pin = item.to_string();
     let before = before.map(ProjectRef::to_string);
-    let old = pins.iter().position(|p| *p == pin);
-    let target = before.as_ref().and_then(|b| pins.iter().position(|p| p == b));
-    if old.is_none() || (before.is_some() && target.is_none()) {
+    let Some(old) = pins.iter().position(|p| *p == pin) else {
         return;
-    }
-    let (old, target) = (old.unwrap(), target);
-    let now = match target {
-        Some(t) if t < old => t,
-        Some(t) if t > old => t - 1,
-        _ => old,
+    };
+    let now = match before {
+        Some(target) => {
+            let Some(target) = pins.iter().position(|p| p == target.as_str()) else {
+                return;
+            };
+            match target.cmp(&old) {
+                std::cmp::Ordering::Less => target,
+                std::cmp::Ordering::Greater => target - 1,
+                std::cmp::Ordering::Equal => return,
+            }
+        }
+        None => pins.len() - 1,
     };
     if now == old {
         return;
@@ -249,16 +254,17 @@ where
     let Some(old) = items.iter().position(|x| key(x) == item) else { return false };
     let new = match before {
         Some(target) if target != item => {
-            let at = items.iter().position(|x| key(x) == target);
-            let Some(at) = at else { return false };
-            items.remove(old);
+            let Some(at) = items.iter().position(|x| key(x) == target) else { return false };
+            if at == old {
+                return false;
+            }
             if at < old { at } else { at - 1 }
         }
-        Some(_) => return old == 0,
+        Some(_) => return false,
         None => {
-            let end = items.iter().enumerate().filter(|(_, x)| group(x) == group(&items[old])).map(|(i, _)| i + 1).next_back().unwrap_or(items.len());
-            items.remove(old);
-            if old < end { end } else { end - 1 }
+            let end =
+                items.iter().enumerate().filter(|(_, x)| group(x) == group(&items[old])).map(|(i, _)| i + 1).next_back().unwrap_or(items.len()) - 1;
+            end
         }
     };
     if new == old {
@@ -319,16 +325,15 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
             let Some(at) = places.iter().position(|i| d.layouts[*i].name == target) else {
                 return Err(bad(ORDER, format!("`before`: no layout `{target}`")));
             };
-            places.remove(old);
+            if at == old {
+                return Ok(());
+            }
             if at < old { at } else { at - 1 }
         }
         Some(_) => return Err(bad(ORDER, "`before`: layouts can stand before layouts only")),
-        None => {
-            let end = places.len();
-            places.remove(old);
-            if old < end { end } else { end - 1 }
-        }
+        None => places.len() - 1,
     };
+    places.remove(old);
     if new == old {
         return Ok(());
     }
@@ -348,9 +353,8 @@ fn order_layouts(s: &mut Session, item: &str, before: Option<&str>) -> Result<()
 }
 
 fn row_of(s: &Session, item: &ProjectRef) -> Result<Value> {
-    let d = s.doc()?;
-    let row = find_item(d, item)?;
-    Ok(project::row_of(d, &row))
+    let _row = find_item(s.doc()?, item)?;
+    Ok(project::row_of(s, item))
 }
 
 fn renamed(before: &Drawing, now: &Drawing, missing: &ProjectRef) -> Option<ProjectRef> {
@@ -494,9 +498,9 @@ mod tests {
                 ..Default::default()
             });
             let mut a = Layout::new("Layout1", 0);
-            a.tab_order = 5.0;
+            a.tab_order = 5;
             let mut b = Layout::new("Layout2", 0);
-            b.tab_order = 9.0;
+            b.tab_order = 9;
             d.layouts.push(a);
             d.layouts.push(b);
         }
@@ -504,8 +508,8 @@ mod tests {
         let d = s.doc().unwrap();
         let a = d.layouts.iter().find(|l| l.name == "Layout1").unwrap();
         let b = d.layouts.iter().find(|l| l.name == "Layout2").unwrap();
-        assert_eq!(a.tab_order, 5.0);
-        assert_eq!(b.tab_order, 9.0);
+        assert_eq!(a.tab_order, 5);
+        assert_eq!(b.tab_order, 9);
         assert_eq!(d.arch.sheets[0].name, "A1");
     }
 }
