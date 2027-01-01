@@ -67,7 +67,7 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             Ok(Seen { doc: Cow::Borrowed(d), space: Space::Paper(key.to_string()), window })
         }
         cadcraft_doc::arch::ProjectKind::Saved => {
-            let sv = d.arch.saved_views.iter().find(|sv| sv.name == key).ok_or_else(|| format!("no saved view `{key}`"))?;
+            let sv = d.arch.saved.iter().find(|sv| sv.name == key).ok_or_else(|| format!("no saved view `{key}`"))?;
             let window = Bounds2::new(
                 Vec2::new(sv.center[0] - sv.width / 2.0, sv.center[1] - sv.height / 2.0),
                 Vec2::new(sv.center[0] + sv.width / 2.0, sv.center[1] + sv.height / 2.0),
@@ -76,14 +76,6 @@ pub fn seen<'a>(d: &'a Drawing, item: &ProjectRef) -> Result<Seen<'a>, String> {
             Ok(Seen { doc: Cow::Borrowed(d), space: sv.space.clone(), window })
         }
         cadcraft_doc::arch::ProjectKind::Camera => Err("A camera has a picture of its own".into()),
-        cadcraft_doc::arch::ProjectKind::FramingPlan => {
-            let view = d.arch.plan_view(key).ok_or_else(|| format!("no plan view `{key}`"))?;
-            let mut doc = d.clone();
-            apply_plan_view(&mut doc, view);
-            let window = plan_frame(d, key, view.level);
-            check_window(&window)?;
-            Ok(Seen { doc: Cow::Owned(doc), space: Space::Model, window })
-        }
     }
 }
 
@@ -158,7 +150,7 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
     na.arch.active_camera = None;
     nb.arch.active_camera = None;
     match item.kind {
-        cadcraft_doc::arch::ProjectKind::Plan | cadcraft_doc::arch::ProjectKind::Level | cadcraft_doc::arch::ProjectKind::FramingPlan => {}
+        cadcraft_doc::arch::ProjectKind::Plan | cadcraft_doc::arch::ProjectKind::Level => {}
         _ => {
             na.arch.plan_level = None;
             nb.arch.plan_level = None;
@@ -176,10 +168,10 @@ fn drawings_same_for_item(a: &Drawing, b: &Drawing, item: &ProjectRef) -> bool {
     nb.header = b.header.clone();
     na.handseed = 0;
     nb.handseed = 0;
-    na.handle_floor = 0;
-    nb.handle_floor = 0;
-    na.passed_over = 0;
-    nb.passed_over = 0;
+    na.handle_floor = Default::default();
+    nb.handle_floor = Default::default();
+    na.passed_over = Vec::new();
+    nb.passed_over = Vec::new();
     na.active_layout = None;
     nb.active_layout = None;
     for v in &mut na.arch.plan_views {
@@ -206,7 +198,7 @@ mod tests {
     use cadcraft_doc::Wall;
 
     fn house() -> Drawing {
-        let mut d = Drawing::new();
+        let mut d = Drawing::blank_metric();
         let c = [Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 8.0), Vec2::new(0.0, 8.0)];
         for i in 0..4 {
             d.arch.push_wall(Wall { start: c[i], end: c[(i + 1) % 4], thickness: 0.2, height: 2.7, ..Wall::default() });
@@ -218,7 +210,7 @@ mod tests {
     #[test]
     fn a_plan_view_is_seen_with_its_own_layers() {
         let d = house();
-        let item = ProjectRef::Plan("Floor Plan".into());
+        let item = ProjectRef::parse("plan:Floor Plan").unwrap();
         let s = seen(&d, &item).expect("Floor Plan should be seen");
         assert_eq!(s.space, Space::Model);
         assert!(!s.window.is_empty());
@@ -234,7 +226,7 @@ mod tests {
         // Open different plan views in each.
         apply_plan_view(&mut d1, d1.arch.plan_view("Floor Plan").unwrap());
         apply_plan_view(&mut d2, d2.arch.plan_view("Reflected Ceiling").unwrap());
-        let item = ProjectRef::Plan("Floor Plan".into());
+        let item = ProjectRef::parse("plan:Floor Plan").unwrap();
         assert!(same_to_see(&d1, &d2, &item), "opening another view should not change the Floor Plan picture");
     }
 
@@ -245,17 +237,17 @@ mod tests {
         // Add a wall to d2.
         d2.arch.push_wall(Wall { start: Vec2::new(5.0, 0.0), end: Vec2::new(5.0, 8.0), thickness: 0.1, height: 2.7, ..Wall::default() });
         d2.touch_arch();
-        let plan_item = ProjectRef::Plan("Floor Plan".into());
+        let plan_item = ProjectRef::parse("plan:Floor Plan").unwrap();
         assert!(!same_to_see(&d1, &d2, &plan_item), "a new wall should change the plan picture");
         // A schedule of sheets should not change (no schedule exists, so both error the same).
-        let sched_item = ProjectRef::Schedule("sc0".into());
+        let sched_item = ProjectRef::parse("schedule:sc0").unwrap();
         assert!(same_to_see(&d1, &d2, &sched_item), "a new wall should not change a schedule picture");
     }
 
     #[test]
     fn an_empty_layout_says_so() {
         let d = house();
-        let item = ProjectRef::Layout("Model".into());
+        let item = ProjectRef::parse("layout:Model").unwrap();
         let result = seen(&d, &item);
         assert!(result.is_err(), "empty layout should error");
         assert_eq!(result.unwrap_err(), "This layout is empty");
@@ -264,8 +256,8 @@ mod tests {
     #[test]
     fn a_hostile_window_is_refused() {
         // A drawing with no walls: plan_frame returns an empty window.
-        let d = Drawing::new();
-        let item = ProjectRef::Plan("Floor Plan".into());
+        let d = Drawing::blank_metric();
+        let item = ProjectRef::parse("plan:Floor Plan").unwrap();
         let result = seen(&d, &item);
         assert!(result.is_err(), "empty drawing should error");
         assert_eq!(result.unwrap_err(), "There is nothing to show yet");
