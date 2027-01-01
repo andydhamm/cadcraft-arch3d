@@ -1614,3 +1614,28 @@ fn groups_that_cannot_be_worked_out_are_not_tried_for_ever() {
     let got = ends(&mut off, &scene, 1, &lighting(), Style::Shaded).expect("it never ends");
     assert!(got == drawn(&mut renderer().unwrap(), &scene, 1, &flat_lighting(), Style::Shaded), "not the flat light");
 }
+
+/// The switch turned off and back on while the grids are still on their way: the off frame is
+/// today's light to the pixel, and once the switch is back on the grids finish and the frame is
+/// the one a fresh renderer gives.
+#[test]
+fn the_switch_toggled_while_the_grids_are_on_their_way() {
+    let scene = Arc::new(Scene3d::build(&lit_house()));
+    let Some(mut off) = beside_with(FrameShare::default()) else { return };
+    let first = settle(&mut off, &scene, 7);
+    assert!(first.whole && off.grids_pending(), "the scene is whole, the grids are not there yet");
+    let flat = flat_lighting();
+    let off_frame = off.settle(&scene, (7, 7), true, &flat, MeterView::of(&camera(), SIZE, &flat));
+    assert!(off_frame.whole);
+    assert_eq!(drawn(&mut off, &off_frame.scene, off_frame.key, &flat, Style::Shaded), drawn(&mut renderer().unwrap(), &scene, 7, &flat, Style::Shaded),
+               "switched off mid-solve: today's light to the pixel");
+    let start = Instant::now();
+    loop {
+        let s = settle(&mut off, &scene, 7);
+        if off.grids_done() {
+            assert_eq!(drawn(&mut off, &s.scene, s.key, &lighting(), Style::Shaded), fresh(&scene), "switched back on: the grids finish as fresh");
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "the grids never arrive after switching back on");
+    }
+}
