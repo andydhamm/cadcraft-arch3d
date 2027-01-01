@@ -1,6 +1,7 @@
 //! Irradiance probes: the light that comes back from walls, floors and ceilings, worked out on a
-//! grid per room (phase 41, C1). Numbers only: the shaded picture still takes its flat room light
-//! until C2.
+//! grid per room (phase 41, C1). The shaded picture reads the same grids through
+//! [`pack_probe_texture`] (C2); [`probe_illuminance`] and the picture share [`solve_grids`], the
+//! one solver.
 //!
 //! One grid per room (a room with a sloping ceiling has several [`Space`]s, one grid covers them
 //! all): cells no larger than 0.8 m, one probe in the middle of each, at most 512 probes, the cells
@@ -24,7 +25,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
-use cadcraft_arch3d::light::direct_illuminance;
+use cadcraft_arch3d::light::{SceneLight, direct_illuminance, is_owned_by};
 use cadcraft_arch3d::pick::field::{Field, Trees};
 use cadcraft_arch3d::spaces::Space;
 use cadcraft_arch3d::{Scene3d, exits::Exit};
@@ -36,6 +37,8 @@ use crate::pathtrace::scene_gpu::{GpuMaterial, MAT_GLASS, MAT_NO_SHADOW, materia
 use crate::pathtrace::spec_albedo::spec_albedo_terms;
 use crate::pathtrace::{SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 
+/// How far short of a lamp a ray to it ends (metres), as the path tracer's to a strip of light.
+const LAMP_SHORT: f64 = 0.03;
 /// The largest cell of a probe grid, metres.
 const CELL: f64 = 0.8;
 /// The most probes in one room.
@@ -125,14 +128,7 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
             ..ProbeAnswer::default()
         };
     }
-    let Some(solver) = Solver::build(scene, lighting, options) else {
-        return ProbeAnswer {
-            in_room: true,
-            stats: ProbeStats { seconds: start.elapsed().as_secs_f64(), rooms: rooms.len(), threads, ..ProbeStats::default() },
-            ..ProbeAnswer::default()
-        };
-    };
-    let (grids, mut rays) = solver.run(threads);
+    let (grids, mut rays) = solve_grids(scene, lighting, options, threads);
     let Some(faces) =
         grids.iter().find(|g| g.spaces.iter().any(|s| s.holds(Vec2::new(point.x, point.y), point.z))).and_then(|g| g.interpolate(point))
     else {
@@ -168,7 +164,7 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
     }
     let n = normal * (1.0 / len);
     let mut rgb = weighted_faces(&faces, n);
-    let (direct, direct_rays) = solver.direct(point, n);
+    let (direct, direct_rays) = direct_light(scene, lighting, point, n);
     rays += direct_rays;
     for k in 0..3 {
         rgb[k] += direct[k];
@@ -186,6 +182,142 @@ pub fn probe_illuminance(scene: &Scene3d, lighting: &Lighting, point: Vec3, norm
         },
         ..ProbeAnswer::default()
     }
+}
+
+/// Solve every room's grid of `scene` under `lighting`, the finished faces of the last pass.
+/// The one solver: [`probe_illuminance`] and the shaded picture's texture both call it, so the
+/// numbers cannot drift apart. Empty when no room has a grid.
+pub fn solve_grids(scene: &Scene3d, lighting: &Lighting, options: &ProbeOptions, threads: usize) -> (Vec<RoomGrid>, u64) {
+    let Some(mut solver) = Solver::build(scene, lighting, options) else {
+        return (Vec::new(), 0);
+    };
+    if options.hit_light.is_none() {
+        let (patches, rays) = solver.patches();
+        solver.patches = patches;
+        let (grids, traced) = solver.run(threads);
+        return (grids, rays + traced);
+    }
+    solver.run(threads)
+}
+
+/// A hash of what of `scene` the grids depend on: the geometry, what every material sends back and lets
+/// through, the rooms, the exits and the lamps with all that says where they shine. The look, the camera and
+/// notes do not change it.
+pub fn scene_key(scene: &Scene3d) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for m in &scene.meshes {
+        (&m.material, m.object, m.positions.len(), m.indices.len()).hash(&mut h);
+        for p in &m.positions {
+            p.map(f32::to_bits).hash(&mut h);
+        }
+        m.indices.hash(&mut h);
+        if seen.insert(m.material.as_str()) {
+            format!("{:?}", material_for_scene(scene, &m.material)).hash(&mut h);
+        }
+    }
+    for s in &scene.spaces {
+        (s.room, s.low.to_bits(), s.ceiling.map(f64::to_bits), s.edges.len()).hash(&mut h);
+        for e in &s.edges {
+            e.map(f64::to_bits).hash(&mut h);
+        }
+    }
+    for e in &scene.exits {
+        [e.corner, e.along, e.up].map(|v| v.map(f64::to_bits)).hash(&mut h);
+    }
+    // All of a lamp: where it aims, its cone, its measured distribution.
+    for l in &scene.lights {
+        format!("{l:?}").hash(&mut h);
+    }
+    h.finish()
+}
+
+/// A hash of what of `lighting` the grids depend on.
+pub fn light_key(lighting: &Lighting) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for d in directionals(lighting) {
+        ([d.dir.x, d.dir.y, d.dir.z, d.lux].map(f64::to_bits), d.shadows).hash(&mut h);
+    }
+    (lighting.sun.is_some() && lighting.look.sky.on, lighting.environment.as_ref().map(|e| e.key)).hash(&mut h);
+    h.finish()
+}
+
+/// The direct light (sun, moon, lamps, shadows through glass) at `point` facing `normal`, with
+/// the ray count it cost. The solver's own `direct`, without solving any grid.
+pub fn direct_light(scene: &Scene3d, lighting: &Lighting, point: Vec3, normal: Vec3) -> ([f64; 3], u64) {
+    let options = ProbeOptions::default();
+    let solver = Solver::parts(scene, lighting, &options);
+    solver.direct(point, normal)
+}
+
+/// Width of the probe texture, texels. The grids' headers live in its first rows, so the
+/// `RoomsU` uniform (14,352 of the 16,384 bytes every adapter gives) does not grow.
+pub const PROBE_TEX_W: u32 = 1024;
+/// Rows the headers take: row 0 the grids, row 1 the space-to-grid map.
+pub const PROBE_HEADER_ROWS: u32 = 2;
+
+/// The solved grids as the lit shader reads them: an `Rgba32Float` 2D texture, `textureLoad`
+/// only (non-filterable). Row 0, texel 0: `[grid count, 1.0, width, first data row]`; then three
+/// texels per grid, in order: `[min.xyz, cell.x]`, `[cell.y, cell.z, counts.x, counts.y]`,
+/// `[counts.z, first texel x, first texel y, 0]`. Row 1, texel `x`: the grid of space `x`, or
+/// -1 when that space's room has no grid. From row 2, six texels per probe (one per face:
+/// `[r, g, b, 0]`, irradiance in lux), in probe order per grid. A probe that stands in no room holds what
+/// [`RoomGrid::fill`] gave it, so the shader blends any eight as [`RoomGrid::interpolate`] does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbeTexture {
+    pub width: u32,
+    pub height: u32,
+    /// RGBA texels, row-major.
+    pub data: Vec<[f32; 4]>,
+}
+
+impl ProbeTexture {
+    /// The empty texture: no grids, headers only.
+    fn empty() -> Self {
+        let mut data = vec![[0.0f32; 4]; (PROBE_TEX_W * PROBE_HEADER_ROWS) as usize];
+        data[0] = [0.0, 0.0, PROBE_TEX_W as f32, PROBE_HEADER_ROWS as f32];
+        ProbeTexture { width: PROBE_TEX_W, height: PROBE_HEADER_ROWS, data }
+    }
+}
+
+/// Pack `grids` for the frame whose spaces are `indoors` (the `RoomsU` of the same scene):
+/// only grids of rooms those spaces belong to, at most one per room, in first-seen order.
+pub fn pack_probe_texture(grids: &[RoomGrid], indoors: &crate::indoors::Indoors) -> ProbeTexture {
+    let mut kept: Vec<&RoomGrid> = Vec::new();
+    for grid in grids {
+        if grid.lit() && !kept.iter().any(|g| g.room == grid.room) && (0..128).any(|i| indoors.room_of(i) == Some(grid.room)) {
+            kept.push(grid);
+        }
+    }
+    if kept.is_empty() {
+        return ProbeTexture::empty();
+    }
+    let w = PROBE_TEX_W as usize;
+    let total: usize = kept.iter().map(|g| g.usable.len() * 6).sum();
+    let height = PROBE_HEADER_ROWS as usize + total.div_ceil(w);
+    let mut data = vec![[0.0f32; 4]; w * height];
+    data[0] = [kept.len() as f32, 1.0, PROBE_TEX_W as f32, PROBE_HEADER_ROWS as f32];
+    let mut offset = 0usize;
+    for (gi, grid) in kept.iter().enumerate() {
+        let at = 1 + gi * 3;
+        data[at] = [grid.min[0] as f32, grid.min[1] as f32, grid.min[2] as f32, grid.cell[0] as f32];
+        data[at + 1] = [grid.cell[1] as f32, grid.cell[2] as f32, grid.counts[0] as f32, grid.counts[1] as f32];
+        data[at + 2] = [grid.counts[2] as f32, (offset % w) as f32, (PROBE_HEADER_ROWS as usize + offset / w) as f32, 0.0];
+        for (pi, faces) in grid.faces.iter().enumerate() {
+            let base = PROBE_HEADER_ROWS as usize * w + (offset + pi * 6);
+            for (face, [r, g, b]) in faces.iter().enumerate() {
+                data[base + face] = [*r as f32, *g as f32, *b as f32, 0.0];
+            }
+        }
+        offset += grid.usable.len() * 6;
+    }
+    // Row 1: space index -> grid index, or -1.
+    for i in 0..128 {
+        data[w + i] = [indoors.room_of(i).and_then(|room| kept.iter().position(|g| g.room == room)).map_or(-1.0, |gi| gi as f32), 0.0, 0.0, 0.0];
+    }
+    ProbeTexture { width: PROBE_TEX_W, height: height as u32, data }
 }
 
 fn luminance(c: [f64; 3]) -> f64 {
@@ -227,9 +359,11 @@ fn sky_gradient(d: Vec3) -> [f64; 3] {
 
 /// The radiance of the sky along unit `d`: the environment's when there is one, else the
 /// gradient when the path tracer would draw it (a sun is present and the sky is on), else black.
-fn sky_radiance(lighting: &Lighting, d: Vec3) -> [f64; 3] {
+/// `env_ok` is the environment's `is_valid()` worked out once by the solver: `radiance` would
+/// rescan every texel on each of the thousands of calls a probe makes.
+fn sky_radiance(lighting: &Lighting, d: Vec3, env_ok: bool) -> [f64; 3] {
     if let Some(environment) = &lighting.environment {
-        return environment.radiance([d.x as f32, d.y as f32, d.z as f32]).map(f64::from);
+        return if env_ok { environment.radiance_unchecked([d.x as f32, d.y as f32, d.z as f32]).map(f64::from) } else { [0.0; 3] };
     }
     if lighting.sun.is_some() && lighting.look.sky.on { sky_gradient(d) } else { [0.0; 3] }
 }
@@ -255,18 +389,26 @@ fn glass_face(m: &GpuMaterial, c: f64) -> [f64; 3] {
 }
 
 /// A room's grid: its box, its cells, which probes are usable, and the light of the last pass.
+/// Public because the shaded picture packs the solved grids into a texture (see
+/// [`pack_probe_texture`]) and reads them back with [`RoomGrid::interpolate`].
 #[derive(Clone, Debug)]
-struct RoomGrid {
-    room: ArchId,
-    min: [f64; 3],
-    cell: [f64; 3],
-    counts: [usize; 3],
-    usable: Vec<bool>,
-    exits: Vec<OwnedExit>,
+pub struct RoomGrid {
+    /// The room this grid covers.
+    pub room: ArchId,
+    /// The box's first corner.
+    pub min: [f64; 3],
+    /// Cell size, metres.
+    pub cell: [f64; 3],
+    /// Cell counts per axis.
+    pub counts: [usize; 3],
+    /// Which probes stand in the room, and not inside a piece of furniture. The others have no light of their
+    /// own ([`RoomGrid::fill`]).
+    pub usable: Vec<bool>,
+    pub(crate) exits: Vec<OwnedExit>,
     /// The spaces of this room.
-    spaces: Vec<Space>,
+    pub spaces: Vec<Space>,
     /// Per probe, the six faces, RGB irradiance in lux.
-    faces: Vec<[[f64; 3]; 6]>,
+    pub faces: Vec<[[f64; 3]; 6]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -275,8 +417,29 @@ struct OwnedExit {
     outward: Vec3,
 }
 
+impl OwnedExit {
+    /// The place `u` along it and `v` up it, each 0 to 1.
+    fn at(&self, [u, v]: [f64; 2]) -> Vec3 {
+        let Exit { corner, along, up } = self.exit;
+        let [x, y, z] = [0, 1, 2].map(|k| corner[k] + along[k] * u + up[k] * v);
+        Vec3::new(x, y, z)
+    }
+}
+
+/// A piece of floor or wall in the sun that falls in through an exit.
+#[derive(Clone, Copy, Debug)]
+struct Patch {
+    point: Vec3,
+    normal: Vec3,
+    /// What it sends back straight up, in candela.
+    sent: [f64; 3],
+    /// Its area over pi: near it it is a disc and no point.
+    spread: f64,
+}
+
 impl RoomGrid {
-    fn centre(&self, index: usize) -> Vec3 {
+    /// The centre of probe `index`.
+    pub fn centre(&self, index: usize) -> Vec3 {
         let (k, j, i) = (index % self.counts[2], index / self.counts[2] % self.counts[1], index / (self.counts[1] * self.counts[2]));
         Vec3::new(
             self.min[0] + (i as f64 + 0.5) * self.cell[0],
@@ -287,46 +450,84 @@ impl RoomGrid {
 
     /// The faces at `p`, trilinearly between the eight probe centres around it. Past the outer
     /// centres the trend of the two nearest centres continues (a wall hit reads less than the
-    /// row beside it, not the row itself), never below zero.
-    fn interpolate(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
+    /// row beside it, not the row itself), bent as [`eased`] has it.
+    pub fn interpolate(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
+        if !self.lit() {
+            return None;
+        }
         let pairs: [(usize, usize, f64, f64); 3] = [0, 1, 2].map(|k| {
             let u = ([p.x, p.y, p.z][k] - self.min[k]) / self.cell[k] - 0.5;
             axis_pair(self.counts[k], u)
         });
-        // The trend needs all eight: with one missing (a sloping ceiling, a corner) the weights left can
-        // sum to next to nothing, and what they are divided by then blows the light up.
-        let whole = (0..8usize).all(|n| {
-            let [i, j, k] = [axis_index(pairs[0], n & 1), axis_index(pairs[1], n >> 1 & 1), axis_index(pairs[2], n >> 2)];
-            self.usable.get((i * self.counts[1] + j) * self.counts[2] + k).copied().unwrap_or(false)
-        });
-        let pairs = if whole { pairs } else { pairs.map(|(i, j, a, b)| (i, j, a.clamp(0.0, 1.0), b.clamp(0.0, 1.0))) };
-        let mut faces = [[0.0; 3]; 6];
-        let mut weight_sum = 0.0;
-        for a in 0..2 {
-            for b in 0..2 {
-                for c in 0..2 {
-                    let [i, j, k] = [axis_index(pairs[0], a), axis_index(pairs[1], b), axis_index(pairs[2], c)];
-                    let index = (i * self.counts[1] + j) * self.counts[2] + k;
-                    if !self.usable.get(index).copied().unwrap_or(false) {
-                        continue;
-                    }
-                    let w = axis_weight(pairs[0], a) * axis_weight(pairs[1], b) * axis_weight(pairs[2], c);
-                    weight_sum += w;
-                    if let Some(probe_faces) = self.faces.get(index) {
-                        for face in 0..6 {
-                            for ch in 0..3 {
-                                faces[face][ch] += w * probe_faces[face][ch];
-                            }
-                        }
-                    }
+        // The light on the trend, and at the nearest place between the probes.
+        let (mut faces, mut near) = ([[0.0; 3]; 6], [[0.0; 3]; 6]);
+        for n in 0..8usize {
+            let [a, b, c] = [n & 1, n >> 1 & 1, n >> 2];
+            let index = (axis_index(pairs[0], a) * self.counts[1] + axis_index(pairs[1], b)) * self.counts[2] + axis_index(pairs[2], c);
+            let weights = [axis_weight(pairs[0], a), axis_weight(pairs[1], b), axis_weight(pairs[2], c)];
+            let (w, within) = (weights.iter().product::<f64>(), weights.iter().map(|w| w.clamp(0.0, 1.0)).product::<f64>());
+            for (face, probe) in self.faces.get(index)?.iter().enumerate() {
+                for (k, p) in probe.iter().enumerate() {
+                    faces[face][k] += w * p;
+                    near[face][k] += within * p;
                 }
             }
         }
-        if weight_sum > 1e-9 {
-            return Some(faces.map(|f| f.map(|v| (v / weight_sum).max(0.0))));
+        for (out, near) in faces.iter_mut().flatten().zip(near.iter().flatten()) {
+            *out = eased(*out, *near);
         }
-        // No usable neighbour: the nearest usable probe of this room, or none.
-        self.nearest_usable(p)
+        Some(faces)
+    }
+
+    /// Whether any of its probes stands in the room.
+    fn lit(&self) -> bool {
+        self.usable.contains(&true)
+    }
+
+    /// The probes up to one cell away on every axis from probe `index`, with their distances in metres.
+    fn around(&self, index: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let [_, ny, nz] = self.counts;
+        let at = [index / (ny * nz), index / nz % ny, index % nz];
+        (0..27usize).filter(|n| *n != 13).filter_map(move |n| {
+            let by = [n / 9, n / 3 % 3, n % 3];
+            let to = [0, 1, 2].map(|k| (at[k] + by[k]).checked_sub(1).filter(|v| *v < self.counts[k]));
+            let [Some(i), Some(j), Some(k)] = to else { return None };
+            let far = (0..3).map(|k| if by[k] == 1 { 0.0 } else { self.cell[k] * self.cell[k] }).sum::<f64>();
+            Some(((i * ny + j) * nz + k, far.sqrt()))
+        })
+    }
+
+    /// Give the probes that stand in no room (above a sloping ceiling, in a cupboard, past the corner of an L)
+    /// the mean light of those around them, the near ones counting more, from the room outward. Every eight can
+    /// then be blended alike: leaving some out made a step in the light along the border of a cell.
+    fn fill(&mut self) {
+        if !self.lit() {
+            return;
+        }
+        let mut known = self.usable.clone();
+        while known.contains(&false) {
+            let mut found = Vec::new();
+            for index in (0..known.len()).filter(|i| !known[*i]) {
+                let (mut sum, mut weight) = ([[0.0; 3]; 6], 0.0);
+                for (other, far) in self.around(index).filter(|(o, _)| known[*o]) {
+                    weight += 1.0 / far;
+                    for (out, probe) in sum.iter_mut().zip(&self.faces[other]) {
+                        for (v, p) in out.iter_mut().zip(probe) {
+                            *v += p / far;
+                        }
+                    }
+                }
+                if weight > 0.0 {
+                    found.push((index, sum.map(|f| f.map(|v| v / weight))));
+                }
+            }
+            if found.is_empty() {
+                return;
+            }
+            for (index, faces) in found {
+                (self.faces[index], known[index]) = (faces, true);
+            }
+        }
     }
 
     /// Whether `next`, the pass after this one, brings nothing worth another.
@@ -336,19 +537,14 @@ impl RoomGrid {
         let brightest = b.iter().copied().fold(0.0, f64::max);
         a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= SETTLED * brightest)
     }
+}
 
-    fn nearest_usable(&self, p: Vec3) -> Option<[[f64; 3]; 6]> {
-        let mut best: Option<(f64, usize)> = None;
-        for (i, usable) in self.usable.iter().enumerate() {
-            if *usable {
-                let d = (self.centre(i) - p).len();
-                if best.is_none_or(|(bd, _)| d < bd) {
-                    best = Some((d, i));
-                }
-            }
-        }
-        best.and_then(|(_, i)| self.faces.get(i).copied())
-    }
+/// The light where the trend of the two outermost probes says `trend` and the last of them has `near`. Light falls off
+/// by a share of itself and not by steps of one size: the straight line comes to nothing soon beside a patch of sun.
+/// This starts along it and then bends, to no less than nothing and no more than twice `near`.
+fn eased(trend: f64, near: f64) -> f64 {
+    let by = trend - near;
+    near + near * by / (near + by.abs()).max(1e-20)
 }
 
 /// The two centres an axis's coordinate `u` (0 at the first centre) blends between, with their
@@ -381,7 +577,8 @@ fn axis_weight(pair: (usize, usize, f64, f64), a: usize) -> f64 {
 }
 
 /// The light of a face-weighted normal: the faces it looks at, weighted by squared components.
-fn weighted_faces(faces: &[[f64; 3]; 6], n: Vec3) -> [f64; 3] {
+/// The shader's `grid_light` is this, over the faces [`RoomGrid::interpolate`] gives.
+pub fn weighted_faces(faces: &[[f64; 3]; 6], n: Vec3) -> [f64; 3] {
     let mut out = [0.0; 3];
     for (axis, face) in [(0usize, 0usize), (0, 1), (1, 2), (1, 3), (2, 4), (2, 5)] {
         let c = [n.x, n.y, n.z][axis];
@@ -575,6 +772,8 @@ enum RasterLight {
 struct ProbeTrace {
     sphere: Vec<(Vec3, HitRecord)>,
     raster: Vec<(Vec3, f64, RasterLight)>,
+    /// What the patches of sun send each face.
+    sun: [[f64; 3]; 6],
 }
 
 struct Solver<'a> {
@@ -590,9 +789,44 @@ struct Solver<'a> {
     directionals: Vec<Directional>,
     /// Per fixture light of `scene.lights`: its RGB per lux (colour over its luminance) and its place.
     lamps: Vec<([f64; 3], Vec3)>,
+    /// The exits of all rooms.
+    exits: Vec<OwnedExit>,
+    /// Where the sun falls in through them.
+    patches: Vec<Patch>,
+    /// Whether the lighting's environment is valid, worked out once (see [`sky_radiance`]).
+    env_ok: bool,
 }
 
 impl<'a> Solver<'a> {
+    /// The solver without its grids: field, materials, directionals and lamps. [`build`] adds
+    /// the grids and their exits; [`direct_light`] uses this alone.
+    fn parts(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Solver<'a> {
+        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect();
+        Solver {
+            scene,
+            reflectance: reflectances(&materials),
+            field: Trees::default().over(scene, &Copies::of(scene, WORTH_SHARING)),
+            materials,
+            lighting,
+            options,
+            grids: Vec::new(),
+            exits: Vec::new(),
+            patches: Vec::new(),
+            directions: sphere_directions(),
+            directionals: directionals(lighting),
+            lamps: scene
+                .lights
+                .iter()
+                .map(|light| {
+                    let lum = luminance(light.color);
+                    let tint = if lum.is_finite() && lum > 0.0 { light.color.map(|c| c / lum) } else { [0.0; 3] };
+                    (tint, light.position)
+                })
+                .collect(),
+            env_ok: lighting.environment.as_deref().is_none_or(|e| e.is_valid()),
+        }
+    }
+
     fn build(scene: &'a Scene3d, lighting: &'a Lighting, options: &'a ProbeOptions) -> Option<Solver<'a>> {
         let mut grids: Vec<RoomGrid> = Vec::new();
         for room in room_ids(scene) {
@@ -605,27 +839,8 @@ impl<'a> Solver<'a> {
         if grids.is_empty() {
             return None;
         }
-        let materials: Vec<GpuMaterial> = scene.meshes.iter().map(|m| material_for_scene(scene, &m.material)).collect();
-        let mut solver = Solver {
-            scene,
-            reflectance: reflectances(&materials),
-            field: Trees::default().over(scene, &Copies::of(scene, WORTH_SHARING)),
-            materials,
-            lighting,
-            options,
-            grids,
-            directions: sphere_directions(),
-            directionals: directionals(lighting),
-            lamps: scene
-                .lights
-                .iter()
-                .map(|light| {
-                    let lum = luminance(light.color);
-                    let tint = if lum.is_finite() && lum > 0.0 { light.color.map(|c| c / lum) } else { [0.0; 3] };
-                    (tint, light.position)
-                })
-                .collect(),
-        };
+        let mut solver = Self::parts(scene, lighting, options);
+        solver.grids = grids;
         for exit in &scene.exits {
             if !exit.corner.iter().chain(&exit.along).chain(&exit.up).all(|v| v.is_finite()) {
                 continue;
@@ -652,7 +867,49 @@ impl<'a> Solver<'a> {
                 }
             }
         }
+        for g in 0..solver.grids.len() {
+            let shut = solver.shut_in(&solver.grids[g]);
+            for i in shut {
+                solver.grids[g].usable[i] = false;
+            }
+        }
+        solver.exits = solver.grids.iter().flat_map(|g| &g.exits).copied().collect();
         Some(solver)
+    }
+
+    /// The probes of `grid` that are shut in, in a cupboard or a refrigerator: it is dark there, and a probe there
+    /// would darken the faces of the thing it stands in. Of the groups of probes that see one another, step by
+    /// step, the largest is the room; another one counts as room too where it sees an exit or a lamp.
+    fn shut_in(&self, grid: &RoomGrid) -> Vec<usize> {
+        let sees = |a: Vec3, b: Vec3| self.clear(a, b).0 != [0.0; 3];
+        let shines = |from: Vec3, (lamp, (_, p)): (&SceneLight, &([f64; 3], Vec3))| self.shines(from, lamp, *p).0 != [0.0; 3];
+        let mut left: Vec<bool> = grid.usable.clone();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for start in 0..left.len() {
+            if !std::mem::take(&mut left[start]) {
+                continue;
+            }
+            let (mut group, mut next) = (vec![start], 0);
+            while let Some(&at) = group.get(next) {
+                next += 1;
+                for (other, _) in grid.around(at) {
+                    if left[other] && sees(grid.centre(at), grid.centre(other)) {
+                        left[other] = false;
+                        group.push(other);
+                    }
+                }
+            }
+            groups.push(group);
+        }
+        let Some(room) = (0..groups.len()).rev().max_by_key(|g| groups[*g].len()) else { return Vec::new() };
+        let lit = |i: &usize| {
+            let from = grid.centre(*i);
+            let inside = |p: &Vec3| grid.spaces.iter().any(|s| s.holds(Vec2::new(p.x, p.y), p.z));
+            grid.exits.iter().any(|e| sees(from, e.at([0.5; 2])))
+                || self.scene.lights.iter().zip(&self.lamps).any(|l| inside(&l.1.1) && shines(from, l))
+        };
+        groups.swap_remove(room);
+        groups.into_iter().filter(|g| !g.iter().any(lit)).flatten().collect()
     }
 
     fn room_at(&self, p: Vec3) -> Option<usize> {
@@ -765,7 +1022,8 @@ impl<'a> Solver<'a> {
             };
             let (direct, albedo) = match self.options.hit_light {
                 Some(hook) => hook(albedo),
-                None => (self.direct(hit.point, normal).0, self.reflectance.get(hit.mesh).copied().unwrap_or([0.0; 3])),
+                // What falls in through an exit is a patch of its own.
+                None => (self.direct_but(hit.point, normal, &self.exits).0, self.reflectance.get(hit.mesh).copied().unwrap_or([0.0; 3])),
             };
             let open_sky = if room.is_none() { self.open_sky(normal) } else { [0.0; 3] };
             return (Traced::Hit(HitRecord { point: hit.point, normal, albedo, room, weight, direct, open_sky }), count);
@@ -775,6 +1033,19 @@ impl<'a> Solver<'a> {
     /// Whether `from` to `toward` is open: glass lets a share through, an opaque hit blocks.
     /// Returns the share and the number of rays cast.
     fn clear(&self, from: Vec3, toward: Vec3) -> ([f64; 3], u64) {
+        self.clear_to(from, toward, None)
+    }
+
+    /// Whether the light of `lamp` at `position` reaches `from`, as [`clear`](Self::clear) has it. The ray ends short
+    /// of the lamp: one set in a ceiling lies level with the face of the slab above. The lamp's own model, its
+    /// shade, lets it pass.
+    fn shines(&self, from: Vec3, lamp: &SceneLight, position: Vec3) -> ([f64; 3], u64) {
+        let way = position - from;
+        let share = (1.0 - LAMP_SHORT / way.len()).max(0.0);
+        self.clear_to(from, from + way * share, lamp.owner)
+    }
+
+    fn clear_to(&self, from: Vec3, toward: Vec3, own: Option<ArchId>) -> ([f64; 3], u64) {
         let d = toward - from;
         let dist = d.len();
         if !(dist > 0.0) || !dist.is_finite() {
@@ -790,7 +1061,8 @@ impl<'a> Solver<'a> {
             count += 1;
             let Some(hit) = self.field.ray_hit(from, dir, remaining) else { return (weight, count) };
             let Some(mat) = self.materials.get(hit.mesh) else { return (weight, count) };
-            if mat.flags & MAT_NO_SHADOW != 0 {
+            let own = own.is_some_and(|o| self.scene.meshes.get(hit.mesh).is_some_and(|m| is_owned_by(m, o)));
+            if mat.flags & MAT_NO_SHADOW != 0 || own {
                 from = hit.point + dir * OFFSET;
                 remaining = (remaining - hit.distance - OFFSET).max(0.0);
                 if remaining <= 0.0 {
@@ -819,11 +1091,16 @@ impl<'a> Solver<'a> {
     /// The direct light falling on `point` facing `normal`: sun, moon and lamps, with shadows
     /// through glass. Returns the light and the number of shadow rays cast.
     fn direct(&self, point: Vec3, normal: Vec3) -> ([f64; 3], u64) {
+        self.direct_but(point, normal, &[])
+    }
+
+    /// As [`direct`](Self::direct), without the sun and the moon where they come in through one of `exits`.
+    fn direct_but(&self, point: Vec3, normal: Vec3, exits: &[OwnedExit]) -> ([f64; 3], u64) {
         let mut out = [0.0; 3];
         let mut rays = 0u64;
         for light in &self.directionals {
             let cos = normal.dot(light.dir).max(0.0);
-            if cos <= 0.0 || !light.lux.is_finite() || light.lux <= 0.0 {
+            if cos <= 0.0 || !light.lux.is_finite() || light.lux <= 0.0 || light.shadows && Self::through_exit(point, light.dir, exits) {
                 continue;
             }
             let share = if light.shadows {
@@ -842,10 +1119,43 @@ impl<'a> Solver<'a> {
             if !(lux > 0.0) || !lux.is_finite() {
                 continue;
             }
-            let (share, counted) = self.clear(point + normal * OFFSET, *position);
+            let (share, counted) = self.shines(point + normal * OFFSET, light, *position);
             rays += counted;
             for k in 0..3 {
                 out[k] += lux * share[k] * tint[k];
+            }
+        }
+        (out, rays)
+    }
+
+    /// Where the sun and the moon fall in through the exits. A patch of sun is small and bright: of a probe's
+    /// directions one or none meets it, so it is sought from the window, and lights the probes like a lamp.
+    fn patches(&self) -> (Vec<Patch>, u64) {
+        let (mut out, mut rays) = (Vec::new(), 0u64);
+        for light in self.directionals.iter().filter(|l| l.shadows && l.lux.is_finite() && l.lux > 0.0) {
+            for owned in &self.exits {
+                let across = light.dir.dot(owned.outward);
+                if !(across > 0.0) {
+                    continue;
+                }
+                let area = len3(owned.exit.along) * len3(owned.exit.up) / (RASTER * RASTER) as f64;
+                for n in 0..RASTER * RASTER {
+                    let q = owned.at(raster_place(n / RASTER, n % RASTER));
+                    let (outside, counted) = self.clear(q, q + light.dir * 1e6);
+                    rays += counted;
+                    if outside == [0.0; 3] {
+                        continue;
+                    }
+                    let (traced, counted) = self.trace(q, -light.dir, 1e6);
+                    rays += counted;
+                    let Traced::Hit(hit) = traced else { continue };
+                    let cos = hit.normal.dot(light.dir);
+                    if !(cos > 0.0) {
+                        continue;
+                    }
+                    let sent = [0, 1, 2].map(|k| light.lux * area * across * outside[k] * hit.weight[k] * hit.albedo[k] / std::f64::consts::PI);
+                    out.push(Patch { point: hit.point, normal: hit.normal, sent, spread: area * across / cos / std::f64::consts::PI });
+                }
             }
         }
         (out, rays)
@@ -860,7 +1170,7 @@ impl<'a> Solver<'a> {
             if c <= 0.0 {
                 continue;
             }
-            let radiance = sky_radiance(self.lighting, d);
+            let radiance = sky_radiance(self.lighting, d, self.env_ok);
             for k in 0..3 {
                 out[k] += radiance[k] * c * 4.0 * std::f64::consts::PI / DIRECTIONS as f64;
             }
@@ -901,7 +1211,7 @@ impl<'a> Solver<'a> {
     /// Trace one probe once: its 512 directions, less those through its room's exits, and its
     /// exits' rasters. The passes read these.
     fn trace_probe(&self, grid_index: usize, probe: Vec3) -> (ProbeTrace, u64) {
-        let mut trace = ProbeTrace { sphere: Vec::new(), raster: Vec::new() };
+        let mut trace = ProbeTrace { sphere: Vec::new(), raster: Vec::new(), sun: [[0.0; 3]; 6] };
         let mut rays = 0u64;
         let Some(grid) = self.grids.get(grid_index) else { return (trace, rays) };
         for &d in &self.directions {
@@ -914,14 +1224,28 @@ impl<'a> Solver<'a> {
                 trace.sphere.push((d, hit));
             }
         }
+        for patch in &self.patches {
+            let to = patch.point - probe;
+            let far = to.dot(to);
+            let dir = to * (1.0 / far.sqrt().max(OFFSET));
+            let cos = -dir.dot(patch.normal);
+            if !(cos > 0.0) {
+                continue;
+            }
+            let (share, counted) = self.clear(probe, patch.point + patch.normal * (10.0 * OFFSET));
+            rays += counted;
+            for (face, axis) in trace.sun.iter_mut().zip(AXES) {
+                let falls = cos * dir.dot(axis).max(0.0) / (far + patch.spread);
+                for k in 0..3 {
+                    face[k] += patch.sent[k] * share[k] * falls;
+                }
+            }
+        }
         for owned in &grid.exits {
             let area = len3(owned.exit.along) * len3(owned.exit.up) / (RASTER as f64 * RASTER as f64);
             for i in 0..RASTER {
                 for j in 0..RASTER {
-                    let [u, v] = raster_place(i, j);
-                    let Exit { corner, along, up } = owned.exit;
-                    let [x, y, z] = [0, 1, 2].map(|k| corner[k] + along[k] * u + up[k] * v);
-                    let q = Vec3::new(x, y, z);
+                    let q = owned.at(raster_place(i, j));
                     let to = q - probe;
                     let dist = to.len();
                     if !(dist > 0.0) || !dist.is_finite() {
@@ -936,7 +1260,7 @@ impl<'a> Solver<'a> {
                     rays += counted;
                     match traced {
                         Traced::Escape { weight } => {
-                            let radiance = sky_radiance(self.lighting, dir);
+                            let radiance = sky_radiance(self.lighting, dir, self.env_ok);
                             trace.raster.push((
                                 dir,
                                 solid,
@@ -980,7 +1304,7 @@ impl<'a> Solver<'a> {
 
     /// One probe's faces from its stored trace, reading only `prev` (none for pass 0).
     fn faces_from_trace(&self, trace: &ProbeTrace, prev: Option<&[RoomGrid]>) -> [[f64; 3]; 6] {
-        let mut faces = [[0.0; 3]; 6];
+        let mut faces = trace.sun;
         for (d, hit) in &trace.sphere {
             let light = radiance_of_hit(hit.albedo, self.hit_irradiance(hit, prev));
             for (face, axis) in AXES.iter().enumerate() {
@@ -1049,6 +1373,7 @@ impl<'a> Solver<'a> {
                 }
             }
         }
+        next.iter_mut().for_each(RoomGrid::fill);
         next
     }
 
@@ -1261,13 +1586,15 @@ mod tests {
             faces: (0..9).map(|i| [[1.0 + i as f64; 3]; 6]).collect(),
         };
         // The topmost probe of the second column is above a sloping ceiling. The values run 1 to 9, and to
-        // 10.9 where the trend goes on past the last corner.
+        // 10.9 where the trend goes on past the last corner, a little more beside one that is filled in.
         grid.usable[5] = false;
+        grid.faces[5] = [[0.0; 3]; 6];
+        grid.fill();
         for n in 0..=300 {
             for z in [2.2, 2.6, 2.9] {
                 let p = Vec3::new(f64::from(n) * 0.01, 0.5, z);
                 let got = grid.interpolate(p).unwrap()[0][0];
-                assert!((1.0..=11.0).contains(&got), "{p:?}: {got}");
+                assert!((1.0..=11.5).contains(&got), "{p:?}: {got}");
             }
         }
     }
@@ -1353,10 +1680,246 @@ mod tests {
         assert!((grid.counts[0] as f64) * grid.cell[0] <= 200.0);
     }
 
+    /// A room without a window under the sun: one grid, no light in it or in its texture.
+    #[test]
+    fn a_closed_room_has_no_light() {
+        use cadcraft_doc::arch::{ArchModel, Level, Room, Wall};
+        let mut m = ArchModel::default();
+        let c = [(-0.1, -0.1), (4.1, -0.1), (4.1, 4.1), (-0.1, 4.1)];
+        for k in 0..4 {
+            let mut w = Wall::new(Vec2::new(c[k].0, c[k].1), Vec2::new(c[(k + 1) % 4].0, c[(k + 1) % 4].1), 0.2);
+            w.height = 2.4;
+            m.push_wall(w);
+        }
+        m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        m.rooms = cadcraft_arch::room::detect_rooms(&m);
+        let scene = Scene3d::build(&m);
+        let mut lighting = Lighting {
+            sun: Some(crate::light::Light::from_sun(
+                &crate::light::Sun { dir: [0.0, -0.5, 0.866], ..crate::light::Sun::default() },
+                crate::light::Light::DEFAULT.ambient,
+            )),
+            ..Lighting::default()
+        };
+        lighting.look.sun.shadows = true;
+        let (grids, _) = solve_grids(&scene, &lighting, &ProbeOptions { threads: 1, ..ProbeOptions::default() }, 1);
+        assert_eq!(grids.len(), 1, "one room, one grid");
+        assert!(grids[0].faces.iter().all(|p| p.iter().all(|f| f.iter().all(|v| *v == 0.0))), "a closed room has no light");
+        let indoors = crate::indoors::Indoors::of(&scene, None);
+        assert_eq!(indoors.room_of(0), Some(ArchId(0)));
+        let tex = pack_probe_texture(&grids, &indoors);
+        assert_eq!(tex.data[0][0], 1.0);
+        assert!(tex.data[2 * PROBE_TEX_W as usize..].iter().all(|t| *t == [0.0; 4]));
+    }
+
     /// A point in no room says so.
     #[test]
     fn outside_a_room_says_so() {
         let answer = probe_illuminance(&Scene3d::default(), &Lighting::default(), Vec3::new(1.0, 1.0, 1.0), Vec3::Z, &ProbeOptions::default());
         assert!(!answer.in_room && answer.rgb.is_none() && answer.lux == 0.0);
+    }
+
+    /// What the shader itself reads from the packed `texture` at places in the rooms `indoors`: for each (number of the
+    /// space, place, unit normal) its light in lux.
+    fn by_the_shader(gpu: &crate::pathtrace::ComputeGpu, texture: &ProbeTexture, asked: &[(usize, Vec3, Vec3)]) -> Vec<[f32; 3]> {
+        let source = format!(
+            "@group(0) @binding(0) var probe_tex: texture_2d<f32>;
+            @group(0) @binding(1) var<storage, read> asked: array<vec4<f32>>;
+            @group(0) @binding(2) var<storage, read_write> told: array<vec4<f32>>;
+            {}
+            @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+                let at = asked[2u * id.x];
+                let grid = probe_grid(i32(at.w));
+                told[id.x] = vec4<f32>(grid_light(grid, at.xyz, asked[2u * id.x + 1u].xyz), f32(grid.first));
+            }}",
+            crate::lit::PROBE_GRID_WGSL
+        );
+        let (device, queue) = (&gpu.device, &gpu.queue);
+        let module = crate::shader_registry::of_a_test(device, source);
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let words = asked.iter().flat_map(|(space, p, n)| [p.x, p.y, p.z, *space as f64, n.x, n.y, n.z, 0.0]);
+        let bytes: Vec<u8> = words.flat_map(|v| (v as f32).to_le_bytes()).collect();
+        let size = asked.len() as u64 * 16;
+        let buffer = |size, usage| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage, mapped_at_creation: false });
+        let places = buffer(size * 2, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST);
+        queue.write_buffer(&places, 0, &bytes);
+        let told = buffer(size, wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC);
+        let read = buffer(size, wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST);
+        let view = crate::lit::upload_probe_texture(device, queue, texture).create_view(&Default::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: places.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: told.as_entire_binding() },
+            ],
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(asked.len() as u32, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&told, 0, &read, 0, size);
+        queue.submit([encoder.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("mapped"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("done");
+        let bytes = read.slice(..).get_mapped_range().expect("mapped").to_vec();
+        let words: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        words
+            .chunks_exact(4)
+            .map(|v| {
+                assert!(v[3] >= 0.0, "a space without a grid");
+                [v[0], v[1], v[2]]
+            })
+            .collect()
+    }
+
+    /// The shader reads what [`RoomGrid::interpolate`] says, in a box, an L-shaped room, a vaulted room and both
+    /// storeys of a house, at places in their corners and past the outermost probes too.
+    #[test]
+    fn the_shader_reads_the_light_as_rust_does() {
+        let space = |id: u32, ring: &[(f64, f64)], low: f64, ceiling: [f64; 3]| {
+            Space::new(ArchId(id), &[&ring.iter().map(|(x, y)| Vec2::new(*x, *y)).collect::<Vec<_>>()[..]], low, ceiling).unwrap()
+        };
+        let whole = [(0.1, 0.1), (4.9, 0.1), (4.9, 3.9), (0.1, 3.9)];
+        let houses = [
+            vec![space(1, &whole, 0.0, [0.0, 0.0, 2.45])],
+            vec![space(2, &[(0.1, 0.1), (4.9, 0.1), (4.9, 1.9), (1.9, 1.9), (1.9, 3.9), (0.1, 3.9)], 0.0, [0.0, 0.0, 2.45])],
+            vec![
+                space(3, &[(0.1, 0.1), (4.9, 0.1), (4.9, 2.0), (0.1, 2.0)], 0.0, [0.0, 0.8, 2.4]),
+                space(3, &[(0.1, 2.0), (4.9, 2.0), (4.9, 3.9), (0.1, 3.9)], 0.0, [0.0, -0.8, 5.6]),
+            ],
+            vec![space(4, &whole, 0.0, [0.0, 0.0, 2.45]), space(5, &whole, 2.7, [0.0, 0.0, 5.15])],
+        ];
+        let Some(gpu) = crate::gputest::shared_compute() else { return };
+        for spaces in houses {
+            let mut rooms: Vec<ArchId> = spaces.iter().map(|s| s.room).collect();
+            rooms.dedup();
+            let grids: Vec<RoomGrid> = rooms
+                .iter()
+                .map(|room| {
+                    let own: Vec<Space> = spaces.iter().filter(|s| s.room == *room).cloned().collect();
+                    let mut grid = room_grid(&own, None).unwrap();
+                    for i in (0..grid.usable.len()).filter(|i| grid.usable[*i]) {
+                        // No two alike, and nothing that runs straight.
+                        grid.faces[i] =
+                            [0, 1, 2, 3, 4, 5].map(|f| [0, 1, 2].map(|k| 100.0 + f64::from(room.0) + ((i * 7919 + f * 31 + k * 101) % 97) as f64));
+                    }
+                    grid.fill();
+                    grid
+                })
+                .collect();
+            let meshes = rooms.iter().map(|id| crate::types::Mesh::new("ceiling", *id)).collect();
+            let indoors = crate::indoors::Indoors::of(&Scene3d { meshes, spaces: spaces.clone(), ..Default::default() }, None);
+            let texture = pack_probe_texture(&grids, &indoors);
+            let (mut asked, mut want) = (Vec::new(), Vec::new());
+            for grid in &grids {
+                let number = (0..128).find(|i| indoors.room_of(*i) == Some(grid.room)).unwrap();
+                let own = |p: &Vec3| grid.spaces.iter().any(|s| s.holds(Vec2::new(p.x, p.y), p.z));
+                let places = (0..1000).map(|n| {
+                    let [u, v, w] = [0.618_034, 0.754_878, 0.569_84].map(|g| (f64::from(n) * g).fract());
+                    Vec3::new(0.1 + 4.8 * u, 0.1 + 3.8 * v, grid.min[2] + 4.0 * w)
+                });
+                let found: Vec<Vec3> = places.filter(own).take(50).collect();
+                assert_eq!(found.len(), 50);
+                for (i, p) in found.into_iter().enumerate() {
+                    let normals =
+                        [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.6, 0.0, -0.8]];
+                    let [x, y, z] = normals[i % normals.len()];
+                    let n = Vec3::new(x, y, z);
+                    asked.push((number, p, n));
+                    want.push(weighted_faces(&grid.interpolate(p).unwrap(), n));
+                }
+            }
+            for ((got, want), at) in by_the_shader(&gpu, &texture, &asked).iter().zip(&want).zip(&asked) {
+                for k in 0..3 {
+                    assert!((f64::from(got[k]) - want[k]).abs() <= 1e-3 * want[k].max(1.0), "{at:?}: {got:?} and not {want:?}");
+                }
+            }
+        }
+    }
+
+    /// The light does not jump anywhere in a room under a sloping ceiling, where some of the eight probes stand
+    /// above it: a step of a millimetre changes it by no more than the steepest slope between two probes does.
+    #[test]
+    fn the_light_makes_no_step_under_a_sloping_ceiling() {
+        let ring = [(0.1, 0.1), (4.9, 0.1), (4.9, 3.9), (0.1, 3.9)].map(|(x, y)| Vec2::new(x, y));
+        let space = Space::new(ArchId(1), &[&ring[..]], 0.0, [0.0, 0.8, 2.0]).unwrap();
+        let mut grid = room_grid(&[space], None).unwrap();
+        assert!(grid.usable.contains(&false) && grid.usable.contains(&true));
+        for i in 0..grid.faces.len() {
+            grid.faces[i] = [[if grid.usable[i] { 100.0 + ((i * 37) % 50) as f64 } else { 0.0 }; 3]; 6];
+        }
+        grid.fill();
+        assert!(grid.faces.iter().all(|f| (100.0..150.0).contains(&f[0][0])), "what is filled in lies between its neighbours");
+        for z in [0.3, 1.9, 2.3, 3.0, 4.4] {
+            let mut before = None;
+            for n in 0..3800 {
+                let now = grid.interpolate(Vec3::new(0.15, 0.1 + f64::from(n) * 0.001, z)).unwrap()[0][0];
+                assert!(before.is_none_or(|b: f64| (b - now).abs() < 2.0), "z {z}, {n} mm: {before:?} to {now}");
+                before = Some(now);
+            }
+        }
+    }
+
+    /// A probe inside a closed cupboard is not the room's, one in an open shelf is.
+    #[test]
+    fn a_probe_shut_in_a_cupboard_is_left_out() {
+        let ring = [(0.0, 0.0), (4.8, 0.0), (4.8, 4.0), (0.0, 4.0)].map(|(x, y)| Vec2::new(x, y));
+        let space = Space::new(ArchId(1), &[&ring[..]], 0.0, [0.0, 0.0, 2.45]).unwrap();
+        let cupboard = |open: bool| {
+            // Round the probe at (0.4, 0.4, 1.2) alone.
+            let (lo, hi) = ([0.1f32, 0.1, 0.9], [0.7f32, 0.7, 1.5]);
+            let mut m = crate::types::Mesh::new("cabinet", ArchId(7));
+            m.positions = (0..8).map(|n| [0, 1, 2].map(|k| if n >> k & 1 == 0 { lo[k] } else { hi[k] })).collect();
+            let sides: [[u32; 4]; 6] = [[0, 2, 6, 4], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6], [1, 3, 7, 5]];
+            m.indices = sides[..if open { 5 } else { 6 }].iter().flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d]).collect();
+            Scene3d { meshes: vec![m], spaces: vec![space.clone()], ..Default::default() }
+        };
+        let (lighting, options) = (Lighting::default(), ProbeOptions::default());
+        for (open, want) in [(true, 90), (false, 89)] {
+            let scene = cupboard(open);
+            let solver = Solver::build(&scene, &lighting, &options).unwrap();
+            assert_eq!(solver.grids[0].usable.iter().filter(|u| **u).count(), want, "open: {open}");
+        }
+    }
+
+    /// The grids are worked out again when a wall's paint or anything of a lamp changes, and not for a note.
+    #[test]
+    fn the_key_knows_paint_and_lamps() {
+        let lamp = cadcraft_arch3d::light::SceneLight {
+            id: ArchId(1),
+            kind: cadcraft_doc::arch::LightKind::Spot,
+            position: Vec3::new(1.0, 1.0, 2.0),
+            direction: -Vec3::Z,
+            intensity: 100.0,
+            color: [1.0; 3],
+            cos_inner: 0.9,
+            cos_outer: 0.8,
+            ..Default::default()
+        };
+        let mut scene = Scene3d { meshes: vec![crate::types::Mesh::new("paint", ArchId(1))], lights: vec![lamp], ..Default::default() };
+        scene.materials.insert("paint".into(), Default::default());
+        let first = scene_key(&scene);
+        scene.revision += 1;
+        assert_eq!(scene_key(&scene), first, "a revision alone is no other light");
+        let mut other = scene.clone();
+        other.lights[0].direction = Vec3::new(1.0, 0.0, 0.0);
+        assert_ne!(scene_key(&other), first, "a lamp turned");
+        let mut other = scene.clone();
+        other.lights[0].cos_outer = 0.5;
+        assert_ne!(scene_key(&other), first, "a wider cone");
+        scene.materials.insert("paint".into(), cadcraft_arch3d::MaterialDef { base_color: [0.9, 0.1, 0.1, 1.0], ..Default::default() });
+        assert_ne!(scene_key(&scene), first, "another paint under the same name");
     }
 }

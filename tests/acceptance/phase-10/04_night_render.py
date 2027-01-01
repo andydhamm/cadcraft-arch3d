@@ -4,11 +4,13 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p10lib.inc')).read())
 
 CAM = {"kind": "full", "eye": [2.0, 0.3, 2.1], "target": [2.0, 2.6, 0.0], "fov": 90}
+# The room has no window: since phase 41 no daylight comes in, as in the path tracer. The flat light of before, which
+# bounceLight false gives back, is what the day is told by here.
 SAMPLES = [[1, 1, 0], [3, 1, 0], [2, 2, 0], [2, 1, 0]]
 tmp = tempfile.mkdtemp(); night = os.path.join(tmp, 'night.png'); day = os.path.join(tmp, 'day.png')
 rc, rr, so, se = run(room_cmds() + [POTS,
                                     cmd('render', {"path": night, "size": [320, 240], "camera": CAM, "sun": False, "samplePoints": SAMPLES}),
-                                    cmd('render', {"path": day, "size": [320, 240], "camera": CAM, "samplePoints": SAMPLES})])
+                                    cmd('render', {"path": day, "size": [320, 240], "camera": CAM, "samplePoints": SAMPLES, "bounceLight": False})])
 r = renders(rr)
 if len(r) != 2:
     fail(f"two render replies, got {len(r)}: {json.dumps(rr)[-600:]}")

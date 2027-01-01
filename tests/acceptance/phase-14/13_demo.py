@@ -53,7 +53,9 @@ living, kitchen, traced = (os.path.join(tmp, n) for n in ('demo-living.png', 'de
 LCAM = {"kind": "full", "eye": [3.7, 0.4, 1.6], "target": [0.5, 3.6, 0.7], "fov": 70}
 KCAM = {"kind": "full", "eye": [4.4, 4.6, 1.7], "target": [6.6, 0.4, 0.8], "fov": 70}
 rc, rr, so, se = run(DEMO + [INSPECT14,
-                             cmd('render', {"path": living, "size": [800, 600], "style": "shaded", "final": "raster", "camera": LCAM}),
+                             cmd('render', {"path": living, "size": [800, 600], "style": "shaded", "final": "raster", "camera": LCAM,
+                                            # Neither a window nor a lamp: dark since phase 41, as path traced, but for this.
+                                            "bounceLight": False}),
                              cmd('render', {"path": kitchen, "size": [800, 600], "style": "shaded", "final": "raster", "camera": KCAM}),
                              cmd('render', {"path": traced, "size": [400, 300], "final": "path", "spp": 16, "camera": KCAM})],
                      save=saved)
