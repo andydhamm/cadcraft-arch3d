@@ -46,6 +46,8 @@ struct Job {
     lights_done: usize,
     rendered: bool,
     steps: usize,
+    /// The probe grids of the rooms, when they were worked out on another scene than `scene`.
+    grids: Option<std::sync::Arc<Vec<crate::probes::RoomGrid>>>,
 }
 
 /// The work a render keeps between steps: the raster job, or a path tracer with its device.
@@ -165,6 +167,7 @@ impl FinalRender {
             lights_done: 0,
             rendered: false,
             steps: 0,
+            grids: None,
         };
         FinalRender {
             size,
@@ -174,6 +177,15 @@ impl FinalRender {
             fallback: None,
             path_stats: None,
         }
+    }
+
+    /// The same render with the light of `grids` in its rooms ([`Offscreen::probe_grids`]): those of the whole
+    /// building, where the scene is a part of it. Light does not come in where a wall is only left out of the view.
+    pub fn with_grids(mut self, grids: std::sync::Arc<Vec<crate::probes::RoomGrid>>) -> Self {
+        if let Some(Inner::Raster(job)) = self.inner.as_mut() {
+            job.grids = Some(grids);
+        }
+        self
     }
 
     /// The same render in a drawing style ([`Style::is_drawing`]) with the two `inks` of a duotone. The
@@ -324,10 +336,9 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
     }
     if !job.rendered {
         let sun = job.lighting.sun;
+        let bounce = job.lighting.look.bounce_light && job.style.takes_grids();
         job.target.shadow_clip = crate::frame_look::look_clip(&job.lighting.look);
-        let sun_map = match sun
-            .filter(|_| job.lighting.sun_shadow || (job.lighting.look.bounce_light && matches!(job.style, Style::Shaded | Style::ShadedEdges)))
-        {
+        let sun_map = match sun.filter(|_| job.lighting.sun_shadow || bounce) {
             Some(s) => job.target.build_shadow(&job.scene, job.key, &s, job.ground),
             None => None,
         };
@@ -341,21 +352,18 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             exposure: job.lighting.exposure,
             tonemap: true,
             pcf_radius: 2,
-            bounce: job.lighting.look.bounce_light,
-            sun_indoors_only: job.lighting.look.bounce_light && !job.lighting.sun_shadow,
+            bounce,
+            sun_indoors_only: bounce && !job.lighting.sun_shadow,
             ..Default::default()
         };
         let layout = &job.target.lit_pipelines.as_ref().ok_or("the lit pipelines are not available")?.layout;
         // The probe grids, worked out whole before the frame (a still draws at once).
         let indoors = crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look));
-        let probe_view = if job.lighting.look.bounce_light && matches!(job.style, Style::Shaded | Style::ShadedEdges) {
-            let (grids, _) = crate::probes::solve_grids(&job.scene, &job.lighting, &crate::probes::ProbeOptions::default(), 0);
-            let tex = crate::probes::pack_probe_texture(&grids, &indoors);
-            let texture = crate::lit::upload_probe_texture(&job.target.device, &job.target.queue, &tex);
-            Some(texture.create_view(&Default::default()))
-        } else {
-            None
-        };
+        let grids = bounce.then(|| job.grids.take().unwrap_or_else(|| off.probe_grids(&job.scene, job.key, false, &job.lighting)));
+        let probe_view = grids.as_ref().map(|grids| {
+            let packed = crate::probes::pack_probe_texture(grids, &indoors);
+            crate::lit::upload_probe_texture(&job.target.device, &job.target.queue, &packed).create_view(&Default::default())
+        });
         let mut frame = crate::lit::LitFrame::new(
             &job.target.device,
             layout,
@@ -369,6 +377,7 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             probe_view.as_ref(),
             (job.drawn.len(), job.slots.len()),
         );
+        frame.grids = grids;
         // The frame's look (exposure, tone map, ambient) comes from the lighting, as in the pane.
         frame.lighting = job.lighting.clone();
         let opts = crate::offscreen::RenderOptions { lit: Some(&frame), ground: job.ground, style: job.style, inks: job.inks, ..Default::default() };

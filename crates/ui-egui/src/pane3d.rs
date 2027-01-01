@@ -2882,6 +2882,8 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         {
             lighting.exposure = held;
         }
+        // The window does not wait for the probe grids: until they are worked out beside it, it shows the flat light.
+        lighting.look.bounce_light = false;
         let refused = off.problem().is_some();
         // What of the scene is on the card; the rest is on its way. The blank frame has nothing to wait for.
         let metered = cadcraft_render3d::frame_look::MeterView::of(&self.camera, (w, h), &lighting);

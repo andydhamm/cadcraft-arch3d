@@ -207,12 +207,13 @@ pub struct LitFrame {
     /// What the frame was lit with (set by `Offscreen::lit_frame`; the default from
     /// [`LitFrame::new`]); the per-frame `frame_look` reads it.
     pub lighting: crate::lit_frame::Lighting,
+    /// The probe grids of its rooms, which the exposure meter reads as the shader does.
+    pub grids: Option<std::sync::Arc<Vec<crate::probes::RoomGrid>>>,
 }
 
 impl LitFrame {
     /// Upload the uniforms and bind them with the fixture atlas view, the sun map (`None`: the atlas in its
     /// place, never read) and the sky's picture (`None`: a 1×1 placeholder).
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
@@ -263,7 +264,7 @@ impl LitFrame {
         } else {
             (0.0, crate::lights::NIGHT_AMBIENT.min(finite(params.ambient, 0.25)))
         };
-        LitFrame { bind_group, sun_intensity, ambient, lights: counts.0, shadowed: counts.1, lighting: Default::default() }
+        LitFrame { bind_group, sun_intensity, ambient, lights: counts.0, shadowed: counts.1, lighting: Default::default(), grids: None }
     }
 }
 
@@ -331,13 +332,16 @@ impl LitPipelines {
 
 pub(crate) const MESH_FRAGMENT: &str = "@fragment fn fs(v: VOut) -> @location(0) vec4<f32> {";
 
+/// How the shaders read the light of the probe grids.
+pub(crate) const PROBE_GRID_WGSL: &str = include_str!("shaders/probe_grid.wgsl");
+
 /// Compose the lit shader without changing the phase-6 mesh shader used by the unlit pipelines:
 /// everything in `mesh.wgsl` before its fragment function (so `shade_parts` and the hook functions
 /// are in scope), then the light maths and `lit.wgsl`, whose `fs` replaces the mesh one.
 pub(crate) fn lit_shader_source() -> Option<String> {
     let mesh = include_str!("shaders/mesh.wgsl");
     let (before, _) = mesh.split_once(MESH_FRAGMENT)?;
-    Some(format!("{before}\n{}\n{}", crate::lights::LIGHT_MATH_WGSL, include_str!("shaders/lit.wgsl")))
+    Some(format!("{before}\n{}\n{PROBE_GRID_WGSL}\n{}", crate::lights::LIGHT_MATH_WGSL, include_str!("shaders/lit.wgsl")))
 }
 
 /// Build one main-pass variant over the shared mesh vertex and bind-group layouts.

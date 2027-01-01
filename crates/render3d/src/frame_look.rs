@@ -65,10 +65,8 @@ pub struct Meter {
     sh: Option<(u64, [[f32; 3]; 9])>,
     /// The rooms of the scene it knows, for the clip box they were found with.
     indoors: Option<(Option<[[f32; 3]; 2]>, crate::indoors::Indoors)>,
-    /// The probe grids solved for this scene and light, so the meter reads the same light
-    /// as the shader (the key is the scene, the sun, the moon, the look and the environment).
-    probe_grids:
-        Option<((u64, u64, usize, Option<[u32; 3]>, Option<([f64; 3], f32)>, bool, u64, bool, bool, Option<u64>), Vec<crate::probes::RoomGrid>)>,
+    /// The probe grids the frame is drawn with, when it is: the meter reads the same light as the shader.
+    pub(crate) grids: Option<Arc<Vec<crate::probes::RoomGrid>>>,
 }
 
 impl Default for Meter {
@@ -82,7 +80,7 @@ impl Default for Meter {
             finder: Finder::default(),
             sh: None,
             indoors: None,
-            probe_grids: None,
+            grids: None,
         }
     }
 }
@@ -232,25 +230,6 @@ impl Meter {
         if self.indoors.as_ref().is_none_or(|(clip, _)| *clip != f.clip) {
             self.indoors = Some((f.clip, crate::indoors::Indoors::of(scene, f.clip)));
         }
-        // The grids the shader would read, solved once per scene and light. Without spaces
-        // there is nothing to solve, and the flat ambient stands.
-        let probe_key = (
-            self.scene_key,
-            scene.revision,
-            scene.meshes.len(),
-            lighting.sun.map(|l| l.normalized().dir.map(f32::to_bits)),
-            lighting.moon,
-            lighting.look.sun.on,
-            lighting.look.sun.intensity.to_bits(),
-            lighting.look.sun.shadows,
-            lighting.look.sky.on,
-            lighting.environment.as_ref().map(|e| e.key),
-        );
-        if lighting.look.bounce_light && !scene.spaces.is_empty() && self.probe_grids.as_ref().is_none_or(|(k, _)| *k != probe_key) {
-            let (grids, _) = crate::probes::solve_grids(scene, lighting, &crate::probes::ProbeOptions::default(), 0);
-            self.probe_grids = Some((probe_key, grids));
-        }
-        let probe_grids = if lighting.look.bounce_light { self.probe_grids.as_ref().map(|(_, g)| g) } else { None };
         let Seen { meshes, field, .. } = self.seen.as_ref()?;
         let view = MeterView { camera: *camera, size, sun: None };
         let sun = lighting.sun.map(|l| {
@@ -281,7 +260,7 @@ impl Meter {
             let albedo = lighting.lambert.unwrap_or_else(|| luminance(crate::pipeline::material_albedo(&mesh.material)));
             // In a room with a grid the meter reads the grid, as the shader does: the flat
             // SHARE (or the stand-in ambient) is the fallback for rooms without one.
-            let grid_lum = probe_grids.and_then(|grids| {
+            let grid_lum = self.grids.as_ref().and_then(|grids| {
                 let at = hit.point + n * 0.05;
                 grids
                     .iter()

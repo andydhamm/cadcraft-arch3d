@@ -167,6 +167,12 @@ pub enum Style {
 }
 
 impl Style {
+    /// Whether the light of the probe grids is seen in it: in the shaded pictures. Clay keeps its grey, and the
+    /// others show no light or draw over the model as it was.
+    pub fn takes_grids(self) -> bool {
+        matches!(self, Style::Shaded | Style::ShadedEdges)
+    }
+
     /// Whether the edges of the scene are drawn as lines over it.
     pub(crate) fn has_lines(self) -> bool {
         matches!(self, Style::ShadedEdges | Style::HiddenLine | Style::Technical)
@@ -886,6 +892,7 @@ impl Offscreen {
             Some(frame) => {
                 let size = (self.targets.width, self.targets.height);
                 self.meter.scene_key = scene_key;
+                self.meter.grids.clone_from(&frame.grids);
                 crate::frame_look::frame_look(scene, camera, size, &frame.lighting, opts.ground, &mut self.meter)
             }
             None => crate::frame_look::FrameLook::default(),

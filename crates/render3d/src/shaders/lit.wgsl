@@ -55,11 +55,7 @@ struct RoomsU {
 // The sky's picture, small, in the map's own frame (sky_map.rs).
 @group(2) @binding(6) var sky_tex: texture_2d<f32>;
 
-// The probe grids (probes.rs `pack_probe_texture`): Rgba32Float, read only with textureLoad.
-// Row 0: [grid count, 1 when on, width, first data row], then three texels per grid
-// ([min.xyz, cell.x], [cell.y, cell.z, counts.x, counts.y], [counts.z, first x, first y, 0]).
-// Row 1, texel x: the grid of space x, or -1. From row 2, six texels per probe (one per face).
-// An unusable probe is six [-1, -1, -1, -1] texels: real faces are never negative.
+// The light of the rooms' probe grids (probe_grid.wgsl).
 @group(2) @binding(7) var probe_tex: texture_2d<f32>;
 
 // How far off a face the place lies that is looked up in the rooms: more than a room reaches above its
@@ -69,186 +65,21 @@ const OFF_THE_FACE: f32 = 0.06;
 // How far a space reaches above its ceiling (`SLACK` in spaces.rs).
 const ABOVE_CEILING: f32 = 0.05;
 
-// The probe grids are on: `fr.ext.z` is the look's `bounceLight`, and only the shaded styles
-// read them (clay keeps its grey, the drawing styles draw over the model as before).
-fn grid_on(room: i32) -> bool {
-    return fr.ext.z > 0.5 && room >= 0 && (p.style == 0u || p.style == 1u) && !drawn();
+// How far off a face its light is read, towards the room (`HIT_STEP` in probes.rs).
+const GRID_STEP: f32 = 0.05;
+
+// The grid that lights the shaded styles in `room`, when the look's `bounceLight` is on. Clay keeps its grey, and
+// a drawing is drawn over the model as it was.
+fn grid_of(room: i32) -> ProbeGrid {
+    let on = fr.ext.z > 0.5 && (p.style == 0u || p.style == 1u) && !drawn();
+    return probe_grid(select(-1, room, on));
 }
 
-var<private> grid_has: bool = false;
-
-// The two probe centres an axis coordinate `u` (0 at the first centre) blends between, with
-// their weights: the bracketing pair inside, the outer pair with a weight past 1 outside, so a
-// linear field is given back everywhere. `(first, second, first weight, second weight)`, as
-// `axis_pair` in probes.rs.
-fn probe_axis(count: u32, u: f32) -> vec4<f32> {
-    if (count <= 1u || u != u) {
-        return vec4<f32>(0.0, 0.0, 1.0, 0.0);
-    }
-    let last = f32(count - 1u);
-    if (u <= 0.0) {
-        return vec4<f32>(0.0, 1.0, 1.0 - u, u);
-    }
-    if (u >= last) {
-        return vec4<f32>(last - 1.0, last, last - u, u - (last - 1.0));
-    }
-    let i0 = floor(u);
-    return vec4<f32>(i0, i0 + 1.0, 1.0 - (u - i0), u - i0);
-}
-
-fn probe_texel(lin: i32) -> vec4<f32> {
-    let width = i32(textureDimensions(probe_tex).x);
-    return textureLoad(probe_tex, vec2<i32>(lin % width, lin / width), 0);
-}
-
-// Whether `q` lies in the grid box of `room`'s probes (the header's min and counts x cell).
-// A face in the wall's thickness that `room_at` claims through its 0.1 m reach (a floor slab's
-// side, the wall's outer skin) is not in the box, so a sun map built for the grids does not
-// shadow it: outdoors stays as it was without a map.
-fn grid_covers(q: vec3<f32>, room: i32) -> bool {
-    let head = probe_texel(0);
-    if (head.x < 1.0 || head.y < 0.5) {
-        return false;
-    }
-    let map = probe_texel(1024 + room);
-    if (map.x < 0.0) {
-        return false;
-    }
-    let g = u32(map.x);
-    let d0 = probe_texel(1 + i32(g * 3u));
-    let d1 = probe_texel(2 + i32(g * 3u));
-    let d2 = probe_texel(3 + i32(g * 3u));
-    let mn = d0.xyz;
-    let cell = vec3<f32>(d0.w, d1.x, d1.y);
-    let counts = vec3<f32>(d1.z, d1.w, d2.x);
-    // The floors and walls span the wall's thickness, so x and y reach 0.15 past the space's
-    // edges, and z reaches below the floor (a slab's side face) but not above the ceiling.
-    return all(q >= mn - vec3<f32>(0.15, 0.15, 0.15)) && all(q <= mn + counts * cell + vec3<f32>(0.15, 0.15, 0.001));
-}
-
-// Texel `face` of probe `idx`, whose first texel is at linear `first`.
-fn probe_face(first: i32, idx: u32, face: u32) -> vec4<f32> {
-    return probe_texel(first + i32(idx * 6u + face));
-}
-
-// A probe is usable when its first face is not the -1 sentinel.
-fn probe_usable(first: i32, idx: u32) -> bool {
-    return probe_face(first, idx, 0u).r >= 0.0;
-}
-
-// The six faces of the room's grid at `q`, `RoomGrid::interpolate` to the letter: the same
-// pairs, no extrapolation when one of the eight is missing, the same nearest-usable fallback.
-// Sets `grid_has` false when the space has no grid or the point reads nothing. Only probes of
-// this room are read; the caller steps 5 cm along the face's normal first.
-fn grid_faces(q: vec3<f32>, room: i32) -> array<vec4<f32>, 6> {
-    var out: array<vec4<f32>, 6>;
-    for (var f = 0u; f < 6u; f = f + 1u) {
-        out[f] = vec4<f32>(0.0);
-    }
-    grid_has = false;
-    let head = probe_texel(0);
-    if (head.x < 1.0 || head.y < 0.5) {
-        return out;
-    }
-    let map = probe_texel(1024 * 1 + room);
-    if (map.x < 0.0) {
-        return out;
-    }
-    let g = u32(map.x);
-    let d0 = probe_texel(1 + i32(g * 3u));
-    let d1 = probe_texel(2 + i32(g * 3u));
-    let d2 = probe_texel(3 + i32(g * 3u));
-    let mn = d0.xyz;
-    let cell = vec3<f32>(d0.w, d1.x, d1.y);
-    let counts = vec3<u32>(u32(d1.z), u32(d1.w), u32(d2.x));
-    let first = i32(d2.y) + i32(d2.z) * 1024;
-    var pairs: array<vec4<f32>, 3>;
-    pairs[0] = probe_axis(counts.x, (q.x - mn.x) / cell.x - 0.5);
-    pairs[1] = probe_axis(counts.y, (q.y - mn.y) / cell.y - 0.5);
-    pairs[2] = probe_axis(counts.z, (q.z - mn.z) / cell.z - 0.5);
-    var whole = true;
-    for (var n = 0u; n < 8u; n = n + 1u) {
-        let idx = (u32(select(pairs[0].x, pairs[0].y, (n & 1u) != 0u)) * counts.y
-            + u32(select(pairs[1].x, pairs[1].y, (n & 2u) != 0u))) * counts.z
-            + u32(select(pairs[2].x, pairs[2].y, (n & 4u) != 0u));
-        if (!probe_usable(first, idx)) {
-            whole = false;
-        }
-    }
-    if (!whole) {
-        for (var k = 0u; k < 3u; k = k + 1u) {
-            pairs[k] = vec4<f32>(pairs[k].xy, clamp(pairs[k].zw, vec2<f32>(0.0), vec2<f32>(1.0)));
-        }
-    }
-    var weight_sum = 0.0;
-    for (var a = 0u; a < 2u; a = a + 1u) {
-        for (var b = 0u; b < 2u; b = b + 1u) {
-            for (var c = 0u; c < 2u; c = c + 1u) {
-                let idx = (u32(select(pairs[0].x, pairs[0].y, a == 1u)) * counts.y
-                    + u32(select(pairs[1].x, pairs[1].y, b == 1u))) * counts.z
-                    + u32(select(pairs[2].x, pairs[2].y, c == 1u));
-                if (!probe_usable(first, idx)) {
-                    continue;
-                }
-                let w = select(pairs[0].z, pairs[0].w, a == 1u) * select(pairs[1].z, pairs[1].w, b == 1u)
-                    * select(pairs[2].z, pairs[2].w, c == 1u);
-                weight_sum = weight_sum + w;
-                for (var f = 0u; f < 6u; f = f + 1u) {
-                    out[f] = out[f] + probe_face(first, idx, f) * w;
-                }
-            }
-        }
-    }
-    if (weight_sum > 1.0e-9) {
-        for (var f = 0u; f < 6u; f = f + 1u) {
-            out[f] = max(out[f] / weight_sum, vec4<f32>(0.0));
-        }
-        grid_has = true;
-        return out;
-    }
-    // No usable neighbour: the nearest usable probe of this room.
-    var best_d = 3.4e38;
-    var best_idx = 0u;
-    var found = false;
-    let total = counts.x * counts.y * counts.z;
-    for (var idx = 0u; idx < total; idx = idx + 1u) {
-        if (!probe_usable(first, idx)) {
-            continue;
-        }
-        let i = idx / (counts.y * counts.z);
-        let j = idx / counts.z % counts.y;
-        let k = idx % counts.z;
-        let centre = vec3<f32>(mn.x + (f32(i) + 0.5) * cell.x, mn.y + (f32(j) + 0.5) * cell.y, mn.z + (f32(k) + 0.5) * cell.z);
-        let d = dot(centre - q, centre - q);
-        if (!found || d < best_d) {
-            best_d = d;
-            best_idx = idx;
-            found = true;
-        }
-    }
-    if (!found) {
-        return out;
-    }
-    for (var f = 0u; f < 6u; f = f + 1u) {
-        out[f] = probe_face(first, best_idx, f);
-    }
-    grid_has = true;
-    return out;
-}
-
-// The light of a face-weighted normal: the faces it looks at, weighted by squared components,
-// as `weighted_faces` in probes.rs.
-fn grid_weighted(faces: array<vec4<f32>, 6>, n: vec3<f32>) -> vec3<f32> {
-    var out = vec3<f32>(0.0);
-    let comp = array<f32, 3>(n.x, n.y, n.z);
-    for (var axis = 0u; axis < 3u; axis = axis + 1u) {
-        let c = comp[axis];
-        if (c != 0.0) {
-            let face = axis * 2u + select(0u, 1u, c < 0.0);
-            out = out + c * c * faces[face].rgb;
-        }
-    }
-    return out;
+// Whether the grid's box holds `q`, or the walls and the floor just around it do. What `room_at` counts as the
+// room's beyond that, the outer skin of a wall or the side of a slab, is outdoors.
+fn grid_holds(grid: ProbeGrid, q: vec3<f32>) -> bool {
+    let high = grid.low + vec3<f32>(grid.counts) * grid.cell;
+    return grid.first >= 0 && all(q >= grid.low - 0.15) && all(q <= high + vec3<f32>(0.15, 0.15, ABOVE_CEILING));
 }
 
 // How far below a ceiling the place `room_at` looked up lies, where the camera looks down on that ceiling.
@@ -372,7 +203,7 @@ fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32, q: vec3<f32>) -> f32 {
     // A sun map built only for the probe grids shadows the room's own faces: outdoors, and
     // faces the 0.1 m reach claims but the grid box does not hold, the direct sun stays as it
     // was without a map (`fr.ext.w`).
-    if (fr.ext.w > 0.5 && (room < 0 || !grid_covers(q, room))) {
+    if (fr.ext.w > 0.5 && !grid_holds(probe_grid(room), q)) {
         return 1.0;
     }
     let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
@@ -558,11 +389,9 @@ fn or_ground(seen: vec3<f32>, r: vec3<f32>, rough: f32, sky: vec3<f32>) -> vec3<
 fn surroundings(r: vec3<f32>, rough: f32, wpos: vec3<f32>, room: i32, n: vec3<f32>) -> vec3<f32> {
     let sky = fr.ext.y > 0.5;
     if (room >= 0) {
-        if (sky && grid_on(room) && grid_covers(wpos + n * 0.05, room)) {
-            let faces = grid_faces(wpos + n * 0.05, room);
-            if (grid_has) {
-                return grid_weighted(faces, r) / LIT_PI * room_shade(r, rough, wpos, room);
-            }
+        let grid = grid_of(room);
+        if (grid_holds(grid, wpos + n * GRID_STEP)) {
+            return grid_light(grid, wpos + n * GRID_STEP, r) / LIT_PI * room_shade(r, rough, wpos, room);
         }
         return select(vec3<f32>(p.ambient_lux), room_light(r), sky) / LIT_PI * room_shade(r, rough, wpos, room);
     }
@@ -623,11 +452,9 @@ fn drawn() -> bool {
 // stepped 5 cm along the normal first, and only the room's own probes are read.
 fn lit_ambient(albedo: vec3<f32>, metallic: f32, n: vec3<f32>, wpos: vec3<f32>, room: i32) -> vec3<f32> {
     if (physical()) {
-        if (room >= 0 && grid_on(room) && grid_covers(wpos + n * 0.05, room)) {
-            let faces = grid_faces(wpos + n * 0.05, room);
-            if (grid_has) {
-                return albedo / LIT_PI * grid_weighted(faces, n) * (1.0 - metallic * 0.5);
-            }
+        let grid = grid_of(room);
+        if (grid_holds(grid, wpos + n * GRID_STEP)) {
+            return albedo / LIT_PI * grid_light(grid, wpos + n * GRID_STEP, n) * (1.0 - metallic * 0.5);
         }
         if (fr.ext.y > 0.5) {
             let sky = select(max(sh_irradiance(n), vec3<f32>(0.0)), room_light(n), room >= 0);
