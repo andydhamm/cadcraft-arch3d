@@ -1746,9 +1746,10 @@
 	Architecture>Framing>Change Framing Piece	Архітектура>Каркас>Змінити елемент каркаса
 	Architecture>Framing>Delete Framing Piece	Архітектура>Каркас>Видалити елемент каркаса
 	Architecture>Framing>Reset Framing Changes	Архітектура>Каркас>Скинути зміни каркаса
-	Architecture>Framing>Add Framing Piece	Архітектура>Каркас>Додати елемент каркаса
-	Architecture>Framing>Change Framing Piece	Архітектура>Каркас>Змінити елемент каркаса
-	Architecture>Framing>Delete Framing Piece	Архітектура>Каркас>Видалити елемент каркаса
+	Architecture>Walls>Framing>Add Framing Piece	Архітектура>Стіни>Каркас>Додати елемент каркаса
+	Architecture>Walls>Framing>Change Framing Piece	Архітектура>Стіни>Каркас>Змінити елемент каркаса
+	Architecture>Walls>Framing>Delete Framing Piece	Архітектура>Стіни>Каркас>Видалити елемент каркаса
+	Architecture>Walls>Framing>Reset Framing Changes	Архітектура>Стіни>Каркас>Скинути зміни каркаса
 	Sheet	Аркуш
 	Edit Sheet	Редагувати аркуш
 	Delete Sheet	Видалити аркуш
