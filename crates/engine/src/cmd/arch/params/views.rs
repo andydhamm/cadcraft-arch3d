@@ -217,6 +217,19 @@ pub(super) const TABLES: &[ParamTable] = &[
     ),
     table("sheet.delete", &[&[must("name", "text", "")]], ""),
     table("sheet.list", &[], ""),
+    table(
+        "project.place",
+        &[&[
+            must("item", "", "the drawing to place").of(&[&[
+                may("view", "plan view|view name|schedule", "a floor and a sheet are refused"),
+                may("camera", "name", "a picture instead of a view"),
+            ]]),
+            may("sheet", "sheet name", "default the sheet whose layout is open"),
+            may("at", "[x,y]", "mm on the paper; the middle of the view"),
+            may("scale", "\"1:50\"|50", "default the view's own, else one that fits"),
+        ]],
+        "",
+    ),
     table("sheet.open", &[&[may("name", "text", ""), may("view", "\"v<n>\"|view name", "")]], ""),
     table(
         "schedule",

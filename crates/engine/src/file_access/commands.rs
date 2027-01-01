@@ -250,6 +250,7 @@ pub const NO_FILES: &[&str] = &[
     "sheet.delete",
     "sheet.edit",
     "sheet.list",
+    "project.place",
     "sheet.open",
     "sheet.picture",
     "site",

@@ -487,6 +487,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("sheet.edit", json!({"name": "A1", "add": [{"camera": "Front"}]})),
         ("sheet.delete", json!({"name": "A1"})),
         ("sheet.list", json!({})),
+        ("project.place", json!({"item": {"view": "Floor Plan"}, "sheet": "P1"})),
         ("sheet.open", json!({"name": "A1"})),
         ("project.info", json!({"name": "House"})),
         ("schedule", json!({"kind": "door", "at": [20, 20]})),
