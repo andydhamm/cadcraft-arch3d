@@ -14,6 +14,42 @@ fn translated() -> impl Iterator<Item = &'static Language> {
     LANGUAGES.iter().filter(|l| !l.source.is_empty())
 }
 
+/// Render Look's warning that the active camera has its own look is said in the window's
+/// language, not in English only, and stays one line.
+#[test]
+fn camera_own_look_note_is_translated() {
+    let key = "The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.";
+    for language in ["uk", "zh"] {
+        let said = tr(language, key);
+        assert_ne!(said, key, "{language}: the camera-own-look note is not translated");
+        assert!(!said.is_empty() && !said.contains('\n'), "{language}: one line, as in English: {said}");
+    }
+}
+
+/// The Bounce light keyword and its prompt have rows in the Ukrainian and Chinese catalogs,
+/// like the other Render Look keywords.
+#[test]
+fn bounce_light_keyword_and_prompt_are_translated() {
+    for language in ["uk", "zh"] {
+        for key in ["Bounce light", "Bounce light on/off:"] {
+            let said = tr(language, key);
+            assert_ne!(said, key, "{language}: {key} is not translated");
+            assert!(!said.is_empty(), "{language}: {key} has an empty translation");
+        }
+    }
+}
+
+/// The probe texture's refusal is said in the window's language, not in English only.
+#[test]
+fn probe_texture_notice_is_translated() {
+    let key = "The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.";
+    for language in ["uk", "zh"] {
+        let said = tr(language, key);
+        assert_ne!(said, key, "{language}: the probe texture notice is not translated");
+        assert!(!said.is_empty() && !said.contains('\n'), "{language}: one sentence, as in English: {said}");
+    }
+}
+
 #[test]
 fn catalog_is_valid_and_preserves_placeholders_and_ellipses() {
     for language in &LANGUAGES {

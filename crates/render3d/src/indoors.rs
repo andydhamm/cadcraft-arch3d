@@ -36,6 +36,38 @@ pub struct Indoors {
     room_of: Vec<ArchId>,
 }
 
+/// The rooms of `drawn` that are open to whoever looks from `eye`: a wall that `whole` has round them is cut away, and
+/// `eye` is outside. Such a room is a model one looks into, by the light that falls in where the wall was; the light of
+/// the closed room beside the sun on its floor would be black.
+pub fn opened(drawn: &Scene3d, whole: &Scene3d, eye: [f64; 3]) -> Vec<ArchId> {
+    let wall = |m: &&crate::types::Mesh| cadcraft_arch3d::probe::part_of(m) == "wall";
+    let there: std::collections::HashSet<ArchId> = drawn.meshes.iter().filter(wall).map(|m| m.object).collect();
+    let gone: Vec<_> = whole.meshes.iter().filter(wall).filter(|m| !there.contains(&m.object)).map(crate::types::Mesh::bounds).collect();
+    let within = eye_room(drawn, eye);
+    let mut out: Vec<ArchId> = Vec::new();
+    for space in drawn.spaces.iter().filter(|s| Some(s.room) != within) {
+        // Along a part of an edge, not only at a corner.
+        let beside = |b: &cadcraft_arch3d::Bounds3, e: &[f64; 4]| {
+            let shared = |k: usize| (e[k].max(e[k + 2]).min(b.max[k] + BESIDE) - e[k].min(e[k + 2]).max(b.min[k] - BESIDE)).max(-1.0);
+            let (x, y) = (shared(0), shared(1));
+            x >= 0.0 && y >= 0.0 && x.hypot(y) > 2.0 * BESIDE + 0.1 && b.max[2] > space.low + 0.3
+        };
+        if !out.contains(&space.room) && gone.iter().any(|b| space.edges.iter().any(|e| beside(b, e))) {
+            out.push(space.room);
+        }
+    }
+    out
+}
+
+/// How near to the edge of a room the box of a wall beside it is (m).
+const BESIDE: f64 = 0.06;
+
+/// The room that `eye` is in.
+pub fn eye_room(scene: &Scene3d, eye: [f64; 3]) -> Option<ArchId> {
+    let [x, y, z] = eye;
+    scene.spaces.iter().find(|s| s.holds(cadcraft_geom::Vec2::new(x, y), z)).map(|s| s.room)
+}
+
 impl Indoors {
     /// The spaces of `scene` whose room has a ceiling in it that `clip` leaves in the picture, the largest
     /// first where there are more than a frame carries.

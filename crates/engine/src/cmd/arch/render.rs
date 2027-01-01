@@ -850,7 +850,19 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         let takes_grids = matches!(request.style.as_str(), "shaded" | "shaded-edges");
         let drawn_as_path = m.get("finalMode").is_some_and(|mode| mode == "path");
         let drawn_as_path = if m.contains_key("finalMode") { drawn_as_path } else { request.final_mode == FinalMode::Path };
-        m.insert("bounceLight".to_string(), json!(if request.look.bounce_light && takes_grids && !drawn_as_path { "done" } else { "off" }));
+        // The renderer says "fallback" when the card could not hold the probe texture, so the
+        // picture has no reflected light: that outranks the request, and is the only word for it.
+        let fell_back = m.remove("probeLight").is_some_and(|v| v == "fallback");
+        m.insert(
+            "bounceLight".to_string(),
+            json!(if fell_back && request.look.bounce_light && takes_grids && !drawn_as_path {
+                "fallback"
+            } else if request.look.bounce_light && takes_grids && !drawn_as_path {
+                "done"
+            } else {
+                "off"
+            }),
+        );
         m.insert("sunDir".to_string(), request.sun_dir.map_or(Value::Null, |d| json!(d)));
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
         let arch = &request.drawing.arch;
@@ -1512,6 +1524,14 @@ mod tests {
         let mut reply = json!({"finalMode": "path"});
         finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
         assert_eq!(reply["bounceLight"], "off", "drawn as path, whatever was asked");
+        // The card could not hold the probe texture: no reflected light, said once, not "done".
+        let mut reply = json!({"probeLight": "fallback"});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
+        assert_eq!(reply["bounceLight"], "fallback", "a refused probe texture is not done");
+        assert!(reply.get("probeLight").is_none(), "the transport key is not said twice");
+        let mut reply = json!({"probeLight": "fallback"});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster", "bounceLight": false})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "bounce light off is off, whatever the card said");
     }
 
     #[test]

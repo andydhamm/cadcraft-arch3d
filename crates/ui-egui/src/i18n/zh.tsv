@@ -2196,6 +2196,8 @@ menu	View	视图
 	Width	宽度
 	Samples	采样数
 	Bounces	光线反弹次数
+	Bounce light	反射光
+	Bounce light on/off:	反射光开/关：
 	Save with Camera {name}	随相机 {name} 保存
 	Remove from Camera	从相机中移除
 	{name} was not downloaded.	{name} 未下载。
@@ -2313,4 +2315,6 @@ menu	View	视图
 	Rename Project Item	重命名项目条目
 	Delete Project Item	删除项目条目
 	Place on Sheet	放置到图纸
+	The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.	显卡没有空间存放房间的反射光：三维视图将不含反射光。
+	The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.	当前活动相机有自己的外观，因此 Render Look 只会更改绘图的外观。请使用 Edit Camera 更改相机的外观。
 	Change Each	逐个更改

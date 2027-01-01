@@ -2587,6 +2587,8 @@
 	Save a camera first. It keeps the size and quality of its picture.	Спочатку збережіть камеру. Вона зберігає розмір і якість свого зображення.
 	Samples	Вибірки
 	Bounces	Відбиття світла
+	Bounce light	Відбите світло
+	Bounce light on/off:	Відбите світло вкл/вимк:
 	Save with Camera {name}	Зберегти з камерою {name}
 	Remove from Camera	Видалити з камери
 	{name} was not downloaded.	{name} не завантажено.
@@ -2709,4 +2711,6 @@
 	Rename Project Item	Перейменувати елемент проєкту
 	Delete Project Item	Видалити елемент проєкту
 	Place on Sheet	Розмістити на аркуші
+	The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.	Відеокарта не має місця для світла, яке відбивають кімнати: 3D-вигляд показано без нього.
+	The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.	Активна камера має власний вигляд, тому Render Look змінює лише вигляд креслення. Змініть вигляд камери командою Edit Camera.
 	Change Each	Змінити поодиноке

@@ -266,6 +266,7 @@ impl Interactive for RailingM {
         let keywords = if self.pts.is_empty() { Vec::new() } else { vec!["Close".to_string()] };
         Prompt {
             message,
+            note: None,
             keywords,
             default: None,
             accept: Accept::POINT,

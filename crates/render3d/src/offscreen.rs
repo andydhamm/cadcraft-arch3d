@@ -31,6 +31,11 @@ use image::ImageEncoder;
 /// enough that lit geometry never matches it, which the image checks rely on.
 pub const CLEAR: wgpu::Color = wgpu::Color { r: 0.02, g: 0.025, b: 0.034, a: 1.0 };
 
+/// What `take_notice` says, once, when the card cannot hold the probe texture of the
+/// rooms: the picture has no reflected light then. The window translates it by this
+/// English text, as it does every other notice.
+pub const PROBE_TEXTURE_NOTICE: &str = "The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.";
+
 /// Longest a readback may wait for the GPU before it is reported as an error, never a hang.
 pub const READBACK_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -327,7 +332,7 @@ pub(crate) struct Refusal {
     pub(crate) key: (u64, bool),
     why: String,
     /// When to try again and the pause before that; `None` for a scene that is too big for the device.
-    again: Option<(std::time::Instant, Duration)>,
+    again: Option<(web_time::Instant, Duration)>,
 }
 
 impl Refusal {
@@ -341,13 +346,13 @@ impl Refusal {
     }
 
     /// When to try after a pause longer than `last`, and that pause.
-    fn after(last: Option<Duration>) -> (std::time::Instant, Duration) {
+    fn after(last: Option<Duration>) -> (web_time::Instant, Duration) {
         let pause = last.map_or(Duration::ZERO, |p| (p * 2).clamp(Duration::from_secs(1), Self::LONGEST));
-        (std::time::Instant::now() + pause, pause)
+        (web_time::Instant::now() + pause, pause)
     }
 
     fn is_due(&self) -> bool {
-        self.again.is_some_and(|(at, _)| at <= std::time::Instant::now())
+        self.again.is_some_and(|(at, _)| at <= web_time::Instant::now())
     }
 }
 
@@ -378,7 +383,7 @@ pub struct Offscreen {
     /// The pause after the last refusal of a scene ([`Offscreen::turn`]), until one of its frames is drawn.
     paused: Option<((u64, bool), Duration)>,
     /// When a scene was last tried that then found the card full, and the room there was ([`crate::faults::room`]).
-    tried: Option<(std::time::Instant, usize)>,
+    tried: Option<(web_time::Instant, usize)>,
     /// The coarse copy of the environment of this key ([`Offscreen::sky_now`]).
     pub(crate) coarse_sky: Option<(u64, std::sync::Arc<crate::environment::Environment>)>,
     /// What [`Offscreen::take_notice`] tells.
@@ -389,6 +394,15 @@ pub struct Offscreen {
     /// The room on the card, for tests.
     #[cfg(test)]
     pub(crate) room: Option<usize>,
+    /// The scene whose probe texture was refused. A window draws the flat light until [`Offscreen::forget_scene`] starts
+    /// the next drawing; a renderer of stills, which nobody tells of a drawing, until it is asked for another scene.
+    pub(crate) probe_refused: Option<u64>,
+    /// Test hook: refuse only the probe texture, as a card that cannot hold it.
+    #[cfg(test)]
+    pub(crate) probe_texture_refused: bool,
+    /// Test hook: the `max_texture_dimension_2d` the probe texture is capped at.
+    #[cfg(test)]
+    pub(crate) probe_max_dim: Option<u32>,
     /// The geometry on the card.
     pub(crate) stock: Stock,
     /// The copies in the scene that is resident, and what finds them.
@@ -513,6 +527,11 @@ impl Offscreen {
             full_at: None,
             #[cfg(test)]
             room: None,
+            probe_refused: None,
+            #[cfg(test)]
+            probe_texture_refused: false,
+            #[cfg(test)]
+            probe_max_dim: None,
             stock: Stock::default(),
             copies: Copies::default(),
             finder: Finder::default(),
@@ -638,7 +657,7 @@ impl Offscreen {
         const TRY_ANYWAY: Duration = Duration::from_secs(300);
         let room = self.room();
         if self.tried.is_none_or(|(at, before)| room > before || room == crate::faults::MUCH_ROOM || at.elapsed() > TRY_ANYWAY) {
-            self.tried = Some((std::time::Instant::now(), room));
+            self.tried = Some((web_time::Instant::now(), room));
             return false;
         }
         if let Some(r) = &mut self.refused {
@@ -710,7 +729,7 @@ impl Offscreen {
     /// How long until drawing the refused scene again may succeed: the device had no memory for it, which
     /// can pass. `None` when no scene was refused, or it is too big whatever the device is busy with.
     pub fn try_again_in(&self) -> Option<Duration> {
-        self.refused.as_ref().and_then(|r| r.again).map(|(at, _)| at.saturating_duration_since(std::time::Instant::now()))
+        self.refused.as_ref().and_then(|r| r.again).map(|(at, _)| at.saturating_duration_since(web_time::Instant::now()))
     }
 
     /// Why the last scene is not in the picture, in words: it does not fit the device, or the device
@@ -1327,7 +1346,8 @@ fn headless_descriptor() -> wgpu::InstanceDescriptor {
 
 /// A device on the best available adapter, or `None` without an adapter or when the driver does
 /// not answer within `budget` (the request runs on a helper thread, so a stuck driver costs the
-/// budget, never a hang). Native only.
+/// budget, never a hang). Native only: the browser has no threads to wait on.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn device_within(budget: Duration) -> Option<(wgpu::Device, wgpu::Queue)> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -1339,6 +1359,12 @@ pub fn device_within(budget: Duration) -> Option<(wgpu::Device, wgpu::Queue)> {
         let _ = tx.send(got);
     });
     rx.recv_timeout(budget).ok().flatten()
+}
+
+/// The browser makes its device through the window, never on a helper thread.
+#[cfg(target_arch = "wasm32")]
+pub fn device_within(_budget: Duration) -> Option<(wgpu::Device, wgpu::Queue)> {
+    None
 }
 
 /// Render `scene` headlessly with `light` and return a PNG. [`Render3dError::NoAdapter`] when
@@ -1990,7 +2016,7 @@ mod refusal_tests {
         // During a pause it is left alone.
         off.refuse_for_now(1, false);
         let pause = Duration::from_secs(60);
-        off.refused.as_mut().unwrap().again = Some((std::time::Instant::now() + pause, pause));
+        off.refused.as_mut().unwrap().again = Some((web_time::Instant::now() + pause, pause));
         off.render(&scene, 1, &camera, &Light::DEFAULT);
         assert!(off.read_rgba().is_err() && off.try_again_in().is_some_and(|t| t > Duration::from_secs(30)));
         // Another scene has its own turn.
