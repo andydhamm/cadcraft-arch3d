@@ -74,7 +74,7 @@ impl Placing {
         if self.changes_side(was, now) {
             o.swing = if o.swing == Swing::In { Swing::Out } else { Swing::In };
             o.face = o.face.map(|s| if s == Side::Left { Side::Right } else { Side::Left });
-            for sides in [&mut o.sill_sides, &mut o.casing_sides].into_iter().chain(o.trim.as_mut().map(|t| &mut t.sides)) {
+            for sides in [&mut o.sill_sides, &mut o.casing_sides].into_iter() {
                 std::mem::swap(&mut sides.left, &mut sides.right);
             }
         }
