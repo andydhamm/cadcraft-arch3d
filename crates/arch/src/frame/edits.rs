@@ -12,7 +12,7 @@ use cadcraft_doc::arch::{ArchId, ArchModel, EditPlace, LumberSize, MemberEdit, P
 use cadcraft_geom::Vec2;
 
 use super::member::{Edited, Framed, Host, Member, MemberKey, MemberRole, Members, Place, length_of, part_of, part_word, place_of};
-use crate::boards::{Board, Seat, Trim};
+use crate::boards::Board;
 use crate::panelling::extent;
 
 /// How far a change may be from the piece it lands on when the layout has no spacing for its kind (m).
@@ -345,8 +345,27 @@ fn shifted(b: &Board, delta: Vec2) -> Board {
     Board {
         ring: b.ring.iter().map(|p| *p + delta).collect(),
         tilt: b.tilt.map(|t| t.map(plane)),
-        seats: b.seats.iter().map(|s| Seat { from: s.from + by, to: s.to + by, z: s.z }).collect(),
-        trims: b.trims.iter().map(|t| Trim { from: t.from + by, to: t.to + by, plane: plane(t.plane) }).collect(),
+        seats: b
+            .seats
+            .iter()
+            .map(|s| {
+                let mut seat = s.clone();
+                seat.from += by;
+                seat.to += by;
+                seat
+            })
+            .collect(),
+        trims: b
+            .trims
+            .iter()
+            .map(|t| {
+                let mut trim = t.clone();
+                trim.from += by;
+                trim.to += by;
+                trim.plane = plane(t.plane);
+                trim
+            })
+            .collect(),
         ..b.clone()
     }
 }
