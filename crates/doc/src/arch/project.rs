@@ -707,8 +707,9 @@ mod tests {
     #[test]
     fn empty_drawing_has_no_items() {
         let mut d = Drawing::new_metric();
-        // A new metric drawing has a default level. Clear it to test truly empty.
+        // A new metric drawing has a default level and default plan views. Clear them to test truly empty.
         d.arch.levels.clear();
+        d.arch.plan_views.clear();
         let items = project_items(&d, &Space::Model);
         assert!(items.is_empty(), "items: {:?}", items);
         assert!(group_of(&d, ProjectGroup::Floors).is_empty());
@@ -794,5 +795,75 @@ mod tests {
 
         let items = project_items(&d, &Space::Model);
         assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["plan:NewName"]);
+    }
+
+    #[test]
+    fn rename_pin_renames_underlying_camera() {
+        let mut d = drawing();
+        d.arch.cameras.clear();
+        d.arch.set_camera(Camera3d { name: "OldCam".into(), ..Default::default() }).expect("camera");
+        d.arch.project_pins = vec!["camera:OldCam".into()];
+
+        d.arch.rename_pin(ProjectKind::Camera, "OldCam", "NewCam");
+
+        assert_eq!(d.arch.project_pins, vec!["camera:NewCam"]);
+        assert!(d.arch.camera_by_name("NewCam").is_some());
+        assert!(d.arch.camera_by_name("OldCam").is_none());
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["camera:NewCam"]);
+    }
+
+    #[test]
+    fn rename_pin_renames_underlying_sheet() {
+        let mut d = drawing();
+        d.arch.sheets.clear();
+        d.arch.sheets.push(Sheet { name: "OldSheet".into(), ..Default::default() });
+        d.arch.project_pins = vec!["sheet:OldSheet".into()];
+
+        d.arch.rename_pin(ProjectKind::Sheet, "OldSheet", "NewSheet");
+
+        assert_eq!(d.arch.project_pins, vec!["sheet:NewSheet"]);
+        assert!(d.arch.sheet("NewSheet").is_some());
+        assert!(d.arch.sheet("OldSheet").is_none());
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["sheet:NewSheet"]);
+    }
+
+    #[test]
+    fn project_ref_find_is_case_insensitive_for_names() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "MyPlan", false);
+        d.arch.cameras.clear();
+        d.arch.set_camera(Camera3d { name: "MyCam".into(), ..Default::default() }).expect("camera");
+        d.arch.sheets.clear();
+        d.arch.sheets.push(Sheet { name: "MySheet".into(), ..Default::default() });
+        d.layouts.clear();
+        d.layouts.push(crate::Layout::new("MyLayout", 0));
+        d.views.clear();
+        d.views.push(crate::View { name: "MySaved".into(), ..Default::default() });
+
+        // Plan
+        assert!(ProjectRef::find(&d, "plan:myplan").is_some());
+        assert!(ProjectRef::find(&d, "plan:MYPLAN").is_some());
+        assert!(ProjectRef::find(&d, "plan:MyPlan").is_some());
+
+        // Camera
+        assert!(ProjectRef::find(&d, "camera:mycam").is_some());
+        assert!(ProjectRef::find(&d, "camera:MYCAM").is_some());
+
+        // Sheet
+        assert!(ProjectRef::find(&d, "sheet:mysheet").is_some());
+        assert!(ProjectRef::find(&d, "sheet:MYSHEET").is_some());
+
+        // Layout
+        assert!(ProjectRef::find(&d, "layout:mylayout").is_some());
+        assert!(ProjectRef::find(&d, "layout:MYLAYOUT").is_some());
+
+        // Saved
+        assert!(ProjectRef::find(&d, "saved:mysaved").is_some());
+        assert!(ProjectRef::find(&d, "saved:MYSaved").is_some());
     }
 }
