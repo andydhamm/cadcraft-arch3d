@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{ArchId, ArchKind, ArchModel, LumberStandard, RoomType};
 
-use super::{Framed, HouseFrame, Member, settings};
+use super::{Framed, HouseFrame, Member, TrussKind, TrussSize, settings};
 
 /// A foot, in metres: the boards of one standard are named in feet.
 const FOOT: f64 = 0.3048;
@@ -42,6 +42,22 @@ struct Piece {
     id: String,
 }
 
+/// One truss to count: the whole piece, not the lumber inside it.
+struct TrussPiece {
+    level: Option<u32>,
+    truss: TrussSize,
+    id: String,
+}
+
+/// What makes two trusses equal for one row: kind, span and heel to the millimetre, pitch to 0.01.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct TrussGroup {
+    kind: String,
+    span_mm: i64,
+    pitch_hundredths: i64,
+    heel_mm: i64,
+}
+
 /// What one row of the count adds up.
 #[derive(Default)]
 struct Made {
@@ -53,6 +69,7 @@ struct Made {
     level: Option<u32>,
     depth: f64,
     ids: Vec<String>,
+    truss: Option<TrussSize>,
 }
 
 /// What groups the pieces of one row: a level, a role, a size and a board, and for a piece too long
@@ -67,6 +84,7 @@ struct Group {
     /// `(None last, tenths of a metre)`.
     board: (u8, i64),
     length_mm: i64,
+    truss: Option<TrussGroup>,
 }
 
 /// One row of the count: what to buy, how much of it, and which pieces make it up.
@@ -93,6 +111,8 @@ pub struct CountRow {
     pub level: Option<u32>,
     /// The member keys of the row.
     pub ids: Vec<String>,
+    /// The truss this row counts, when the row is a truss.
+    pub truss: Option<TrussSize>,
 }
 
 /// The count of the frame of `house` in `model`: one row per level, role, size and board.
@@ -101,13 +121,15 @@ pub struct CountRow {
 /// the members; a piece whose length is not finite, or is nothing, is left out.
 pub fn count(model: &ArchModel, house: &HouseFrame) -> Vec<CountRow> {
     let Some(frame) = settings(model) else { return Vec::new() };
-    let standard = frame.standard;
-    let boards = stocks(standard);
-
     let mut pieces = member_pieces(model, house);
     pieces.extend(timber_pieces(model));
     pieces.extend(deck_pieces(model));
+    rows(pieces, member_trusses(model, house), frame.standard)
+}
 
+/// Group `pieces` as lumber and `trusses` as whole trusses into the count rows.
+fn rows(pieces: Vec<Piece>, trusses: Vec<TrussPiece>, standard: LumberStandard) -> Vec<CountRow> {
+    let boards = stocks(standard);
     let mut groups: BTreeMap<Group, Made> = BTreeMap::new();
     for p in pieces {
         let board = board_for(p.length, &boards);
@@ -118,6 +140,7 @@ pub fn count(model: &ArchModel, house: &HouseFrame) -> Vec<CountRow> {
             size: p.size.clone(),
             board: board.map_or((1u8, i64::MAX), |b| (0u8, (b * 10.0).round() as i64)),
             length_mm: board.map_or((p.length * 1000.0).round() as i64, |_| 0),
+            truss: None,
         };
         let made = groups.entry(group).or_default();
         made.count = made.count.saturating_add(1);
@@ -126,6 +149,25 @@ pub fn count(model: &ArchModel, house: &HouseFrame) -> Vec<CountRow> {
         made.level = p.level;
         made.depth = p.depth;
         made.ids.push(p.id);
+    }
+    for TrussPiece { level, truss, id } in trusses {
+        let group = Group {
+            level: level.map_or((1u8, 0u32), |l| (0u8, l)),
+            rank: member_rank_of("truss"),
+            role: "truss".to_string(),
+            size: truss_kind_label(truss.kind),
+            board: (1u8, i64::MAX),
+            length_mm: 0,
+            truss: Some(truss_group(&truss)),
+        };
+        let made = groups.entry(group).or_default();
+        made.count = made.count.saturating_add(1);
+        made.longest = made.longest.max(truss.span);
+        made.total = made.total + truss.span;
+        made.level = level;
+        made.depth = 0.0;
+        made.ids.push(id);
+        made.truss = Some(truss);
     }
 
     let mut rows: Vec<(Group, Made)> = groups.into_iter().collect();
@@ -138,13 +180,18 @@ pub fn count(model: &ArchModel, house: &HouseFrame) -> Vec<CountRow> {
             .then(a.size.cmp(&b.size))
             .then(a.board.cmp(&b.board))
             .then(a.length_mm.cmp(&b.length_mm))
+            .then(a.truss.cmp(&b.truss))
     });
     rows.into_iter()
         .map(|(g, m)| {
-            let board = board_for(m.longest, &boards);
-            let too_long = board.is_none();
+            let board = m.truss.as_ref().map(|_| None).unwrap_or_else(|| board_for(m.longest, &boards));
+            let too_long = m.truss.is_none() && board.is_none();
+            let key = match &m.truss {
+                Some(truss) => truss_key(truss),
+                None => format!("{}/{}/{}", g.role_prefix(), size_key(&g.size), stock_label(standard, board, too_long)),
+            };
             CountRow {
-                key: format!("{}/{}/{}", g.role_prefix(), size_key(&g.size), stock_label(standard, board, too_long)),
+                key,
                 role: g.role.clone(),
                 size: g.size.clone(),
                 count: m.count,
@@ -154,6 +201,7 @@ pub fn count(model: &ArchModel, house: &HouseFrame) -> Vec<CountRow> {
                 too_long,
                 level: m.level,
                 ids: m.ids,
+                truss: m.truss,
             }
         })
         .collect()
@@ -196,7 +244,7 @@ fn mm(v: f64) -> i64 {
 }
 
 /// The roles in the order they sit in the count, then everything else under its own name.
-const RANKS: [&str; 24] = [
+const RANKS: [&str; 25] = [
     "stud",
     "corner",
     "backing",
@@ -213,6 +261,7 @@ const RANKS: [&str; 24] = [
     "ledger",
     "sillPlate",
     "rafter",
+    "truss",
     "flyRafter",
     "lookout",
     "subFascia",
@@ -258,13 +307,88 @@ fn member_rank_of(word: &str) -> usize {
     RANKS.iter().position(|w| *w == word).map_or(OTHER_RANK, |k| k)
 }
 
-/// Every member of `house`, one piece each.
+/// The kind's key, as a count-row key holds it.
+fn truss_kind_key(kind: TrussKind) -> String {
+    kind.key()
+}
+
+/// The kind's label, as a count-row size holds it.
+fn truss_kind_label(kind: TrussKind) -> String {
+    kind.label()
+}
+
+/// Pitch without trailing zeros: 6.0 is `6`, 4.50 is `4.5`, 4.25 is `4.25`.
+fn pitch_key(pitch: f64) -> String {
+    let hundredths = (pitch.max(0.0) * 100.0).round() as i64;
+    let whole = hundredths / 100;
+    let frac = hundredths % 100;
+    if frac == 0 {
+        format!("{whole}")
+    } else if frac % 10 == 0 {
+        format!("{whole}.{}", frac / 10)
+    } else {
+        format!("{whole}.{frac:02}")
+    }
+}
+
+/// The equal-truss key held by a row.
+fn truss_group(truss: &TrussSize) -> TrussGroup {
+    TrussGroup {
+        kind: truss_kind_key(truss.kind),
+        span_mm: (truss.span.max(0.0) * 1000.0).round() as i64,
+        pitch_hundredths: (truss.pitch.max(0.0) * 100.0).round() as i64,
+        heel_mm: (truss.heel.max(0.0) * 1000.0).round() as i64,
+    }
+}
+
+/// `truss/<kind key>/<span in mm>/<pitch>/<heel in mm>`.
+fn truss_key(truss: &TrussSize) -> String {
+    format!(
+        "truss/{}/{}/{}/{}/{}",
+        truss_kind_key(truss.kind),
+        (truss.span.max(0.0) * 1000.0).round(),
+        pitch_key(truss.pitch),
+        (truss.heel.max(0.0) * 1000.0).round()
+    )
+}
+
+/// One truss piece from the data the builder stored on the member.
+fn truss_piece(level: Option<u32>, truss: TrussSize, id: String) -> TrussPiece {
+    TrussPiece { level, truss, id }
+}
+
+/// A member piece, unless the member is one whole truss; then the lumber inside it is not counted.
+fn member_piece(role: &str, level: Option<u32>, size: &str, depth: f64, length: f64, id: String, truss: Option<TrussSize>) -> Option<Piece> {
+    if truss.is_some() {
+        return None;
+    }
+    piece(role, level, size, depth, length, id)
+}
+
+/// Every member of `house` that is not one whole truss, one lumber piece each.
 fn member_pieces(model: &ArchModel, house: &HouseFrame) -> Vec<Piece> {
     house
         .members()
+        .filter(|m| m.truss.is_none())
         .filter_map(|m| {
             let role = m.key.role.word();
             piece(role, level_of(model, m), &m.size.to_string(), m.size.depth, m.length, m.key.to_string())
+        })
+        .collect()
+}
+
+/// Every member of `house` that is one whole truss, one truss piece each.
+fn member_trusses(model: &ArchModel, house: &HouseFrame) -> Vec<TrussPiece> {
+    house
+        .members()
+        .filter_map(|m| {
+            m.truss.as_ref().map(|truss| {
+                truss_piece(
+                    level_of(model, m),
+                    TrussSize { kind: truss.kind, span: truss.span, pitch: truss.pitch, heel: truss.heel },
+                    m.key.to_string(),
+                )
+            })
         })
         .collect()
 }
@@ -438,5 +562,53 @@ mod tests {
         let mut off = model();
         off.frame = None;
         assert!(count(&off, &frame_of(&off)).is_empty());
+    }
+
+    #[test]
+    fn equal_trusses_are_one_row() {
+        let one = || TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: 6.0, heel: 0.529 };
+        let rows = rows(
+            Vec::new(),
+            vec![truss_piece(Some(0), one(), "w0/truss@0".to_string()), truss_piece(Some(0), one(), "w0/truss@1".to_string())],
+            LumberStandard::NorthAmerican,
+        );
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.key, "truss/fink/7106/6/529");
+        assert_eq!(row.role, "truss");
+        assert_eq!(row.size, "fink");
+        assert_eq!(row.count, 2);
+        assert!((row.cut_length - 7.106).abs() < 1e-9);
+        assert!((row.total_length - 14.212).abs() < 1e-9);
+        assert_eq!(row.stock_length, None);
+        assert!(!row.too_long);
+        assert_eq!(row.ids, vec!["w0/truss@0".to_string(), "w0/truss@1".to_string()]);
+        assert!(row.truss.is_some());
+    }
+
+    #[test]
+    fn the_lumber_in_a_truss_is_not_counted_beside_it() {
+        let skipped = member_piece(
+            "rafter",
+            Some(0),
+            "2x6",
+            0.038,
+            7.106,
+            "w0/rafter@0".to_string(),
+            Some(TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: 6.0, heel: 0.529 }),
+        );
+        assert!(skipped.is_none());
+
+        let rows = rows(
+            vec![
+                piece("stud", Some(0), "2x4", 0.038, 2.4, "w0/stud@0".to_string()).expect("a stud"),
+                piece("plate", Some(0), "2x4", 0.038, 8.0, "w0/plate@0".to_string()).expect("a plate"),
+            ],
+            vec![truss_piece(Some(0), TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: 4.5, heel: 0.529 }, "w0/truss@0".to_string())],
+            LumberStandard::NorthAmerican,
+        );
+        assert!(!rows.iter().any(|r| r.role == "rafter"));
+        assert_eq!(rows.iter().filter(|r| r.role == "truss").count(), 1);
+        assert_eq!(rows.iter().map(|r| r.count as usize).sum::<usize>(), 3);
     }
 }

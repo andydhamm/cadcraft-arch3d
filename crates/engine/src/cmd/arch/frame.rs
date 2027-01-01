@@ -196,7 +196,7 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
         let list: Vec<Value> = rows
             .iter()
             .map(|r| {
-                json!({
+                let mut item = json!({
                     "key": r.key,
                     "role": r.role,
                     "size": r.size.to_string(),
@@ -207,7 +207,16 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
                     "tooLong": r.too_long,
                     "level": r.level,
                     "ids": r.ids,
-                })
+                });
+                if let Some(truss) = r.truss.as_ref() {
+                    if let Value::Object(map) = &mut item {
+                        map.insert("kind".to_string(), json!(r.size));
+                        map.insert("span".to_string(), json!(truss.span));
+                        map.insert("pitch".to_string(), json!(truss.pitch));
+                        map.insert("heel".to_string(), json!(truss.heel));
+                    }
+                }
+                item
             })
             .collect();
         row.insert("count".to_string(), Value::Array(list));
