@@ -154,7 +154,7 @@ impl ProjectRef {
             ProjectKind::Level => self.key.parse::<u32>().ok().is_some_and(|i| d.arch.level(i).is_some()),
             ProjectKind::Plan => d.arch.plan_view(&self.key).is_some(),
             ProjectKind::View => d.arch.view_by_label(&self.key).is_some(),
-            ProjectKind::Camera => d.arch.camera_by_name(&self.key).is_some(),
+            ProjectKind::Camera => d.arch.cameras.iter().any(|c| c.name.eq_ignore_ascii_case(&self.key)),
             ProjectKind::Sheet => d.arch.sheet(&self.key).is_some(),
             ProjectKind::Layout => d.layouts.iter().any(|l| l.name.eq_ignore_ascii_case(&self.key)),
             ProjectKind::Schedule => d.arch.schedule_by_ref(&self.key).is_some(),
@@ -195,7 +195,7 @@ impl ArchModel {
     /// readers and never grows the drawing's payload.
     pub const MAX_PINS: usize = 256;
 
-    /// Rename a pin when an item is renamed.
+    /// Rename a pin and the underlying item if it exists.
     pub fn rename_pin(&mut self, kind: ProjectKind, old: &str, new: &str) {
         let from = ProjectRef { kind, key: old.to_string() }.to_string();
         let to = ProjectRef { kind, key: new.to_string() }.to_string();
@@ -204,6 +204,26 @@ impl ArchModel {
                 *pin = to.clone();
             }
         });
+
+        // Also rename the underlying item so the pin remains valid.
+        match kind {
+            ProjectKind::Plan => {
+                if let Some(view) = self.plan_views.iter_mut().find(|v| v.name.eq_ignore_ascii_case(old)) {
+                    view.name = new.to_string();
+                }
+            }
+            ProjectKind::Camera => {
+                if let Some(cam) = self.cameras.iter_mut().find(|c| c.name.eq_ignore_ascii_case(old)) {
+                    cam.name = new.to_string();
+                }
+            }
+            ProjectKind::Sheet => {
+                if let Some(sheet) = self.sheets.iter_mut().find(|s| s.name.eq_ignore_ascii_case(old)) {
+                    sheet.name = new.to_string();
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -625,5 +645,348 @@ mod tests {
         let items = project_items(&d, &Space::Model);
         assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["plan:Floor"]);
         assert_eq!(refs(&items, ProjectGroup::Plans), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_pin_to_a_missing_layout_is_passed_over() {
+        let mut d = drawing();
+        d.layouts.clear();
+        d.layouts.push(crate::Layout::new("A101", 0));
+        d.arch.project_pins = vec!["layout:Missing".into(), "layout:A101".into()];
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["layout:A101"]);
+    }
+
+    #[test]
+    fn rename_pin_updates_the_stored_string() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+        d.arch.project_pins = vec!["plan:Floor".into()];
+
+        d.arch.rename_pin(ProjectKind::Plan, "Floor", "Ground");
+        assert_eq!(d.arch.project_pins, vec!["plan:Ground"]);
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["plan:Ground"]);
+    }
+
+    #[test]
+    fn rename_pin_does_nothing_if_old_name_is_not_pinned() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+        d.arch.project_pins = vec!["plan:Floor".into()];
+
+        d.arch.rename_pin(ProjectKind::Plan, "Roof", "Attic");
+        assert_eq!(d.arch.project_pins, vec!["plan:Floor"]);
+    }
+
+    #[test]
+    fn project_ref_parse_rejects_empty_key_2() {
+        assert_eq!(ProjectRef::parse("plan:"), None);
+        assert_eq!(ProjectRef::parse("level:"), None);
+        assert_eq!(ProjectRef::parse(":"), None);
+        assert_eq!(ProjectRef::parse(""), None);
+    }
+
+    #[test]
+    fn project_kind_from_key_is_case_sensitive_2() {
+        assert_eq!(ProjectKind::from_key("plan"), Some(ProjectKind::Plan));
+        assert_eq!(ProjectKind::from_key("PLAN"), None);
+        assert_eq!(ProjectKind::from_key("Plan"), None);
+    }
+
+    #[test]
+    fn empty_drawing_has_no_items_2() {
+        let mut d = Drawing::new_metric();
+        // A new metric drawing has a default level and default plan views. Clear them to test truly empty.
+        d.arch.levels.clear();
+        d.arch.plan_views.clear();
+        d.layouts.clear();
+        let items = project_items(&d, &Space::Model);
+        assert!(items.is_empty(), "items: {:?}", items);
+        assert!(group_of(&d, ProjectGroup::Floors).is_empty());
+    }
+
+    #[test]
+    fn pins_with_invalid_utf8_or_empty_are_passed_over() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+
+        // Empty pin
+        d.arch.project_pins = vec!["".into()];
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty(), "empty pin should be ignored");
+
+        // Pin with just colon
+        d.arch.project_pins = vec![":".into()];
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty(), "colon-only pin should be ignored");
+
+        // Pin with invalid kind
+        d.arch.project_pins = vec!["invalid:Floor".into()];
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty(), "invalid kind pin should be ignored");
+    }
+
+    #[test]
+    fn pin_order_is_preserved_even_if_items_are_removed_from_groups() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "A", false);
+        plan(&mut d, "B", false);
+        plan(&mut d, "C", false);
+
+        // Pin B, then A, then C
+        d.arch.project_pins = vec!["plan:B".into(), "plan:A".into(), "plan:C".into()];
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should be in pin order: B, A, C
+        assert_eq!(pinned, vec!["plan:B", "plan:A", "plan:C"]);
+
+        // Plans group should be empty because all are pinned
+        let plans = refs(&items, ProjectGroup::Plans);
+        assert!(plans.is_empty(), "pinned items should not appear in their own group");
+    }
+
+    #[test]
+    fn duplicate_pins_are_passed_over() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+
+        // Pin Floor twice
+        d.arch.project_pins = vec!["plan:Floor".into(), "plan:Floor".into()];
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should only appear once
+        assert_eq!(pinned, vec!["plan:Floor"]);
+    }
+
+    #[test]
+    fn pins_are_truncated_at_max_pins() {
+        let mut d = Drawing::new_metric();
+        d.arch.plan_views.clear();
+        // Add enough plan views to exceed MAX_PINS
+        for i in 0..(ArchModel::MAX_PINS + 10) {
+            d.arch.plan_views.push(PlanView { name: format!("Plan {}", i), ..Default::default() });
+        }
+        // Pin all of them
+        d.arch.project_pins = (0..(ArchModel::MAX_PINS + 10)).map(|i| format!("plan:Plan {}", i)).collect();
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should only contain MAX_PINS items
+        assert_eq!(pinned.len(), ArchModel::MAX_PINS, "pinned count should be capped");
+
+        // The first MAX_PINS pins should be present
+        for i in 0..ArchModel::MAX_PINS {
+            assert!(pinned.contains(&format!("plan:Plan {}", i)), "missing pin {}", i);
+        }
+        // The last ones should not be
+        assert!(!pinned.contains(&format!("plan:Plan {}", ArchModel::MAX_PINS)), "pin beyond cap should be missing");
+    }
+
+    #[test]
+    fn project_ref_parse_splits_at_first_colon() {
+        // Key contains a colon
+        let parsed = ProjectRef::parse("plan:my:plan").expect("parse");
+        assert_eq!(parsed.kind, ProjectKind::Plan);
+        assert_eq!(parsed.key, "my:plan");
+
+        // Invalid kind
+        assert!(ProjectRef::parse("bad:key").is_none());
+
+        // Empty key
+        assert!(ProjectRef::parse("plan:").is_none());
+
+        // Empty string
+        assert!(ProjectRef::parse("").is_none());
+    }
+
+    #[test]
+    fn layout_exists_check_works() {
+        let mut d = Drawing::new_metric();
+        d.layouts.push(crate::Layout::new("TestLayout", 0));
+
+        let item = ProjectRef { kind: ProjectKind::Layout, key: "TestLayout".into() };
+        assert!(item.exists(&d), "layout should exist");
+
+        let missing = ProjectRef { kind: ProjectKind::Layout, key: "Missing".into() };
+        assert!(!missing.exists(&d), "missing layout should not exist");
+    }
+
+    #[test]
+    fn pin_with_empty_key_is_passed_over() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "Floor", false);
+        d.arch.project_pins = vec!["plan:".into()];
+
+        let items = project_items(&d, &Space::Model);
+        assert!(refs(&items, ProjectGroup::Pinned).is_empty());
+    }
+
+    #[test]
+    fn rename_pin_renames_underlying_plan_view() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "OldName", false);
+        d.arch.project_pins = vec!["plan:OldName".into()];
+
+        d.arch.rename_pin(ProjectKind::Plan, "OldName", "NewName");
+
+        assert_eq!(d.arch.project_pins, vec!["plan:NewName"]);
+        assert!(d.arch.plan_view("NewName").is_some());
+        assert!(d.arch.plan_view("OldName").is_none());
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["plan:NewName"]);
+    }
+
+    #[test]
+    fn rename_pin_renames_underlying_camera() {
+        let mut d = drawing();
+        d.arch.cameras.clear();
+        d.arch.set_camera(Camera3d { name: "OldCam".into(), ..Default::default() }).expect("camera");
+        d.arch.project_pins = vec!["camera:OldCam".into()];
+
+        d.arch.rename_pin(ProjectKind::Camera, "OldCam", "NewCam");
+
+        assert_eq!(d.arch.project_pins, vec!["camera:NewCam"]);
+        assert!(d.arch.camera_by_name("NewCam").is_some());
+        assert!(d.arch.camera_by_name("OldCam").is_none());
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["camera:NewCam"]);
+    }
+
+    #[test]
+    fn rename_pin_renames_underlying_sheet() {
+        let mut d = drawing();
+        d.arch.sheets.clear();
+        d.arch.sheets.push(Sheet { name: "OldSheet".into(), ..Default::default() });
+        d.arch.project_pins = vec!["sheet:OldSheet".into()];
+
+        d.arch.rename_pin(ProjectKind::Sheet, "OldSheet", "NewSheet");
+
+        assert_eq!(d.arch.project_pins, vec!["sheet:NewSheet"]);
+        assert!(d.arch.sheet("NewSheet").is_some());
+        assert!(d.arch.sheet("OldSheet").is_none());
+
+        let items = project_items(&d, &Space::Model);
+        assert_eq!(refs(&items, ProjectGroup::Pinned), vec!["sheet:NewSheet"]);
+    }
+
+    #[test]
+    fn project_ref_find_is_case_insensitive_for_names() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "MyPlan", false);
+        d.arch.cameras.clear();
+        d.arch.set_camera(Camera3d { name: "MyCam".into(), ..Default::default() }).expect("camera");
+        d.arch.sheets.clear();
+        d.arch.sheets.push(Sheet { name: "MySheet".into(), ..Default::default() });
+        d.layouts.clear();
+        d.layouts.push(crate::Layout::new("MyLayout", 0));
+        d.views.clear();
+        d.views.push(crate::NamedView { name: "MySaved".into(), ..Default::default() });
+
+        // Plan
+        assert!(ProjectRef::find(&d, "plan:myplan").is_some());
+        assert!(ProjectRef::find(&d, "plan:MYPLAN").is_some());
+        assert!(ProjectRef::find(&d, "plan:MyPlan").is_some());
+
+        // Camera
+        assert!(ProjectRef::find(&d, "camera:mycam").is_some());
+        assert!(ProjectRef::find(&d, "camera:MYCAM").is_some());
+
+        // Sheet
+        assert!(ProjectRef::find(&d, "sheet:mysheet").is_some());
+        assert!(ProjectRef::find(&d, "sheet:MYSHEET").is_some());
+
+        // Layout
+        assert!(ProjectRef::find(&d, "layout:mylayout").is_some());
+        assert!(ProjectRef::find(&d, "layout:MYLAYOUT").is_some());
+
+        // Saved
+        assert!(ProjectRef::find(&d, "saved:mysaved").is_some());
+        assert!(ProjectRef::find(&d, "saved:MYSaved").is_some());
+    }
+
+    #[test]
+    fn project_ref_parse_rejects_empty_key() {
+        assert_eq!(ProjectRef::parse("plan:"), None);
+        assert_eq!(ProjectRef::parse("level:"), None);
+        assert_eq!(ProjectRef::parse(":"), None);
+        assert_eq!(ProjectRef::parse(""), None);
+    }
+
+    #[test]
+    fn project_kind_from_key_is_case_sensitive() {
+        assert_eq!(ProjectKind::from_key("plan"), Some(ProjectKind::Plan));
+        assert_eq!(ProjectKind::from_key("PLAN"), None);
+        assert_eq!(ProjectKind::from_key("Plan"), None);
+    }
+
+    #[test]
+    fn empty_drawing_has_no_items() {
+        let mut d = Drawing::new_metric();
+        // A new metric drawing has a default level and default plan views. Clear them to test truly empty.
+        d.arch.levels.clear();
+        d.arch.plan_views.clear();
+        d.layouts.clear();
+        let items = project_items(&d, &Space::Model);
+        assert!(items.is_empty(), "items: {:?}", items);
+        assert!(group_of(&d, ProjectGroup::Floors).is_empty());
+    }
+
+    #[test]
+    fn camera_lookup_is_case_insensitive() {
+        let mut d = drawing();
+        d.arch.cameras.clear();
+        d.arch.set_camera(Camera3d { name: "Front".into(), ..Default::default() }).expect("camera");
+
+        assert!(ProjectRef::find(&d, "camera:Front").is_some());
+        assert!(ProjectRef::find(&d, "camera:front").is_some());
+        assert!(ProjectRef::find(&d, "camera:FRONT").is_some());
+        assert!(ProjectRef::find(&d, "camera:fRoNt").is_some());
+        assert!(ProjectRef::find(&d, "camera:Missing").is_none());
+    }
+
+    #[test]
+    fn pin_order_preserved_with_missing_items() {
+        let mut d = drawing();
+        d.arch.plan_views.clear();
+        plan(&mut d, "A", false);
+        plan(&mut d, "B", false);
+
+        // Pin Missing, then B, then Missing2, then A
+        d.arch.project_pins = vec!["plan:Missing".into(), "plan:B".into(), "plan:Missing2".into(), "plan:A".into()];
+
+        let items = project_items(&d, &Space::Model);
+        let pinned = refs(&items, ProjectGroup::Pinned);
+
+        // Should be in pin order: B, A (Missing skipped)
+        assert_eq!(pinned, vec!["plan:B", "plan:A"]);
+    }
+
+    #[test]
+    fn empty_layout_list_is_empty() {
+        let mut d = drawing();
+        d.layouts.clear();
+        d.arch.sheets.clear();
+
+        let items = project_items(&d, &Space::Model);
+        let sheets = refs(&items, ProjectGroup::Sheets);
+        assert!(sheets.is_empty(), "sheets group should be empty when no sheets or layouts: {:?}", sheets);
     }
 }
