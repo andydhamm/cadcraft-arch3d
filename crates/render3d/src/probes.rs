@@ -1736,6 +1736,12 @@ impl GridJob {
         self.content.expect("the content key is hashed in the first step")
     }
 
+    /// The generation this job was begun under, so a parcel it computed before a
+    /// newer job took its place can be dropped.
+    pub(crate) fn own(&self) -> usize {
+        self.own
+    }
+
     /// Whether a newer job has taken this one's place.
     fn stale(&self) -> bool {
         self.generation.load(Ordering::Relaxed) != self.own

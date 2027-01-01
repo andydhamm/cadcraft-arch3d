@@ -131,16 +131,16 @@ enum Parcel {
     /// The pictures of the environment of this key: what metal mirrors, and what is seen behind the model.
     Sky(u64, Option<SkyMirror>, Option<SkyTexture>),
     Edges(Vec<(u64, EdgeLines)>),
-    /// One room's probe grid after one pass, for the grids of `key`.
-    GridPass(GridKey, usize, u32, RoomGrid),
-    /// The rooms of `key`, joined by what their probes see of one another.
-    GridsShape(GridKey, Vec<Vec<usize>>),
-    /// The grids of `key` are all there.
-    GridsDone(GridKey),
-    /// Traces of the grids of `key` are in: news, not a new picture.
-    GridsProgress(GridKey),
-    /// The content key the running grids job hashed for itself.
-    GridsKey(GridKey),
+    /// One room's probe grid after one pass, for the grids of `key` (job `gen`).
+    GridPass(GridKey, usize, u32, RoomGrid, usize),
+    /// The rooms of `key`, joined by what their probes see of one another (job `gen`).
+    GridsShape(GridKey, Vec<Vec<usize>>, usize),
+    /// The grids of `key` are all there (job `gen`).
+    GridsDone(GridKey, usize),
+    /// Traces of the grids of `key` are in: news, not a new picture (job `gen`).
+    GridsProgress(GridKey, usize),
+    /// The content key the running grids job hashed for itself (job `gen`).
+    GridsKey(GridKey, usize),
     /// The job that made it failed: why, when that is known.
     Lost(Kind, Option<Fault>),
 }
@@ -191,12 +191,13 @@ impl Job {
             }
             Job::Grids(job) => {
                 let (parcel, more) = job.step();
+                let generation = job.own();
                 let parcel = parcel.map(|parcel| match parcel {
-                    GridParcel::Room(key, room, pass, grid) => Parcel::GridPass(key, room, pass, grid),
-                    GridParcel::Shape(key, shape) => Parcel::GridsShape(key, shape),
-                    GridParcel::Done(key) => Parcel::GridsDone(key),
-                    GridParcel::Progress(key) => Parcel::GridsProgress(key),
-                    GridParcel::Key(key) => Parcel::GridsKey(key),
+                    GridParcel::Room(key, room, pass, grid) => Parcel::GridPass(key, room, pass, grid, generation),
+                    GridParcel::Shape(key, shape) => Parcel::GridsShape(key, shape, generation),
+                    GridParcel::Done(key) => Parcel::GridsDone(key, generation),
+                    GridParcel::Progress(key) => Parcel::GridsProgress(key, generation),
+                    GridParcel::Key(key) => Parcel::GridsKey(key, generation),
                 });
                 (parcel, more)
             }
@@ -286,6 +287,8 @@ pub(crate) struct Beside {
     grids_key: Option<GridKey>,
     /// Bumped when a new key takes the grids job's place; the job checks it each step.
     grids_gen: Arc<AtomicUsize>,
+    /// The generation of the grids job now running: parcels of any other are dropped.
+    grids_own: Option<usize>,
     /// Counts what has been shown of the grids, so a frame that shows more has a key of its own.
     grids_version: u64,
 }
@@ -400,6 +403,7 @@ impl Beside {
             pending: None,
             grids_key: None,
             grids_gen: Arc::new(AtomicUsize::new(0)),
+            grids_own: None,
             grids_version: 0,
         }
     }
@@ -774,7 +778,10 @@ impl Offscreen {
         let Some(beside) = &mut self.beside else { return Ok(()) };
         // Grid parcels of a scene that is no longer asked for are dropped; a published pass
         // is news, the rest is not.
-        if let Parcel::GridPass(key, room, pass, grid) = &parcel {
+        if let Parcel::GridPass(key, room, pass, grid, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
             if beside.grids_key != Some(*key) {
                 return Ok(());
             }
@@ -787,7 +794,10 @@ impl Offscreen {
             }
             return Ok(());
         }
-        if let Parcel::GridsShape(key, shape) = &parcel {
+        if let Parcel::GridsShape(key, shape, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
             if beside.grids_key == Some(*key) && beside.grids.as_ref().is_none_or(|g| g.key != *key) {
                 if let Some(old) = beside.grids.take() {
                     if old.done {
@@ -800,7 +810,10 @@ impl Offscreen {
             }
             return Ok(());
         }
-        if let Parcel::GridsDone(key) = &parcel {
+        if let Parcel::GridsDone(key, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
             if beside.grids_before.as_ref().is_some_and(|g| g.done && g.key == *key) {
                 // The content is the grids of the scene before: bring them back.
                 beside.grids = beside.grids_before.take();
@@ -816,9 +829,11 @@ impl Offscreen {
             }
             if beside.grids_key == Some(*key) {
                 match &mut beside.grids {
-                    Some(state) => state.done = true,
-                    // No rooms: the job ended without a shape.
-                    None => {
+                    // A state of another content (the job ended without a shape,
+                    // or the shape never came) must not keep its key: the grids
+                    // shown are the ones of `key`, done.
+                    Some(state) if state.key == *key => state.done = true,
+                    _ => {
                         let mut state = GridsState::new(*key, 0);
                         state.done = true;
                         beside.grids = Some(state);
@@ -829,11 +844,17 @@ impl Offscreen {
             }
             return Ok(());
         }
-        if let Parcel::GridsKey(key) = &parcel {
+        if let Parcel::GridsKey(key, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
             beside.grids_key = Some(*key);
             return Ok(());
         }
-        if let Parcel::GridsProgress(key) = &parcel {
+        if let Parcel::GridsProgress(_key, generation) = &parcel {
+            if beside.grids_own != Some(*generation) {
+                return Ok(());
+            }
             // News that a long trace is not silence: it counts as arrived in `take_in`,
             // but shows nothing and redraws nothing.
             return Ok(());
@@ -875,7 +896,7 @@ impl Offscreen {
                 self.meter.take_field(&field);
             }
             // Handled above, before the match.
-            Parcel::GridPass(..) | Parcel::GridsShape(..) | Parcel::GridsDone(_) | Parcel::GridsProgress(_) | Parcel::GridsKey(_) => {}
+            Parcel::GridPass(..) | Parcel::GridsShape(..) | Parcel::GridsDone(..) | Parcel::GridsProgress(..) | Parcel::GridsKey(..) => {}
         }
         Ok(())
     }
@@ -1060,12 +1081,17 @@ impl Offscreen {
             return;
         }
         let pending = (key, scene.revision, scene.meshes.len(), crate::probes::light_key(lighting));
-        if beside.pending == Some(pending) {
+        // A job for this content is already begun (or done): the scene key alone
+        // changes as models arrive, and restarting on every arrival would keep
+        // superseding it before it finishes. Revision, mesh count and light are
+        // what the job depends on.
+        if beside.pending.is_some_and(|p| (p.1, p.2, p.3) == (pending.1, pending.2, pending.3)) {
             return;
         }
         let already_done = beside.grids.as_ref().filter(|g| g.done).or_else(|| beside.grids_before.as_ref().filter(|g| g.done)).map(|g| g.key);
         let own = beside.grids_gen.fetch_add(1, Ordering::Relaxed) + 1;
         beside.pending = Some(pending);
+        beside.grids_own = Some(own);
         beside.grids_key = None;
         let job = GridJob::new(scene.clone(), Arc::new(lighting.clone()), ProbeOptions::default(), beside.grids_gen.clone(), own, already_done);
         beside.begin(Job::Grids(Box::new(job)), &self.device, &self.queue);

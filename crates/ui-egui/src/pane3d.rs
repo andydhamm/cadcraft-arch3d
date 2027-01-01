@@ -5376,7 +5376,16 @@ pub(crate) mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
             pane.note.is_some()
         });
-        assert!(gave_up.is_some() && pane.loading().is_none(), "the frame that waits no longer has everything");
+        assert!(gave_up.is_some(), "the view never gave up");
+        // The whole-at-once frame starts its grids too: step until they are there.
+        for _ in 0..1000 {
+            if pane.loading().is_none() {
+                break;
+            }
+            step(&mut pane, &mut rig, (1, 1), &m);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(pane.loading().is_none(), "the frame that waits no longer has everything");
         assert!(pane.take_note().is_some() && pane.take_note().is_none());
         assert!(rig.pixels() == want);
         // It goes on as before: the next edit leaves things for later again.
