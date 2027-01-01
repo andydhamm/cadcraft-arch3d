@@ -427,6 +427,9 @@ fn face_distance(p: [f64; 2], bounds: [f64; 4]) -> f64 {
     dx.hypot(dy)
 }
 
+/// The most pieces a pick looks at: one wall cannot hold more, and a pick is on the path of every click.
+const MOST_PIECES: usize = 4096;
+
 /// The frame piece under `p` in the drawing of a wall's frame.
 ///
 /// `p` is in the view's own plan coordinates, after the view's placing has been undone. The pieces are taken from the
@@ -446,7 +449,7 @@ pub fn piece_in_view(model: &ArchModel, house: &HouseFrame, view: &ArchView, p: 
     let look = if n.dot(Vec2::new(view.look[0], view.look[1])) < 0.0 { -n } else { n };
     let ov = OrthoView::elevation([look.x, look.y])?;
     let mut best: Option<(u8, f64, f64, MemberKey)> = None;
-    for m in members.iter() {
+    for m in members.iter().take(MOST_PIECES) {
         let hull = outline(m, &ov);
         if hull.len() < 3 {
             continue;

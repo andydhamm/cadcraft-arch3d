@@ -4,7 +4,7 @@
 //! The members come from [`HouseFrame`] as they lie there. What a label says is measured on them, so it holds
 //! whatever they were laid out from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_doc::arch::{
     ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_CEILING, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize,
@@ -739,6 +739,9 @@ pub fn named_sizes<'a>(sizes: impl Iterator<Item = &'a LumberSize>) -> Option<St
     (!told.is_empty()).then(|| format!("{} mm", told.join(", ")))
 }
 
+/// The most pieces a pick looks at: a hostile drawing may hold far more, and a pick is on the path of every click.
+const MOST_PIECES: usize = 4096;
+
 /// The unsigned area of a closed plan outline.
 fn outline_area(ring: &[Vec2]) -> f64 {
     let mut area = 0.0;
@@ -774,17 +777,25 @@ pub fn piece_at(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts
         return None;
     }
     let level = level.or_else(|| model.levels.iter().map(|l| l.index).min());
+    // What the pick is told of each wall and of each roof once, and not once per member.
+    let here_walls: BTreeSet<ArchId> = model.walls.iter().filter(|w| on_level(model, w, level)).map(|w| w.id).collect();
+    let gone_walls: BTreeSet<ArchId> = model
+        .walls
+        .iter()
+        .filter(|w| model.effective_status("wall", w.id) == Some(cadcraft_doc::arch::ObjectStatus::Demolish))
+        .map(|w| w.id)
+        .collect();
+    let shown_roofs: BTreeSet<ArchId> =
+        model.roofs.iter().filter(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l)).map(|r| r.id).collect();
     let mut best: Option<(u8, f64, f64, MemberKey)> = None;
-    for m in house.members() {
+    for m in house.members().take(MOST_PIECES) {
         let host = m.key.host;
-        if host.framed == Framed::Wall
-            && model.wall(host.id).is_some_and(|w| model.effective_status("wall", w.id) == Some(cadcraft_doc::arch::ObjectStatus::Demolish))
-        {
+        if host.framed == Framed::Wall && gone_walls.contains(&host.id) {
             continue;
         }
         let here = match host.framed {
-            Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
-            Framed::Roof => model.roofs.iter().any(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l) && r.id == host.id),
+            Framed::Wall => here_walls.contains(&host.id),
+            Framed::Roof => shown_roofs.contains(&host.id),
             Framed::Dormer => level.is_none() || model.dormer(host.id).map(|d| d.level) == level,
             Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
             _ => level.is_none() || floor_level(model, m) == level,
