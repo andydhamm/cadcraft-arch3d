@@ -115,6 +115,17 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+/// Upload `tex` as an `Rgba32Float` 2D texture for binding 7, under a [`crate::faults::Watch`]:
+/// a card fault while writing it comes back as a fault, not as a whole-frame refusal, so the
+/// caller draws without the probe grids and the house stays.
+pub fn try_upload_probe_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex: &crate::probes::ProbeTexture,
+) -> Result<wgpu::TextureView, crate::faults::Fault> {
+    crate::faults::attempt(device, || Ok(upload_probe_texture(device, queue, tex).create_view(&Default::default())))
+}
+
 /// Upload `tex` as an `Rgba32Float` 2D texture for binding 7.
 pub fn upload_probe_texture(device: &wgpu::Device, queue: &wgpu::Queue, tex: &crate::probes::ProbeTexture) -> wgpu::Texture {
     let bytes: Vec<u8> = tex.data.iter().flat_map(|t| t.iter().flat_map(|v| v.to_le_bytes())).collect();
@@ -510,6 +521,44 @@ mod tests {
         let Some((device, queue)) = skip_without_device() else { return };
         let gpu = GpuPipeline::new(&device, &queue, 1).unwrap();
         assert!(LitPipelines::new(&device, &gpu).is_some(), "the composed lit shader must build both pipelines");
+    }
+
+    /// The lit pipeline asks for no more sampled textures per fragment stage than the downlevel
+    /// WebGL2 limit of 16: four in group 2 (sun map, fixture atlas, sky, probe texture) and three
+    /// material arrays in group 3. The layout agrees with the shader (the pipeline builds on the
+    /// test device, and naga validates the source), so the shader's texture declarations are what
+    /// the fragment stage samples.
+    #[test]
+    fn lit_pipeline_sampled_textures_stay_within_the_webgl2_limit() {
+        let web = wgpu::Limits::downlevel_webgl2_defaults();
+        assert_eq!(web.max_sampled_textures_per_shader_stage, 16);
+        let source = lit_shader_source().expect("the lit shader assembles");
+        let mut groups: std::collections::BTreeMap<u32, Vec<String>> = std::collections::BTreeMap::new();
+        let mut group: Option<u32> = None;
+        for line in source.lines() {
+            if let Some(rest) = line.trim_start().strip_prefix("@group(") {
+                group = rest.split(')').next().and_then(|n| n.parse().ok());
+            }
+            if line.contains("var ") && line.contains("texture_") && line.trim_end().ends_with(';') {
+                if let Some(g) = group {
+                    let name = line.split_once("var ").and_then(|(_, r)| r.split_once(':')).map(|(n, _)| n.trim().to_string()).unwrap_or_default();
+                    groups.entry(g).or_default().push(name);
+                }
+            }
+        }
+        let group2 = groups.get(&2).cloned().unwrap_or_default();
+        let group3 = groups.get(&3).cloned().unwrap_or_default();
+        assert_eq!(group2.len(), 4, "sun map, fixture atlas, sky and probe texture: {group2:?}");
+        assert_eq!(group3.len(), 3, "colour, normal and surface arrays: {group3:?}");
+        assert!(group2.contains(&"probe_tex".to_string()), "binding 7 is the probe texture: {group2:?}");
+        assert!((group2.len() + group3.len()) as u32 <= web.max_sampled_textures_per_shader_stage, "the WebGL2 limit");
+        assert!(source.contains("@group(2) @binding(7) var probe_tex: texture_2d<f32>"), "binding 7 is the probe texture");
+        assert!(!source.contains("textureSample(probe_tex"), "the probe texture is read by load only");
+        let Some((device, queue)) = skip_without_device() else { return };
+        // Building the pipelines validates the layouts against the shader, so a
+        // filterable probe layout would fail here: binding 7 is Float { filterable: false }.
+        assert!(LitPipelines::new(&device, &GpuPipeline::new(&device, &queue, 1).unwrap()).is_some(), "the layouts and shader agree");
+        assert!((group2.len() + group3.len()) as u32 <= device.limits().max_sampled_textures_per_shader_stage, "the device's own limit");
     }
 
     #[test]

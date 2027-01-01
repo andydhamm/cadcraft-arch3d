@@ -678,12 +678,8 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
         "pathTraces": *path_traces,
         "filter": { "hidden": filter.hidden.len(), "clip": filter.clip.is_some(), "nearClip": filter.near },
     });
+    still_notes(&mut reply, off, final_mode);
     if let Some(map) = reply.as_object_mut() {
-        if final_mode != Some("path")
-            && let Some(note) = off.texture_note()
-        {
-            map.insert("textureNote".into(), json!(note));
-        }
         map.extend(path_info);
         map.extend(exposure_info);
         let mut warnings = Vec::new();
@@ -709,6 +705,20 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
         }
     }
     Ok(reply)
+}
+
+/// The renderer's own notes on a still: a refused probe texture (which `finish_reply` turns
+/// into `bounceLight: "fallback"` instead of claiming the grids lit it) and the texture note.
+fn still_notes(reply: &mut Value, off: &Offscreen, final_mode: Option<&str>) {
+    let Some(map) = reply.as_object_mut() else { return };
+    if off.probe_light_fell_back() {
+        map.insert("probeLight".into(), json!("fallback"));
+    }
+    if final_mode != Some("path")
+        && let Some(note) = off.texture_note()
+    {
+        map.insert("textureNote".into(), json!(note));
+    }
 }
 
 /// What to say when the sky's picture has a sun of its own beside the sun light, which so gives two shadows.

@@ -336,8 +336,30 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
     }
     if !job.rendered {
         let sun = job.lighting.sun;
-        let bounce = job.lighting.look.bounce_light && job.style.takes_grids();
+        let mut bounce = job.lighting.look.bounce_light && job.style.takes_grids();
         job.target.shadow_clip = crate::frame_look::look_clip(&job.lighting.look);
+        // The probe grids, worked out whole before the frame (a still draws at once). The
+        // texture goes up before the sun map is decided: a card that cannot hold it draws
+        // today's light, with no sun map built for grids that are not there.
+        let indoors = crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look));
+        let mut grids = bounce.then(|| job.grids.take().unwrap_or_else(|| off.probe_grids(&job.scene, job.key, false, &job.lighting)));
+        let probe_view = match &grids {
+            Some(grids) => {
+                let packed = crate::probes::pack_probe_texture_capped(grids, &indoors, job.target.probe_max_dim());
+                (!job.target.probe_hook_refuses() && !crate::faults::lost(&job.target.device).is_some())
+                    .then(|| match packed {
+                        Some(packed) => crate::lit::try_upload_probe_texture(&job.target.device, &job.target.queue, &packed).ok(),
+                        None => None,
+                    })
+                    .flatten()
+            }
+            None => None,
+        };
+        if grids.is_some() && probe_view.is_none() {
+            bounce = false;
+            grids = None;
+            off.note_probe_texture_refused();
+        }
         let sun_map = match sun.filter(|_| job.lighting.sun_shadow || bounce) {
             Some(s) => job.target.build_shadow(&job.scene, job.key, &s, job.ground),
             None => None,
@@ -357,13 +379,6 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             ..Default::default()
         };
         let layout = &job.target.lit_pipelines.as_ref().ok_or("the lit pipelines are not available")?.layout;
-        // The probe grids, worked out whole before the frame (a still draws at once).
-        let indoors = crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look));
-        let grids = bounce.then(|| job.grids.take().unwrap_or_else(|| off.probe_grids(&job.scene, job.key, false, &job.lighting)));
-        let probe_view = grids.as_ref().map(|grids| {
-            let packed = crate::probes::pack_probe_texture(grids, &indoors);
-            crate::lit::upload_probe_texture(&job.target.device, &job.target.queue, &packed).create_view(&Default::default())
-        });
         let mut frame = crate::lit::LitFrame::new(
             &job.target.device,
             layout,
