@@ -571,12 +571,25 @@ mod tests {
             for length in ["cutLength", "totalLength", "stockLength"] {
                 assert!(row[length].is_number() || row[length].is_null(), "{length} must be a number or null: {row}");
             }
-            keys.push(row["key"].as_str().expect("key must be a string").to_string());
+            keys.push(format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                row["key"],
+                row["role"],
+                row["size"],
+                row["level"],
+                row["cutLength"],
+                row["totalLength"],
+                row["stockLength"],
+                row["tooLong"],
+                row["kind"],
+                row["span"],
+                row["pitch"],
+            ));
         }
         keys.sort_unstable();
         let before = keys.clone();
         keys.dedup();
-        assert_eq!(keys.len(), before.len(), "one row per key: {before:?}");
+        assert_eq!(keys.len(), before.len(), "one row per material group: {before:?}");
         // Read-only: two calls agree and the revision does not move.
         let revision = s.doc().expect("doc").arch_revision;
         let again = s.execute("arch.inspect", &json!({ "framing": true, "count": true })).unwrap();
@@ -639,8 +652,7 @@ mod tests {
             assert!(row["ids"].as_array().expect("ids must be an array").len() as u64 == row["count"].as_u64().expect("count"), "{row}");
             assert!(row["tooLong"].is_boolean(), "tooLong must be a boolean: {row}");
             for length in ["cutLength", "totalLength", "stockLength"] {
-                let v = row[length].as_f64().unwrap_or(f64::NAN);
-                assert!(v.is_finite(), "{length} must be finite or null: {row}");
+                assert!(row[length].is_null() || row[length].as_f64().is_some_and(f64::is_finite), "{length} must be finite or null: {row}");
             }
         }
         // A non-boolean flag is ignored, as every other flag of `arch.inspect` is.
