@@ -117,7 +117,7 @@ pub(super) const ROWS: &[Action] = &[
         id: "view.open",
         label: "Open",
         tip: "Zoom the plan to what this view has drawn",
-        icon: Icon::ZoomFit,
+        icon: Icon::ArchCamera,
         kinds: &["view"],
         several: false,
         command: "zoom.window",
