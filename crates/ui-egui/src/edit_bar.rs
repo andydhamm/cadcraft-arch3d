@@ -208,6 +208,28 @@ impl Row {
     }
 }
 
+/// The rows of the bar of `pane`: [`rows_for`], and for the 3D pane the rows of the camera it has
+/// loaded when nothing is selected.
+pub(crate) fn rows_in_pane(app: &CadApp, pane: &str) -> Vec<Row> {
+    if pane != "view3d" {
+        return rows_for(app);
+    }
+    match Subject::in_view3d(app) {
+        Some(subject) => edit_actions::actions(&subject)
+            .into_iter()
+            .filter(|(_, does)| !matches!(does, Does::Choose { .. }))
+            .map(|(action, does)| Row { id: action.id.to_string(), command: action.command.to_string(), tip: action.tip.to_string(), does })
+            .collect(),
+        None => rows_for(app),
+    }
+}
+
+/// Whether the pane of `pane` has something to show a bar for: a selection, or in the 3D pane the
+/// camera it has loaded.
+fn has_subject(app: &CadApp, pane: &str) -> bool {
+    !app.session.selection().is_empty() || (pane == "view3d" && Subject::in_view3d(app).is_some())
+}
+
 /// The buttons the bar shows for a selection: the edit table's rows when arch objects are selected,
 /// and the ordinary drafting buttons otherwise.
 fn rows_for(app: &CadApp) -> Vec<Row> {
@@ -262,7 +284,7 @@ enum KeyAction {
 /// Draw the bar of the current selection over the bottom of `pane`, in `over`. Nothing is drawn
 /// without a selection, while a command runs, while a LISP prompt waits, or with a window open.
 pub(crate) fn show(app: &mut CadApp, ui: &mut egui::Ui, pane: &'static str, over: Rect) {
-    if !app.ui.show_edit_bar || busy(app) || app.session.selection().is_empty() || !over.is_positive() {
+    if !app.ui.show_edit_bar || busy(app) || !has_subject(app, pane) || !over.is_positive() {
         app.edit_bar.forget(pane);
         return;
     }
@@ -277,7 +299,7 @@ pub(crate) fn show(app: &mut CadApp, ui: &mut egui::Ui, pane: &'static str, over
         };
         app.edit_bar.note_place(at);
     }
-    let rows = rows_for(app);
+    let rows = rows_in_pane(app, pane);
     if rows.is_empty() {
         app.edit_bar.forget(pane);
         return;
@@ -287,7 +309,11 @@ pub(crate) fn show(app: &mut CadApp, ui: &mut egui::Ui, pane: &'static str, over
     let fits = (((area.width() - slot) / slot).floor().max(1.0)) as usize;
     let shown = rows.len().min(fits);
     let more = rows.len() > shown;
-    let label = kind_of(app.session.selection().len());
+    let label = if app.session.selection().is_empty() {
+        Subject::in_view3d(app).map(|subject| subject.ids.join(", ")).unwrap_or_else(|| kind_of(0))
+    } else {
+        kind_of(app.session.selection().len())
+    };
     let focus_here = app.edit_bar.focus().is_some_and(|(focused, _)| focused == pane);
     let ask_here = app.edit_bar.ask.as_ref().is_some_and(|ask| ask.pane == pane);
     let focus_index = app.edit_bar.focus().and_then(|(_, id)| rows.iter().position(|row| row.id == id && row.enabled()));
@@ -553,7 +579,7 @@ fn submit_ask(app: &mut CadApp, pane: &str) {
     let Some(ask) = app.edit_bar.ask.as_ref().filter(|ask| ask.pane == pane).cloned() else {
         return;
     };
-    let rows = rows_for(app);
+    let rows = rows_in_pane(app, &ask.pane);
     let Some(row) = rows.iter().find(|row| row.id == ask.button) else {
         return;
     };

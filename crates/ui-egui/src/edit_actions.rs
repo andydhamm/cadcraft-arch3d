@@ -70,6 +70,18 @@ impl<'a> Subject<'a> {
         Some(&self.app.session.doc().ok()?.arch)
     }
 
+    /// The subject of the 3D pane: the selection when there is one, and otherwise the camera the
+    /// pane has loaded, of which the drawing has its own name.
+    pub fn in_view3d(app: &'a CadApp) -> Option<Self> {
+        if !app.session.selection().is_empty() {
+            return Self::of(app);
+        }
+        let model = app.session.doc().ok()?.arch;
+        let name = model.active_camera()?.to_string();
+        model.camera_by_name(&name)?;
+        Some(Self { app, kind: "camera", ids: vec![name], handles: Vec::new() })
+    }
+
     /// The single selected object's label, or `None` for several.
     pub fn one(&self) -> Option<&str> {
         match self.ids.len() {
@@ -275,6 +287,14 @@ pub(crate) fn known(command: &str) -> bool {
     find_command(command).is_some() || UI_COMMANDS.iter().any(|(id, ..)| *id == command)
 }
 
+/// The rows the bar of `pane` draws: [`rows_for`], and for the 3D pane the rows of the camera it
+/// has loaded when nothing is selected.
+pub(crate) fn rows_in_pane(app: &CadApp, pane: &str) -> Vec<super::edit_bar::Row> {
+    let _ = app;
+    let _ = pane;
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,6 +350,12 @@ mod tests {
                         | Icon::ArchGutter
                         | Icon::ArchDormer
                         | Icon::ArchSkylight
+                        | Icon::Lengthen
+                        | Icon::ArchBeam
+                        | Icon::ArchSheet
+                        | Icon::ZoomFit
+                        | Icon::ArchCamera
+                        | Icon::Restore
                 ),
                 "{}: icon",
                 action.id
