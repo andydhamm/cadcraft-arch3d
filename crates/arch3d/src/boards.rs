@@ -159,6 +159,23 @@ pub(crate) fn frame_meshes(object: ArchId, level: f64, members: &[Member]) -> Ve
     meshes(&BoardsIn { base: "frame", object, level, boards, ..Default::default() })
 }
 
+/// One member's mesh, at `level`, named and laid out exactly as the merged frame mesh names it.
+///
+/// A mesh with no triangle is returned empty; the object number is temporary because IFC pieces
+/// know their host object from the frame and do not rely on this placeholder.
+pub fn member_mesh(level: f64, m: &Member) -> Mesh {
+    frame_meshes(ArchId(0), level, std::slice::from_ref(m)).into_iter().next().unwrap_or_default()
+}
+
+/// The way a member runs, for whoever lays its geometry out on its own: along its grain, or up where it
+/// stands upright.
+pub fn member_run(m: &Member) -> [f64; 3] {
+    let b = &m.board;
+    let rise = b.tilt.map_or(0.0, |[_, top]| top[0] * b.along.x + top[1] * b.along.y);
+    let long = rise.hypot(1.0);
+    if b.along == Vec2::ZERO { [0.0, 0.0, 1.0] } else { [b.along.x / long, b.along.y / long, rise / long] }
+}
+
 fn board(b: &Board, object: ArchId) -> Mesh {
     let mut mesh = Mesh::new("", object);
     let mut rise = 0.0;

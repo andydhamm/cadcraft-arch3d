@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, Beam, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming,
+    ArchId, ArchModel, Beam, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, MemberEdit, Opening, Roof, Room, Side, TrussKind, Wall,
+    WallFraming,
 };
 use cadcraft_geom::Vec2;
 
@@ -34,7 +35,7 @@ mod storeys;
 mod truss;
 mod truss_plan;
 #[cfg(test)]
-mod truss_tests;
+pub(crate) mod truss_tests;
 mod wall;
 #[cfg(test)]
 mod wall_tests;
@@ -43,7 +44,8 @@ pub use count::{CountRow, count};
 pub use edits::Sleeping;
 pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
 pub use member::{
-    Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, edit_place, of_mesh, part_of, part_word, place_of,
+    Around, Edited, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, edit_place, of_mesh, part_of, part_word,
+    place_of,
 };
 pub use slope_settings::{follow, point_in};
 
@@ -175,6 +177,30 @@ struct Timber {
     joist_asked: bool,
 }
 
+/// One roof truss as a whole.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Truss {
+    /// What it is called: `r0/truss@4.680,3.500`, by the middle of its span. Its pieces name it ([`Member::truss`]).
+    pub key: MemberKey,
+    pub kind: TrussKind,
+    /// Between the outer faces of the studs that carry it (m).
+    pub span: f64,
+    /// The rise of its top chords in 12.
+    pub pitch: f64,
+    /// The top of a top chord over the outer face of the studs, from the plate (m).
+    pub heel: f64,
+    /// Its highest place and the plate it stands on (absolute).
+    pub peak: f64,
+    pub foot: f64,
+}
+
+impl Truss {
+    /// The truss `key` over `span` that rises `pitch` in 12, from `foot` and `heel` to `peak`.
+    pub fn new((key, kind): (MemberKey, TrussKind), (span, pitch): (f64, f64), (heel, peak, foot): (f64, f64, f64)) -> Truss {
+        Truss { key, kind, span, pitch, heel, peak, foot }
+    }
+}
+
 /// The members of one object, as they come out of its layout.
 #[derive(Clone, Debug, Default)]
 struct Made {
@@ -188,6 +214,8 @@ struct Made {
     bare: Option<&'static str>,
     /// What there is to say about a roof or a ceiling.
     said: Vec<RoofNote>,
+    /// The trusses of a roof.
+    trusses: Vec<Truss>,
 }
 
 /// The members of one object, with what they were laid out from.
@@ -305,7 +333,10 @@ impl HouseFrame {
         let slopes: Vec<roof::seat::Slopes> =
             model.roofs.iter().map(|r| (r.level, if roof::is_a_cover(r, &model.walls) { Vec::new() } else { roof::slopes(r, &timber).0 })).collect();
         let covers: Vec<roof::seat::Slopes> = model.roofs.iter().zip(&slopes).map(|(r, (_, s))| (r.level, roof::covers(r, s, &timber))).collect();
-        let (heads, ceilings, open_notes) = under_the_roofs(model, &walls, (&slopes, &covers), &floors);
+        let dormers = crate::dormer::standing_in(model);
+        let plans: Vec<Option<Result<truss_plan::TrussPlan, String>>> =
+            model.roofs.iter().zip(&slopes).map(|(r, (_, s))| truss_plan::plan(model, r, s, &walls, &dormers)).collect();
+        let (heads, ceilings, open_notes) = under_the_roofs(model, &walls, (&slopes, &covers), (&floors, &plans));
         let (walls, mut cuts, caps) = wall_inputs(model, &timber, (walls, &floors, &heads), &mut prints);
         let walls = parts(prev.walls, walls.into_iter(), |_, i| {
             let made = wall::lay(i, &timber);
@@ -317,26 +348,31 @@ impl HouseFrame {
             let (w, here) = (&p.input.wall, caps.get(id)?);
             Some((*id, storeys::cut(here, crate::wall_top::wall_span(model, w)?, w.start.dist(w.end))?))
         }));
-        let dormers = crate::dormer::standing_in(model);
         let under: Vec<(u32, _)> = ceilings.iter().filter_map(|c| Some((c.level(), c.place(&timber)?))).collect();
         let (rests, stops) = if model.roofs.is_empty() { Default::default() } else { rests_of(model, &walls, &cuts) };
-        let roofs = roof_inputs(model, timber.layout.interior_stud.width, (&rests, &stops), &dormers).into_iter().map(|(id, mut i)| {
-            let elevation = |l: u32| model.level(l).map_or(0.0, |l| l.elevation);
-            let over = elevation(i.roof.level) + storeys::OVER;
-            let higher = floors.iter().filter(|(l, _)| elevation(l.0) > over);
-            i.floors(higher.flat_map(|(_, f)| f.made.rooms.values().flat_map(|m| m.iter()).chain(f.made.loose.iter())));
-            if !i.ends.is_empty() {
-                i.over = model.roofs.iter().filter(|r| elevation(r.level) > over).cloned().collect();
-            }
-            i.ceilings = under.iter().filter(|(level, _)| *level == i.roof.level).map(|(_, c)| c.clone()).collect();
-            (id, i)
-        });
+        let roofs =
+            roof_inputs(model, timber.layout.interior_stud.width, (&rests, &stops), &dormers).into_iter().zip(plans).map(|((id, mut i), plan)| {
+                (i.truss, i.keeps) = match plan {
+                    Some(Ok(plan)) => (Some(plan), None),
+                    Some(Err(why)) => (None, Some(why)),
+                    None => (None, None),
+                };
+                let elevation = |l: u32| model.level(l).map_or(0.0, |l| l.elevation);
+                let over = elevation(i.roof.level) + storeys::OVER;
+                let higher = floors.iter().filter(|(l, _)| elevation(l.0) > over);
+                i.floors(higher.flat_map(|(_, f)| f.made.rooms.values().flat_map(|m| m.iter()).chain(f.made.loose.iter())));
+                if !i.ends.is_empty() {
+                    i.over = model.roofs.iter().filter(|r| elevation(r.level) > over).cloned().collect();
+                }
+                i.ceilings = under.iter().filter(|(level, _)| *level == i.roof.level).map(|(_, c)| c.clone()).collect();
+                (id, i)
+            });
         let mut roofs: Vec<(ArchId, roof::RoofIn)> = roofs.collect();
         roof::not_too_many(roofs.iter_mut().map(|(_, i)| i));
         let prev_dormers = std::mem::take(&mut prev.dormers);
         let roofs = parts(prev.roofs, roofs.into_iter(), |id, i| {
             let made = roof::lay(id, i, &timber);
-            Made { members: made.members.into_iter().collect(), planes: made.planes, said: made.notes, ..Default::default() }
+            Made { members: made.members.into_iter().collect(), planes: made.planes, said: made.notes, trusses: made.trusses, ..Default::default() }
         });
         let dormer_inputs =
             dormers.iter().filter_map(|b| model.roof(b.roof).map(|r| (b.id, roof::dormer::DormerIn { built: b.clone(), roof: r.clone() })));
@@ -375,6 +411,11 @@ impl HouseFrame {
     /// The members `made`, or the ones a change by hand made from them.
     fn picked<'a>(&'a self, framed: Framed, id: ArchId, made: &'a Members) -> &'a Members {
         self.edited.get(&(framed, id)).map_or(made, |o| o.members())
+    }
+
+    /// The trusses of all roofs, those of each along its ridge.
+    pub fn trusses(&self) -> impl Iterator<Item = &Truss> {
+        self.roofs.values().flat_map(|p| &p.made.trusses)
     }
 
     /// The members of the wall `id`, when it has a frame.
@@ -509,6 +550,19 @@ impl HouseFrame {
         self.edited.values().flat_map(|o| o.sleeping().iter())
     }
 
+    /// The piece `key` as the layout laid it, before any change by hand; `None` for one that was added.
+    pub fn laid_out(&self, key: &MemberKey) -> Option<&Member> {
+        match self.edited.get(&(key.host.framed, key.host.id)) {
+            Some(overlay) => overlay.base().iter().find(|m| m.key == *key),
+            None => self.members().find(|m| m.key == *key),
+        }
+    }
+
+    /// The change by hand that made the piece `key` what it is.
+    pub fn change_on(&self, key: &MemberKey) -> Option<&MemberEdit> {
+        self.edited.get(&(key.host.framed, key.host.id))?.change_on(key)
+    }
+
     /// The members of the roof `id` with one row of planes in step for each of them.
     fn roof_parts(&self, id: ArchId) -> Option<RoofParts<'_>> {
         let part = self.roofs.get(&id)?;
@@ -551,7 +605,9 @@ impl HouseFrame {
         });
         let Some((r, k)) = plane else { return false };
         let clear = |z: f64| crate::ceiling::underside_z_of(&r.planes[k], mid).is_some_and(|under| under - z > ON_THE_RAFTERS);
-        let hangs = room.flat_ceiling && crate::ceiling::flat_ceiling_z(model, room).is_some_and(clear);
+        // The bottom chords of trusses are where the board was.
+        let trussed = self.roofs.get(&r.id).is_some_and(|p| !p.made.trusses.is_empty());
+        let hangs = !trussed && room.flat_ceiling && crate::ceiling::flat_ceiling_z(model, room).is_some_and(clear);
         hangs || !self.planes_shown(model, r).contains(&k)
     }
 
@@ -897,12 +953,14 @@ fn under_the_roofs(
     model: &ArchModel,
     walls: &[WallAt],
     (slopes, covers): (&[roof::seat::Slopes], &[roof::seat::Slopes]),
-    floors: &Floors,
+    (floors, plans): (&Floors, &[Option<Result<truss_plan::TrussPlan, String>>]),
 ) -> (BTreeMap<ArchId, Vec<storeys::Cap>>, Vec<ceiling::CeilingIn>, Vec<RoofNote>) {
     if covers.iter().all(|(_, s)| s.is_empty()) {
         return Default::default();
     }
-    let mut heads = roof::seat::caps(model, walls, slopes, |w, p| ceiling_beside(model, w, p));
+    let of = |plan: &Option<Result<truss_plan::TrussPlan, String>>| plan.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.foot);
+    let feet: Vec<Option<f64>> = plans.iter().map(of).collect();
+    let mut heads = roof::seat::caps(model, walls, slopes, &feet, |w, p| ceiling_beside(model, w, p));
     // What stands over a level, with the edge of its floor.
     let storeys = |level: u32| {
         let from = model.level(level).map_or(0.0, |l| l.elevation) + storeys::OVER;
@@ -912,8 +970,17 @@ fn under_the_roofs(
     let plan = ceiling::plan(model, (walls, covers, &heads), &storeys);
     heads.extend(plan.caps);
     let text = "its ceiling is not framed: only a part of it lies under the roof";
-    let bare = plan.bare.into_iter().map(|id| RoofNote::new(Host::new(Framed::Ceiling, id), text.to_string())).collect();
-    (heads, plan.ceilings, bare)
+    // The bottom chords of trusses are the joists of the ceilings under them.
+    let trussed = |id: ArchId| {
+        model.room(id).is_some_and(|room| {
+            let mid = crate::poly::centre(&room.polygon);
+            let plans = plans.iter().zip(slopes).filter_map(|(p, s)| Some((p.as_ref()?.as_ref().ok()?, s)));
+            plans.into_iter().any(|(p, (level, slopes))| *level == room.level && truss_plan::is_under(slopes, p.d, mid))
+        })
+    };
+    let ceilings = plan.ceilings.into_iter().filter(|c| !c.rooms().all(trussed)).collect();
+    let bare = plan.bare.into_iter().filter(|id| !trussed(*id)).map(|id| RoofNote::new(Host::new(Framed::Ceiling, id), text.to_string())).collect();
+    (heads, ceilings, bare)
 }
 
 /// The highest flat ceiling of a room under a roof beside the wall `w` at the point `p` of its line.

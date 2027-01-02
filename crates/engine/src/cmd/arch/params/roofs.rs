@@ -59,6 +59,8 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("ridgeSize", "\"2x10\"|\"38x235\"|null", "of the whole roof"),
             may("lookouts", "bool|null", "level pieces over the gable walls carry the overhang"),
             may("ties", "bool|null", "pieces from plate to plate where no ceiling joists hold the rafters"),
+            may("system", "rafters|trusses|null", "what carries the roof"),
+            may("trussKind", "auto|kingPost|fink|howe|scissor|mono|null", "auto: by the span, the roof and the ceiling"),
             may("id", "\"r0\"", "one"),
         ]],
         "null: as in the house",

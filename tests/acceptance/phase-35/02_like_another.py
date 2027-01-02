@@ -19,9 +19,14 @@ a = before['o0']
 PLACE, SIZE, STYLE = ('wall', 'offset', 'hinge', 'swing'), ('width', 'height'), ('leaf', 'operation', 'leaves', 'hardware')
 
 
+def kept(v):
+    """A door's hardware without the places of its parts, which go with the door."""
+    return {k: x for k, x in v.items() if k not in ('handleAt', 'hingesAt', 'deadboltAt')} if isinstance(v, dict) else v
+
+
 def same(row, other, keys, what):
     for k in keys:
-        if row[k] != other[k]:
+        if kept(row[k]) != kept(other[k]):
             fail(f'{what}: {k} is {row[k]!r}, not {other[k]!r}')
 
 

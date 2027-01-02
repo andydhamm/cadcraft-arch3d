@@ -160,6 +160,14 @@ pub(crate) fn faceset(w: &mut StepWriter, points: &[[f64; 3]], triangles: &[[u32
 /// them), with z measured from `z0` (its storey's elevation), in the `Body` context `body_context`.
 /// `None` when the meshes hold no triangle.
 pub(crate) fn body(w: &mut StepWriter, body_context: Ref, meshes: &[&Mesh], z0: f64) -> Option<Ref> {
+    let shape = representation(w, body_context, meshes, z0)?;
+    Some(w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[shape])]))
+}
+
+/// The `IfcShapeRepresentation` of `meshes` alone, with z measured from `z0`, in the `Body` context
+/// `body_context`; `None` when they hold no triangle. Pieces of one kind of geometry share one of these, so
+/// an `IfcProductDefinitionShape` of each of them refers to it.
+pub(crate) fn representation(w: &mut StepWriter, body_context: Ref, meshes: &[&Mesh], z0: f64) -> Option<Ref> {
     let mut points = Vec::new();
     let mut triangles = Vec::new();
     for m in meshes {
@@ -170,8 +178,81 @@ pub(crate) fn body(w: &mut StepWriter, body_context: Ref, meshes: &[&Mesh], z0: 
         }
     }
     let set = faceset(w, &points, &triangles)?;
-    let shape = w.add("IfcShapeRepresentation", vec![P::Ref(body_context), P::str("Body"), P::str("Tessellation"), P::refs(&[set])]);
-    Some(w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[shape])]))
+    Some(w.add("IfcShapeRepresentation", vec![P::Ref(body_context), P::str("Body"), P::str("Tessellation"), P::refs(&[set])]))
+}
+
+/// A piece of the frame in its own frame: its mesh moved to its lowest corner and turned to run along +X, the
+/// point it was moved from, and the three axes that turn it back where it stands.
+#[derive(Clone, Debug)]
+pub(crate) struct Local {
+    pub mesh: Mesh,
+    pub origin: [f64; 3],
+    pub axes: [[f64; 3]; 3],
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
+    let long = v.iter().fold(0.0, |s, c| s + c * c).sqrt();
+    (long.is_finite() && long > 1e-9).then(|| [v[0] / long, v[1] / long, v[2] / long])
+}
+
+/// The mesh `mesh`, its z measured from `z0`, in its own frame: turned so that it runs along `run` and moved to
+/// its lowest corner. `None` where the run has no direction or the mesh holds nothing.
+pub(crate) fn local(mesh: &Mesh, z0: f64, run: [f64; 3]) -> Option<Local> {
+    let a1 = unit(run)?;
+    let guess = if a1[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let a2 = unit(cross(guess, a1))?;
+    let a3 = cross(a1, a2);
+    let turn = |p: [f64; 3]| [dot(p, a1), dot(p, a2), dot(p, a3)];
+    let mut low = [f64::INFINITY; 3];
+    let mut positions = Vec::with_capacity(mesh.positions.len());
+    for p in &mesh.positions {
+        let v = turn([f64::from(p[0]), f64::from(p[1]), f64::from(p[2]) - z0]);
+        for i in 0..3 {
+            low[i] = low[i].min(v[i]);
+        }
+        positions.push(v);
+    }
+    let mut mesh = mesh.clone();
+    mesh.positions = positions.iter().map(|p| p.map(|v| (v as f32))).collect();
+    mesh.normals = mesh.normals.iter().map(|n| turn([f64::from(n[0]), f64::from(n[1]), f64::from(n[2])]).map(|v| v as f32)).collect();
+    for p in &mut mesh.positions {
+        for i in 0..3 {
+            p[i] -= low[i] as f32;
+        }
+    }
+    if !low.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let origin = [
+        low[0] * a1[0] + low[1] * a2[0] + low[2] * a3[0],
+        low[0] * a1[1] + low[1] * a2[1] + low[2] * a3[1],
+        low[0] * a1[2] + low[1] * a2[2] + low[2] * a3[2],
+    ];
+    Some(Local { mesh, origin, axes: [a1, a2, a3] })
+}
+
+/// The key that says two pieces hold the same shape: their corners in their own frame, to a tenth of a
+/// millimetre, and their triangles.
+pub(crate) fn shape_key(mesh: &Mesh) -> String {
+    // Not "-0".
+    let round = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
+    let mut out = String::new();
+    for p in &mesh.positions {
+        out.push_str(&format!("{} {} {};", round(f64::from(p[0])), round(f64::from(p[1])), round(f64::from(p[2]))));
+    }
+    out.push('|');
+    for t in mesh.indices.chunks_exact(3) {
+        out.push_str(&format!("{}/{}/{};", t[0], t[1], t[2]));
+    }
+    out
 }
 
 /// A mesh coordinate (f32) as the f64 of its shortest decimal: 2.55f32 is written 2.55, not the

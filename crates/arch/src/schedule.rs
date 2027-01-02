@@ -4,10 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::frame::{CountRow, HouseFrame, count as frame_count};
 use cadcraft_doc::arch::opening_type::{self, OpeningType};
 use cadcraft_doc::arch::{
-    ArchId, ArchKind, ArchModel, Cabinet, CabinetKind, DoorHandle, DoorHardware, ElectricalDevice, Finish, Fixture, Fronts, Level, MaterialRef,
-    ObjectStatus, Opening, OpeningKind, Paint, Room, RoomType, Schedule, ScheduleGroup, ScheduleKind, Side, Surface, Swing, Wall,
+    ArchId, ArchKind, ArchModel, Cabinet, CabinetKind, DoorHandle, DoorHardware, ElectricalDevice, Finish, Fixture, Fronts, Level, LumberStandard,
+    MaterialRef, ObjectStatus, Opening, OpeningKind, Paint, Room, RoomType, Schedule, ScheduleGroup, ScheduleKind, Side, Surface, Swing, Wall,
 };
 use cadcraft_doc::arch::{cabinet_label, fixture_label, post_label, roof_label, room_label, stair_label, wall_label};
 
@@ -314,10 +315,85 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             ScheduleKind::Legend | ScheduleKind::Material => Vec::new(),
             // Handled above; this arm only keeps the match exhaustive.
             ScheduleKind::Demolition => Vec::new(),
+            ScheduleKind::Framing => framing_rows(model, s),
         }
     };
     rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
     rows
+}
+
+/// A foot, in metres: the North American standard's boards are named in feet.
+const FOOT: f64 = 0.3048;
+
+/// The rows of the framing count: one per level, role, size and board of what a framed house is
+/// bought with, filtered by the schedule's level. The frame is laid out once for the whole table,
+/// never per cell; a house without one has the title and no rows.
+fn framing_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
+    let house = HouseFrame::make(model, None);
+    frame_count(model, &house)
+        .into_iter()
+        .filter(|row| s.level.is_none_or(|level| row.level == Some(level)))
+        .map(|row| {
+            let cells = s.columns.iter().map(|col| framing_cell(model, &row, col)).collect();
+            ScheduleRow { number: row.key, count: row.count as usize, members: row.ids, cells }
+        })
+        .collect()
+}
+
+/// One cell of a framing row, for the column `column`; empty for a column framing does not have.
+fn framing_cell(model: &ArchModel, row: &CountRow, column: &str) -> String {
+    match column {
+        "role" => role_words(&row.role),
+        "size" => row.size.clone(),
+        "count" => row.count.to_string(),
+        "length" => format!("{:.3}", row.cut_length),
+        "total" => format!("{:.3}", row.total_length),
+        "stock" => board_label(model, row),
+        "level" => row.level.map_or_else(String::new, |l| level_name(model, l)),
+        _ => String::new(),
+    }
+}
+
+/// The board a row's pieces are cut from, in the words of the drawing's lumber standard, or what
+/// they are past the longest board of it.
+fn board_label(model: &ArchModel, row: &CountRow) -> String {
+    let north = model.frame.as_ref().is_some_and(|f| f.standard == LumberStandard::NorthAmerican);
+    match row.stock_length {
+        // Nothing is long enough: say what it is past the longest board the trade sells.
+        None if row.too_long => {
+            if north {
+                "over 20 ft".to_string()
+            } else {
+                "over 6 m".to_string()
+            }
+        }
+        Some(board) if north => format!("{}ft", (board / FOOT).round()),
+        Some(board) => {
+            let tenths = (board * 10.0).round().max(0.0) as i64;
+            if tenths % 10 == 0 { format!("{}m", tenths / 10) } else { format!("{}.{}m", tenths / 10, tenths % 10) }
+        }
+        None => String::new(),
+    }
+}
+
+/// The role of a count row in plain words, as the `role` column reads it. A role this program does
+/// not know reads as it is written.
+fn role_words(role: &str) -> String {
+    let words = match role {
+        "corner" => "corner stud",
+        "king" => "king stud",
+        "sillPlate" => "sill plate",
+        "flyRafter" => "fly rafter",
+        "subFascia" => "sub fascia",
+        "deckLedger" => "deck ledger",
+        "deckJoist" => "deck joist",
+        "deckRim" => "deck rim",
+        "deckBeam" => "deck beam",
+        "deckPost" => "deck post",
+        // A role this program does not know reads as it is written.
+        other => return other.to_string(),
+    };
+    words.to_string()
 }
 
 /// One demolition row's values; a `None` dimension reads empty in its column.
@@ -989,6 +1065,8 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
         ScheduleKind::Door => door_list(model, s),
         ScheduleKind::Window => window_list(model, s),
         ScheduleKind::Cabinet => cabinet_list(model, s),
+        // Framing rows are one per count row already: grouping them adds nothing.
+        ScheduleKind::Framing => return framing_rows(model, s),
         // Rooms, devices, fixtures, sheets, symbols, materials and demolition have no type mark to group by.
         ScheduleKind::Room
         | ScheduleKind::Electrical
@@ -1016,6 +1094,7 @@ pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Legend => &["symbol", "code", "name", "count"],
         ScheduleKind::Material => &["swatch", "name", "where"],
         ScheduleKind::Demolition => &["number", "count", "kind", "length", "height", "area", "netArea", "level", "status"],
+        ScheduleKind::Framing => &["role", "size", "count", "length", "total", "stock", "level"],
     }
 }
 
@@ -1032,6 +1111,8 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Legend => &["symbol", "name"],
         ScheduleKind::Material => &["swatch", "name"],
         ScheduleKind::Demolition => &["number", "count", "kind", "length", "height", "area", "level"],
+        // The level is asked for, never shown by default.
+        ScheduleKind::Framing => &["role", "size", "count", "length", "total", "stock"],
     }
 }
 
@@ -1086,7 +1167,20 @@ pub fn column_title(key: &str) -> &'static str {
         "swatch" => "Swatch",
         "where" => "Where",
         "status" => "Status",
+        "role" => "Piece",
+        "total" => "Total length",
+        "stock" => "Board",
+        "size" => "Size",
         _ => "",
+    }
+}
+
+/// The human title for a column key of a schedule of `kind`; `""` for an unknown key. A framing
+/// row's length is the longest cut of that row, so its column reads as such.
+pub fn column_title_for(kind: ScheduleKind, key: &str) -> &'static str {
+    match (kind, key) {
+        (ScheduleKind::Framing, "length") => "Longest",
+        _ => column_title(key),
     }
 }
 
@@ -2711,6 +2805,64 @@ mod tests {
         let rows = rows(&model, &schedule);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].cells, vec!["D01".to_string(), "D112101".to_string()]);
+    }
+
+    /// A small house with a frame, for the framing schedule's tests.
+    fn framed() -> ArchModel {
+        use cadcraft_doc::arch::FrameSettings;
+        use cadcraft_geom::Vec2;
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+        for i in 0..4 {
+            m.push_wall(Wall::new(c[i], c[(i + 1) % 4], 0.2));
+        }
+        let inside = [(0.1, 0.1), (7.9, 0.1), (7.9, 5.9), (0.1, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.push_room(Room { polygon: inside, ..Room::default() });
+        m.frame = Some(FrameSettings { enabled: true, ..FrameSettings::default() });
+        m
+    }
+
+    #[test]
+    fn a_framing_table_has_a_row_for_each_of_the_count() {
+        let m = framed();
+        let house = HouseFrame::make(&m, None);
+        let counts = frame_count(&m, &house);
+        assert!(!counts.is_empty(), "a framed house counts nothing");
+
+        let columns: Vec<String> = columns(ScheduleKind::Framing).iter().map(|c| c.to_string()).collect();
+        let schedule = Schedule { kind: ScheduleKind::Framing, columns, ..Schedule::default() };
+        let got = rows(&m, &schedule);
+        assert_eq!(got.len(), counts.len(), "one row for each of the count");
+        for (row, want) in got.iter().zip(&counts) {
+            assert_eq!(row.number, want.key, "the row is numbered by its key");
+            assert_eq!(row.count, want.count as usize);
+            assert_eq!(row.members, want.ids);
+        }
+    }
+
+    #[test]
+    fn it_follows_the_frame_and_says_nothing_is_calculated() {
+        // What the table prints beside its title.
+        assert!(crate::plan::framing::NOTICE.contains("not calculated"), "{}", crate::plan::framing::NOTICE);
+
+        let m = framed();
+        let columns: Vec<String> = ["role", "count", "level"].iter().map(|c| c.to_string()).collect();
+        let schedule = Schedule { kind: ScheduleKind::Framing, columns, ..Schedule::default() };
+        assert!(!rows(&m, &schedule).is_empty(), "a framed house has a framing table");
+
+        // It follows the frame: without one there is nothing to count.
+        let mut bare = framed();
+        bare.frame = None;
+        assert!(rows(&bare, &schedule).is_empty(), "a house without a frame counts nothing");
+    }
+
+    #[test]
+    fn an_unknown_column_is_refused() {
+        let err = validate_columns(ScheduleKind::Framing, &["bogus".to_string()]).unwrap_err();
+        assert!(err.contains("bogus"), "{err}");
+        let every: Vec<String> = columns(ScheduleKind::Framing).iter().map(|c| c.to_string()).collect();
+        assert!(validate_columns(ScheduleKind::Framing, &every).is_ok());
     }
 
     #[test]

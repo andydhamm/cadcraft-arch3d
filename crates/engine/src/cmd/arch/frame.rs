@@ -154,6 +154,7 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
     notes.extend(super::frame_parts::notes(frame, |_| true));
     notes.extend(super::frame_rooms::notes(model, frame, |_| true));
     notes.extend(super::frame_roofs::notes(frame, |_| true));
+    notes.extend(super::member::notes(frame));
     let row = json!({
         "enabled": f.enabled, "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": areas,
         "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "standard": f.standard,
@@ -187,16 +188,33 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
     row.insert("roomFraming".to_string(), Value::Array(super::frame_rooms::own_rows(model, &frame)));
     row.insert("roofFraming".to_string(), Value::Array(super::frame_roofs::own_rows(model, &frame)));
     if asked("members") {
-        let one = |m: &cadcraft_arch::frame::Member| json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length });
-        row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(one).collect());
+        row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(|m| super::member::row(model, m)).collect());
         row.insert("truncated".to_string(), json!(frame.members().count() > MAX_LISTED));
+        let asleep = |x: &cadcraft_arch::frame::Sleeping| json!({ "id": x.name, "on": x.on.label(), "change": x.change });
+        row.insert("sleeping".to_string(), frame.sleeping().map(asleep).collect());
+        let mut pieces: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for (truss, m) in frame.members().filter_map(|m| Some((m.truss?, m))) {
+            pieces.entry(truss.to_string()).or_default().push(m.key.to_string());
+        }
+        let truss_rows: Vec<Value> = frame
+            .trusses()
+            .map(|t| {
+                let id = t.key.to_string();
+                let at = if let cadcraft_arch::frame::Place::At(p) = t.key.place { [p.x, p.y] } else { [0.0; 2] };
+                json!({
+                    "id": id, "roof": cadcraft_doc::arch::roof_label(t.key.host.id), "kind": t.kind.key(), "span": t.span, "pitch": t.pitch,
+                    "heel": t.heel, "peak": t.peak, "foot": t.foot, "at": at, "pieces": pieces.remove(&id).unwrap_or_default(),
+                })
+            })
+            .collect();
+        row.insert("trusses".to_string(), Value::Array(truss_rows));
     }
     if asked("count") {
         let rows = cadcraft_arch::frame::count(model, &frame);
         let list: Vec<Value> = rows
             .iter()
             .map(|r| {
-                json!({
+                let mut item = json!({
                     "key": r.key,
                     "role": r.role,
                     "size": r.size.to_string(),
@@ -207,7 +225,16 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
                     "tooLong": r.too_long,
                     "level": r.level,
                     "ids": r.ids,
-                })
+                });
+                if let Some(truss) = r.truss.as_ref() {
+                    if let Value::Object(map) = &mut item {
+                        map.insert("kind".to_string(), json!(r.size));
+                        map.insert("span".to_string(), json!(truss.span));
+                        map.insert("pitch".to_string(), json!(truss.pitch));
+                        map.insert("heel".to_string(), json!(truss.heel));
+                    }
+                }
+                item
             })
             .collect();
         row.insert("count".to_string(), Value::Array(list));

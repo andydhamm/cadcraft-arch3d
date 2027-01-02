@@ -10,7 +10,8 @@ use crate::theme::Tokens;
 
 pub mod annoscale;
 
-const TOOLBAR: &[&[(Icon, &str, &str, Option<&str>)]] = &[
+/// The tools of the Tool Bar, group by group: icon, command, label and shortcut.
+pub(crate) const TOOLBAR: &[&[(Icon, &str, &str, Option<&str>)]] = &[
     &[
         (Icon::New, "new", "New Drawing", Some("Cmd+N")),
         (Icon::Open, "open", "Open", Some("Cmd+O")),

@@ -2357,3 +2357,39 @@ menu	View	视图
 	The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.	当前活动相机有自己的外观，因此 Render Look 只会更改绘图的外观。请使用 Edit Camera 更改相机的外观。
 	Change Each	逐个更改
 	Wall Length	墙长
+	Center Opening	洞口居中
+	Framing Pieces	构架构件
+	Add Framing Piece	添加构架构件
+	Change Framing Piece	修改构架构件
+	Delete Framing Piece	删除构架构件
+	Reset Framing Changes	重置构架更改
+	Order Project Item	排列项目条目
+	Pin Project Item	固定项目条目
+	Search the project	搜索项目
+	Floors	楼层
+	Elevations and Sections	立面图和剖面图
+	Cameras	相机
+	Sheets	图纸
+	Schedules	明细表
+	Framing Drawings	框架图
+	Saved Views	已保存的视图
+	Pinned	已固定
+	elevation	立面
+	section	剖面
+	interior	室内立面
+	orbit	环绕
+	full	人视
+	overview	鸟瞰
+	door	门
+	window	窗
+	cabinet	橱柜
+	room	房间
+	electrical	电气
+	fixture	洁具
+	sheet	图纸
+	legend	图例
+	material	材料
+	demolition	拆除
+	framing	框架
+	{n} x {title}	{n} × {title}
+	{n} objects of different kinds	{n} 个不同类型的对象

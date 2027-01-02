@@ -2743,3 +2743,45 @@
 	The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.	Активна камера має власний вигляд, тому Render Look змінює лише вигляд креслення. Змініть вигляд камери командою Edit Camera.
 	Change Each	Змінити поодиноке
 	Wall Length	Довжина стіни
+	Center Opening	Центрувати проріз
+	Add Framing Piece	Додати елемент каркаса
+	Change Framing Piece	Змінити елемент каркаса
+	Delete Framing Piece	Видалити елемент каркаса
+	Reset Framing Changes	Скинути зміни каркаса
+	Framing Pieces	Елементи каркаса
+	Architecture>Walls>Framing Pieces>Add Framing Piece	Архітектура>Стіни>Елементи каркаса>Додати елемент каркаса
+	Architecture>Walls>Framing Pieces>Change Framing Piece	Архітектура>Стіни>Елементи каркаса>Змінити елемент каркаса
+	Architecture>Walls>Framing Pieces>Delete Framing Piece	Архітектура>Стіни>Елементи каркаса>Видалити елемент каркаса
+	Architecture>Walls>Framing Pieces>Reset Framing Changes	Архітектура>Стіни>Елементи каркаса>Скинути зміни каркаса
+	TRusses	Ферми
+	RAfters	Крокви
+	Order Project Item	Упорядкувати елемент проєкту
+	Pin Project Item	Закріпити елемент проєкту
+	Search the project	Пошук у проєкті
+	Floors	Поверхи
+	Elevations and Sections	Фасади й розрізи
+	Cameras	Камери
+	Sheets	Аркуші
+	Schedules	Відомості
+	Framing Drawings	Креслення каркаса
+	Saved Views	Збережені вигляди
+	Pinned	Закріплене
+	elevation	фасад
+	section	розріз
+	interior	розгортка стіни
+	orbit	орбітальна
+	full	від очей
+	overview	огляд
+	door	двері
+	window	вікна
+	cabinet	шафи
+	room	кімнати
+	electrical	електрика
+	fixture	сантехніка
+	sheet	аркуші
+	legend	умовні позначення
+	material	матеріали
+	demolition	знесення
+	framing	каркас
+	{n} x {title}	{n} × {title}
+	{n} objects of different kinds	{n} об'єктів різних типів

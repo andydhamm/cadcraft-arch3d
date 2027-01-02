@@ -121,6 +121,16 @@ pub(super) const TABLES: &[ParamTable] = &[
         "",
     ),
     table(
+        "opening.center",
+        &[&[
+            may("id", "\"o0\"", "the opening to centre"),
+            may("ids", "[\"o0\"]", "each opening to centre, in the order given"),
+            must("on", "wall|room", "the wall's own middle, or the middle of the room beside it"),
+            may("room", "\"r0\"", "which room when the wall has one on each side"),
+        ]],
+        "",
+    ),
+    table(
         "opening.edit",
         &[&[
             must("id", "\"o0\"", ""),

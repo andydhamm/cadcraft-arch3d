@@ -13,6 +13,8 @@ use crate::theme::Tokens;
 mod arch_fields;
 #[cfg(test)]
 mod arch_fields_tests;
+/// The Properties rows of two or more architectural objects at once.
+mod arch_several;
 /// Rows for schedules and plan views in the Properties palette.
 mod arch_views;
 /// The Architecture tab.
@@ -1689,11 +1691,22 @@ fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui, sel: &[cadcraft_engin
         // Several: only what every one of them has in common, the Status row.
         if let [only] = sel[..] {
             arch_fields::section(ui, app, only, lu, lp);
-        } else if let Some(targets) = status_fields::targets(&d.arch, sel)
-            && let Some((cmd, params)) = status_fields::draw_many(ui, &d.arch, &targets)
-            && let Err(e) = app.run(cmd, params)
-        {
-            app.session.echo(e.to_string());
+        } else {
+            // Two or more: the rows they hold in common, or one line when their kinds differ.
+            let drawn = arch_several::section(ui, app, sel, lu, lp);
+            if !drawn {
+                // The model is read again after the palette ran its own commands: `d` is a borrow of
+                // the session, which the call above needed mutably.
+                let call = app.session.doc().ok().and_then(|d| {
+                    let targets = status_fields::targets(&d.arch, sel)?;
+                    status_fields::draw_many(ui, &d.arch, &targets)
+                });
+                if let Some((cmd, params)) = call
+                    && let Err(e) = app.run(cmd, params)
+                {
+                    app.session.echo(e.to_string());
+                }
+            }
         }
         if let Some(key) = library_key
             && let Err(e) = crate::library_panel::narrow(app, &key)

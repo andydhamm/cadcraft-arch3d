@@ -76,11 +76,16 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
 /// The `item` parameter of a project command, `{"item": "plan:Floor Plan"}`, with its key as the drawing spells it.
 /// What is no name of an item, or of one that is not in the drawing, is refused.
 pub(super) fn item_param(cmd: &str, d: &Drawing, p: &Value) -> Result<ProjectRef> {
-    let asked = p.get("item").and_then(Value::as_str).and_then(|t| ProjectRef::parse(t.trim()));
-    let asked = asked.ok_or_else(|| bad(cmd, "`item` must be a name from project.list, such as plan:Floor Plan"))?;
+    item_under(cmd, d, p, "item")
+}
+
+/// The same under another name than `item`.
+pub(super) fn item_under(cmd: &str, d: &Drawing, p: &Value, key: &str) -> Result<ProjectRef> {
+    let asked = p.get(key).and_then(Value::as_str).and_then(|t| ProjectRef::parse(t.trim()));
+    let asked = asked.ok_or_else(|| bad(cmd, format!("`{key}` must be a name from project.list, such as plan:Floor Plan")))?;
     let same = |i: &ProjectRef| i.kind == asked.kind && i.key.trim().eq_ignore_ascii_case(asked.key.trim());
     let found = project_items(d, &Space::Model).into_iter().map(|i| i.item).find(same);
-    found.ok_or_else(|| bad(cmd, format!("`item`: there is no {} `{}`", in_words(asked.kind), asked.key.trim())))
+    found.ok_or_else(|| bad(cmd, format!("`{key}`: there is no {} `{}`", in_words(asked.kind), asked.key.trim())))
 }
 
 /// The row of `item`, as the other project commands report it.

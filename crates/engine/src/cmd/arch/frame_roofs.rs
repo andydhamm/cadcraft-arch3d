@@ -3,7 +3,7 @@
 
 use cadcraft_arch::frame::{Framed, HouseFrame, MemberRole, RoofNote};
 use cadcraft_doc::EntityKind;
-use cadcraft_doc::arch::{ArchId, ArchModel, PlaneFraming, Roof, RoofFraming, RoofPlane, roof_label, room_label};
+use cadcraft_doc::arch::{ArchId, ArchModel, PlaneFraming, Roof, RoofFraming, RoofPlane, RoofSystem, TrussKind, roof_label, room_label};
 use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ use crate::{EngineError, Result, Session};
 
 const CMD: &str = "roof.framing";
 /// What the whole roof is given, and what a plane of it can have of its own.
-const KEYS: [&str; 5] = ["rafterSize", "rafterSpacing", "ridgeSize", "lookouts", "ties"];
+const KEYS: [&str; 7] = ["rafterSize", "rafterSpacing", "ridgeSize", "lookouts", "ties", "system", "trussKind"];
 const OF_A_PLANE: [&str; 2] = ["rafterSize", "rafterSpacing"];
 
 /// Whether `p` is a slope and not a parapet.
@@ -67,6 +67,32 @@ fn of_a_plane(p: &Value, f: &mut RoofFraming, plane: &RoofPlane) -> Result<()> {
     Ok(())
 }
 
+/// The roof system under `key`: null or "rafters" store None, "trusses" stores Trusses.
+fn system(cmd: &str, p: &Value, key: &str, slot: &mut Option<RoofSystem>) -> Result<()> {
+    match p.get(key) {
+        None => {}
+        Some(v) if v.is_null() || v.as_str() == Some("rafters") => *slot = None,
+        Some(v) => {
+            let text = v.as_str().ok_or_else(|| bad(cmd, format!("`{key}` must be rafters or trusses")))?;
+            *slot = Some(RoofSystem::parse(text).ok_or_else(|| bad(cmd, format!("`{key}` must be rafters or trusses")))?);
+        }
+    }
+    Ok(())
+}
+
+/// The truss kind under `key`: null or "auto" store None, the others store the kind.
+fn truss_kind(cmd: &str, p: &Value, key: &str, slot: &mut Option<TrussKind>) -> Result<()> {
+    match p.get(key) {
+        None => {}
+        Some(v) if v.is_null() || v.as_str() == Some("auto") => *slot = None,
+        Some(v) => {
+            let text = v.as_str().ok_or_else(|| bad(cmd, format!("`{key}` must be auto, kingPost, fink, howe, scissor or mono")))?;
+            *slot = Some(TrussKind::parse(text).ok_or_else(|| bad(cmd, format!("`{key}` must be auto, kingPost, fink, howe, scissor or mono")))?);
+        }
+    }
+    Ok(())
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
     let (single, rest) = planes(model, p)?;
@@ -85,6 +111,8 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             size(CMD, p, "ridgeSize", &mut f.ridge)?;
             choice(CMD, p, "lookouts", "true, false", &mut f.lookouts)?;
             choice(CMD, p, "ties", "true, false", &mut f.ties)?;
+            system(CMD, p, "system", &mut f.system)?;
+            truss_kind(CMD, p, "trussKind", &mut f.truss_kind)?;
             // As the house in everything, its slopes too.
             if KEYS.iter().all(|k| p.get(*k).is_some_and(Value::is_null)) {
                 f.planes.clear();
@@ -129,6 +157,9 @@ fn roof_row(model: &ArchModel, frame: &HouseFrame, r: &Roof) -> Value {
         }))
     };
     let planes: Vec<Value> = r.planes.iter().enumerate().filter_map(of_plane).collect();
+    let truss_ids: std::collections::BTreeSet<String> =
+        frame.roof_in(r.id, &every).iter().filter_map(|m| m.truss.as_ref().map(|t| t.to_string())).collect();
+    let trusses = truss_ids.len();
     json!({
         "id": roof_label(r.id),
         "rafterSize": frame.usual_rafter(r).unwrap_or(own.rafter.as_ref().unwrap_or(&layout.rafter)).to_string(),
@@ -136,6 +167,9 @@ fn roof_row(model: &ArchModel, frame: &HouseFrame, r: &Roof) -> Value {
         "ridgeSize": there(&every, MemberRole::Ridge).or(own.ridge.map(|s| s.to_string())),
         "lookouts": own.lookouts.unwrap_or(true),
         "ties": own.ties.unwrap_or(true),
+        "system": if own.system == Some(RoofSystem::Trusses) { "trusses" } else { "rafters" },
+        "trussKind": own.truss_kind.map_or("auto", |k| k.key()),
+        "trusses": trusses,
         "planes": planes,
     })
 }
@@ -156,13 +190,17 @@ pub(super) fn notes(frame: &HouseFrame, about: impl Fn(&RoofNote) -> bool) -> Ve
 }
 
 /// What a click of the tool sets on the roof under it.
-const WORDS: [(&str, &str, Option<bool>); 5] = [
-    ("Lookouts", "lookouts", Some(true)),
-    ("NOLookouts", "lookouts", Some(false)),
-    ("Ties", "ties", Some(true)),
-    ("NOTies", "ties", Some(false)),
-    ("House", "", None),
-];
+fn words() -> [(&'static str, &'static str, Value); 7] {
+    [
+        ("Lookouts", "lookouts", json!(true)),
+        ("NOLookouts", "lookouts", json!(false)),
+        ("Ties", "ties", json!(true)),
+        ("NOTies", "ties", json!(false)),
+        ("TRusses", "system", json!("trusses")),
+        ("RAfters", "system", json!("rafters")),
+        ("House", "", Value::Null),
+    ]
+}
 
 /// Says that what a tool has set shows once the house has a frame.
 pub(super) fn say_without_a_frame(s: &mut Session) {
@@ -194,7 +232,9 @@ impl Interactive for RoofsM {
 
     fn prompt(&self, _s: &Session) -> Prompt {
         let message = if self.picked == 0 { "Pick a roof" } else { "Pick the next roof, or press Enter to end" };
-        Prompt::new(message, Accept::POINT).kw(&WORDS.map(|w| w.0)).default(WORDS[self.chosen].0.to_string())
+        let w = words();
+        let keywords: Vec<&str> = w.iter().map(|w| w.0).collect();
+        Prompt::new(message, Accept::POINT).kw(&keywords).default(w[self.chosen].0.to_string())
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -207,15 +247,17 @@ impl Interactive for RoofsM {
             Input::Cancel => return Ok(Step::Cancel),
             Input::Enter => return Ok(Step::Done),
             Input::Keyword(k) => {
-                let chosen = WORDS.iter().position(|w| w.0.eq_ignore_ascii_case(&k));
+                let w = words();
+                let chosen = w.iter().position(|w| w.0.eq_ignore_ascii_case(&k));
                 self.chosen = chosen.ok_or_else(|| EngineError::Other("Choose one of the listed settings.".into()))?;
             }
             Input::Point(p) if p.is_finite() => {
                 let id = under(&s.doc()?.arch, p).ok_or_else(|| EngineError::Other("No roof is there. Pick again.".into()))?.id;
                 let mut params = json!({ "ids": [roof_label(id)] });
-                match WORDS[self.chosen] {
-                    (_, key, Some(on)) => params[key] = json!(on),
-                    _ => KEYS.iter().for_each(|k| params[*k] = Value::Null),
+                let w = words();
+                match &w[self.chosen] {
+                    (_, key, Value::Null) => KEYS.iter().for_each(|k| params[*k] = Value::Null),
+                    (_, key, value) => params[key] = value.clone(),
                 }
                 s.execute(CMD, &params).map_err(|e| match e {
                     EngineError::BadParams { msg, .. } => EngineError::Other(msg),
@@ -274,7 +316,7 @@ mod tests {
         let bare = s.doc().unwrap().arch.clone();
         let usual = s.execute(CMD, &json!({ "ids": ["r0"] })).unwrap()["roofs"][0].clone();
         assert_eq!((&usual["rafterSize"], &usual["ridgeSize"], &usual["lookouts"]), (&json!("2x8"), &json!("2x10"), &json!(true)));
-        let own = json!({ "ids": ["r0"], "rafterSize": "2x6", "rafterSpacing": 0.4, "ridgeSize": "2x12", "lookouts": false, "ties": false });
+        let own = json!({ "ids": ["r0"], "rafterSize": "2x6", "rafterSpacing": 0.4, "ridgeSize": "2x12", "lookouts": false, "ties": false, "system": "rafters", "trussKind": "auto" });
         let r = s.execute(CMD, &own).unwrap();
         for key in KEYS {
             assert_eq!(r["roofs"][0][key], own[key], "{key}: {r}");
@@ -433,6 +475,65 @@ mod tests {
         let r = s.execute("framing", &json!({ "enabled": true })).unwrap();
         let said = |n: &Value| n["id"] == "r0" && n["of"] == "roof" && n["note"].as_str().is_some_and(|t| t.contains("too thin"));
         assert!(r["notes"].as_array().unwrap().iter().any(said), "{r}");
+    }
+
+    #[test]
+    fn trusses_are_turned_on_and_off_and_undone() {
+        let mut s = house();
+        let bare = s.doc().unwrap().arch.clone();
+        let r = s.execute(CMD, &json!({ "ids": ["r0"], "system": "trusses" })).unwrap();
+        assert_eq!(r["roofs"][0]["system"], "trusses");
+        assert!(s.doc().unwrap().arch.roofs[0].framing.is_some());
+        s.execute(CMD, &json!({ "ids": ["r0"], "system": "rafters" })).unwrap();
+        assert!(s.doc().unwrap().arch.roofs[0].framing.is_none());
+        // One step back for each of the two.
+        s.execute("undo", &json!({})).unwrap();
+        assert!(s.doc().unwrap().arch.roofs[0].framing.is_some());
+        s.execute("undo", &json!({})).unwrap();
+        assert!(s.doc().unwrap().arch == bare);
+    }
+
+    #[test]
+    fn the_reply_says_what_was_asked_and_how_many_stand() {
+        let mut s = house();
+        let r = s.execute(CMD, &json!({ "ids": ["r0"], "system": "trusses", "trussKind": "fink" })).unwrap();
+        let row = &r["roofs"][0];
+        assert_eq!(row["system"], "trusses");
+        assert_eq!(row["trussKind"], "fink");
+        assert!(row["trusses"].as_u64() > Some(0));
+    }
+
+    #[test]
+    fn the_list_gathers_the_pieces_of_a_truss() {
+        let mut s = house();
+        s.execute(CMD, &json!({ "ids": ["r0"], "system": "trusses" })).unwrap();
+        let r = s.execute("arch.inspect", &json!({ "framing": true, "members": true })).unwrap();
+        let trusses = r["framing"]["trusses"].as_array().unwrap();
+        assert!(!trusses.is_empty());
+        let first = &trusses[0];
+        assert!(first["id"].as_str().unwrap().starts_with("r0/truss@"));
+        assert_eq!(first["roof"], "r0");
+        // The numbers of the truss itself, not of an example.
+        let is = |key: &str, want: f64| assert!((first[key].as_f64().unwrap() - want).abs() < 2e-3, "{key} is not {want}: {first}");
+        // Walls and ceiling at 2.4, 6 m between the middles of the walls, 6 in 12, rafters 2x8.
+        let up = 0.184 * 0.5f64.hypot(1.0);
+        is("span", 6.2 - 2.0 * 0.047);
+        is("pitch", 6.0);
+        is("foot", 2.4);
+        is("heel", 0.5 * 0.047 + up);
+        is("peak", 2.4 + 0.5 * 3.1 + up);
+        assert_eq!(first["kind"], "fink");
+        let listed = r["framing"]["memberList"].as_array().unwrap().iter().filter(|m| m["truss"] == first["id"]).count();
+        assert!(listed == first["pieces"].as_array().unwrap().len() && listed >= 7, "{first}");
+    }
+
+    #[test]
+    fn a_wrong_kind_is_refused_by_name() {
+        let mut s = house();
+        let e = s.execute(CMD, &json!({ "ids": ["r0"], "system": "beams" })).unwrap_err().to_string();
+        assert!(e.contains("system"), "{e}");
+        let e = s.execute(CMD, &json!({ "ids": ["r0"], "trussKind": "scottish" })).unwrap_err().to_string();
+        assert!(e.contains("trussKind"), "{e}");
     }
 
     /// Joists over the ceiling of a room, where a roof lies over it.

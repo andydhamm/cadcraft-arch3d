@@ -277,6 +277,15 @@ pub(super) const TABLES: &[ParamTable] = &[
         "",
     ),
     table(
+        "project.order",
+        &[&[
+            must("item", "plan:Floor Plan|camera:Front|sheet:A1|layout:Layout1", ""),
+            may("before", "item|null", "put directly before this item; null behind its group"),
+        ]],
+        "",
+    ),
+    table("project.pin", &[&[must("item", "plan:Floor Plan|camera:Front|sheet:A1|layout:Layout1", ""), may("on", "bool", "default true")]], ""),
+    table(
         "dimauto",
         &[&[
             may("level", "name|index", "default the shown level, else 0"),
