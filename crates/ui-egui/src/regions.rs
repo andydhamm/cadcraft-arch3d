@@ -57,6 +57,8 @@ pub struct Regions {
     plan_tabs: Option<egui::Rect>,
     menu_bar: Option<egui::Rect>,
     popup: Option<egui::Rect>,
+    /// The open right-click menu, which may reach over the toolbars.
+    context_menu: Option<egui::Rect>,
     command_line: Option<egui::Rect>,
     /// The edit toolbars that lie over the plan and the 3D view.
     edit_bars: Vec<egui::Rect>,
@@ -84,6 +86,7 @@ impl Regions {
             plan_tabs: rect_of(&inspect["planTabsRect"]),
             menu_bar: rect_of(&inspect["menuBar"]),
             popup: rect_of(&inspect["popupRect"]),
+            context_menu: rect_of(&inspect["contextMenuRect"]),
             command_line: rect_of(&cmdline["rect"]),
             edit_bars: inspect["editBar"].as_array().map(|bars| bars.iter().filter_map(|bar| rect_of(&bar["rect"])).collect()).unwrap_or_default(),
             size,
@@ -153,7 +156,7 @@ impl Regions {
         if let Some(name) = self.tab_rows().into_iter().find_map(|(n, r)| r.contains(point).then_some(n)) {
             return Some(name);
         }
-        if self.menu().contains(point) {
+        if self.menu().contains(point) || self.context_menu.is_some_and(|r| r.contains(point)) {
             return Some("menu".to_owned());
         }
         if self.command_line.is_some_and(|r| r.contains(point)) {

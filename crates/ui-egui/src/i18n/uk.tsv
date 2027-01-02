@@ -1471,6 +1471,26 @@
 	Room Label...	Мітка кімнати...
 	Stair	Сходи
 	Edit Stair	Редагувати сходи
+	Split	Розділити
+	Wall Type	Тип стіни
+	Follow the Ceiling	За стелею
+	Length, Move Start	Довжина від кінця
+	Best Fit	Найкраще припасування
+	Quarter turn left	Чверть оберту ліворуч
+	Quarter turn right	Чверть оберту праворуч
+	Landing to the left	Площадка ліворуч
+	Landing to the right	Площадка праворуч
+	Both sides	Обидва боки
+	Cut the wall in two at a place you pick	Розділити стіну надвоє у вказаному місці
+	What the wall is built of, from the wall types of the drawing	З чого збудована стіна, за типами стін креслення
+	Make the wall top follow the ceiling or roof over it	Верх стіни йде за стелею або дахом над нею
+	Set the length of the wall; its end moves	Задати довжину стіни; рухається її кінець
+	Set the length of the wall; its start moves	Задати довжину стіни; рухається її початок
+	Turn the stair a quarter, or its landing to the other side	Повернути сходи на чверть оберту або площадку на інший бік
+	Which sides of the stair have a railing	З яких боків сходів є поручні
+	Fit the stair to the floors it connects	Підігнати сходи до поверхів, які вони з'єднують
+	A curved wall has no straight length	Вигнута стіна не має прямої довжини
+	This stair leads to no other floor	Ці сходи не ведуть на інший поверх
 	Deck	Тераса
 	Edit Deck	Редагувати терасу
 	Railing	Огорожа

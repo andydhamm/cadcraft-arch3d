@@ -1632,6 +1632,26 @@ menu	View	视图
 	Edit Soffit	编辑吊顶造型
 	Delete Soffit	删除吊顶造型
 	Edit Stair	编辑楼梯
+	Split	分割
+	Wall Type	墙类型
+	Follow the Ceiling	跟随天花板
+	Length, Move Start	长度，移动起点
+	Best Fit	最佳匹配
+	Quarter turn left	向左四分之一转
+	Quarter turn right	向右四分之一转
+	Landing to the left	平台向左
+	Landing to the right	平台向右
+	Both sides	两侧
+	Cut the wall in two at a place you pick	在选定位置将墙一分为二
+	What the wall is built of, from the wall types of the drawing	墙体的构造，取自图形中的墙类型
+	Make the wall top follow the ceiling or roof over it	墙顶跟随其上方的天花板或屋顶
+	Set the length of the wall; its end moves	设置墙的长度；其终点移动
+	Set the length of the wall; its start moves	设置墙的长度；其起点移动
+	Turn the stair a quarter, or its landing to the other side	将楼梯旋转四分之一圈，或将平台转到另一侧
+	Which sides of the stair have a railing	楼梯哪些侧有栏杆
+	Fit the stair to the floors it connects	将楼梯匹配到它所连接的楼层
+	A curved wall has no straight length	弧形墙没有直线长度
+	This stair leads to no other floor	此楼梯不通向其他楼层
 	Edit Deck	编辑平台
 	Architecture>Edit Stair	建筑>编辑楼梯
 	Architecture>Edit Deck	建筑>编辑平台
