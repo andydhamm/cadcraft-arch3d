@@ -365,6 +365,10 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
         let n: u32 = n.parse().map_err(|_| format!("`{whole}` : `{text}` is no place"))?;
         return Ok(Place::Added(n));
     }
+    // A coordinate pair is `x,y`. If it has a comma, it is not an opening reference.
+    if let Some((x, y)) = text.split_once(',') {
+        return Ok(Place::At(Vec2::new(number(x)?, number(y)?)));
+    }
     // A side of an opening is named by an object's label and a side; `1.625` is a distance, not one.
     if let Some((id, side)) = text.split_once('.') {
         if let Some((_, id)) = split_label(id) {
@@ -378,20 +382,12 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
             return Ok(Place::Opening(ArchId(id), side));
         }
         // If it has a dot but the part before it is not a valid label, it's not an opening reference.
-        // We check if it looks like an opening reference (has a dot) but fails label check.
-        // However, `1.625` is a valid distance. `x.left` is not.
-        // If `split_label` fails, it might be a coordinate `x,y` (handled below) or a distance `1.625` (handled below).
-        // But `x.left` fails `split_label` AND is not a coordinate (no comma) AND is not a number.
-        // The error message expected is "no object".
-        // Let's refine: if it contains a dot, and the left part is not a number, and not a valid label,
-        // it's likely an attempt at an opening reference.
+        // If it's not a valid label, and not a coordinate (handled above), check if it looks like a number.
+        // If it's not a number either, it's likely a malformed opening reference or garbage.
         if !id.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
             // Not a number, not a valid label.
             return Err(format!("`{whole}` : `{id}` is no object"));
         }
-    }
-    if let Some((x, y)) = text.split_once(',') {
-        return Ok(Place::At(Vec2::new(number(x)?, number(y)?)));
     }
     Ok(Place::Along(number(text)?))
 }
@@ -832,6 +828,42 @@ mod tests {
             ("w0/stud@o1.beside", "no side"),
             ("w0/stud@added-1", "no place"),
             ("w0/stud@added999999999999999999999", "no place"), // Overflow
+            ("w0/stud@", "no number"),
+            ("w0/stud@ ", "no number"),
+            ("w0/stud@1.0, ", "no number"),
+            ("w0/stud@ ,1.0", "no number"),
+        ];
+        for (input, expected_err_part) in cases {
+            let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
+            assert!(err.contains(expected_err_part), "error for {input} was `{err}`, expected to contain `{expected_err_part}`");
+        }
+    }
+
+    /// Empty or whitespace-only places are rejected.
+    #[test]
+    fn empty_places_are_rejected() {
+        let cases = [
+            ("w0/stud@", "no number"),
+            ("w0/stud@ ", "no number"),
+            ("w0/stud@  ", "no number"),
+            ("w0/stud@,", "no number"),
+            ("w0/stud@ , ", "no number"),
+        ];
+        for (input, expected_err_part) in cases {
+            let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
+            assert!(err.contains(expected_err_part), "error for {input} was `{err}`, expected to contain `{expected_err_part}`");
+        }
+    }
+
+    /// Coordinates with invalid parts are rejected with specific errors.
+    #[test]
+    fn invalid_coordinates_are_rejected() {
+        let cases = [
+            ("w0/stud@1.0,abc", "no number"),
+            ("w0/stud@abc,1.0", "no number"),
+            ("w0/stud@1.0,1.0.0", "no number"),
+            ("w0/stud@1.0.0,1.0", "no number"),
+            ("w0/stud@1.0,1.0,1.0", "no number"), // Too many commas
         ];
         for (input, expected_err_part) in cases {
             let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
