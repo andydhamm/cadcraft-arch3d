@@ -449,12 +449,17 @@ mod tests {
         assert!(grouped > 0, "one length holds more than one piece: {quantities:?}");
     }
 
+    /// A framed gable house that asks for fink trusses: one room with a flat ceiling under the roof, since a truss is
+    /// laid out from its ceiling (its bottom chord stands there) and no room is refused with *there is no room under
+    /// it*, which would leave the roof its rafters and no truss to export.
     fn truss_house() -> ArchModel {
         use cadcraft_doc::arch::{FrameSettings, RoofFraming, RoofSystem, TrussKind};
 
         let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, whole: true, ..Default::default() }), ..Default::default() };
         let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
         (0..4).for_each(|i| drop(m.push_wall(Wall { height: 2.7, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) })));
+        let room = [(0.1, 0.1), (7.9, 0.1), (7.9, 5.9), (0.1, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.rooms.push(Room { polygon: room, room_type: RoomType::Living, ceiling_height: Some(2.0), ..Default::default() });
         let shape = cadcraft_doc::arch::RoofShape { style: cadcraft_doc::arch::RoofStyle::Gable, ..Default::default() };
         let wish = cadcraft_doc::arch::Roof {
             shape,
