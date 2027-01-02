@@ -359,6 +359,10 @@ mod tests {
                         | Icon::ArchDormer
                         | Icon::ArchSkylight
                         | Icon::Lengthen
+                        | Icon::ArchSplit
+                        | Icon::ArchWall
+                        | Icon::ArchRailing
+                        | Icon::ArchStair
                         | Icon::ArchBeam
                         | Icon::ArchSheet
                         | Icon::ZoomFit
