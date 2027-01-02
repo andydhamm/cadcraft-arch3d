@@ -85,8 +85,42 @@ fn frame(ctx: &mut Ctx) {
 /// size as its `ObjectType`, its length among the quantities of the pieces that are as long, and its shape held once
 /// for every piece that is the same. Returns the products, in order: the caller says what they are in.
 pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, object: ArchId, slot: usize, members: &[Member]) -> Vec<Ref> {
+    let (plain, trusses) = piece_members_with_trusses(ctx, kind, framed, object, slot, members);
+    let mut out = plain;
+    out.extend(trusses.into_iter().flat_map(|group| group.refs));
+    out
+}
+
+/// The pieces of one truss, ready for an `IfcElementAssembly`.
+#[derive(Clone, Debug)]
+pub(super) struct TrussGroup {
+    /// The truss id, as the assembly's `Tag`.
+    pub tag: String,
+    /// The truss kind's label, as the assembly's `ObjectType`.
+    pub object_type: String,
+    /// The `IfcMember` products of the pieces, in the order the pieces were laid out.
+    pub refs: Vec<Ref>,
+}
+
+/// Like [`piece_members`], but pieces of a truss are left out of the returned list and grouped for one assembly each.
+pub(super) fn piece_members_with_trusses(
+    ctx: &mut Ctx,
+    kind: &'static str,
+    framed: Framed,
+    object: ArchId,
+    slot: usize,
+    members: &[Member],
+) -> (Vec<Ref>, Vec<TrussGroup>) {
     let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
-    let mut out: Vec<Ref> = Vec::with_capacity(members.len());
+    // The kind of truss is the roof's own setting: a piece names the truss it is part of, not its kind.
+    let kind_label = ctx
+        .model
+        .roof(object)
+        .and_then(|r| r.framing.as_deref())
+        .and_then(|f| f.truss_kind.as_ref())
+        .map_or_else(|| "truss".to_string(), |k| k.label().to_string());
+    let mut plain: Vec<Ref> = Vec::with_capacity(members.len());
+    let mut trusses: BTreeMap<String, TrussGroup> = BTreeMap::new();
     for m in members {
         let mesh = cadcraft_arch3d::boards::member_mesh(z0, m);
         if mesh.indices.is_empty() {
@@ -114,7 +148,44 @@ pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, o
             ],
         );
         ctx.member_lengths.entry(format!("{:.4}", m.length)).or_default().push(product);
-        out.push(product);
+        if let Some(truss) = &m.truss {
+            let tag = truss.to_string();
+            let group = trusses.entry(tag.clone()).or_insert_with(|| TrussGroup { object_type: kind_label.clone(), tag, refs: Vec::new() });
+            group.refs.push(product);
+        } else {
+            plain.push(product);
+        }
+    }
+    (plain, trusses.into_values().collect())
+}
+
+/// One `IfcElementAssembly` per truss, aggregating its `IfcMember` pieces. Returns the assemblies, in truss-id order.
+pub(super) fn truss_assemblies(ctx: &mut Ctx, object: ArchId, slot: usize, groups: Vec<TrussGroup>) -> Vec<Ref> {
+    let mut out: Vec<Ref> = Vec::with_capacity(groups.len());
+    for group in groups {
+        let name = format!("roof-r{}-truss", object.0);
+        let key = format!("truss/{}/{}", object.0, group.tag);
+        let tag = group.tag.clone();
+        let placement = ctx.placement_in_storey(slot);
+        let assembly = ctx.w.add(
+            "IfcElementAssembly",
+            vec![
+                P::str(global_id(&key)),
+                P::Null,
+                P::str(name),
+                P::str(NOTICE),
+                P::str(group.object_type),
+                P::Null,
+                P::Ref(placement),
+                P::Null,
+                P::str(&tag),
+                P::Enum("FACTORY"),
+                P::Enum("TRUSS"),
+            ],
+        );
+        let rel = format!("rel/aggregates/truss/{}/{}/pieces", object.0, tag);
+        ctx.rel("IfcRelAggregates", &rel, vec![P::Ref(assembly), P::refs(&group.refs)]);
+        out.push(assembly);
     }
     out
 }
@@ -376,5 +447,100 @@ mod tests {
         }
         assert_eq!(told, members(&inst).len(), "every piece has its length once");
         assert!(grouped > 0, "one length holds more than one piece: {quantities:?}");
+    }
+
+    /// A framed gable house that asks for fink trusses: one room with a flat ceiling under the roof, since a truss is
+    /// laid out from its ceiling (its bottom chord stands there) and no room is refused with *there is no room under
+    /// it*, which would leave the roof its rafters and no truss to export.
+    fn truss_house() -> ArchModel {
+        use cadcraft_doc::arch::{FrameSettings, RoofFraming, RoofSystem, TrussKind};
+
+        let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, whole: true, ..Default::default() }), ..Default::default() };
+        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+        (0..4).for_each(|i| drop(m.push_wall(Wall { height: 2.7, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) })));
+        let room = [(0.1, 0.1), (7.9, 0.1), (7.9, 5.9), (0.1, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.rooms.push(Room { polygon: room, room_type: RoomType::Living, ceiling_height: Some(2.0), ..Default::default() });
+        let shape = cadcraft_doc::arch::RoofShape { style: cadcraft_doc::arch::RoofStyle::Gable, ..Default::default() };
+        let wish = cadcraft_doc::arch::Roof {
+            shape,
+            pitch_rise: 6.0,
+            pitch_run: 12.0,
+            overhang: 0.4,
+            thickness: 0.25,
+            framing: Some(Box::new(RoofFraming { system: Some(RoofSystem::Trusses), truss_kind: Some(TrussKind::Fink), ..Default::default() })),
+            ..Default::default()
+        };
+        m.push_roof(cadcraft_arch::roof::build_roof(&m, 0, &wish).unwrap());
+        m
+    }
+
+    fn assembly_aggregates(inst: &BTreeMap<u32, (String, Vec<String>)>) -> Vec<(u32, &Vec<String>)> {
+        inst.iter()
+            .filter(|(_, (e, _))| e == "IFCRELAGGREGATES")
+            .filter(|(_, (_, p))| refs(&p[4]).first().is_some_and(|r| inst.get(r).is_some_and(|(e, _)| e == "IFCELEMENTASSEMBLY")))
+            .map(|(n, (_, p))| (*n, p))
+            .collect()
+    }
+
+    #[test]
+    fn every_truss_is_an_assembly_of_its_own_pieces() {
+        use cadcraft_doc::arch::TrussKind;
+
+        let text = export(&truss_house());
+        let inst = instances(&text);
+        let aggregates = assembly_aggregates(&inst);
+        assert!(!aggregates.is_empty(), "no truss assembly: {text}");
+
+        for (_, p) in &aggregates {
+            // The relationship runs from the truss's assembly to the pieces that make it up.
+            let Some(assembly) = refs(&p[4]).first().copied() else { continue };
+            let Some((_, ap)) = inst.get(&assembly) else { continue };
+            assert_eq!(ap[2], "'roof-r0-truss'", "{ap:?}");
+            assert_eq!(ap[3], format!("'{NOTICE}'"), "{ap:?}");
+            assert_eq!(ap[4], format!("'{}'", TrussKind::Fink.label()), "{ap:?}");
+            // The tag is the truss's id, as STEP text (a string parameter always carries its quotes).
+            assert!(ap[8].starts_with('\'') && ap[8].ends_with('\''), "tag is text: {:?}", ap[8]);
+            let tag = ap[8].trim_matches('\'');
+            assert!(!tag.is_empty() && tag != "$", "{ap:?}");
+            assert!(tag.starts_with(&format!("r{}", 0)), "the tag names the truss of this roof: {tag}");
+            assert!(tag.contains("truss"), "the tag names a truss: {tag}");
+            assert!(ap.iter().any(|s| s == ".FACTORY."), "{ap:?}");
+            assert!(ap.iter().any(|s| s == ".TRUSS."), "{ap:?}");
+
+            let pieces = refs(&p[5]);
+            assert!(!pieces.is_empty(), "an assembly has no pieces: {p:?}");
+            assert!(pieces.iter().all(|r| inst.get(r).is_some_and(|(e, _)| e == "IFCMEMBER")), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_piece_is_in_one_whole_only() {
+        let text = export(&truss_house());
+        let inst = instances(&text);
+        let aggregates = assembly_aggregates(&inst);
+        assert!(!aggregates.is_empty(), "no truss assembly: {text}");
+
+        let mut in_assembly: BTreeMap<u32, usize> = BTreeMap::new();
+        for (_, p) in &aggregates {
+            for piece in refs(&p[5]) {
+                *in_assembly.entry(piece).or_default() += 1;
+            }
+        }
+        assert!(!in_assembly.is_empty(), "no piece is in an assembly");
+
+        let contained: BTreeSet<u32> =
+            inst.values().filter(|(e, _)| e == "IFCRELCONTAINEDINSPATIALSTRUCTURE").flat_map(|(_, p)| refs(&p[4])).collect();
+        let other_aggregates: BTreeSet<u32> = inst
+            .values()
+            .filter(|(e, _)| e == "IFCRELAGGREGATES")
+            .filter(|(_, p)| refs(&p[4]).first().is_none_or(|r| inst.get(r).is_none_or(|(e, _)| e != "IFCELEMENTASSEMBLY")))
+            .flat_map(|(_, p)| refs(&p[5]))
+            .collect();
+
+        for (piece, count) in in_assembly {
+            assert_eq!(count, 1, "piece {piece} is in {count} wholes");
+            assert!(!contained.contains(&piece), "piece {piece} is also contained in the storey: {text}");
+            assert!(!other_aggregates.contains(&piece), "piece {piece} is also aggregated elsewhere: {text}");
+        }
     }
 }

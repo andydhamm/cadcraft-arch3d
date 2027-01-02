@@ -63,10 +63,12 @@ pub(super) fn emit(ctx: &mut Ctx) {
             let name = format!("roof-r{n}-{part_name}");
             parts.push(part(ctx, "IfcMember", &format!("rooftrim/{n}/{i}"), &name, slot, z0, &[mesh], "NOTDEFINED"));
         }
-        // One member per piece of the roof's frame, not one per merged mesh.
+        // One member per piece of the roof's frame, not one per merged mesh; pieces of a truss go into one assembly each.
         let roof_members = if !ctx.pieces.get("roofframe", id).is_empty() { ctx.frame.roof(id).map(|m| m.to_vec()) } else { None };
         if let Some(members) = roof_members {
-            parts.extend(super::boards::piece_members(ctx, "roofframe", Framed::Roof, id, slot, &members));
+            let (plain, trusses) = super::boards::piece_members_with_trusses(ctx, "roofframe", Framed::Roof, id, slot, &members);
+            parts.extend(plain);
+            parts.extend(super::boards::truss_assemblies(ctx, id, slot, trusses));
         }
         ctx.rel("IfcRelAggregates", &format!("rel/aggregates/roof/{n}"), vec![P::Ref(roof), P::refs(&parts)]);
     }
