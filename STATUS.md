@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2027-01-02 04:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2027-01-02 04:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 15 of 19 segments merged · 3 of 11 acceptance checks**
 
@@ -43,10 +43,10 @@ Updated 2027-01-02 04:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 65.4 h so far · expected done Jan 02 12:59–Jan 06 09:04 UTC |
-| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 65.4 h so far · expected done Jan 02 19:31–Jan 06 21:26 UTC |
-| 35 | The edit toolbar | building | 4 / 11 | 52.1 h so far · expected done Jan 02 19:01–Jan 05 20:59 UTC |
-| 36 | The project browser and your own toolbars | building | 4 / 11 | 48.1 h so far · expected done Jan 03 09:35–Jan 10 00:54 UTC |
+| 33 | Framing: the count, and changes by hand | building | 3 / 11 | 65.7 h so far · expected done Jan 02 13:13–Jan 06 09:19 UTC |
+| 34 | Trusses for gable and shed roofs | building | 1 / 9 | 65.6 h so far · expected done Jan 02 19:46–Jan 06 21:41 UTC |
+| 35 | The edit toolbar | building | 4 / 11 | 52.4 h so far · expected done Jan 02 19:16–Jan 05 21:14 UTC |
+| 36 | The project browser and your own toolbars | building | 4 / 11 | 48.3 h so far · expected done Jan 03 09:50–Jan 10 01:08 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
@@ -59,10 +59,11 @@ Updated 2027-01-02 04:15 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-15 merged, 3 queued, 1 replaced, 1 abandoned, 1 merging
+15 merged, 2 queued, 1 gate, 1 replaced, 1 abandoned, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
+| `p33-roof-edits` | Changes of a roof and a room that is made again | gate | qwen4-ws1 |
 | `upstream-sync-ab313091c` | merge upstream upstream/main up to ab313091c (40 commits) | merging | tturbo-mac |
 
 ## Recent merges
@@ -97,7 +98,7 @@ Updated 2027-01-02 04:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2313 |
 | qwen4-mac2 | qwen4 | idle | 18 |
-| qwen4-ws1 | qwen4 | gate | 820 |
+| qwen4-ws1 | qwen4 | gate | 821 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | gate | 432 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1863 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1863 |
