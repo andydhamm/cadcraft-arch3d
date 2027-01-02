@@ -425,10 +425,9 @@ mod tests {
         app.session.execute("roomdetect", &json!({})).expect("a room");
         let view = app.session.execute("elevation", &json!({ "room": "r0", "side": "south" })).expect("a view");
         let label = view["views"][0].as_str().unwrap_or("v0").to_string();
-        app.session
-            .execute("camera", &json!({ "name": "Front", "kind": "full", "eye": [0.0, 0.0, 1.6], "target": [5.0, 5.0, 1.6] }))
-            .expect("a camera");
-        app.session.execute("sheet", &json!({ "name": "A-1", "views": [{ "camera": "Front" }] })).expect("a sheet");
+        // A sheet of views, not of camera images: the picture of a camera needs a renderer, which a
+        // headless test does not have.
+        app.session.execute("sheet", &json!({ "name": "A-1", "views": [{ "view": label, "scale": 50 }] })).expect("a sheet");
 
         app.session.set_selection(vec![cadcraft_doc::arch::view_handle(cadcraft_doc::ArchId(0))]);
         let subject = Subject::of(&app).expect("a view is selected");
@@ -436,6 +435,7 @@ mod tests {
         let Does::Choose { choices, .. } = does else { panic!("Send to Sheet is a menu") };
         let (_, _, choice) = choices.first().expect("the drawing has a sheet");
         let Does::Run { command, params, .. } = choice else { panic!("the choice runs sheet.edit") };
+        assert!(params["scale"].as_f64().is_some_and(|scale| scale.is_finite() && scale > 0.0), "the row carries a scale: {params}");
         let (command, params) = (*command, params.clone());
         app.run(command, params).expect("the view is placed on the sheet");
         assert!(label.ends_with('0'), "the view is named {label}");
