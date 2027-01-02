@@ -652,11 +652,10 @@ fn rect(r: Option<[[f64; 2]; 2]>) -> Value {
 
 /// The `views` array of `arch.inspect`, in id order.
 pub(crate) fn views_json(arch: &ArchModel) -> Value {
-    let mut views: Vec<&ArchView> = arch.views.iter().collect();
-    views.sort_by_key(|v| v.id);
+    // In the order of the drawing's own list, which project.order changes.
     Value::Array(
-        views
-            .into_iter()
+        arch.views
+            .iter()
             .map(|v| {
                 let g = v.generated.as_ref();
                 let lines: Vec<Value> = g

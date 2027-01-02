@@ -92,6 +92,7 @@ pub mod plant;
 pub mod planview;
 pub mod project;
 pub mod project_edit;
+pub(crate) mod project_order;
 pub mod project_place;
 pub mod project_seen;
 pub mod railing;
@@ -234,6 +235,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(each::specs());
     v.extend(defaults::specs());
     v.extend(opening_center::specs());
+    v.extend(project_order::specs());
     v.extend(opening_corner::specs());
     v.extend(opening_join::specs());
     v.extend(next::specs());
