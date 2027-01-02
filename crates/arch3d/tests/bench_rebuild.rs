@@ -524,3 +524,57 @@ fn three_hundred_framed_walls_stay_within_the_same_budget() {
         }
     }
 }
+
+/// A gable house of 30 x 10 m on trusses, shown: within the budgets of the framed walls (medians of 5, release).
+#[test]
+fn a_framed_house_with_trusses_stays_quick() {
+    use cadcraft_arch::frame::HouseFrame;
+    use cadcraft_doc::arch::{FrameSettings, Level, Roof, RoofDirective, RoofFraming, RoofShape, RoofStyle, RoofSystem, Room};
+    let mut model = ArchModel { levels: vec![Level { index: 0, elevation: 0.0, ..Default::default() }], ..Default::default() };
+    let c = [(0.0, 0.0), (30.0, 0.0), (30.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec2::new(x, y));
+    for k in 0..4 {
+        let roof_directive = if k % 2 == 1 { RoofDirective::Gable } else { RoofDirective::default() };
+        model.push_wall(Wall { exterior: true, height: 2.7, roof_directive, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) });
+    }
+    for r in cadcraft_arch::room::detect_rooms_at_level(&model, 0) {
+        model.push_room(Room { ceiling_height: Some(2.4), flat_ceiling: true, ..r });
+    }
+    let shape = RoofShape { style: RoofStyle::Gable, ..Default::default() };
+    let wish = Roof { shape, pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
+    let mut roof = cadcraft_arch::roof::build_roof(&model, 0, &wish).expect("a roof");
+    roof.framing = Some(Box::new(RoofFraming { system: Some(RoofSystem::Trusses), ..Default::default() }));
+    model.push_roof(roof);
+    model.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
+    let trusses = |m: &ArchModel| HouseFrame::make(m, None).trusses().count();
+    assert!(trusses(&model) > 45, "{} trusses", trusses(&model));
+
+    let median = |mut run: Box<dyn FnMut() -> f64 + '_>| {
+        let mut times: Vec<f64> = (0..5).map(|_| run()).collect();
+        times.sort_by(f64::total_cmp);
+        times[2]
+    };
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let full = median(Box::new(|| {
+        let t = Instant::now();
+        assert!(cadcraft_arch3d::build(&model).meshes.iter().any(|m| m.material.starts_with("frame-web")));
+        ms(t)
+    }));
+    let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
+    let mut edited = model.clone();
+    let mut k = 0;
+    let one = median(Box::new(|| {
+        k += 1;
+        edited.walls[1].height += if k % 2 == 0 { 0.01 } else { -0.01 };
+        let t = Instant::now();
+        let stats = cache.update(&edited);
+        let took = ms(t);
+        assert!(stats.incremental && stats.rebuilt >= 1, "{stats:?}");
+        took
+    }));
+    assert_eq!(cache.scene().digest(), cadcraft_arch3d::build(&edited).digest());
+    println!("a house on {} trusses, full: {full:.2} ms, one wall: {one:.2} ms", trusses(&model));
+    if !cfg!(debug_assertions) {
+        assert!(full < 50.0, "full build on trusses took {full:.2} ms (budget 50 ms)");
+        assert!(one < 5.0, "one-wall update on trusses took {one:.2} ms (budget 5 ms)");
+    }
+}

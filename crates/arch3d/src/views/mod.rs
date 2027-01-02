@@ -197,6 +197,7 @@ fn generate_with(model: &ArchModel, scene: &Scene3d, frames: &Frames, view: &Arc
         return framing::wall_drawing(model, &frames.house, view, wall, revision);
     }
     let scene = frames.open.as_ref().filter(|_| view.framing && view.kind != ViewKind::Section).unwrap_or(scene);
+    let mut trusses = None;
     let (sc, ov, lines, rings): (Scene3d, OrthoView, Vec<Line2>, Vec<ViewRing>) = match view.kind {
         ViewKind::Elevation => {
             let Some(ov) = OrthoView::elevation(view.look) else { return failed(revision, "the look direction is not usable") };
@@ -239,9 +240,14 @@ fn generate_with(model: &ArchModel, scene: &Scene3d, frames: &Frames, view: &Arc
             };
             let sc = restrict(scene, view, Some(&plane));
             let framed = view.framing && cadcraft_arch::frame::settings(model).is_some();
-            let cut = if framed { framing::section(model, &frames.house, &sc, &plane, view) } else { finished_section(model, &sc, &plane) };
-            let Some((lines, rings)) = cut else { return failed(revision, "the section view is not usable") };
+            let cut = if framed {
+                framing::section(model, &frames.house, &sc, &plane, view)
+            } else {
+                finished_section(model, &sc, &plane).map(|(lines, rings)| (lines, rings, None))
+            };
+            let Some((lines, rings, named)) = cut else { return failed(revision, "the section view is not usable") };
             let Some(ov) = OrthoView::elevation(view.look) else { return failed(revision, "the look direction is not usable") };
+            trusses = named;
             (sc, ov, lines, rings)
         }
     };
@@ -260,7 +266,7 @@ fn generate_with(model: &ArchModel, scene: &Scene3d, frames: &Frames, view: &Arc
         labels.sort_by(|x, y| x.kind.cmp(&y.kind).then(x.object.cmp(&y.object)).then_with(|| x.text.cmp(&y.text)));
         g.labels = labels;
         if view.framing && !interior && cadcraft_arch::frame::settings(model).is_some() {
-            framing::notice(&mut g, view);
+            framing::notice(&mut g, view, trusses);
         }
     }
     g
