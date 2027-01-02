@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2027-01-02 13:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2027-01-02 13:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 33 of 45: Framing: the count, and changes by hand — 16 of 19 segments merged · 10 of 11 acceptance checks**
+**Phase 33 of 45: Framing: the count, and changes by hand — 17 of 19 segments merged · 10 of 11 acceptance checks**
 
-25,837 workspace tests passing at the last merge · 2277 segments merged in all · 0 of 15 seats working
+25,860 workspace tests passing at the last merge · 2282 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,10 +43,10 @@ Updated 2027-01-02 13:15 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 10 / 11 | 74.4 h so far · expected done Jan 02 19:48–Jan 06 13:57 UTC |
-| 34 | Trusses for gable and shed roofs | building | 6 / 9 | 74.4 h so far · expected done Jan 02 22:29–Jan 05 20:37 UTC |
-| 35 | The edit toolbar | building | 5 / 11 | 61.1 h so far · expected done Jan 02 20:06–Jan 04 19:46 UTC |
-| 36 | The project browser and your own toolbars | building | 4 / 11 | 57.1 h so far · expected done Jan 03 18:35–Jan 10 09:54 UTC |
+| 33 | Framing: the count, and changes by hand | building | 10 / 11 | 74.7 h so far · expected done Jan 02 17:11–Jan 05 11:31 UTC |
+| 34 | Trusses for gable and shed roofs | building | 7 / 9 | 74.6 h so far · expected done Jan 02 17:37–Jan 04 15:44 UTC |
+| 35 | The edit toolbar | building | 5 / 11 | 61.4 h so far · expected done Jan 02 20:21–Jan 04 20:01 UTC |
+| 36 | The project browser and your own toolbars | building | 4 / 11 | 57.3 h so far · expected done Jan 03 18:50–Jan 10 10:09 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
@@ -59,29 +59,28 @@ Updated 2027-01-02 13:15 UTC. This page and the card in the README are regenerat
 
 ## Phase 33 segments
 
-16 merged, 2 merging, 1 replaced, 1 queued, 1 abandoned
+17 merged, 1 replaced, 1 queued, 1 abandoned, 1 merging
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `p33-member-tool` | Change a piece by mouse | merging | qwen4-mac2 |
 | `upstream-sync-ab313091c` | merge upstream upstream/main up to ab313091c (40 commits) | merging | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Jan 02 13:21 | `p34-truss-properties` | refused | 0 pass | qwen4-ws1 |
+| Jan 02 13:21 | `harden-p33-count-inspect` | merged | 25,860 pass | qwen4-ws5 |
+| Jan 02 13:21 | `harden-p17-deck-frame` | merged | 25,860 pass | qwen4-ws5 |
+| Jan 02 13:21 | `p34-truss-ifc` | merged | 25,860 pass | qwen4-ws1 |
+| Jan 02 13:21 | `p34-truss-table` | merged | 25,860 pass | darwin-ws3 |
+| Jan 02 13:21 | `p33-member-tool` | merged | 25,860 pass | qwen4-mac2 |
 | Jan 02 11:32 | `harden-p34-truss-views` | merged | 25,837 pass | qwen4-ws5 |
 | Jan 02 11:32 | `harden-p34-truss-plan-drawing` | merged | 25,837 pass | darwin-ws3 |
 | Jan 02 11:32 | `harden-p33-piece-names` | merged | 25,837 pass | darwin-ws3 |
 | Jan 02 11:32 | `harden-p33-edit-data` | merged | 25,837 pass | qwen4-ws5 |
 | Jan 02 11:32 | `p35-rows-walls` | merged | 25,837 pass | qwen4-mac2 |
 | Jan 02 11:32 | `p35-rows-roofs` | merged | 25,837 pass | qwen4-mac2 |
-| Jan 02 08:42 | `harden-p34-truss-count` | merged | 25,786 pass | qwen4-ws5 |
-| Jan 02 08:42 | `p33-roof-edits` | merged | 25,786 pass | qwen4-ws1 |
-| Jan 02 08:42 | `harden-p34-truss-holes` | merged | 25,786 pass | darwin-ws3 |
-| Jan 02 06:10 | `p34-truss-plan-drawing` | merged | 25,776 pass | tturbo-mac |
-| Jan 02 06:10 | `p35-rows-rooms` | merged | 25,776 pass | darwin-ws3 |
-| Jan 02 06:10 | `p34-truss-views` | merged | 25,776 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
@@ -96,9 +95,9 @@ Updated 2027-01-02 13:15 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2332 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2334 |
 | qwen4-mac2 | qwen4 | idle | 22 |
 | qwen4-ws1 | qwen4 | gate | 855 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | agent | 458 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1876 |
+| qwen4-ws5 | qwen4 | gate | 458 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1876 |
