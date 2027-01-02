@@ -218,3 +218,53 @@ fn a_section_names_the_truss_once() {
     m.roofs[0].framing = None;
     assert!(about_trusses(&made(&mut m, section([1.0, 0.0], [[mid.x, 9.0], [mid.x, -3.0]]))).is_empty());
 }
+
+#[test]
+fn a_wall_frame_drawing_without_a_frame_says_why() {
+    let mut m = ArchModel::default();
+    m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.2));
+    let wall = m.walls[0].id;
+    m.views = vec![ArchView { wall: Some(wall), framing: true, name: "W".into(), ..Default::default() }];
+    refresh(&mut m, 1);
+    let g = m.views[0].generated.as_deref().expect("generated geometry").clone();
+    let error = g.error.expect("a reason");
+    assert!(error.contains("the house has no frame"), "{error}");
+}
+
+#[test]
+fn a_zero_length_wall_frame_drawing_does_not_crash() {
+    let mut m = ArchModel::default();
+    let mut wall = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.2);
+    wall.end = wall.start;
+    m.push_wall(wall);
+    let wall = m.walls[0].id;
+    m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+    m.views = vec![ArchView { wall: Some(wall), framing: true, name: "W".into(), ..Default::default() }];
+    refresh(&mut m, 1);
+    let g = m.views[0].generated.as_deref().expect("generated geometry").clone();
+    if let Some(error) = g.error.as_deref() {
+        assert!(error.contains("no studs"), "{error}");
+    } else {
+        assert!(g.extent.iter().all(|v| v.is_finite()), "{:?}", g.extent);
+    }
+}
+
+#[test]
+fn a_king_post_section_names_its_truss_once() {
+    let mut m = house(7.0, RoofStyle::Gable, true, Some(TrussKind::KingPost));
+    let f = HouseFrame::make(&m, None);
+    let t = *f.trusses().next().expect("a truss");
+    let cadcraft_arch::frame::Place::At(mid) = t.key.place else { panic!("a truss stands at a place") };
+    let name = format!("king post truss, span {:.3} m", t.span);
+    let g = made(&mut m, section([1.0, 0.0], [[mid.x, 9.0], [mid.x, -3.0]]));
+    assert_eq!(about_trusses(&g), [name.as_str()]);
+    assert_eq!(g.labels.iter().filter(|l| l.text == NOTICE).count(), 1);
+}
+
+#[test]
+fn an_eave_wall_frame_drawing_carries_the_notice() {
+    let mut m = gable();
+    let wall = m.walls[0].id;
+    let g = made(&mut m, ArchView { wall: Some(wall), framing: true, name: "W".into(), ..Default::default() });
+    assert_eq!(g.labels.iter().filter(|l| l.text == NOTICE).count(), 1);
+}

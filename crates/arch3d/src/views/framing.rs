@@ -658,4 +658,58 @@ mod tests {
         let p = Vec2::new((from + to) / 2.0, (bottom + top) / 2.0);
         assert_eq!(piece_in_view(&model, &house, &view, p, 0.0), Some(stud.key));
     }
+
+    #[test]
+    fn a_piece_pick_refuses_hostile_inputs() {
+        let mut model = ArchModel::default();
+        let wall = Wall::new(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.2);
+        let id = wall.id;
+        model.push_wall(wall);
+        model.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, ..Default::default() });
+        let house = HouseFrame::make(&model, None);
+        let view = ArchView { wall: Some(id), framing: true, ..Default::default() };
+        let blank = ArchView { framing: true, ..Default::default() };
+
+        assert_eq!(piece_in_view(&model, &house, &view, Vec2::new(f64::NAN, 0.0), 0.0), None);
+        assert_eq!(piece_in_view(&model, &house, &view, Vec2::new(2.0, 1.0), f64::NAN), None);
+        assert_eq!(piece_in_view(&model, &house, &view, Vec2::new(2.0, 1.0), -1.0), None);
+        assert_eq!(piece_in_view(&model, &house, &blank, Vec2::new(2.0, 1.0), 1.0), None);
+    }
+
+    #[test]
+    fn a_piece_score_prefers_inside_then_smaller_then_nearer() {
+        assert_eq!(face_distance([5.0, 5.0], [0.0, 10.0, 0.0, 10.0]), 0.0);
+        assert!((face_distance([-1.0, 5.0], [0.0, 10.0, 0.0, 10.0]) - 1.0).abs() < 1e-12);
+        assert!((face_distance([5.0, -2.0], [0.0, 10.0, 0.0, 10.0]) - 2.0).abs() < 1e-12);
+        assert!((face_distance([-1.0, -1.0], [0.0, 10.0, 0.0, 10.0]) - std::f64::consts::SQRT_2).abs() < 1e-12);
+
+        assert!(better_piece((0, 1.0, 0.0), (0, 2.0, 2.0)));
+        assert!(!better_piece((0, 1.0, 5.0), (0, 1.0, 2.0)));
+        assert!(better_piece((0, 1.0, 2.0), (0, 1.0, 5.0)));
+        assert!(!better_piece((1, 5.0, 0.0), (0, 100.0, 100.0)));
+    }
+
+    #[test]
+    fn said_puts_the_reason_under_a_wall() {
+        let g = said(ViewGeometry { error: Some("no studs".into()), extent: [1.0, 2.0, 3.0, 4.0], ..Default::default() }, 0.25, ArchId(7));
+        assert_eq!(g.error.as_deref(), Some("no studs"));
+        assert_eq!(g.labels.len(), 1);
+        assert_eq!(g.labels[0].text, "no studs");
+        assert_eq!(g.labels[0].layer, LAYER_ELEV_TAG.to_string());
+        assert!(g.extent[3] > 0.0);
+    }
+
+    #[test]
+    fn notice_waits_for_lines_and_then_adds_one() {
+        let mut g = ViewGeometry::default();
+        notice(&mut g, &ArchView::default(), Some("one".into()));
+        assert!(g.labels.is_empty());
+
+        g.lines.push(ViewLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() });
+        g.extent = [0.0, 0.0, 1.0, 0.0];
+        notice(&mut g, &ArchView::default(), Some("one".into()));
+        assert_eq!(g.labels.len(), 1);
+        assert_eq!(g.labels[0].text, "one");
+        assert!(g.extent[1] < 0.0);
+    }
 }
