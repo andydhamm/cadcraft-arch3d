@@ -72,6 +72,7 @@ pub mod look;
 pub mod material;
 pub mod material_new;
 mod materials_inspect;
+pub mod member;
 pub mod modern;
 pub mod moldingline;
 pub mod next;
@@ -255,6 +256,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(soffit::specs());
     v.extend(framing::specs());
     v.extend(framing_views::specs());
+    v.extend(member::specs());
     v.extend(countertop::specs());
     v.extend(backsplash::specs());
     v.extend(planview::specs());
