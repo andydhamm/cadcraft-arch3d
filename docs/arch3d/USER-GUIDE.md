@@ -1744,6 +1744,32 @@ stands. A picture or colour backdrop has its own brightness and is not darkened.
 view and the raster pictures do not. Where it changes nothing, from outside or in a building without a way to look out,
 the reply's `textureNote` says so.
 
+### Bounced light in the shaded picture
+
+A shaded picture lights a room from its own probe grids: brighter at the window, darker in the corners, tinted by
+the colour of the walls, as the path tracer finds it. It is on by default. Turn it off with `bounceLight` on a
+`look`, a `camera` or one `render`:
+
+```text
+look {"bounceLight": false}
+render {"camera":"kitchen","final":"raster","bounceLight":false}
+```
+
+Off gives back the flat room light of before, to the pixel. In the window, open **Render Look** and
+use the **Bounce light** keyword (on/off); a saved camera keeps its own look, so change that one
+with `camera.edit`. Clay, the drawing styles and the outdoors do not
+change either way. The first picture of a new light waits while the grids are worked out; camera moves reuse
+them. The 3D view in the window works it out while you go on, and
+shows it when it is there. A room too dark to see anything in, such as one that has no window and no lamp yet, keeps
+a plain working light in the window; a picture shows it as dark as it would be.
+
+It is not the path tracer: it has no mirror images in gloss and no sharp light through water.
+On a card with little room the view is drawn without it and says so once; `render`'s reply
+says `bounceLight: "fallback"` then, and `seconds` gives the still's wall time. The kitchen
+sample by day, lamps off, was measured patch by patch against the path tracer (guide section
+49, "Bounced light in the 3D view"); seven of the eight patches are within 25 %, the dark
+island front held at its measured −31 %.
+
 ### Render-only keys
 
 These apply to one `render` call only:

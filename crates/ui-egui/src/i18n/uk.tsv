@@ -701,6 +701,11 @@
 	New STB	Нова STB
 	New style	Новий стиль
 	Reset Panel Layout	Скинути розташування панелей
+	Project Browser	Браузер проєкту
+	Customize Toolbars...	Налаштувати панелі інструментів...
+	Toolbars	Панелі інструментів
+	Toolbars...	Панелі інструментів...
+	Not yet	Поки що немає
 	Send Hatches to Back	Штрихування на задній план
 	Send Under Objects	Під об'єкти
 	Text Objects Only	Лише текстові об'єкти
@@ -2582,6 +2587,8 @@
 	Save a camera first. It keeps the size and quality of its picture.	Спочатку збережіть камеру. Вона зберігає розмір і якість свого зображення.
 	Samples	Вибірки
 	Bounces	Відбиття світла
+	Bounce light	Відбите світло
+	Bounce light on/off:	Відбите світло вкл/вимк:
 	Save with Camera {name}	Зберегти з камерою {name}
 	Remove from Camera	Видалити з камери
 	{name} was not downloaded.	{name} не завантажено.
@@ -2659,10 +2666,10 @@
 	Save what is selected as the drawing's default of its kind	Зберегти вибране як типове значення цього типу в кресленні
 	Turn the furnishing	Повернути меблі
 	Replace the furnishing with another item from the library	Замінити меблі іншим елементом із бібліотеки
-	Shutters	Штори
-	Shutter width	Ширина штор
-	Shutter material	Матеріал штор
-	Shutter hardware	Фурнітура штор
+	Shutters	Віконниці
+	Shutter width	Ширина віконниць
+	Shutter material	Матеріал віконниць
+	Shutter hardware	Фурнітура віконниць
 	Window box	Віконний ящик
 	Window box width	Ширина віконного ящика
 	Window box depth	Глибина віконного ящика
@@ -2675,4 +2682,36 @@
 	Rotate the selection	Повернути вибране
 	Mirror the selection	Відобразити вибране
 	Join Two Doors	Поєднати дві двері в подвійні
+	Join Windows at a Corner	Об’єднати вікна в куті
+	Take Corner Windows Apart	Роз’єднати кутові вікна
 	Take Double Door Apart	Розділити подвійні двері
+	Join at a Corner	Об’єднати в куті
+	Take Apart at a Corner	Роз’єднати в куті
+	Joined with	Об’єднано з
+	Corner	Кут
+	Corner post	Кутова стійка
+	Gutters along the roof's eaves, meeting on the mitre at outside corners	Ринви вздовж карнизів даху, що сходяться на усіченому куті в зовнішніх кутах
+	Join two windows at an outside corner, glass to glass or with a thin post	Об’єднати два вікна в зовнішньому куті, скло до скла або з тонкою стійкою
+	Take a corner window apart into two ordinary windows	Роз’єднати кутове вікно на два звичайні вікна
+	Put a dormer in the roof's slope	Помістити мансардне вікно на схилі даху
+	Put a skylight in the roof's slope	Помістити люк на схилі даху
+	Take the dormer out of the roof	Вилучити мансардне вікно з даху
+	Gutters work on one roof at a time	Ринви працюють з одним дахом за раз
+	Select one dormer	Виберіть одне мансардне вікно
+	This window is not joined at a corner	Це вікно не об’єднане в куті
+	A pair of shutters beside the frame, on the outside face	Пара віконниць біля рами, на зовнішній стороні
+	A box under the sill, on the outside face	Ящик під підвіконням, на зовнішній стороні
+	Next Object Here	Наступний об'єкт тут
+	Go to Edit Toolbar	Перейти до панелі редагування
+	Enter a number.	Введіть число.
+	Not a number.	Це не число.
+	Enter x, y.	Введіть x, y.
+	List Project Items	Список елементів проєкту
+	Open Project Item	Відкрити елемент проєкту
+	Rename Project Item	Перейменувати елемент проєкту
+	Delete Project Item	Видалити елемент проєкту
+	Place on Sheet	Розмістити на аркуші
+	The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.	Відеокарта не має місця для світла, яке відбивають кімнати: 3D-вигляд показано без нього.
+	The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.	Активна камера має власний вигляд, тому Render Look змінює лише вигляд креслення. Змініть вигляд камери командою Edit Camera.
+	Change Each	Змінити поодиноке
+	Wall Length	Довжина стіни

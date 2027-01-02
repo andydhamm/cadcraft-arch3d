@@ -1129,6 +1129,12 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         None => return Err(crate::cmd::bad(cmd, format!("no opening {id}"))),
     };
     let host = clone.host;
+    if clone.corner.is_some() {
+        return Err(crate::cmd::bad(
+            cmd,
+            format!("`id`: {} is joined at a corner: it stays at the corner (take it apart with opening.uncorner first)", opening_label(id)),
+        ));
+    }
 
     // 3. New offset: explicit number, or a point projected onto the host wall.
     let new_offset = match crate::cmd::f64_req(cmd, p, "offset") {
@@ -1155,18 +1161,20 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     if clone.window_box.is_some() {
         cadcraft_arch::window_box::check(&d.arch, &clone).map_err(|e| crate::cmd::bad(cmd, e))?;
     }
-    cadcraft_arch::opening::validate_placement(
-        &d.arch,
-        host,
-        new_offset,
-        clone.width,
-        clone.sill,
-        check_h,
-        clone.kind,
-        &clone.opening_type(),
-        Some(id),
-    )
-    .map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
+    if clone.corner.is_none() {
+        cadcraft_arch::opening::validate_placement(
+            &d.arch,
+            host,
+            new_offset,
+            clone.width,
+            clone.sill,
+            check_h,
+            clone.kind,
+            &clone.opening_type(),
+            Some(id),
+        )
+        .map_err(|e| crate::cmd::bad(cmd, e.to_string()))?;
+    }
     // A shaped top is checked, and a roof top's height derived, at the new centre.
     let shaped = clone.top != OpeningTop::Square;
     if shaped {
@@ -1185,6 +1193,8 @@ fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
             }
         }
     }
+    // A corner window stays at its corner.
+    cadcraft_arch::corner::settle_corners(&mut d.arch);
     d.touch_arch();
 
     // 6. Summary.

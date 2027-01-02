@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, EditPlace, EditSide, HeaderKind, LumberSize, PieceRef, opening_label, roof_label, room_label, wall_label};
+use cadcraft_doc::arch::{
+    ArchId, EditPlace, EditSide, HeaderKind, LumberSize, PieceRef, dormer_label, opening_label, roof_label, room_label, wall_label,
+};
 use cadcraft_geom::Vec2;
 
 use crate::boards::Board;
@@ -20,6 +22,8 @@ pub enum Framed {
     /// The flat ceiling of a room under a roof.
     Ceiling,
     Roof,
+    /// The roof of a dormer.
+    Dormer,
 }
 
 /// The object a member is in.
@@ -41,6 +45,7 @@ impl Host {
             Framed::Floor | Framed::Ceiling => room_label(self.id),
             Framed::Level => format!("level{}", self.id.0),
             Framed::Roof => roof_label(self.id),
+            Framed::Dormer => dormer_label(self.id),
         }
     }
 }
@@ -49,6 +54,16 @@ impl Host {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MemberRole {
     Stud,
+    /// The upper sloping chord of a roof truss.
+    TopChord,
+    /// The lower chord of a roof truss.
+    BottomChord,
+    /// A web member inside a roof truss.
+    Web,
+    /// The upright over a truss heel.
+    Heel,
+    /// A whole truss. No member itself has this role; it is the key of the truss as one piece.
+    Truss,
     /// A stud of the corner where two walls meet.
     Corner,
     /// A stud another wall is fixed to that runs into the side of this one.
@@ -88,7 +103,7 @@ pub enum MemberRole {
 }
 
 /// Every role in its part of the house, with the word the names of its meshes end in.
-const PARTS: [(Framed, MemberRole, &str); 46] = [
+const PARTS: [(Framed, MemberRole, &str); 55] = [
     (Framed::Wall, MemberRole::Stud, "stud"),
     (Framed::Wall, MemberRole::Corner, "corner"),
     (Framed::Wall, MemberRole::Backing, "backing"),
@@ -135,6 +150,15 @@ const PARTS: [(Framed, MemberRole, &str); 46] = [
     (Framed::Roof, MemberRole::Hip, "hip"),
     (Framed::Roof, MemberRole::Valley, "valley"),
     (Framed::Roof, MemberRole::Purlin, "purlin"),
+    (Framed::Roof, MemberRole::TopChord, "top-chord"),
+    (Framed::Roof, MemberRole::BottomChord, "bottom-chord"),
+    (Framed::Roof, MemberRole::Web, "web"),
+    (Framed::Roof, MemberRole::Heel, "heel"),
+    (Framed::Roof, MemberRole::Truss, "truss"),
+    (Framed::Dormer, MemberRole::Rafter, "dormer-rafter"),
+    (Framed::Dormer, MemberRole::Ridge, "dormer-ridge"),
+    (Framed::Dormer, MemberRole::Hip, "dormer-hip"),
+    (Framed::Dormer, MemberRole::Valley, "dormer-valley"),
 ];
 
 /// What the name of a mesh `frame-<part>` says: the part of the house and the role.
@@ -186,6 +210,11 @@ impl MemberRole {
             MemberRole::Hip => "hip",
             MemberRole::Valley => "valley",
             MemberRole::Purlin => "purlin",
+            MemberRole::TopChord => "topChord",
+            MemberRole::BottomChord => "bottomChord",
+            MemberRole::Web => "web",
+            MemberRole::Heel => "heel",
+            MemberRole::Truss => "truss",
         }
     }
 
@@ -200,6 +229,7 @@ impl MemberRole {
             MemberRole::Trimmer => "STUD",
             MemberRole::Plate | MemberRole::SillPlate => "PLATE",
             MemberRole::Rafter | MemberRole::FlyRafter => "RAFTER",
+            MemberRole::TopChord | MemberRole::BottomChord => "CHORD",
             MemberRole::Purlin => "PURLIN",
             MemberRole::Blocking
             | MemberRole::Lookout
@@ -213,7 +243,10 @@ impl MemberRole {
             | MemberRole::Ledger
             | MemberRole::Ridge
             | MemberRole::Hip
-            | MemberRole::Valley => "MEMBER",
+            | MemberRole::Valley
+            | MemberRole::Truss => "MEMBER",
+            MemberRole::Web => "STRUT",
+            MemberRole::Heel => "POST",
         }
     }
 }
@@ -317,6 +350,7 @@ fn host_of(label: &str, part: &str, framed: Framed) -> Result<Host, String> {
         Framed::Wall => "w",
         Framed::Floor | Framed::Ceiling | Framed::Roof => "r",
         Framed::Level => "level",
+        Framed::Dormer => "dm",
     };
     if letters != word {
         return Err(format!("`{label}` is no object of the kind `{part}`: one of those is `{word}<n>`"));
@@ -363,6 +397,11 @@ impl Place {
 }
 
 impl MemberKey {
+    /// A new piece key.
+    pub fn new(host: Host, role: MemberRole, place: Place, nth: u32) -> MemberKey {
+        MemberKey { host, role, place, nth }
+    }
+
     /// This piece as the object it belongs to stores it: the word its role has, where it is put and which of those that
     /// share a place it is. `None` for a piece laid by hand, which no layout has a place for.
     pub fn piece(&self) -> Option<PieceRef> {
@@ -408,6 +447,15 @@ pub fn edit_place(p: Place) -> Option<EditPlace> {
     }
 }
 
+/// What became of a piece that a change by hand landed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edited {
+    /// Moved, resized or cut again: its key is the laid-out place it came from.
+    Changed,
+    /// Made where the layout makes none.
+    Added,
+}
+
 /// One piece of lumber in the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Member {
@@ -416,10 +464,14 @@ pub struct Member {
     /// Its longest edge, what one cuts from a board (m).
     pub length: f64,
     pub board: Board,
+    /// The whole truss this piece is part of; `None` for a member that is not one piece of a truss.
+    pub truss: Option<MemberKey>,
+    /// What a change by hand did to it; `None` as the layout laid it.
+    pub edited: Option<Edited>,
 }
 
 /// The longest edge of `b` along its grain.
-fn length_of(b: &Board) -> f64 {
+pub(super) fn length_of(b: &Board) -> f64 {
     let at = |plane: [f64; 3], p: &Vec2| plane[0] * p.x + plane[1] * p.y + plane[2];
     if b.along == Vec2::ZERO {
         return match b.tilt {
@@ -513,6 +565,15 @@ impl Laid {
     }
 
     pub(super) fn add(&mut self, role: MemberRole, place: Place, size: LumberSize, board: Board) {
+        self.add_with(None, role, place, size, board);
+    }
+
+    /// Add one piece of a whole truss, keeping the truss key beside the piece.
+    pub(super) fn add_to(&mut self, truss: MemberKey, role: MemberRole, place: Place, size: LumberSize, board: Board) {
+        self.add_with(Some(truss), role, place, size, board);
+    }
+
+    fn add_with(&mut self, truss: Option<MemberKey>, role: MemberRole, place: Place, size: LumberSize, board: Board) {
         // Places a millimetre apart are told apart; the opening's id goes below every distance.
         let mm = |v: f64| (v * 1000.0).round() as i64;
         let (a, b) = match place {
@@ -526,7 +587,7 @@ impl Laid {
         let key = MemberKey { host: self.host, role, place, nth: *count };
         *count += 1;
         let board = Board { part: role.part(self.host.framed), ..board };
-        self.out.push(Member { key, size, length: length_of(&board), board });
+        self.out.push(Member { key, size, length: length_of(&board), board, truss, edited: None });
     }
 
     /// What was laid from the member `from` on.
@@ -597,6 +658,15 @@ mod tests {
         if let Ok(roof) = crate::roof::build_roof(&m, 1, &Roof::default()) {
             m.push_roof(roof);
         }
+        m.push_dormer(cadcraft_doc::arch::Dormer {
+            level: 1,
+            at: Vec2::new(4.0, 0.5),
+            width: 1.6,
+            wall_height: 0.6,
+            pitch: 4.0,
+            window_height: 0.48,
+            ..cadcraft_doc::arch::Dormer::of(cadcraft_doc::arch::DormerKind::Gable)
+        });
         m.frame = Some(FrameSettings { enabled: true, whole: true, ..FrameSettings::default() });
         m
     }
@@ -616,15 +686,41 @@ mod tests {
 
     /// Every piece of a two-storey house is called by a name that reads back to the very piece it names.
     #[test]
+    fn the_names_of_the_pieces_of_a_truss_read_back() {
+        let truss = MemberKey::new(Host::new(Framed::Roof, ArchId(2)), MemberRole::Truss, Place::At(Vec2::new(4.0, 3.0)), 0);
+        assert_eq!(truss.to_string(), "r2/truss@4.000,3.000");
+        let read_truss = truss.to_string().parse::<MemberKey>().expect("truss key reads back");
+        assert_eq!(read_truss, truss);
+        assert_eq!(read_truss.role.word(), "truss");
+        assert_eq!(read_truss.piece().map(|piece| piece.role).as_deref(), Some("truss"));
+
+        for (role, part, word) in [
+            (MemberRole::TopChord, "top-chord", "topChord"),
+            (MemberRole::BottomChord, "bottom-chord", "bottomChord"),
+            (MemberRole::Web, "web", "web"),
+            (MemberRole::Heel, "heel", "heel"),
+        ] {
+            let key = MemberKey::new(Host::new(Framed::Roof, ArchId(2)), role, Place::Along(1.25), 0);
+            assert!(key.to_string().starts_with(&format!("r2/{part}@1.250")), "{key}");
+            let read = key.to_string().parse::<MemberKey>().expect("piece key reads back");
+            assert_eq!(read, key);
+            assert_eq!(read.role.word(), word);
+            assert_eq!(read.to_string(), key.to_string());
+            assert!(read.piece().is_some());
+        }
+    }
+
+    #[test]
     fn every_piece_reads_back_from_its_name() {
         let m = two_storey();
         let frame = crate::frame::HouseFrame::make(&m, None);
         let keys: Vec<MemberKey> = frame.members().map(|x| x.key).collect();
         assert!(keys.len() > 10, "the house framed too little: {}", keys.len());
         let kinds: std::collections::BTreeSet<Framed> = keys.iter().map(|k| k.host.framed).collect();
-        for want in [Framed::Wall, Framed::Floor, Framed::Roof] {
+        for want in [Framed::Wall, Framed::Floor, Framed::Roof, Framed::Dormer] {
             assert!(kinds.contains(&want), "{want:?} framed nothing");
         }
+        assert!(keys.iter().any(|k| k.host.framed == Framed::Dormer && k.role == MemberRole::Rafter), "no dormer rafter named");
         assert!(keys.iter().any(|k| matches!(k.place, Place::Opening(..))), "no piece named by an opening");
         for key in &keys {
             let text = key.to_string();

@@ -147,18 +147,26 @@ pub struct IlluminanceRequest<'a> {
     pub look: Look,
     /// An explicit toward-sun direction (drawing space) from the look; `None` = see `sun`.
     pub sun_dir: Option<[f64; 3]>,
+    /// Threads for the probes method (phase 41); 0 asks for as many as the machine has, up to 8.
+    pub threads: usize,
 }
 
 impl<'a> IlluminanceRequest<'a> {
     /// Build a request. Each probe is a `(point, normal)` pair.
     pub fn new(drawing: &'a Drawing, probes: Vec<[[f64; 3]; 2]>, sun: SunChoice, path: PathParams) -> Self {
-        Self { drawing, probes, sun, path, look: Look::default(), sun_dir: None }
+        Self { drawing, probes, sun, path, look: Look::default(), sun_dir: None, threads: 0 }
     }
 
     /// The same request with a look and its explicit sun direction (phase 19).
     pub fn with_look(mut self, look: Look, sun_dir: Option<[f64; 3]>) -> Self {
         self.look = look;
         self.sun_dir = sun_dir;
+        self
+    }
+
+    /// The same request with threads for the probes method.
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
         self
     }
 
@@ -300,6 +308,9 @@ pub struct RenderHooks {
     /// Path-traced illuminance (phase 11): the reply JSON (`p11-cli-render-path`) or an error;
     /// `None` = `illuminance {"method":"path"}` is refused.
     pub illuminance: Option<fn(&IlluminanceRequest) -> Result<Value, String>>,
+    /// Irradiance probes (phase 41): the reply JSON (the whole light at the point, plus the
+    /// seconds and the ray/probe/room counts); `None` = `illuminance {"method":"probes"}` is refused.
+    pub probes: Option<fn(&IlluminanceRequest) -> Result<Value, String>>,
     /// The learned denoiser's weights and whether it can run (phase 22): `{models, available,
     /// reason}`; `None` = `denoiser.info` says no renderer is installed.
     pub denoiser_info: Option<fn() -> Result<Value, String>>,
@@ -308,7 +319,7 @@ pub struct RenderHooks {
 impl RenderHooks {
     /// The renderer's two entry points.
     pub fn new(render: fn(&RenderRequest) -> Result<Value, String>, stats: fn() -> RenderStats) -> Self {
-        Self { render, stats, illuminance: None, denoiser_info: None }
+        Self { render, stats, illuminance: None, probes: None, denoiser_info: None }
     }
 
     /// The same hooks with the report behind `denoiser.info` (phase 22).
@@ -320,6 +331,12 @@ impl RenderHooks {
     /// The same hooks with a path-traced illuminance (phase 11).
     pub fn with_illuminance(mut self, f: fn(&IlluminanceRequest) -> Result<Value, String>) -> Self {
         self.illuminance = Some(f);
+        self
+    }
+
+    /// The same hooks with an irradiance-probes illuminance (phase 41).
+    pub fn with_probes(mut self, f: fn(&IlluminanceRequest) -> Result<Value, String>) -> Self {
+        self.probes = Some(f);
         self
     }
 }
@@ -825,6 +842,27 @@ fn parse_albedo(v: Option<&Value>) -> Result<Option<f64>, EngineError> {
 pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderRequest) {
     if let Value::Object(m) = reply {
         m.insert("look".to_string(), describe_look(&request.look));
+        // A still solves its probe grids at once: "done" when the style shows them and
+        // the look asks for them, "off" otherwise. Read what was drawn from the reply,
+        // not the request: a path-traced picture that fell back to the raster
+        // (finalMode "raster", "fallback" given) has the grids, and the path tracer
+        // (finalMode "path") does not.
+        let takes_grids = matches!(request.style.as_str(), "shaded" | "shaded-edges");
+        let drawn_as_path = m.get("finalMode").is_some_and(|mode| mode == "path");
+        let drawn_as_path = if m.contains_key("finalMode") { drawn_as_path } else { request.final_mode == FinalMode::Path };
+        // The renderer says "fallback" when the card could not hold the probe texture, so the
+        // picture has no reflected light: that outranks the request, and is the only word for it.
+        let fell_back = m.remove("probeLight").is_some_and(|v| v == "fallback");
+        m.insert(
+            "bounceLight".to_string(),
+            json!(if fell_back && request.look.bounce_light && takes_grids && !drawn_as_path {
+                "fallback"
+            } else if request.look.bounce_light && takes_grids && !drawn_as_path {
+                "done"
+            } else {
+                "off"
+            }),
+        );
         m.insert("sunDir".to_string(), request.sun_dir.map_or(Value::Null, |d| json!(d)));
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
         let arch = &request.drawing.arch;
@@ -1461,6 +1499,39 @@ mod tests {
         let mut non_obj = json!("hello");
         finish_reply(&mut non_obj, &req);
         assert_eq!(non_obj, "hello");
+    }
+
+    #[test]
+    fn finish_reply_says_whether_the_grids_light_the_reply() {
+        let d = Drawing::new_metric();
+        let mut reply = json!({});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
+        assert_eq!(reply["bounceLight"], "done", "shaded with bounce light on");
+        let mut reply = json!({});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster", "bounceLight": false})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "bounce light off");
+        let mut reply = json!({});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster", "style": "technical"})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "a style that takes no grids");
+        let mut reply = json!({});
+        finish_reply(&mut reply, &build_request(&d, &json!({})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "the path tracer reads no grids");
+        // Read from the reply, not the request: a path request that fell back to
+        // the raster has the grids; the same request drawn as path does not.
+        let mut reply = json!({"finalMode": "raster", "fallback": "no compute shaders"});
+        finish_reply(&mut reply, &build_request(&d, &json!({})).unwrap());
+        assert_eq!(reply["bounceLight"], "done", "a path picture fallen back to the raster");
+        let mut reply = json!({"finalMode": "path"});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "drawn as path, whatever was asked");
+        // The card could not hold the probe texture: no reflected light, said once, not "done".
+        let mut reply = json!({"probeLight": "fallback"});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster"})).unwrap());
+        assert_eq!(reply["bounceLight"], "fallback", "a refused probe texture is not done");
+        assert!(reply.get("probeLight").is_none(), "the transport key is not said twice");
+        let mut reply = json!({"probeLight": "fallback"});
+        finish_reply(&mut reply, &build_request(&d, &json!({"final": "raster", "bounceLight": false})).unwrap());
+        assert_eq!(reply["bounceLight"], "off", "bounce light off is off, whatever the card said");
     }
 
     #[test]

@@ -222,6 +222,7 @@ impl ArchModel {
         for id in &gone.openings {
             self.drop_paint(&Surface::Casing(*id).object_key());
             self.drop_status("opening", *id);
+            self.free_corner(*id);
         }
         for id in &gone.electrical {
             self.drop_paint(&Surface::Electrical(*id).key());
@@ -236,7 +237,63 @@ impl ArchModel {
     pub fn remove_opening(&mut self, id: ArchId) -> bool {
         self.drop_paint(&Surface::Casing(id).object_key());
         self.drop_status("opening", id);
-        !take(&mut self.openings, |o| o.id, |o| o.id == id).is_empty()
+        let found = !take(&mut self.openings, |o| o.id, |o| o.id == id).is_empty();
+        if found {
+            self.free_corner(id);
+        }
+        found
+    }
+
+    /// A window joined at a corner keeps the least distance to its wall's end once the corner
+    /// goes: the wall segment the ordinary rule keeps.
+    const MIN_CORNER_SEGMENT: f64 = 0.15;
+
+    /// Free the corner window whose partner `gone` is: clear its corner and pull it back to
+    /// [`MIN_CORNER_SEGMENT`](Self::MIN_CORNER_SEGMENT) from the end it reached.
+    fn free_corner(&mut self, gone: ArchId) {
+        let freed: Vec<(ArchId, a::WallEnd)> =
+            self.openings.iter().filter_map(|o| o.corner.as_ref().filter(|c| c.other == gone).map(|c| (o.id, c.end))).collect();
+        for (id, end) in freed {
+            if let Some(o) = self.openings.iter_mut().find(|o| o.id == id) {
+                o.corner = None;
+            }
+            self.pull_back(id, end);
+        }
+    }
+
+    /// Take the corner off the opening `id` and its partner, pulling both back to the least
+    /// distance from their wall's end. Returns false when `id` has no corner.
+    pub fn unlink_corner(&mut self, id: ArchId) -> bool {
+        let Some((other, end)) = self.openings.iter().find(|o| o.id == id).and_then(|o| o.corner.as_ref()).map(|c| (c.other, c.end)) else {
+            return false;
+        };
+        let Some(other_end) = self.openings.iter().find(|o| o.id == other).and_then(|o| o.corner.as_ref()).map(|c| c.end) else {
+            return false;
+        };
+        for o in &mut self.openings {
+            if o.id == id || o.id == other {
+                o.corner = None;
+            }
+        }
+        self.pull_back(id, end);
+        self.pull_back(other, other_end);
+        true
+    }
+
+    /// Pull the opening `id` back from `end` to the least distance, as [`free_corner`](Self::free_corner) does.
+    pub(crate) fn pull_back(&mut self, id: ArchId, end: a::WallEnd) {
+        let (host, rough_width) = match self.openings.iter().find(|o| o.id == id) {
+            Some(o) => (o.host, o.rough_width),
+            None => return,
+        };
+        let Some(wall) = self.wall(host) else { return };
+        let len = wall.length();
+        let half = rough_width / 2.0;
+        let Some(o) = self.openings.iter_mut().find(|o| o.id == id) else { return };
+        o.offset = match end {
+            a::WallEnd::End => (len - Self::MIN_CORNER_SEGMENT - half).clamp(0.0, len),
+            a::WallEnd::Start => (Self::MIN_CORNER_SEGMENT + half).clamp(0.0, len),
+        };
     }
 
     /// Remove a room by id, with its trays, its paint and, for a deck, the railings on its edges.

@@ -104,6 +104,7 @@ fn timber_kind(material: &str) -> Option<&'static str> {
             Framed::Level => "levelframe",
             Framed::Ceiling => "ceilingframe",
             Framed::Roof => "roofframe",
+            Framed::Dormer => "dormerframe",
         });
     }
     const KINDS: [(&str, &str); 6] = [

@@ -6,6 +6,7 @@
   {"cmd": "window", "params": {"wall": "w0", "offset": 11.4, "width": 4.2, "height": 2.65, "sill": 0.05, "sashes": 3}},
   {"cmd": "door", "params": {"wall": "w0", "offset": 6.4, "width": 1.15, "height": 2.5}},
   {"cmd": "window", "params": {"wall": "w1", "offset": 4, "width": 4.2, "height": 2.65, "sill": 0.05, "sashes": 3}},
+  {"cmd": "opening.corner", "params": {"ids": ["o1", "o3"]}},
   {"cmd": "level", "params": {"above": 0, "name": "Upper"}},
   {"cmd": "level.edit", "params": {"level": 1, "ceilingHeight": 2.7, "structureThickness": 0.2}},
   {"cmd": "wall", "params": {"points": [[4.6, -2.2], [15.2, -2.2], [15.2, 6.2], [4.6, 6.2]], "closed": true, "thickness": 0.3, "height": 2.9, "exterior": true, "level": 1}},

@@ -115,6 +115,7 @@ impl Interactive for WallM {
             };
             return Prompt {
                 message: msg,
+                note: None,
                 keywords: Vec::new(),
                 default: None,
                 accept: Accept::TEXT,
@@ -166,6 +167,7 @@ impl Interactive for WallM {
         };
         Prompt {
             message,
+            note: None,
             keywords,
             default: None,
             accept: Accept::POINT,

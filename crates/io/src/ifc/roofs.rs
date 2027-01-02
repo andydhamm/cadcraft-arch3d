@@ -96,14 +96,18 @@ fn dormers(ctx: &mut Ctx) {
             params.extend(tail);
             ctx.w.add("IfcWindow", params)
         };
-        if roof.is_empty() {
+        let frame = ctx.pieces.get("dormerframe", d.id).to_vec();
+        if roof.is_empty() && frame.is_empty() {
             if !window.is_empty() {
                 size(ctx, &format!("skylight-dm{n}"), &format!("dormer/{n}"), &window, true);
             }
             continue;
         }
         let whole = ctx.element("IfcRoof", &format!("dormer/{n}"), &format!("dormer-dm{n}"), slot, &[], vec![P::Null, P::Enum("NOTDEFINED")]);
-        let mut parts = vec![part(ctx, "IfcSlab", &format!("dormerroof/{n}"), &format!("dormer-dm{n}-roof"), slot, z0, &roof, "ROOF")];
+        let mut parts: Vec<Ref> = Vec::new();
+        if !roof.is_empty() {
+            parts.push(part(ctx, "IfcSlab", &format!("dormerroof/{n}"), &format!("dormer-dm{n}-roof"), slot, z0, &roof, "ROOF"));
+        }
         let trim = ctx.pieces.get("dormertrim", d.id).to_vec();
         if !trim.is_empty() {
             parts.push(part(ctx, "IfcCovering", &format!("dormertrim/{n}"), &format!("dormer-dm{n}-trim"), slot, z0, &trim, "CLADDING"));
@@ -115,6 +119,11 @@ fn dormers(ctx: &mut Ctx) {
         if !window.is_empty() {
             parts.push(size(ctx, &format!("dormer-dm{n}-window"), &format!("dormerwindow/{n}"), &window, false));
         }
+        for (i, mesh) in frame.into_iter().enumerate() {
+            let name = crate::glb::board_name(&mesh.material, d.id).unwrap_or_default();
+            let ty = super::boards::member_type(&mesh.material);
+            parts.push(part(ctx, "IfcMember", &format!("dormerframe/{n}/{i}"), &name, slot, z0, &[mesh], ty));
+        }
         ctx.rel("IfcRelAggregates", &format!("rel/aggregates/dormer/{n}"), vec![P::Ref(whole), P::refs(&parts)]);
     }
 }
@@ -124,7 +133,7 @@ fn dormers(ctx: &mut Ctx) {
 fn part(ctx: &mut Ctx, entity: &str, key: &str, name: &str, slot: usize, z0: f64, meshes: &[&cadcraft_arch3d::Mesh], kind: &'static str) -> Ref {
     let placement = ctx.placement_in_storey(slot);
     let body = ctx.body(meshes, z0).map_or(P::Null, P::Ref);
-    let about = if key.starts_with("roofframe/") { P::str(NOTICE) } else { P::Null };
+    let about = if key.starts_with("roofframe/") || key.starts_with("dormerframe/") { P::str(NOTICE) } else { P::Null };
     let params = vec![P::str(global_id(key)), P::Null, P::str(name), about, P::Null, P::Ref(placement), body, P::Null, P::Enum(kind)];
     ctx.w.add(entity, params)
 }
@@ -169,10 +178,11 @@ mod tests {
         m.push_dormer(Dormer { at: Vec2::new(8.0, 1.0), ..Dormer::of(DormerKind::Skylight) });
         let scene = Scene3d::build(&m);
         let text = write_model(&m, &scene, &IfcOptions::default());
+        // dm0's walls are three pieces (two cheeks and the front); the skylight has none.
         assert_eq!((text.matches("=IFCROOF(").count(), text.matches("=IFCWALL(").count(), text.matches("=IFCWINDOW(").count()), (2, 3, 2), "{text}");
         assert!(text.contains(",.SKYLIGHT.,.NOTDEFINED.,$);") && text.contains(",.WINDOW.,.NOTDEFINED.,$);"), "{text}");
         let names = crate::glb::node_names(&scene);
-        for name in ["dormer-dm0", "dormer-dm0-wall-2", "dormer-dm0-glass", "dormer-dm1-frame"] {
+        for name in ["dormer-dm0", "dormer-dm0-wall-0", "dormer-dm0-glass", "dormer-dm1-frame"] {
             assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
         }
     }

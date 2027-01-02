@@ -32,6 +32,7 @@ pub(crate) const LOOK_KEYS: &[&str] = &[
     "focus",
     "film",
     "windowStops",
+    "bounceLight",
 ];
 
 /// `look` command spec.
@@ -64,6 +65,18 @@ enum LookState {
     Film,
     Windows,
     Backdrop,
+    Bounce,
+}
+
+/// What Render Look says, once per prompt, while a saved camera with its own look is in use: the
+/// tool writes the drawing's look, which the view does not follow, so the picture does not move.
+pub(crate) const CAMERA_OWN_LOOK_NOTE: &str =
+    "The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.";
+
+/// Whether the camera in use has a look of its own: every look keyword of Render Look then writes
+/// the drawing's look, which the view does not follow.
+fn camera_has_own_look(s: &Session) -> bool {
+    s.doc().ok().and_then(|d| d.arch.active_camera.as_deref().and_then(|n| d.arch.camera_by_name(n))).is_some_and(|c| c.look.is_some())
 }
 
 /// Interactive render-look tool: one keyword per look key, each applies at once.
@@ -78,7 +91,7 @@ impl Interactive for LookM {
     }
 
     fn prompt(&self, s: &Session) -> Prompt {
-        match self.state {
+        let mut prompt = match self.state {
             LookState::Main => {
                 let mut p = Prompt::new("Look: pick a setting", Accept::TEXT);
                 p.keywords = vec![
@@ -98,6 +111,7 @@ impl Interactive for LookM {
                     "Film".into(),
                     "Windows".into(),
                     "Backdrop".into(),
+                    "Bounce light".into(),
                 ];
                 p
             }
@@ -177,7 +191,18 @@ impl Interactive for LookM {
                 p.keywords = vec!["sky".into(), "none".into()];
                 p
             }
+            LookState::Bounce => {
+                let mut p = Prompt::new("Bounce light on/off:", Accept::TEXT);
+                p.keywords = vec!["on".into(), "off".into()];
+                p
+            }
+        };
+        // One place for every keyword: a camera with its own look makes all of them write the
+        // drawing's look instead, so every prompt says so before the next click.
+        if camera_has_own_look(s) {
+            prompt = prompt.note(CAMERA_OWN_LOOK_NOTE);
         }
+        prompt
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
@@ -208,6 +233,7 @@ impl Interactive for LookM {
                             "Film" => LookState::Film,
                             "Windows" => LookState::Windows,
                             "Backdrop" => LookState::Backdrop,
+                            "Bounce light" => LookState::Bounce,
                             _ => LookState::Main,
                         };
                         Ok(Value::Null)
@@ -241,6 +267,12 @@ impl Interactive for LookM {
                     LookState::Cutaway => {
                         let on = k == "on";
                         let params = json!({"cutaway": on});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Bounce => {
+                        let on = k == "on";
+                        let params = json!({"bounceLight": on});
                         self.state = LookState::Main;
                         s.execute("look", &params)
                     }
@@ -498,6 +530,11 @@ pub(crate) fn describe_look(l: &Look) -> Value {
     });
     if let Some(o) = out.as_object_mut().filter(|_| l.window_stops != 0.0) {
         o.insert("windowStops".into(), json!(l.window_stops));
+    }
+    if !l.bounce_light {
+        if let Some(o) = out.as_object_mut() {
+            o.insert("bounceLight".into(), json!(false));
+        }
     }
     if !l.sky.picture_sun {
         out["sky"]["pictureSun"] = json!(false);
@@ -813,6 +850,7 @@ pub(crate) fn apply_look_params_with(
             "focus" => parse_focus(cmd, v, allow_pick, &mut work)?,
             "film" => parse_film(cmd, v, &mut work)?,
             "windowStops" => work.window_stops = num_of(cmd, "windowStops", v)?,
+            "bounceLight" => work.bounce_light = bool_of(cmd, "bounceLight", v)?,
             "nearClip" => match v {
                 Value::Null => work.near_clip = None,
                 _ => work.near_clip = Some(num_of(cmd, "nearClip", v)?),
@@ -1206,6 +1244,24 @@ mod tests {
     }
 
     #[test]
+    fn bounce_light_is_on_by_default_and_one_undo_step() {
+        let mut s = Session::new();
+        assert!(s.execute("look", &json!({})).unwrap()["look"].get("bounceLight").is_none(), "told only where it is off");
+        assert!(s.doc().unwrap().arch.look.bounce_light);
+        assert_eq!(s.execute("look", &json!({"bounceLight": false})).unwrap()["look"]["bounceLight"], json!(false));
+        assert!(!s.doc().unwrap().arch.look.bounce_light);
+        for bad in [json!("off"), json!(0), json!(null)] {
+            let e = s.execute("look", &json!({"bounceLight": bad})).unwrap_err().to_string();
+            assert!(e.contains("bounceLight"), "{e}");
+            assert!(!s.doc().unwrap().arch.look.bounce_light, "a refused call changes nothing");
+        }
+        s.undo().unwrap();
+        assert!(s.doc().unwrap().arch.look.bounce_light, "one undo step back to on");
+        s.redo().unwrap();
+        assert!(!s.doc().unwrap().arch.look.bounce_light);
+    }
+
+    #[test]
     fn window_stops_are_set_kept_refused_and_undone() {
         let mut s = Session::new();
         assert!(s.execute("look", &json!({})).unwrap()["look"].get("windowStops").is_none(), "told only where it is set");
@@ -1422,6 +1478,51 @@ mod tests {
         s.input(Input::Keyword("panini".to_string())).unwrap();
         assert_eq!(s.doc().unwrap().arch.look.lens.projection, LensProjection::Panini);
 
+        s.input(Input::Enter).unwrap();
+    }
+
+    #[test]
+    fn look_tool_bounce_light_keyword_toggles_the_switch() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        assert!(s.current_prompt().unwrap().keywords.contains(&"Bounce light".to_string()));
+        s.input(Input::Keyword("Bounce light".to_string())).unwrap();
+        let prompt = s.current_prompt().unwrap();
+        assert_eq!(prompt.keywords, vec!["on".to_string(), "off".to_string()]);
+        s.input(Input::Keyword("off".to_string())).unwrap();
+        assert!(!s.doc().unwrap().arch.look.bounce_light);
+        // Back at Main: the switch can be put back on the same way.
+        s.input(Input::Keyword("Bounce light".to_string())).unwrap();
+        s.input(Input::Keyword("on".to_string())).unwrap();
+        assert!(s.doc().unwrap().arch.look.bounce_light);
+        s.input(Input::Enter).unwrap();
+    }
+
+    /// With a saved camera in use, every Render Look prompt says the camera has its own look, so
+    /// a global change that leaves the picture alone is not a mystery; without one, it does not.
+    #[test]
+    fn look_tool_says_when_a_camera_has_its_own_look() {
+        let mut s = Session::new();
+        s.start("look").unwrap();
+        assert_eq!(s.current_prompt().unwrap().note, None, "no camera in use: no note");
+        s.input(Input::Enter).unwrap();
+
+        s.execute("camera", &json!({"name": "inside", "azimuth": 0.0})).unwrap();
+        assert!(s.doc().unwrap().arch.camera_by_name("inside").unwrap().look.is_some(), "a saved camera keeps its own look");
+        s.start("look").unwrap();
+        assert_eq!(s.current_prompt().unwrap().note, Some(CAMERA_OWN_LOOK_NOTE.to_string()), "the Main prompt says so");
+        for keyword in ["Bounce light", "Sky", "Cutaway", "Technique", "Exposure", "Backdrop"] {
+            s.start("look").unwrap();
+            s.input(Input::Keyword(keyword.to_string())).unwrap();
+            assert_eq!(s.current_prompt().unwrap().note, Some(CAMERA_OWN_LOOK_NOTE.to_string()), "the {keyword} prompt says so");
+            s.cancel();
+        }
+        // The note is why: toggling globally leaves the camera's own switch alone.
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Bounce light".to_string())).unwrap();
+        s.input(Input::Keyword("off".to_string())).unwrap();
+        assert!(!s.doc().unwrap().arch.look.bounce_light);
+        assert!(s.doc().unwrap().arch.camera_by_name("inside").unwrap().look.as_ref().unwrap().bounce_light, "the camera still has its own");
         s.input(Input::Enter).unwrap();
     }
 

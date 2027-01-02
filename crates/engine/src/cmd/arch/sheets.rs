@@ -155,7 +155,7 @@ pub(super) fn guarded<T>(s: &mut Session, f: impl FnOnce(&mut Session) -> Result
 }
 
 /// Paper size in millimetres for a paper name and orientation: (canonical name, width, height).
-fn paper_dims(cmd: &str, size: &str, landscape: bool) -> Result<(String, f64, f64)> {
+pub(super) fn paper_dims(cmd: &str, size: &str, landscape: bool) -> Result<(String, f64, f64)> {
     let ps = cadcraft_render::paper_size(size).ok_or_else(|| bad(cmd, format!("unknown paper size `{size}`")))?;
     let (lo, hi) = (ps.width_mm.min(ps.height_mm), ps.width_mm.max(ps.height_mm));
     let (w, h) = if landscape { (hi, lo) } else { (lo, hi) };
@@ -361,7 +361,7 @@ fn wall_corners(w: &cadcraft_doc::Wall) -> Option<[Vec2; 4]> {
 
 /// The model-space frame of a plan view's viewport: the walls and rooms of its level, the roofs
 /// of a roof plan and the terrain boundary when the view's layer rules turn `C-*` on, grown.
-fn plan_frame(d: &Drawing, view: &str, level: Option<u32>) -> Bounds2 {
+pub(super) fn plan_frame(d: &Drawing, view: &str, level: Option<u32>) -> Bounds2 {
     let mut b = Bounds2::EMPTY;
     for w in d.arch.walls.iter().filter(|w| level.is_none_or(|l| w.base_level == l)) {
         if let Some(c) = wall_corners(w) {
@@ -414,7 +414,7 @@ fn framing_frame(d: &Drawing, v: &cadcraft_doc::arch::PlanView, level: Option<u3
 }
 
 /// The extents of a schedule's TABLE in model space.
-fn schedule_extents(d: &Drawing, id: ArchId) -> Bounds2 {
+pub(super) fn schedule_extents(d: &Drawing, id: ArchId) -> Bounds2 {
     let label = schedule_label(id);
     let mut b = Bounds2::EMPTY;
     for e in d.model.iter() {
@@ -430,7 +430,7 @@ fn schedule_extents(d: &Drawing, id: ArchId) -> Bounds2 {
 }
 
 /// The model-space frame a view's viewport shows; empty when there is nothing to show.
-fn frame_of(d: &Drawing, source: &SheetSource) -> Bounds2 {
+pub(super) fn frame_of(d: &Drawing, source: &SheetSource) -> Bounds2 {
     let b = match source {
         SheetSource::Plan { view, level } => plan_frame(d, view, *level),
         SheetSource::View { id } => match d.arch.view(*id).and_then(|v| v.bounds()) {

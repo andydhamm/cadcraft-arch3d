@@ -228,7 +228,7 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
     } else if m == "window-roof" || m.starts_with("window-roof-") {
         // A bay window's roof carries the part `roof` but its opening's id.
         ObjectKind::Opening
-    } else if m.starts_with("window-shutter-") || m.starts_with("door-shutter-") {
+    } else if m.starts_with("window-shutter-") || m.starts_with("door-shutter-") || m.starts_with("window-post") {
         ObjectKind::Opening
     } else {
         ObjectKind::from_part(part_of(mesh))
@@ -1162,7 +1162,12 @@ impl Sections {
         let openings = parts(po, opening_items, |i| {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
-            let mut made = openings::opening_meshes_with_place(&map, &i.opening, i.span, i.roof_top.as_deref(), i.place.as_ref());
+            let corner = i
+                .opening
+                .corner
+                .as_ref()
+                .and_then(|_| openings::corner_build(model, &i.opening, i.span.map_or(0.0, |s| s.0), i.span.map_or(0.0, |s| s.1)));
+            let mut made = openings::opening_meshes_with_corner(&map, &i.opening, i.span, i.roof_top.as_deref(), i.place.as_ref(), corner);
             if i.opening.window_box.is_some()
                 && let (Some(w), Some(span), Some(place)) = (i.host.as_ref(), i.span, i.place.as_ref())
             {
@@ -1432,8 +1437,16 @@ impl Sections {
         let foundation_items = model.foundations.iter().map(|f| (f.id, crate::foundation::foundation_input(model, f))).collect();
         let foundations = parts(pfd, foundation_items, |i| painted(model, crate::foundation::foundation_meshes(i)));
 
-        let dormer_items = built_dormers.iter().map(|b| (b.id, crate::dormer::DormerIn::new(model, b))).collect();
-        let dormers = parts(pdm, dormer_items, crate::dormer::dormer_meshes);
+        let dormer_items = built_dormers
+            .iter()
+            .map(|b| (b.id, crate::dormer::DormerIn::new(model, b, house.dormer(b.id).map(|m| m.iter().cloned().collect()).unwrap_or_default())))
+            .collect();
+        let dormers = parts(pdm, dormer_items, |i| {
+            let (frame, rest) = crate::dormer::dormer_meshes(i).into_iter().partition(|m| m.material.starts_with("frame-"));
+            let mut out: Vec<Mesh> = rest;
+            out.extend(laid(model, frame));
+            out
+        });
         let post_items = model.posts.iter().map(|p| (p.id, crate::framing::post_input(model, p))).collect();
         let posts = parts(ppt, post_items, |i| painted(model, crate::framing::post_meshes(i)));
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();

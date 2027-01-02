@@ -121,7 +121,7 @@ fn the_two_roofs_never_overlap_and_leave_no_gap() {
                 let p = v(4.0317 + 0.0571 * f64::from(i), 0.7123 + 0.0533 * f64::from(j));
                 let l = b.frame.local(p);
                 let (under, top) = (b.main_at_local(l), b.main_at_local(l) + b.lift_at(l.y));
-                let over: Vec<f64> = b.facets.iter().filter(|(r, _)| holds(r, l)).map(|(_, z)| z.at(l)).collect();
+                let over: Vec<f64> = b.facets.iter().filter(|f| holds(&f.ring, l)).map(|f| f.under.at(l)).collect();
                 assert!(over.len() <= 1, "{kind:?}: two facets over {l:?}");
                 let rest: Vec<(f64, f64)> = b.rest.iter().filter(|q| holds(&q.ring, l)).map(|q| (q.under.at(l), q.top.at(l))).collect();
                 if !holds(&b.hole, p) {
@@ -165,7 +165,7 @@ fn a_gable_dormer_bends_with_the_roof() {
     assert_eq!(b.main.len(), 2, "one piece per stretch of the profile");
     assert!(near(b.main[0].hi, 1.2666666666666666 - 0.6), "the bend in frame coordinates");
     assert!(near(b.main_at_local(v(0.0, 0.0)), 3.8666666666666667));
-    assert_eq!(b.facets.len(), 4, "each side of the dormer is cut at the bend");
+    assert_eq!(b.facets.len(), 2, "one facet per slope, cut at the bend: {}", b.facets.len());
     let at_bend: Vec<_> = b.hole.iter().filter(|p| (p.y - 1.2666666666666666).abs() < 1e-6).collect();
     assert!(at_bend.iter().any(|p| p.x < 5.0) && at_bend.iter().any(|p| p.x > 5.0), "a corner pair at the bend: {at_bend:?}");
     let back = b.hole.iter().find(|p| (p.x - 5.0).abs() < 1e-6).unwrap();
@@ -181,6 +181,82 @@ fn a_gable_dormer_bends_with_the_roof() {
     assert_eq!(b.main.len(), 2);
     assert!(near(b.main_at_local(v(0.0, 0.0)), 3.7));
     assert!(b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x < 5.0) && b.hole.iter().any(|p| (p.y - 0.74).abs() < 1e-6 && p.x > 5.0));
+}
+
+/// One slope of a dormer's roof is one slab on every roof, as high as the others measured upright, and it closes on the main
+/// roof: over the whole hole the dormer's top is nowhere lower than the main roof's was.
+#[test]
+fn every_slope_of_a_dormer_is_one_slab_of_one_height() {
+    use cadcraft_doc::arch::DormerKind as K;
+    // (style, rise, kind, at, pitch, wall height, facets)
+    let cases: &[(RoofStyle, f64, K, Vec2, f64, f64, usize)] = &[
+        (RoofStyle::Gable, 6.0, K::Gable, v(5.0, 1.2), 6.0, 0.6, 2),
+        (RoofStyle::Gable, 6.0, K::Hip, v(5.0, 1.2), 6.0, 0.6, 3),
+        (RoofStyle::Gable, 6.0, K::Shed, v(5.0, 1.2), 2.0, 0.6, 1),
+        (RoofStyle::Hip, 6.0, K::Gable, v(5.0, 1.2), 6.0, 0.6, 2),
+        (RoofStyle::Hip, 6.0, K::Hip, v(5.0, 1.2), 6.0, 0.6, 3),
+        (RoofStyle::Hip, 6.0, K::Shed, v(5.0, 1.2), 2.0, 0.6, 1),
+        (RoofStyle::Gambrel, 20.0, K::Gable, v(5.0, 0.6), 6.0, 0.6, 2),
+        (RoofStyle::Gambrel, 20.0, K::Shed, v(5.0, 0.6), 6.0, 0.6, 1),
+        (RoofStyle::Gambrel, 20.0, K::Hip, v(5.0, 2.0), 1.5, 0.6, 3),
+        (RoofStyle::Mansard, 30.0, K::Gable, v(5.0, 0.3), 6.0, 0.6, 2),
+        (RoofStyle::Mansard, 30.0, K::Shed, v(5.0, 0.3), 2.0, 0.6, 1),
+        (RoofStyle::Mansard, 30.0, K::Hip, v(5.0, 1.5), 0.5, 0.24, 3),
+        (RoofStyle::Arched, 6.0, K::Gable, v(5.0, 0.3), 6.0, 0.6, 2),
+        (RoofStyle::Arched, 6.0, K::Hip, v(5.0, 0.3), 6.0, 0.6, 3),
+        (RoofStyle::Arched, 6.0, K::Shed, v(5.0, 0.3), 3.6, 0.6, 1),
+        (RoofStyle::Curved, 6.0, K::Gable, v(5.0, 1.2), 6.0, 0.6, 2),
+        (RoofStyle::Curved, 6.0, K::Hip, v(5.0, 1.2), 6.0, 0.6, 3),
+        (RoofStyle::Curved, 6.0, K::Shed, v(5.0, 1.2), 1.0, 0.6, 1),
+        (RoofStyle::Flat, 6.0, K::Gable, v(5.0, 2.0), 6.0, 1.2, 2),
+        (RoofStyle::Flat, 6.0, K::Hip, v(5.0, 2.0), 6.0, 1.2, 3),
+        (RoofStyle::Flat, 6.0, K::Shed, v(5.0, 2.0), 2.0, 1.2, 1),
+    ];
+    for &(style, rise, kind, at, pitch, wall_height, want) in cases {
+        let m = styled(style, rise);
+        let d = Dormer {
+            at,
+            width: 1.6,
+            pitch,
+            wall_height,
+            window_width: if kind == K::Hip { 0.0 } else { 0.9 },
+            window_height: 0.48,
+            rise: 0.5,
+            ..Dormer::of(kind)
+        };
+        let b = build(&m, &d).unwrap_or_else(|e| panic!("{style:?} {kind:?}: {e}"));
+        assert_eq!(b.facets.len(), want, "{style:?} {kind:?}: one facet per slope");
+        assert!(near(b.lift, b.lift_at(0.0)), "{style:?} {kind:?}: as high as the main roof under its front");
+        for f in &b.facets {
+            for p in &f.ring {
+                assert!(f.under.at(*p) >= b.main_at_local(*p) - 0.002, "{style:?} {kind:?}: its underside is below that of the main roof at {p:?}");
+                assert!(f.under.at(*p) + b.lift >= b.main_top_at(*p) - 0.002, "{style:?} {kind:?}: its top is below that of the main roof at {p:?}");
+            }
+        }
+        let straight = !matches!(style, RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::Arched | RoofStyle::Curved);
+        assert!(b.tips.is_empty() || !straight, "{style:?} {kind:?}: on a straight roof the facets close by themselves");
+        let holds = |ring: &[Vec2], p: Vec2| cadcraft_geom::point_in_polygon(ring, p);
+        let hole: Vec<Vec2> = b.hole.iter().map(|p| b.frame.local(*p)).collect();
+        let mut seen = 0;
+        for p in (0..240).flat_map(|i| (0..400).map(move |j| v(-1.2 + 0.0101 * f64::from(i), 0.003 + 0.0097 * f64::from(j)))) {
+            if !holds(&hole, p) {
+                continue;
+            }
+            seen += 1;
+            let facets = b.facets.iter().filter(|f| holds(&f.ring, p)).map(|f| f.under.at(p) + b.lift);
+            let top = facets.chain(b.tips.iter().filter(|t| holds(&t.ring, p)).map(|t| t.top.at(p))).fold(f64::NEG_INFINITY, f64::max);
+            // On a border neither side may hold a point.
+            let border =
+                |ring: &[Vec2]| ring.iter().zip(ring.iter().cycle().skip(1)).any(|(a, c)| cadcraft_arch::poly::point_segment_dist(p, *a, *c) < 1e-6);
+            let on_border = b.facets.iter().any(|f| border(&f.ring)) || b.tips.iter().any(|t| border(&t.ring));
+            assert!(
+                top >= b.main_top_at(p) - 0.002 || on_border,
+                "{style:?} {kind:?}: {top} at {p:?}, where the main roof was at {}",
+                b.main_top_at(p)
+            );
+        }
+        assert!(seen > 1000, "{style:?} {kind:?}: {seen} points");
+    }
 }
 
 #[test]

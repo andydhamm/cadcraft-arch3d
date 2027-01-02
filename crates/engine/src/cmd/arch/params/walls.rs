@@ -142,6 +142,15 @@ pub(super) const TABLES: &[ParamTable] = &[
     ),
     table("arch.wall.move", &[&[must("id", "\"w1\"", ""), must("distance", "m along the wall's left normal", "how far")]], ""),
     table(
+        "wall.length",
+        &[&[
+            must("id", "\"w0\"", ""),
+            must("length", "m", "length of the middle line"),
+            may("end", "\"start\"|\"end\"|\"both\"", "which end moves; default: end"),
+        ]],
+        "",
+    ),
+    table(
         "wall.trim",
         &[&[
             may("ids", "all (every outside wall)|[ids]", "default: every outside wall"),
@@ -445,6 +454,15 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("openings", "N", "number of openings"),
             may("house", "bool", "make the sample house"),
             may("house2", "bool", "make the second sample house"),
+        ]],
+        "",
+    ),
+    table(
+        "arch.each",
+        &[&[
+            must("command", "a command that takes an id", ""),
+            must("ids", "[id, ...]", "1 to 10000 labels"),
+            may("params", "object", "the settings the command takes, without its id").free(),
         ]],
         "",
     ),

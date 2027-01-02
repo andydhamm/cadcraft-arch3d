@@ -459,7 +459,8 @@ Phase-1 house, walls 2.4, 6/12 gable roof with gables on x = 0 and x = 10 (under
 
 17/17 checks on the swarm's record (2026-11-15, again after the `p19t` round); the lead did not re-run them. 81 merges: 19 planned packages as 40 segments, fix rounds `p19f` to `p19t` (36 segments), `p18i-showcase-phase18` and four upstream syncs. Checks planned at 7de67d3fa and revised twice (2e7bf6d00, a6e011a69). Decisions 62–68 came out of it.
 
-- **The look** (decision 62): technique (standard, path, clay, technical; photoreal since phase 22), exposure (auto or EV100), tone map, sun (`SunLook`: on, lux, shadows, a named angle or azimuth and elevation), sky (`SkyLook`: on, turbidity, stars, `MoonLook` 0.25 lx), light set, cutaway, clip box, near clip, `windowStops` (decision 168). `look {…}` edits the drawing's look; `sunangle` stores named angles; `render`, `illuminance` and `pick3d` take the same keys as one-off overrides. A render reply echoes its look, its `finalMode` and how many objects a filter hid.
+- **The look** (decision 62): technique (standard, path, clay, technical; photoreal since phase 22), exposure (auto or EV100), tone map, sun (`SunLook`: on, lux, shadows, a named angle or azimuth and elevation), sky (`SkyLook`: on, turbidity, stars, `MoonLook` 0.25 lx), light set, cutaway, clip box, near clip, `windowStops` (decision 168), `bounceLight` (phase 41, C2). `look {…}` edits the drawing's look; `sunangle` stores named angles; `render`, `illuminance` and `pick3d` take the same keys as one-off overrides. A render reply echoes its look, its `finalMode` and how many objects a filter hid.
+- **Bounce light in the shaded picture** (phase 41, C2): `bounceLight` (on by default, saved only when off) makes the shaded styles read the irradiance-probe grids C1 solved, through binding 7 of the lit pipelines, instead of the flat room share. The grids hold only what came from the sky through a window or bounced; the sun and the lamps stay direct terms, so nothing is counted twice. `shaders/probe_grid.wgsl` blends the eight probes exactly as `RoomGrid::interpolate` (a test runs both), stepped 5 cm along the normal, own room only, and the auto-exposure meter reads the same grids (`LitFrame.grids`; `Offscreen::probe_grids` keeps the last ones by `probes::scene_key` and `light_key`). A probe in no room, or shut in a cupboard (`shut_in`), is filled with the mean of its neighbours, so no step shows where one is missing. The sun that falls in through a window is sought from the window (`patches`) and lights the probes like lamps; among a probe's 512 directions such a patch was hit or missed, which made blotches. Rays to a lamp end 3 cm short of it, as a lamp in a ceiling lies level with the slab above. A cutaway's picture has the light of the whole building. The window reads them too, as they get ready beside it; there a room too dark for the exposure to show (`exposure::too_dark_to_see`: by day some 19 lux, as an automatic exposure stops there) keeps the flat light to work in, as a house is drawn before it has windows. Clay, the drawing styles, hidden-line, technical, glass-house and the outdoors do not move. A sun map is built for the default sun when the grids are on, but shadows indoors only.
 - **Exposure and physical light** (decision 63): linear value = luminance × 1/(1.2 · 2^EV100), then ACES (default), Hable or none. Auto: 0.18 / log-average luminance, clamped. The lit raster is physical: sun and fixtures in lux, ambient from the environment's SH or a night stand-in. The sun: lux on a facing surface (default 100,000), cast shadows on or off, off altogether.
 - **Sky, moon and HDRI** (decision 64): `arch3d::sky` (Preetham's closed form, a twilight fade from 0° to −6°, night with a moon and optional stars). `arch::hdr` reads Radiance RGBE; HDR images are stored in the drawing (at most 1024 × 512 each, 4 images, 8 MiB, pruned; the detail of a finer source is a picture file, decision 164). `backdrop {kind: sky}` and `backdrop {kind: hdri, item, intensity, rotation, horizon}`. `render3d::Environment`: equirect, linear nits; the path tracer samples it by importance with MIS, the raster uses 9 SH coefficients. The CC-0 HDRI is library item `polyhaven:kloofendal-puresky`, with its rows in `ATTRIBUTION.md`.
 - **Ground to the horizon** (decision 65): `Scene3d.horizon`, part `horizon`.
@@ -1391,6 +1392,105 @@ in a test, a render, an export and Render This Picture build and draw the comple
   steps: the first steps would succeed every time and look like progress. A try for which the window would wait is left out
   while the card has no more room than at the last one (`faults::room`).
 - **The sky** is a coarse copy of itself (64 x 32 texels) until its pictures are there. A generated sky is made in the frame.
+- **Probe grids** (`settle::Kind::Grids`, phase 41, C3). The window does not wait for the grids: the first frame is drawn
+  with the flat light, as before, and the rooms get their own light one after another. All of this state lives in
+  `settle::Beside` and nowhere else; `Offscreen::probe_grids` still solves at once for stills, exports and sheets. A
+  `Kind::Grids` job starts only when `Offscreen::settle` returns a whole scene (so the scene is whole, the light meter's
+  `Kind::Field` has landed, and the sky is there) and `lighting.look.bounce_light` is on; the pane turns that off for
+  styles for which `Style::takes_grids` is false, so no job is begun for them. The job works group by group
+  (the next bullet): each group is keyed by `probes::group_key` before any trace, and a new set of group keys stops
+  the old job at once (its generation is bumped, and stale parcels are dropped on arrival), so an edit in the middle
+  never shows a solve of the old scene. The solver is split into owned pieces (`GridJob` holds an `Arc<Scene3d>`, an
+  `Arc<Lighting>` and its own field, materials and grids; no borrowed scene crosses a frame). The smallest step is
+  one probe's trace; a pass is worked out one room at a time and a `Parcel::GridPass(group key, room, pass, grid)` is
+  sent per room and pass, then `Parcel::GridsDone(group key)`. A pass is shown for a group only when every room of
+  the group has that pass, so no room flashes a pass behind its neighbour. Passes run to the same settled-or-maximum
+  count as `solve_grids`, so the finished grids are the same numbers to the bit, whatever the steps. Without threads
+  a frame does at most `FrameShare::seconds` (12 ms) of it, one probe at a time. A frame before the grids are there
+  shows the flat light and is not whole (`lacks_details` counts grids in flight for the styles that take them); when a
+  group is published the picture's key changes (`details` counts publications), so the frame is drawn again. The
+  exposure meter still reads no grids until every group is done, then moves once. A failed or panicked grids thread
+  is refused like any other kind: the view keeps the flat light and says so once (`take_notice`).
+- **Groups of rooms (phase 41, C4).** A *group* is all rooms joined by openings, closed doors and inner windows
+  included, and by stairs and floor holes. It is worked out from the drawing before any ray is cast, never from what
+  probes see: two rooms are joined when there is a way through the wall between them: where an edge
+  of the one outline faces an edge of the other (up to 0.8 m apart), some place at a height both have is hidden by no
+  triangle of a wall. The corners of the wall's triangles say where a hole begins and ends, so it is found wherever it
+  is and not only where a sample falls (`probes::uncovered`, holes of 10 cm and more); what stands in it (a leaf, glass,
+  nothing) does not matter. Two storeys are joined by the same rule seen from above, by a hole in the floors and ceilings
+  between them, not by lying on each other. An exit whose rectangle touches both rooms and a stair's box join too. What a probe trace joins
+  may only ever join rooms of one group; a test asserts that on houses built for it, and a trace that joined rooms of
+  two groups would be a fault in the rule above, not a reason to widen the group after the fact. A group is first
+  cut out of the scene (`probes::group_scene`), then hashed, then solved on exactly that cut and nothing else, so
+  the key holds everything the solve reads by construction. The cut is triangle by triangle: a triangle that lies
+  wholly in the volume of a room of another group (its outline grown by 2 cm, floor to ceiling) and not wholly in
+  this group's is left out; the far face of a shared wall goes with it, so painting the far side changes nothing
+  here. What stands outdoors stays, and lamps stay when they stand in this group's rooms or outdoors; the exits
+  are this group's. A group with no exit, and with walls (or solid doors in them) round every room and a ceiling
+  over it without a gap, is closed: it keeps only what comes into the box of its own rooms (a wall that runs past them
+  too, though none of its corners is there), and is solved with no sun and no sky. What is not surely closed is not.
+  Hence another hour touches only groups that are not closed, and a lamp only its own group. The key (`probes::group_key`) hashes exactly that cut: the rooms' outlines and heights,
+  each mesh's triangles in order with its material as the solver reads it, the lamps, the exits, and, when the
+  group is not closed, the sun and sky. The meshes of the cut are sorted by their content hash before the trees
+  are made, so the solve sees no order either. Consequence: what stands outdoors starts every group with an
+  exit, so a tree moved anywhere re-solves every exit group; what lies inside another room does not, and through
+  a neighbour's window the bounced light shows no furniture of the neighbour's room. On the two-house scene
+  (houses 20 m apart, windows to the south) the group solves are bit-for-bit the whole-scene solve, 0.0% error.
+  `probes::solve_grids` and the window's `GridJob` solve one group at a time through the
+  same `Solver` build with that group's rooms, so a still and the window have the same numbers to the bit. Done groups
+  are kept in a stock keyed by the group key (`settle::GridStock`, at most 32 MiB, least recently used out first):
+  an edit re-solves only the groups whose key changed, and undo takes the grids of before from the stock with no room
+  worked out. A frame shows kept groups from the first frame; a group being solved shows its passes as they come
+  under a fixed exposure, and under a metered exposure the frame keeps the previous done grids until every group is
+  done, as before. `Offscreen::rooms_worked_out` counts the rooms of groups actually solved, not those taken from
+  the stock, and is what the tests read.
+- **Every kind of card, and the browser (phase 41, C5).** Surveyed before any change (what is there, where it
+  breaks, what C5 changes): the probe texture is made by `probes::pack_probe_texture`, always 1024 texels wide and
+  as tall as the grids need (2 header rows plus six texels a probe), packed into an `Rgba32Float` texture by
+  `lit::upload_probe_texture`, bound at binding 7 of the lit pipelines' group 2 (`lit::bind_group_layout`), read
+  only with `textureLoad` from `shaders/probe_grid.wgsl`. It was uploaded unconditionally in
+  `lit_frame::make_lit_frame` (cached by grid key, scene key, clip box and version) and in
+  `final_render::advance`, with no size check and no fault scope of its own: a texture taller than the device's
+  `max_texture_dimension_2d` (2048 under the downlevel WebGL2 limits every device is requested with,
+  `adapter::request_device`) was asked for anyway, and a card fault while writing it fell through
+  `lit_frame_with_probes`' whole-frame `Watch` into `Offscreen::refuse`, which drops the whole scene. The
+  sample type its layout asks for is already `Float { filterable: false }`, so `textureLoad` is the only read
+  and a 1×1 stand-in with a grid count of 0 takes the shader's no-grid way. Sampled textures per fragment
+  stage in the lit pipeline: group 2 has four (sun map, fixture atlas, sky, probe texture), group 3 has three
+  material arrays — seven, within the downlevel limit of 16. When the texture is refused (too tall for the
+  device, a fault while writing it, or the test hook), the frame is drawn with `bounce` off and no sun map
+  built for the grids, so it is the picture without bounced light to the pixel, the exposure meter reads no
+  grids, and beside the window the grids jobs are refused for the drawing (`Kind::Grids`) so nothing more is
+  worked out that nobody can show. The refusal is remembered for the drawing (`forget_scene` starts the next
+  one over) and said once, through `take_notice`, in the window's language. `render`'s reply says
+  `bounceLight: "fallback"` where it would otherwise say `"done"`. The groups job, the grids job and the
+  traces already step within a frame where there are no threads (`Beside::work`, `GroupsJob::step`,
+  `GridJob::step`, `parallel` returning in order); `GroupsJob::step` paced its mesh hashing with
+  `std::time::Instant`, which traps on `wasm32-unknown-unknown`, and `Refusal`'s pauses did the same — both
+  now use `web_time::Instant`.
+- **The kitchen by day, measured (phase 41, C6).** `tests/acceptance/phase-41/25` renders the
+  kitchen sample by day, lamps off, fixed EV100 13.0, tone map none, 320 × 200: eight patches
+  named from the room (west wall between the windows, north wall above the right cabinets,
+  island front, base cabinet front, floor tiles, ceiling, island counter top, east wall far
+  from the windows) against the path tracer at 128 samples (three seeds, noise 0.25–1.5 %).
+  Seven are within 25 % and nearer than the flat light at each. The island front is held
+  at its measured −31.3 % (off: +187.9 %): the probe light at its face agrees with the path
+  tracer to +3.6 % at three heights (`illuminance` method probes against method path at
+  4096 samples), and the raster front is uniformly about 0.62× the path value across the whole
+  face, so the remaining error is the raster's surface term on a near-black front (path mean
+  0.017 in display-linear units), not light the grids missed; no factor was turned and no patch
+  moved. The catalog was not on this machine (444 commands refused for missing
+  `arch3d-samples:` items, so props are absent and those materials draw with the default); both
+  renderers loaded the same file in one run. `render` now reports `seconds` (wall time of the
+  still; a path still keeps its trace's own), and `26` measures 100 warm frames per house with
+  the switch on and off (software renderer, llvmpipe: kitchen median 1065/1046 ms, craftsman
+  1703/1673 ms, quotients 1.019 and 1.018 — reported, not failed; the owner measures on the
+  reference card) and the grid solve (kitchen 0.19 s, 209 probes, 196 204 rays; craftsman
+  0.96 s, 324 probes, 341 408 rays; 8 threads). Render Look's tool gained a **Bounce light**
+  keyword (on/off, as Sky and Cutaway have), so the switch can be put on and off from the
+  window; `27` and `settle_tests::the_switch_toggled_while_the_grids_are_on_their_way` cover
+  night with all lamps on, a house without rooms, an unclosed room, and the switch turned while
+  the grids are still on their way.
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A
@@ -1620,3 +1720,68 @@ What the overview videos showed, part 3. Checks: `tests/acceptance/phase-45`.
   a planter, so IFC writes one `IfcBuildingElementProxy` per box with a `CADCraft_WindowBox` set.
   The plan symbol draws the box's footprint, the elevation draws it from the 3D, and the window
   schedule has a `windowBox` column (`5 × <item>`, or `box`).
+
+## Phase 40: house details (B3: gutters that meet at outside corners)
+
+- **One sweep per chain** (`crates/arch3d/src/roof_trim.rs::push_gutters`): eaves that meet at a
+  corner are swept as one chain, turning on the mitre of the next run; a corner that will not
+  mitre breaks the chain there only, and the runs on either side keep their other mitres. Inside
+  corners are cut on the mitre and do not overlap; eaves at different heights that touch do not
+  join, and both ends stay closed.
+- **Length along the roof's edge**: the gutter's length is taken on the eave polyline, not on the
+  gutter's outer edge (a 10 × 8 hip is 40.8 m, not 41.664 m). The part keeps the name
+  `roof-{id}-gutter` in glTF. A roof without gutters writes the same bytes as before; only a
+  drawing with gutters changes, and only in the gutter geometry itself.
+- No downspout is built in this phase: gutters carry the water to the corner and stop there.
+
+## Phase 40: house details (B4: dormers on gambrel and mansard roofs)
+
+- **The hole comes first** (`crates/arch3d/src/roof_skin.rs`): a roof with a profile can take a
+  hole at all, so dormers are cut from the skin before cheeks, valleys and the front are built.
+  Dormers meet the main roof piece by piece, so a dormer wholly on the upper slope, on the bend,
+  or straddling it keeps one solid roof.
+- **Advice is tried by build**: a refusal that names a `wallHeight`, `pitch`, `width` or place
+  that would fit tries that value by building before it is said, and rounds to the side that
+  fits. Skylights stay refused on bent roofs, in words that name skylights only.
+
+## Phase 40: house details (B5: dormers on arched, curved and flat roofs)
+
+- Curved profiles take the same hole as bent ones, facet by facet; a dormer on a flat roof is a
+  shed-fronted box on the parapet line, with no slope to meet. On straight slopes the dormer
+  takes its frame (cheek studs and its own header); on curved and flat roofs the frame is not
+  claimed. A drawing without a dormer on such a roof keeps every byte.
+
+## Phase 40: house details (B6: corner windows without a post)
+
+- **One geometry function** (`crates/arch/src/corner.rs`): for a window at a corner it says
+  where its glass, frame, hole and post end, from the angle and the two thicknesses. 3D, plan,
+  frame, probe and IFC all ask it; there is no second copy.
+- **The offset follows the corner** (`settle_corners`, run where the other followers run): a
+  corner window's offset is worked out from the corner, not stored twice, so a wall move or a
+  width change puts both back to the corner, growing away from it. Allowed: an outside corner
+  of two straight outside walls of one level, 60° to 135°, no third wall there, both plain flat
+  windows, equal sills and head heights within 1 mm, a post of 0 or 0.02–0.3 m. Inside corners,
+  bay and bow windows, shutters and window boxes on a corner window are refused.
+- **The band only is open**: the wall above and below runs on to the mitre as before; between
+  sill and head the two holes meet. With framing on, no stud stands in the corner between sill
+  and head, the two headers meet there, and the reply says the corner has no post and nothing
+  is calculated. The room keeps its area: rooms come from the wall outlines, not the openings.
+
+## Phase 40: house details (B7: the sample houses, the tools and the guide)
+
+- **Samples**: the modern house joins its two ground-floor windows at `[14, 0]` with
+  `opening.corner` (glass to glass, no post); the craftsman house puts a window box under each
+  of its two `w0` windows. Only the two houses' digests in `tests/fixtures/phase-38` were
+  written anew, after the old scripts were proved to give the old digests; the photoreal
+  pictures under `samples/renders` are the owner's and were not touched.
+- **Tools in one place**: `crates/ui-egui/src/palettes/detail_fields.rs` holds the Properties
+  rows of shutters, window boxes, dormers and corner windows (the shutter, box and dormer rows
+  moved out of `arch_fields.rs`); the edit table (`edit_actions`) holds the rows that act on a
+  selection — shutters and window box on a window, the corner join and take-apart on a window,
+  gutters and the dormer tools on a roof, edit and delete on a dormer. The selection menu reads
+  the table; the edit bar still draws its own fixed buttons in this copy, so a row is proved by
+  the menu and by the table's tests, not by the bar. New icons: `ArchShutter`, `ArchWindowBox`,
+  `ArchCorner`, `ArchGutter`.
+- **Guide**: section 48 makes each detail once, by mouse — shutters and a window box in
+  Properties, a corner join from the selection menu, a dormer from the tool set, gutters on a
+  roof in Properties — and its steps run in the guide test.

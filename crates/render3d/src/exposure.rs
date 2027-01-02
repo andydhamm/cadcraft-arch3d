@@ -116,6 +116,18 @@ pub fn daylight(lighting: &Lighting) -> bool {
     (lighting.sun.is_some() && lighting.moon.is_none()) || lighting.environment.as_ref().is_some_and(|e| e.daylight)
 }
 
+/// The light (lux) under which a surface of middling reflectance stays nearly black in the brightest picture the exposure
+/// of `lighting` makes: by day an automatic one stops at [`NIGHT_EXPOSURE`], whatever it meters. For an exposure that
+/// somebody set, next to none.
+pub fn too_dark_to_see(lighting: &Lighting) -> f64 {
+    if lighting.look.exposure != ExposureSetting::Auto {
+        return 1e-3;
+    }
+    let brightest = if !daylight(lighting) && lighting.meter_night { NIGHT_AUTO_MAX } else { NIGHT_EXPOSURE };
+    // 3 % of white after the exposure, from a surface that sends back half.
+    0.03 * std::f64::consts::PI / (0.5 * f64::from(brightest))
+}
+
 /// The exposure scale of a frame and how it was chosen (`"fixed"`, `"manual"` or `"auto"`): a
 /// `legacy` bare number is used as given; else the look's manual EV100; else the automatic scale
 /// of `lavg()`, the metered log-average luminance, which runs only for an automatic exposure that

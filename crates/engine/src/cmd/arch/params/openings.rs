@@ -159,6 +159,12 @@ pub(super) const TABLES: &[ParamTable] = &[
         "",
     ),
     table("opening.join", &[&[must("ids", "[\"o0\", \"o2\"]", "the two single swing doors")]], ""),
+    table(
+        "opening.corner",
+        &[&[must("ids", "[\"o0\", \"o1\"]", "the two windows"), may("post", "m", "width of the post between the panes; 0 for glass meeting glass")]],
+        "",
+    ),
+    table("opening.uncorner", &[&[must("id", "\"o0\"", "the corner window")]], ""),
     table("opening.unjoin", &[&[must("id", "\"o0\"", "the double door")]], ""),
     table(
         "niche",

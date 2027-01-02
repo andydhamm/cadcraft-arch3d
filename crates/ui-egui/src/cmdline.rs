@@ -1134,9 +1134,13 @@ impl PromptLayout {
         let Some(pr) = app.session.current_prompt() else { return layout };
         let t = Tokens::get();
         let font = crate::theme::body();
-        let mut add = |text: String, color, keyword: Option<usize>| {
+        let mut add_fresh = |text: String, color, keyword: Option<usize>, fresh: bool| {
             if text.is_empty() {
                 return;
+            }
+            if fresh {
+                layout.cursor.x = 0.0;
+                layout.cursor.y += LINE_H;
             }
             let g = painter.layout(text, font.clone(), color, width);
             if layout.cursor.x > 0.0 && layout.cursor.x + g.size().x > width {
@@ -1156,29 +1160,33 @@ impl PromptLayout {
             layout.parts.push((at, g, keyword));
         };
         if let Some(r) = app.session.running.as_ref().filter(|r| r.id != "grip") {
-            add(r.id.to_ascii_uppercase() + " ", t.text_faint, None);
+            add_fresh(r.id.to_ascii_uppercase() + " ", t.text_faint, None, false);
         }
         if pr.raw {
-            add(pr.display(), t.text, None);
+            add_fresh(pr.display(), t.text, None, false);
             if !pr.message.ends_with(' ') {
                 layout.cursor.x += 4.0;
             }
             layout.make_room(width, input_width);
             return layout;
         }
-        add(crate::i18n::t(&pr.message).to_string(), t.text, None);
+        add_fresh(crate::i18n::t(&pr.message).to_string(), t.text, None, false);
+        if let Some(note) = &pr.note {
+            // On its own line under the message, so the keywords stay on the message's line.
+            add_fresh(crate::i18n::t(note).to_string(), t.text_dim, None, true);
+        }
         if !pr.keywords.is_empty() {
             let lead = match pr.keyword_lead() {
                 " or [" => crate::tl!(" or ["),
                 lead => lead,
             };
-            add(lead.into(), t.text, None);
+            add_fresh(lead.into(), t.text, None, false);
         }
         for (i, keyword) in pr.keywords.iter().enumerate() {
             if i > 0 {
-                add("/".into(), t.text, None);
+                add_fresh("/".into(), t.text, None, false);
             }
-            add(keyword.clone(), t.cmd_keyword, Some(i));
+            add_fresh(keyword.clone(), t.cmd_keyword, Some(i), false);
         }
         let mut tail = String::new();
         if !pr.keywords.is_empty() {
@@ -1188,7 +1196,7 @@ impl PromptLayout {
             tail.push_str(&format!(" <{d}>"));
         }
         tail.push_str(": ");
-        add(tail, t.text, None);
+        add_fresh(tail, t.text, None, false);
         layout.make_room(width, input_width);
         layout
     }

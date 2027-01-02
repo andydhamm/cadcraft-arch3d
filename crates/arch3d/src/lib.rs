@@ -752,7 +752,9 @@ impl DirtyParts<'_> {
                         )
                     })
                 });
-                let mut o_meshes: Vec<Mesh> = openings::opening_meshes_with_place(&wall_map, opening, span, None, place.as_ref())
+                let (base, top) = span.unwrap_or((0.0, wall_map.get(&opening.host).map_or(0.0, |w| w.height)));
+                let corner = opening.corner.as_ref().and_then(|_| openings::corner_build(self.model, opening, base, top));
+                let mut o_meshes: Vec<Mesh> = openings::opening_meshes_with_corner(&wall_map, opening, span, None, place.as_ref(), corner)
                     .into_iter()
                     .filter(|m| !m.positions.is_empty())
                     .collect();

@@ -4,7 +4,7 @@
 //! The members come from [`HouseFrame`] as they lie there. What a label says is measured on them, so it holds
 //! whatever they were laid out from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_doc::arch::{
     ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_CEILING, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize,
@@ -15,7 +15,7 @@ use cadcraft_geom::Vec2;
 
 use super::place::{Drawn, Spot, TAKEN, text_height, text_width, upright};
 use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
-use crate::frame::{Framed, HouseFrame, Member, MemberRole, floor_level};
+use crate::frame::{Framed, HouseFrame, Member, MemberKey, MemberRole, floor_level};
 
 /// What every drawing of the frame says.
 pub const NOTICE: &str = "Drawing aid. Sizes are not calculated.";
@@ -114,7 +114,7 @@ impl FrameParts {
         match framed {
             Framed::Wall => self.walls,
             Framed::Ceiling => self.ceilings,
-            Framed::Roof => self.roofs,
+            Framed::Roof | Framed::Dormer => self.roofs,
             _ => self.floors,
         }
     }
@@ -125,7 +125,7 @@ pub fn layer_of(framed: Framed) -> &'static str {
     match framed {
         Framed::Wall => LAYER_FRAME_WALL,
         Framed::Ceiling => LAYER_FRAME_CEILING,
-        Framed::Roof => LAYER_FRAME_ROOF,
+        Framed::Roof | Framed::Dormer => LAYER_FRAME_ROOF,
         _ => LAYER_FRAME_FLOOR,
     }
 }
@@ -135,6 +135,7 @@ fn handle_of(m: &Member) -> Handle {
     match host.framed {
         Framed::Wall => arch_handle(host.id),
         Framed::Roof => roof_handle(host.id),
+        Framed::Dormer => cadcraft_doc::arch::dormer_handle(host.id),
         Framed::Floor | Framed::Ceiling => room_handle(host.id),
         // A level is no object to pick.
         Framed::Level => Handle(0),
@@ -147,7 +148,7 @@ pub fn bears(house: &HouseFrame, w: &Wall) -> bool {
 }
 
 /// How a role is drawn in the plan.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Look {
     /// Cut through: filled.
     Cut,
@@ -173,6 +174,9 @@ fn look(m: &Member) -> Look {
         (Framed::Wall, _) => Look::Hidden,
         // The plates of the upright end of a roof lie under its rafters.
         (Framed::Roof, MemberRole::Plate) => Look::Hidden,
+        // A truss shows its sloping top chord like a rafter; the rest of its pieces stay hidden in plan.
+        (Framed::Roof, MemberRole::TopChord) => Look::Lines,
+        (Framed::Roof, MemberRole::BottomChord | MemberRole::Web | MemberRole::Heel) => Look::Hidden,
         _ if upright || lies_flat(m) => Look::Hidden,
         _ => Look::Lines,
     }
@@ -306,7 +310,9 @@ struct Field {
 /// The distances the joists of `list` were laid at. Those of a floor are `set` for it; the rafters of a roof are spread
 /// evenly, at the distance that is there more than once.
 fn distances(list: &[Stick], set: &[f64]) -> Vec<f64> {
-    if list.first().is_none_or(|s| s.framed != Framed::Roof) {
+    // A roof's and a dormer's rafters are spread evenly, at the distance that is
+    // there more than once; the floors' joists take the spacing set for them.
+    if list.first().is_none_or(|s| !matches!(s.framed, Framed::Roof | Framed::Dormer)) {
         return set.to_vec();
     }
     let mut gaps: Vec<f64> = neighbours(list).into_iter().map(|(_, _, b)| b.gap).collect();
@@ -718,6 +724,84 @@ fn outward<'a>(model: &ArchModel, walls: impl Iterator<Item = &'a Wall>) -> BTre
     out
 }
 
+/// The most pieces a pick looks at: a hostile drawing may hold far more, and a pick is on the path of every click.
+const MOST_PIECES: usize = 4096;
+
+/// The unsigned area of a closed plan outline.
+fn outline_area(ring: &[Vec2]) -> f64 {
+    let mut area = 0.0;
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        area += a.cross(*b);
+    }
+    area.abs() * 0.5
+}
+
+/// The shortest distance from `p` to the boundary of `ring`.
+fn outline_distance(ring: &[Vec2], p: Vec2) -> f64 {
+    match ring {
+        [] => f64::INFINITY,
+        [one] => one.dist(p),
+        _ => ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| crate::poly::point_segment_dist(p, *a, *b)).fold(f64::INFINITY, f64::min),
+    }
+}
+
+fn better_piece(a: (u8, f64, f64), b: (u8, f64, f64)) -> bool {
+    if a.0 != b.0 {
+        return a.0 < b.0;
+    }
+    if a.0 == 0 { a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)).is_lt() } else { a.2.total_cmp(&b.2).then(a.1.total_cmp(&b.1)).is_lt() }
+}
+
+/// The framing piece under `p`, for the tool and Properties.
+///
+/// Of the pieces `framing_plan` draws for `parts` — walls' studs as filled ends, joists and rafters as double lines —
+/// it returns the piece whose outline holds `p`; when none does, it returns the nearest piece within `reach`. Several
+/// outlines over one another are settled by the smallest outline. The pieces are taken from the house as it stands now.
+pub fn piece_at(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts: FrameParts, p: Vec2, reach: f64) -> Option<MemberKey> {
+    if !p.is_finite() || !reach.is_finite() || reach < 0.0 || !parts.any() {
+        return None;
+    }
+    let level = level.or_else(|| model.levels.iter().map(|l| l.index).min());
+    // What the pick is told of each wall and of each roof once, and not once per member.
+    let here_walls: BTreeSet<ArchId> = model.walls.iter().filter(|w| on_level(model, w, level)).map(|w| w.id).collect();
+    let gone_walls: BTreeSet<ArchId> = model
+        .walls
+        .iter()
+        .filter(|w| model.effective_status("wall", w.id) == Some(cadcraft_doc::arch::ObjectStatus::Demolish))
+        .map(|w| w.id)
+        .collect();
+    let shown_roofs: BTreeSet<ArchId> =
+        model.roofs.iter().filter(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l)).map(|r| r.id).collect();
+    let mut best: Option<(u8, f64, f64, MemberKey)> = None;
+    for m in house.members().take(MOST_PIECES) {
+        let host = m.key.host;
+        if host.framed == Framed::Wall && gone_walls.contains(&host.id) {
+            continue;
+        }
+        let here = match host.framed {
+            Framed::Wall => here_walls.contains(&host.id),
+            Framed::Roof => shown_roofs.contains(&host.id),
+            Framed::Dormer => level.is_none() || model.dormer(host.id).map(|d| d.level) == level,
+            Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
+            _ => level.is_none() || floor_level(model, m) == level,
+        };
+        let mlook = look(m);
+        if !here || !parts.shows(host.framed) || mlook == Look::Hidden || !m.board.ring.iter().all(|p| p.is_finite()) {
+            continue;
+        }
+        let ring = &m.board.ring;
+        let dist = outline_distance(ring, p);
+        let inside = cadcraft_geom::point_in_polygon(ring, p) || dist <= 1e-9;
+        let score = (u8::from(!inside), outline_area(ring), dist);
+        if inside || dist <= reach {
+            if best.as_ref().is_none_or(|b| better_piece(score, (b.0, b.1, b.2))) {
+                best = Some((score.0, score.1, score.2, m.key));
+            }
+        }
+    }
+    best.map(|(_, _, _, key)| key)
+}
+
 /// The names of `sizes` that do not say their millimetres, with those: `2x6 = 38x140, 2x10 = 38x235 mm`.
 pub fn named_sizes<'a>(sizes: impl Iterator<Item = &'a LumberSize>) -> Option<String> {
     let mm = |v: f64| (v * 1000.0).round();
@@ -825,6 +909,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         let here = match host.framed {
             Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
             Framed::Roof => roofs.iter().any(|r| r.id == host.id),
+            Framed::Dormer => level.is_none() || model.dormer(host.id).map(|d| d.level) == level,
             Framed::Ceiling => level.is_none() || model.room(host.id).map(|r| r.level) == level,
             _ => level.is_none() || floor_level(model, m) == level,
         };
@@ -1021,6 +1106,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use crate::frame::{Host, MemberKey, Place};
     use cadcraft_doc::arch::{FrameSettings, Room};
 
     /// A joist of a room, to put other boards in its place.
@@ -1029,6 +1115,46 @@ mod tests {
         m.push_room(Room { polygon: [(0.0, 0.0), (4.0, 0.0), (4.0, 5.0), (0.0, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec(), ..Default::default() });
         m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
         HouseFrame::make(&m, None).members().find(|x| x.key.role == MemberRole::Joist).unwrap().clone()
+    }
+
+    #[test]
+    fn a_point_on_a_joist_finds_it() {
+        let mut model = ArchModel::default();
+        model.push_room(Room {
+            polygon: [(0.0, 0.0), (4.0, 0.0), (4.0, 5.0), (0.0, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec(),
+            ..Default::default()
+        });
+        model.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        let house = HouseFrame::make(&model, None);
+        let joist = house.members().find(|m| m.key.role == MemberRole::Joist).unwrap();
+        let p = joist.board.ring[0];
+        assert_eq!(piece_at(&model, &house, None, FrameParts::ALL, p, 0.0), Some(joist.key));
+    }
+
+    #[test]
+    fn a_top_chord_shows_its_slope_as_a_rafter_does() {
+        let base = joist();
+        let along = Vec2::new(4.0, 1.0).normalized();
+        let across = along.perp() * 0.038;
+        let start = Vec2::new(0.0, 0.0);
+        let ring = [start, start + across, start + along * 2.0 + across, start + along * 2.0].map(|p| p).to_vec();
+        let piece = |role| Member {
+            key: MemberKey::new(Host::new(Framed::Roof, ArchId(0)), role, Place::At(Vec2::new(1.0, 1.0)), 0),
+            board: crate::boards::Board {
+                ring: ring.clone(),
+                z: (2.4, 2.64),
+                along,
+                part: crate::frame::part_word(Framed::Roof, role),
+                ..Default::default()
+            },
+            ..base.clone()
+        };
+
+        assert_eq!(look(&piece(MemberRole::TopChord)), Look::Lines);
+        assert_eq!(look(&piece(MemberRole::Rafter)), look(&piece(MemberRole::TopChord)));
+        assert_eq!(look(&piece(MemberRole::BottomChord)), Look::Hidden);
+        assert_eq!(look(&piece(MemberRole::Web)), Look::Hidden);
+        assert_eq!(look(&piece(MemberRole::Heel)), Look::Hidden);
     }
 
     #[test]
@@ -1088,6 +1214,93 @@ mod tests {
             FrameParts::default().in_units_of(&d).inches
         };
         assert_eq!([of(2, 6), of(2, 4), of(2, 1), of(2, 2), of(4, 6), of(3, 1)], [false, false, true, true, true, true]);
+    }
+
+    /// A roof with a gable, a hip and a shed dormer: their rafters are drawn,
+    /// their ridge and hips are named, and no label stands over another.
+    #[test]
+    fn a_plan_with_dormers_names_their_ridge_and_hips_and_draws_their_rafters() {
+        use cadcraft_doc::arch::{Dormer, DormerKind, Level, Roof, RoofShape, RoofStyle, Wall, dormer_handle};
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 0, ceiling_height: 2.7, ..Default::default() });
+        let c = [(0.0, 0.0), (12.0, 0.0), (12.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+        for i in 0..4 {
+            m.push_wall(Wall { height: 2.7, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+        }
+        let seed = Roof {
+            pitch_rise: 6.0,
+            pitch_run: 12.0,
+            overhang: 0.5,
+            thickness: 0.25,
+            shape: RoofShape { style: RoofStyle::Gable, ..Default::default() },
+            ..Default::default()
+        };
+        m.push_roof(crate::roof::build_roof(&m, 0, &seed).unwrap());
+        for (kind, at, pitch) in
+            [(DormerKind::Gable, Vec2::new(2.2, 1.2), 6.0), (DormerKind::Hip, Vec2::new(6.0, 1.2), 6.0), (DormerKind::Shed, Vec2::new(9.8, 1.2), 2.0)]
+        {
+            m.push_dormer(Dormer { at, width: 2.0, pitch, wall_height: 0.6, window_width: 0.9, window_height: 0.48, ..Dormer::of(kind) });
+        }
+        assert_eq!(crate::dormer::standing_in(&m).len(), 3, "all three dormers stand");
+        m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
+        let house = HouseFrame::make(&m, None);
+        let plan = framing_plan(&m, &house, None, FrameParts::ALL);
+        let dormer_handles: Vec<Handle> = m.dormers.iter().map(|d| dormer_handle(d.id)).collect();
+        // The rafters of every dormer are drawn, under the dormer's own handle.
+        for h in &dormer_handles {
+            assert!(
+                plan.lines.iter().any(|l| l.handle == *h && matches!(l.kind, super::PlanLineKind::Member(MemberRole::Rafter))),
+                "no dormer rafter drawn for {h:?}"
+            );
+        }
+        // The gable's ridge and the hip's hips are named, by the dormer.
+        let named = |word: &str| plan.labels.iter().any(|l| l.text.contains(word) && dormer_handles.contains(&l.handle));
+        assert!(named("Ridge"), "no dormer ridge named: {:?}", plan.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+        assert!(named("Hip"), "no dormer hip named: {:?}", plan.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+        // A dormer's rafters take their own spacing note, not the main roof's:
+        // a note on a dormer handle names one of the dormer's own gaps.
+        for l in plan.labels.iter().filter(|l| dormer_handles.contains(&l.handle) && l.text.contains('@')) {
+            assert!(l.text.contains("610") || l.text.contains("591"), "dormer note mixes the main roof's spacing: {:?}", l.text);
+        }
+        // No label stands over another.
+        let box_of = |l: &PlanLabel| {
+            let (w, h) = (text_width(&l.text, l.height), text_height(&l.text, l.height));
+            let (s, c) = (l.rotation.to_radians().sin(), l.rotation.to_radians().cos());
+            [(Vec2::new(-w / 2.0, -h / 2.0), Vec2::new(w / 2.0, -h / 2.0)), (Vec2::new(w / 2.0, h / 2.0), Vec2::new(-w / 2.0, h / 2.0))]
+                .into_iter()
+                .flat_map(|(a, b)| [a, b])
+                .map(|p| l.at + Vec2::new(p.x * c - p.y * s, p.x * s + p.y * c))
+                .collect::<Vec<_>>()
+        };
+        // Separating axis test on the two rotated rectangles.
+        let apart = |a: &[Vec2], b: &[Vec2]| {
+            let axes: Vec<Vec2> = a
+                .iter()
+                .zip(a.iter().cycle().skip(1))
+                .map(|(p, q)| (*q - *p).perp().normalized())
+                .chain(b.iter().zip(b.iter().cycle().skip(1)).map(|(p, q)| (*q - *p).perp().normalized()))
+                .collect();
+            axes.iter().any(|axis| {
+                let (a0, a1) =
+                    (a.iter().map(|p| p.dot(*axis)).fold(f64::INFINITY, f64::min), a.iter().map(|p| p.dot(*axis)).fold(f64::NEG_INFINITY, f64::max));
+                let (b0, b1) =
+                    (b.iter().map(|p| p.dot(*axis)).fold(f64::INFINITY, f64::min), b.iter().map(|p| p.dot(*axis)).fold(f64::NEG_INFINITY, f64::max));
+                a1 <= b0 + 1e-9 || b1 <= a0 + 1e-9
+            })
+        };
+        for i in 0..plan.labels.len() {
+            for j in i + 1..plan.labels.len() {
+                if !dormer_handles.contains(&plan.labels[i].handle) && !dormer_handles.contains(&plan.labels[j].handle) {
+                    continue;
+                }
+                assert!(
+                    apart(&box_of(&plan.labels[i]), &box_of(&plan.labels[j])),
+                    "labels over each other: {:?} and {:?}",
+                    plan.labels[i].text,
+                    plan.labels[j].text
+                );
+            }
+        }
     }
 
     #[test]

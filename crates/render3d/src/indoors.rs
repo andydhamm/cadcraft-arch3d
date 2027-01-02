@@ -31,6 +31,41 @@ pub struct Indoors {
     /// The outlines, `[ax, ay, bx, by]`, in no order: a place is inside where a line from it crosses an
     /// odd number of them.
     edges: Vec<[f32; 4]>,
+    /// The room of each space, in the order of `rooms`: the probe texture's first row maps a
+    /// space index (`room_at` in lit.wgsl) to its room's grid by this.
+    room_of: Vec<ArchId>,
+}
+
+/// The rooms of `drawn` that are open to whoever looks from `eye`: a wall that `whole` has round them is cut away, and
+/// `eye` is outside. Such a room is a model one looks into, by the light that falls in where the wall was; the light of
+/// the closed room beside the sun on its floor would be black.
+pub fn opened(drawn: &Scene3d, whole: &Scene3d, eye: [f64; 3]) -> Vec<ArchId> {
+    let wall = |m: &&crate::types::Mesh| cadcraft_arch3d::probe::part_of(m) == "wall";
+    let there: std::collections::HashSet<ArchId> = drawn.meshes.iter().filter(wall).map(|m| m.object).collect();
+    let gone: Vec<_> = whole.meshes.iter().filter(wall).filter(|m| !there.contains(&m.object)).map(crate::types::Mesh::bounds).collect();
+    let within = eye_room(drawn, eye);
+    let mut out: Vec<ArchId> = Vec::new();
+    for space in drawn.spaces.iter().filter(|s| Some(s.room) != within) {
+        // Along a part of an edge, not only at a corner.
+        let beside = |b: &cadcraft_arch3d::Bounds3, e: &[f64; 4]| {
+            let shared = |k: usize| (e[k].max(e[k + 2]).min(b.max[k] + BESIDE) - e[k].min(e[k + 2]).max(b.min[k] - BESIDE)).max(-1.0);
+            let (x, y) = (shared(0), shared(1));
+            x >= 0.0 && y >= 0.0 && x.hypot(y) > 2.0 * BESIDE + 0.1 && b.max[2] > space.low + 0.3
+        };
+        if !out.contains(&space.room) && gone.iter().any(|b| space.edges.iter().any(|e| beside(b, e))) {
+            out.push(space.room);
+        }
+    }
+    out
+}
+
+/// How near to the edge of a room the box of a wall beside it is (m).
+const BESIDE: f64 = 0.06;
+
+/// The room that `eye` is in.
+pub fn eye_room(scene: &Scene3d, eye: [f64; 3]) -> Option<ArchId> {
+    let [x, y, z] = eye;
+    scene.spaces.iter().find(|s| s.holds(cadcraft_geom::Vec2::new(x, y), z)).map(|s| s.room)
 }
 
 impl Indoors {
@@ -70,6 +105,7 @@ impl Indoors {
                 of_room.0 = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
                 of_room.1.push(out.rooms.len());
                 out.rooms.push([s.low as f32, out.edges.len() as f32, s.edges.len() as f32, out.rooms.len() as f32]);
+                out.room_of.push(s.room);
                 out.boxes.push(plan.map(|v| v as f32));
                 out.ceilings.push(ceiling.map(|v| v as f32));
                 out.edges.extend(s.edges.iter().map(|e| e.map(|v| v as f32)));
@@ -107,6 +143,16 @@ impl Indoors {
             }
             inside
         })
+    }
+
+    /// Whether `room` is indoors here, with a ceiling over it.
+    pub fn has(&self, room: ArchId) -> bool {
+        self.room_of.contains(&room)
+    }
+
+    /// The room of space `index` (the index `room_at` in lit.wgsl returns), or `None`.
+    pub fn room_of(&self, index: usize) -> Option<ArchId> {
+        self.room_of.get(index).copied()
     }
 
     /// The `RoomsU` block: how many spaces, then the arrays of spaces, boxes, ceilings and edges.

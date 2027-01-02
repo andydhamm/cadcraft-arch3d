@@ -109,12 +109,16 @@ impl LabelBlock {
     }
 }
 
-/// The place under the last of `placed` that `block` lies over, when none of its places is free.
-fn under_last(block: &LabelBlock, placed: &[LabelBlock]) -> Vec2 {
-    match placed.iter().rev().find(|p| p.overlaps(block)) {
-        Some(last) => Vec2::new(block.anchor.x, last.anchor.y - last.box_h / 2.0 - block.box_h / 2.0 - 0.01),
-        None => block.anchor,
+/// The place under the blocks that `block` lies over, when none of its places is free: under the last of them, and
+/// on down while another is there. Every step goes below one block for good, so it ends.
+fn under_all(block: &LabelBlock, placed: &[LabelBlock]) -> Vec2 {
+    let mut at = block.anchor;
+    for _ in 0..placed.len() {
+        let here = block.at(at);
+        let Some(last) = placed.iter().rev().find(|p| p.overlaps(&here)) else { break };
+        at.y = last.anchor.y - last.box_h / 2.0 - block.box_h / 2.0 - 0.01;
     }
+    at
 }
 
 /// The room's bounding rectangle aligned with its longest edge as `"w x d"` (w along that
@@ -251,7 +255,7 @@ pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, o
         let mut block = block;
         if placed.iter().any(|p| p.overlaps(&block)) {
             let free = block.places().into_iter().find(|at| !placed.iter().any(|p| p.overlaps(&block.at(*at))));
-            block.anchor = free.unwrap_or_else(|| under_last(&block, &placed));
+            block.anchor = free.unwrap_or_else(|| under_all(&block, &placed));
         }
 
         // Emit labels, top line first, the whole block moving with its anchor.
@@ -336,6 +340,21 @@ mod tests {
     #[test]
     fn room_labels_name_only_matches_todays_render() {
         assert_name_only_matches_todays_render();
+    }
+
+    /// Three small rooms in one place: the third goes below both of the others, not from the first onto the second.
+    #[test]
+    fn a_block_without_a_free_place_goes_below_all() {
+        let mut m = ArchModel::default();
+        for _ in 0..3 {
+            m.push_room(Room { polygon: rect(0.0, 0.0, 0.5, 0.5), name: "Hall".into(), ..Room::default() });
+        }
+        let labels = run(&m, show(true, true, true, false));
+        let spans: Vec<[f64; 2]> = labels.chunks(3).map(|b| [b[2].at.y - b[2].height / 2.0, b[0].at.y + b[0].height / 2.0]).collect();
+        assert_eq!(spans.len(), 3);
+        for (i, a) in spans.iter().enumerate() {
+            assert!(spans[..i].iter().all(|b| a[0] > b[1] || b[0] > a[1]), "{spans:?}");
+        }
     }
 
     #[test]
