@@ -2093,6 +2093,7 @@ impl CadApp {
     fn draw(&mut self, ui: &mut egui::Ui) {
         let t0 = now_ms();
         if ui.ctx().current_pass_index() == 0 {
+            edit_bar::take_keys(self, ui.ctx());
             self.esc_owned = self.had_keyboard || cmdline::esc_owned(self, ui.ctx());
             opening::read_escape(self, ui.ctx());
         }

@@ -2228,6 +2228,12 @@
 	Look from the left (west)	Вигляд зліва (із заходу)
 	Look from the right (east)	Вигляд справа (зі сходу)
 	Edit Roof	Редагувати дах
+	Only an outside elevation or a section shows the frame	Каркас показують лише зовнішній фасад або розріз
+	Slope {plane} over {wall}	Схил {plane} над {wall}
+	Slope {plane}	Схил {plane}
+	This slope is curved: change it in Properties	Цей схил вигнутий: змініть його у властивостях
+	The width of the dormer or skylight	Ширина мансардного вікна або світлового люка
+	Opening	Проріз
 	Pitch	Похил
 	Slope	Схил
 	Dormer Here	Мансардне вікно тут
@@ -2239,7 +2245,6 @@
 	The roof no longer follows its walls	Дах більше не слідує за стінами
 	Put a dormer in the roof's slope at the clicked point	Помістити мансардне вікно на схилі даху у вказаній точці
 	Put a skylight in the roof's slope at the clicked point	Помістити люк на схилі даху у вказаній точці
-	The width of the dormer	Ширина мансардного вікна
 	Show the frame of the house in this view	Показати каркас будинку в цьому вигляді
 	Place this view or camera on a sheet of the drawing	Розмістити цей вигляд або камеру на аркуші креслення
 	Zoom the plan to what this view has drawn	Масштабувати план до того, що намальовано в цьому вигляді

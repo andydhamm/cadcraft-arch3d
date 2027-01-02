@@ -70,15 +70,14 @@ impl<'a> Subject<'a> {
         Some(&self.app.session.doc().ok()?.arch)
     }
 
-    /// The subject of the 3D pane: the selection when there is one, and otherwise the camera the
-    /// pane has loaded, of which the drawing has its own name.
+    /// The subject of the 3D pane: the selection when there is one, and otherwise the saved camera the
+    /// pane has loaded, with its name as the id.
     pub fn in_view3d(app: &'a CadApp) -> Option<Self> {
         if !app.session.selection().is_empty() {
             return Self::of(app);
         }
         let model = &app.session.doc().ok()?.arch;
-        let camera = model.active_camera.clone()?;
-        let name = camera.to_string();
+        let name = model.active_camera.clone()?;
         model.camera_by_name(&name)?;
         Some(Self { app, kind: "camera", ids: vec![name], handles: Vec::new() })
     }
@@ -270,13 +269,25 @@ pub(crate) fn press(app: &mut CadApp, does: &Does) {
             app.session.echo(command.to_string());
             app.start(command);
         }
-        Does::Run { command, params, .. } | Does::Here { command, params, .. } => {
-            let (command, params) = (*command, params.clone());
-            app.session.echo(format!("{command} {params}"));
-            if app.run(&command, params.clone()).is_err() && matches!(does, Does::Here { .. }) {
-                app.start(&command);
+        Does::Here { command, params, .. } => {
+            let Some(at) = app.edit_bar.place() else {
+                app.session.echo(command.to_string());
+                app.start(command);
+                return;
+            };
+            let mut params = params.clone();
+            if let Some(map) = params.as_object_mut() {
+                map.insert("at".to_string(), json!(at));
             }
-            if deletes(&command) {
+            app.session.echo(format!("{command} {params}"));
+            if app.run(command, params).is_err() {
+                app.start(command);
+            }
+        }
+        Does::Run { command, params, .. } => {
+            app.session.echo(format!("{command} {params}"));
+            let _ = app.run(command, params.clone());
+            if deletes(command) {
                 app.session.set_selection(Vec::new());
             }
         }
@@ -286,14 +297,6 @@ pub(crate) fn press(app: &mut CadApp, does: &Does) {
 /// Whether `id` names a command of the engine or of the app itself.
 pub(crate) fn known(command: &str) -> bool {
     find_command(command).is_some() || UI_COMMANDS.iter().any(|(id, ..)| *id == command)
-}
-
-/// The rows the bar of `pane` draws: [`rows_for`], and for the 3D pane the rows of the camera it
-/// has loaded when nothing is selected.
-pub(crate) fn rows_in_pane(app: &CadApp, pane: &str) -> Vec<super::edit_bar::Row> {
-    let _ = app;
-    let _ = pane;
-    Vec::new()
 }
 
 #[cfg(test)]

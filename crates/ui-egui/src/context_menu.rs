@@ -180,9 +180,7 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
     // A row that asks for a value opens its field in the pane the menu was opened from.
     if let Does::Ask { value, .. } = &does {
         let pane = app.edit_bar.take_menu_pane().unwrap_or("canvas");
-        let rows = crate::edit_bar::rows_for_app(app);
-        let id = rows.iter().find(|row| row.id == id).map(|row| row.id.clone()).unwrap_or_else(|| id.to_string());
-        app.edit_bar.open_action_ask(pane, &id, value);
+        app.edit_bar.open_action_ask(pane, rest, value);
         return;
     }
     edit_actions::press(app, &does);
@@ -889,7 +887,8 @@ mod arch_tests {
         app.edit_bar.set_ask_text("2, 0");
         let rows = crate::edit_bar::rows_for_app(&app);
         crate::edit_bar::submit(rows.as_slice(), &mut app, "canvas");
-        assert_eq!(app.session.last_command.as_deref(), Some("move"), "move runs with the answer");
+        assert!(app.session.log.iter().any(|line| line.starts_with("move {")), "move runs with the answer");
+        assert!(app.session.current_prompt().is_none(), "and its tool is not started after that");
     }
 
     /// The earlier test name, kept with its new assertions: Rotate starts its tool, while Move asks
@@ -915,7 +914,8 @@ mod arch_tests {
         app.edit_bar.set_ask_text("2, 0");
         let rows = crate::edit_bar::rows_for_app(&app);
         crate::edit_bar::submit(rows.as_slice(), &mut app, "canvas");
-        assert_eq!(app.session.last_command.as_deref(), Some("move"), "move runs with the answer");
+        assert!(app.session.log.iter().any(|line| line.starts_with("move {")), "move runs with the answer");
+        assert!(app.session.current_prompt().is_none(), "and its tool is not started after that");
     }
 
     #[test]
