@@ -442,6 +442,39 @@ mod tests {
         assert!(label.ends_with('0'), "the view is named {label}");
     }
 
+    /// Opening a view zooms the plan to what it has drawn: the window is the drawing's corners grown
+    /// by 5 % of the longer side, so the plan's centre lies inside them.
+    #[test]
+    fn opening_a_view_zooms_to_what_it_has_drawn() {
+        let mut app = roofed();
+        app.session.execute("roomdetect", &json!({})).expect("a room");
+        let view = app.session.execute("elevation", &json!({ "room": "r0", "side": "south" })).expect("a view");
+        let label = view["views"][0].as_str().unwrap_or("v0").to_string();
+
+        app.session.set_selection(vec![cadcraft_doc::arch::view_handle(cadcraft_doc::ArchId(0))]);
+        let subject = Subject::of(&app).expect("a view is selected");
+        let (_, opened) = view_of(&subject).expect("the view is found");
+        let drawn = view_corners(&opened).expect("the view has something drawn");
+        let (min, max) = drawn;
+        let centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
+        let grown = (max[0] - min[0]).max(max[1] - min[1]) * ZOOM_MARGIN;
+        assert!(grown > 0.0, "the window is grown by a little: {grown}");
+        assert!(min[0] < centre[0] && centre[0] < max[0] && min[1] < centre[1] && centre[1] < max[1], "the centre lies inside: {drawn:?}");
+
+        let does = super::super::actions(&subject).into_iter().find(|(action, _)| action.id == "view.open").expect("Open").1;
+        let Does::Run { command, params, .. } = does else { panic!("Open runs zoom.window") };
+        assert_eq!(command, "zoom.window");
+        let (p1, p2) = (params["p1"].as_array().cloned(), params["p2"].as_array().cloned());
+        let (Some(p1), Some(p2)) = (p1, p2) else { panic!("the window has two corners: {params}") };
+        assert!(
+            (p1[0].as_f64().unwrap_or(0.0) - min[0]).abs() < 1e-9 && (p2[0].as_f64().unwrap_or(0.0) - max[0]).abs() < 1e-9,
+            "the corners are the drawing's, grown: {params}"
+        );
+        let (command, params) = (command, params.clone());
+        app.run(command, params).expect("the plan is zoomed to the view");
+        assert!(label.ends_with('0'), "the view is named {label}");
+    }
+
     /// The loaded camera has its buttons in the 3D pane and nowhere else.
     #[test]
     fn a_loaded_camera_has_its_buttons_in_the_3d_pane_only() {
