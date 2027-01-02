@@ -38,6 +38,7 @@ pub mod denoiser;
 pub(crate) mod dim_inspect;
 pub mod dimdrive;
 pub mod dormer;
+pub mod each;
 pub mod electrical;
 pub(crate) mod electrical_inspect;
 pub mod electrical_view;
@@ -227,6 +228,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(terrain_modify::specs());
     v.extend(terrain_query::specs());
     v.extend(plant::specs());
+    v.extend(each::specs());
     v.extend(defaults::specs());
     v.extend(opening_corner::specs());
     v.extend(opening_join::specs());

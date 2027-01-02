@@ -1397,20 +1397,100 @@ in a test, a render, an export and Render This Picture build and draw the comple
   `settle::Beside` and nowhere else; `Offscreen::probe_grids` still solves at once for stills, exports and sheets. A
   `Kind::Grids` job starts only when `Offscreen::settle` returns a whole scene (so the scene is whole, the light meter's
   `Kind::Field` has landed, and the sky is there) and `lighting.look.bounce_light` is on; the pane turns that off for
-  styles for which `Style::takes_grids` is false, so no job is begun for them. The job is keyed by
-  (`probes::scene_key`, `probes::light_key`); a new key stops the old job at once (its generation is bumped, and stale
-  parcels are dropped on arrival), and an edit in the middle therefore never shows a solve of the old scene. The solver
-  is split into owned pieces (`GridJob` holds an `Arc<Scene3d>`, an `Arc<Lighting>` and its own field, materials and
-  grids; no borrowed scene crosses a frame). The smallest step is one probe's trace; a pass is worked out one room at a
-  time and a `Parcel::GridPass(room, pass, grid)` is sent per room and pass, then `Parcel::GridsDone(key)`. A pass is
-  shown for a room only when every room joined to it (a trace of one hits a surface of the other) has that pass, so no
-  room flashes a pass behind its neighbour. Passes run to the same settled-or-maximum count as `solve_grids`, so the
-  finished grids are the same numbers to the bit, whatever the steps. Without threads a frame does at most
-  `FrameShare::seconds` (12 ms) of it, one probe at a time. A frame before the grids are there shows today's light and
-  is not whole (`lacks_details` counts grids in flight for the styles that take them); when a component is published the
-  picture's key changes (`details` counts publications), so the frame is drawn again. The exposure meter still reads no
-  grids until `GridsDone`, then moves once. A failed or panicked grids thread is refused like any other kind: the view
-  keeps the flat light and says so once (`take_notice`).
+  styles for which `Style::takes_grids` is false, so no job is begun for them. The job works group by group
+  (the next bullet): each group is keyed by `probes::group_key` before any trace, and a new set of group keys stops
+  the old job at once (its generation is bumped, and stale parcels are dropped on arrival), so an edit in the middle
+  never shows a solve of the old scene. The solver is split into owned pieces (`GridJob` holds an `Arc<Scene3d>`, an
+  `Arc<Lighting>` and its own field, materials and grids; no borrowed scene crosses a frame). The smallest step is
+  one probe's trace; a pass is worked out one room at a time and a `Parcel::GridPass(group key, room, pass, grid)` is
+  sent per room and pass, then `Parcel::GridsDone(group key)`. A pass is shown for a group only when every room of
+  the group has that pass, so no room flashes a pass behind its neighbour. Passes run to the same settled-or-maximum
+  count as `solve_grids`, so the finished grids are the same numbers to the bit, whatever the steps. Without threads
+  a frame does at most `FrameShare::seconds` (12 ms) of it, one probe at a time. A frame before the grids are there
+  shows the flat light and is not whole (`lacks_details` counts grids in flight for the styles that take them); when a
+  group is published the picture's key changes (`details` counts publications), so the frame is drawn again. The
+  exposure meter still reads no grids until every group is done, then moves once. A failed or panicked grids thread
+  is refused like any other kind: the view keeps the flat light and says so once (`take_notice`).
+- **Groups of rooms (phase 41, C4).** A *group* is all rooms joined by openings, closed doors and inner windows
+  included, and by stairs and floor holes. It is worked out from the drawing before any ray is cast, never from what
+  probes see: two rooms are joined when there is a way through the wall between them: where an edge
+  of the one outline faces an edge of the other (up to 0.8 m apart), some place at a height both have is hidden by no
+  triangle of a wall. The corners of the wall's triangles say where a hole begins and ends, so it is found wherever it
+  is and not only where a sample falls (`probes::uncovered`, holes of 10 cm and more); what stands in it (a leaf, glass,
+  nothing) does not matter. Two storeys are joined by the same rule seen from above, by a hole in the floors and ceilings
+  between them, not by lying on each other. An exit whose rectangle touches both rooms and a stair's box join too. What a probe trace joins
+  may only ever join rooms of one group; a test asserts that on houses built for it, and a trace that joined rooms of
+  two groups would be a fault in the rule above, not a reason to widen the group after the fact. A group is first
+  cut out of the scene (`probes::group_scene`), then hashed, then solved on exactly that cut and nothing else, so
+  the key holds everything the solve reads by construction. The cut is triangle by triangle: a triangle that lies
+  wholly in the volume of a room of another group (its outline grown by 2 cm, floor to ceiling) and not wholly in
+  this group's is left out; the far face of a shared wall goes with it, so painting the far side changes nothing
+  here. What stands outdoors stays, and lamps stay when they stand in this group's rooms or outdoors; the exits
+  are this group's. A group with no exit, and with walls (or solid doors in them) round every room and a ceiling
+  over it without a gap, is closed: it keeps only what comes into the box of its own rooms (a wall that runs past them
+  too, though none of its corners is there), and is solved with no sun and no sky. What is not surely closed is not.
+  Hence another hour touches only groups that are not closed, and a lamp only its own group. The key (`probes::group_key`) hashes exactly that cut: the rooms' outlines and heights,
+  each mesh's triangles in order with its material as the solver reads it, the lamps, the exits, and, when the
+  group is not closed, the sun and sky. The meshes of the cut are sorted by their content hash before the trees
+  are made, so the solve sees no order either. Consequence: what stands outdoors starts every group with an
+  exit, so a tree moved anywhere re-solves every exit group; what lies inside another room does not, and through
+  a neighbour's window the bounced light shows no furniture of the neighbour's room. On the two-house scene
+  (houses 20 m apart, windows to the south) the group solves are bit-for-bit the whole-scene solve, 0.0% error.
+  `probes::solve_grids` and the window's `GridJob` solve one group at a time through the
+  same `Solver` build with that group's rooms, so a still and the window have the same numbers to the bit. Done groups
+  are kept in a stock keyed by the group key (`settle::GridStock`, at most 32 MiB, least recently used out first):
+  an edit re-solves only the groups whose key changed, and undo takes the grids of before from the stock with no room
+  worked out. A frame shows kept groups from the first frame; a group being solved shows its passes as they come
+  under a fixed exposure, and under a metered exposure the frame keeps the previous done grids until every group is
+  done, as before. `Offscreen::rooms_worked_out` counts the rooms of groups actually solved, not those taken from
+  the stock, and is what the tests read.
+- **Every kind of card, and the browser (phase 41, C5).** Surveyed before any change (what is there, where it
+  breaks, what C5 changes): the probe texture is made by `probes::pack_probe_texture`, always 1024 texels wide and
+  as tall as the grids need (2 header rows plus six texels a probe), packed into an `Rgba32Float` texture by
+  `lit::upload_probe_texture`, bound at binding 7 of the lit pipelines' group 2 (`lit::bind_group_layout`), read
+  only with `textureLoad` from `shaders/probe_grid.wgsl`. It was uploaded unconditionally in
+  `lit_frame::make_lit_frame` (cached by grid key, scene key, clip box and version) and in
+  `final_render::advance`, with no size check and no fault scope of its own: a texture taller than the device's
+  `max_texture_dimension_2d` (2048 under the downlevel WebGL2 limits every device is requested with,
+  `adapter::request_device`) was asked for anyway, and a card fault while writing it fell through
+  `lit_frame_with_probes`' whole-frame `Watch` into `Offscreen::refuse`, which drops the whole scene. The
+  sample type its layout asks for is already `Float { filterable: false }`, so `textureLoad` is the only read
+  and a 1×1 stand-in with a grid count of 0 takes the shader's no-grid way. Sampled textures per fragment
+  stage in the lit pipeline: group 2 has four (sun map, fixture atlas, sky, probe texture), group 3 has three
+  material arrays — seven, within the downlevel limit of 16. When the texture is refused (too tall for the
+  device, a fault while writing it, or the test hook), the frame is drawn with `bounce` off and no sun map
+  built for the grids, so it is the picture without bounced light to the pixel, the exposure meter reads no
+  grids, and beside the window the grids jobs are refused for the drawing (`Kind::Grids`) so nothing more is
+  worked out that nobody can show. The refusal is remembered for the drawing (`forget_scene` starts the next
+  one over) and said once, through `take_notice`, in the window's language. `render`'s reply says
+  `bounceLight: "fallback"` where it would otherwise say `"done"`. The groups job, the grids job and the
+  traces already step within a frame where there are no threads (`Beside::work`, `GroupsJob::step`,
+  `GridJob::step`, `parallel` returning in order); `GroupsJob::step` paced its mesh hashing with
+  `std::time::Instant`, which traps on `wasm32-unknown-unknown`, and `Refusal`'s pauses did the same — both
+  now use `web_time::Instant`.
+- **The kitchen by day, measured (phase 41, C6).** `tests/acceptance/phase-41/25` renders the
+  kitchen sample by day, lamps off, fixed EV100 13.0, tone map none, 320 × 200: eight patches
+  named from the room (west wall between the windows, north wall above the right cabinets,
+  island front, base cabinet front, floor tiles, ceiling, island counter top, east wall far
+  from the windows) against the path tracer at 128 samples (three seeds, noise 0.25–1.5 %).
+  Seven are within 25 % and nearer than the flat light at each. The island front is held
+  at its measured −31.3 % (off: +187.9 %): the probe light at its face agrees with the path
+  tracer to +3.6 % at three heights (`illuminance` method probes against method path at
+  4096 samples), and the raster front is uniformly about 0.62× the path value across the whole
+  face, so the remaining error is the raster's surface term on a near-black front (path mean
+  0.017 in display-linear units), not light the grids missed; no factor was turned and no patch
+  moved. The catalog was not on this machine (444 commands refused for missing
+  `arch3d-samples:` items, so props are absent and those materials draw with the default); both
+  renderers loaded the same file in one run. `render` now reports `seconds` (wall time of the
+  still; a path still keeps its trace's own), and `26` measures 100 warm frames per house with
+  the switch on and off (software renderer, llvmpipe: kitchen median 1065/1046 ms, craftsman
+  1703/1673 ms, quotients 1.019 and 1.018 — reported, not failed; the owner measures on the
+  reference card) and the grid solve (kitchen 0.19 s, 209 probes, 196 204 rays; craftsman
+  0.96 s, 324 probes, 341 408 rays; 8 threads). Render Look's tool gained a **Bounce light**
+  keyword (on/off, as Sky and Cutaway have), so the switch can be put on and off from the
+  window; `27` and `settle_tests::the_switch_toggled_while_the_grids_are_on_their_way` cover
+  night with all lamps on, a house without rooms, an unclosed room, and the switch turned while
+  the grids are still on their way.
 - **Every wait ends.** All that is still to come to the card is held by one value (`settle::Beside`); another drawing, a failed
   thread and a lost card put an empty one in its place. What a frame lacks is asked for the style it is drawn in
   (`lacks_details`), never remembered from another. An edit takes back the orders nobody has begun (`SceneCache::take_back`). A
