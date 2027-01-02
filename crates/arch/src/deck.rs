@@ -263,7 +263,8 @@ pub fn frame(model: &ArchModel, room: &Room, grade: &dyn Fn(Vec2) -> f64) -> Opt
         let d = (e.b - e.a).normalized();
         (e.a, d, d.perp())
     };
-    if !d.is_finite() || d.len() < 0.5 {
+    // A zero direction cannot be laid out; every longer deck is usable, even a small one over MIN_AREA.
+    if !d.is_finite() || d.len() <= 1e-9 {
         return None;
     }
     let from_sr = |s: f64, r: f64| a + d * s + j * r;
@@ -598,6 +599,22 @@ mod tests {
         assert!(super::chords(&sq, 0.0).is_empty());
     }
 
+    /// A ring on one line holds no area, so no chord is cut on it; a line past every point, an empty
+    /// ring and a single point cut nothing at all, however the caller asks.
+    #[test]
+    fn chords_are_empty_for_a_degenerate_ring_and_a_line_that_misses() {
+        let line = [(0.0, 0.0), (4.0, 0.0), (8.0, 0.0)];
+        // Through the ring's own vertices: even-odd leaves no interval.
+        assert!(super::chords(&line, 0.0).is_empty());
+        assert!(super::chords(&line, 2.0).is_empty());
+        assert!(super::chords(&line, -1.0).is_empty());
+        // A square, a line beside it, an empty ring and a lone point.
+        let sq = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        assert!(super::chords(&sq, -1.0).is_empty());
+        assert!(super::chords(&[], 0.0).is_empty());
+        assert!(super::chords(&[(1.0, 1.0)], 1.0).is_empty());
+    }
+
     #[test]
     fn deck_edges_no_walls_nearby() {
         let m = house();
@@ -630,5 +647,38 @@ mod tests {
             ..Room::default()
         };
         assert!(frame(&m, &Room { room_type: RoomType::Deck, ..small }, &|_| 0.0).is_none());
+    }
+
+    /// A deck just over the area minimum still gets a frame: the spec's gate is area, not edge length.
+    #[test]
+    fn small_deck_over_the_area_min_is_framed() {
+        let m = house();
+        let room = Room {
+            polygon: vec![Vec2::new(20.0, 20.0), Vec2::new(20.4, 20.0), Vec2::new(20.4, 20.4), Vec2::new(20.0, 20.4)],
+            deck_height: Some(0.9),
+            ..Room::default()
+        };
+        let f = deck_with(&m, room);
+        assert!(f.joists.is_empty());
+        assert_eq!(f.rims.len(), 4);
+        assert_eq!(f.beams.len(), 1);
+        assert_eq!(f.posts.len(), 1);
+        assert!(near(f.beams[0].bottom, 0.456) && near(f.beams[0].top, 0.691));
+        assert!(near(f.posts[0].top, 0.456));
+        assert!(near(f.board_dir.x, 1.0) && near(f.board_dir.y, 0.0));
+    }
+
+    /// An infinite board direction is not finite, so the frame falls back to its own axes; a finite
+    /// turn of 720 degrees is the same direction as 0.
+    #[test]
+    fn board_direction_falls_back_for_infinite_and_normalises_full_turns() {
+        let m = house();
+        let base = deck_with(&m, north_deck());
+        let turned = deck_with(&m, Room { deck_boards: Some(720.0), ..north_deck() });
+        assert!(near(turned.board_dir.x, 1.0) && near(turned.board_dir.y, 0.0));
+        let infinite = deck_with(&m, Room { deck_boards: Some(f64::INFINITY), ..north_deck() });
+        assert!(infinite.board_dir.is_finite());
+        assert!((infinite.board_dir.len() - 1.0).abs() < 1e-9);
+        assert_eq!(infinite.board_dir, base.board_dir);
     }
 }
