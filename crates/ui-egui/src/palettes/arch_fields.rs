@@ -684,15 +684,21 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     Some((cmd, json!({ "id": obj.id, param: value })))
 }
 
+/// A Properties row whose label is the accessible name of its control, so a screen reader finds the
+/// control by the label. Both the rows of one object and the merged rows of several are drawn
+/// through it, so a label names its field wherever it is.
+pub(super) fn named_row(ui: &mut egui::Ui, label: &'static str, add: impl FnOnce(&mut egui::Ui)) {
+    // The row's label names its control for screen readers.
+    ui.name_inputs(crate::i18n::t(label).to_string(), |ui| prop_row(ui, label, add));
+}
+
 /// Draws `obj`'s rows; returns the command call an edit made.
 pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64, bad: &mut Option<String>) -> Option<(&'static str, Value)> {
     let mut call = None;
     for f in &obj.fields {
         let shown = display(f, lunits, luprec);
         let label = f.label;
-        // The row's label names its control for screen readers.
-        ui.name_inputs(crate::i18n::t(label).to_string(), |ui| {
-            prop_row(ui, label, |ui| {
+        named_row(ui, label, |ui| {
                 let id = ui.scope_id().with(("arch", &obj.id, f.key));
                 if f.command.is_none() {
                     read_only(ui, &shown);

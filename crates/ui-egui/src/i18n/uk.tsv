@@ -2411,6 +2411,8 @@
 	Delete Camera	Видалити камеру
 	List Cameras	Список камер
 	Edit Room	Редагувати кімнату
+	{n} x {title}	{n} × {title}
+	{n} objects of different kinds	{n} об'єктів різних типів
 	Edit Roof Plane	Редагувати площину даху
 	Raster images (PNG, JPEG, BMP, TIFF)	Растрові зображення (PNG, JPEG, BMP, TIFF)
 	Check for Updates	Перевірити оновлення

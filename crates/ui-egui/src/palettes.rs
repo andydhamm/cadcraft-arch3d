@@ -13,6 +13,8 @@ use crate::theme::Tokens;
 mod arch_fields;
 #[cfg(test)]
 mod arch_fields_tests;
+/// The Properties rows of two or more architectural objects at once.
+mod arch_several;
 /// Rows for schedules and plan views in the Properties palette.
 mod arch_views;
 /// The Architecture tab.
@@ -1689,7 +1691,8 @@ fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui, sel: &[cadcraft_engin
         // Several: only what every one of them has in common, the Status row.
         if let [only] = sel[..] {
             arch_fields::section(ui, app, only, lu, lp);
-        } else if let Some(targets) = status_fields::targets(&d.arch, sel)
+        } else if !arch_several::section(ui, app, sel, lu, lp)
+            && let Some(targets) = status_fields::targets(&d.arch, sel)
             && let Some((cmd, params)) = status_fields::draw_many(ui, &d.arch, &targets)
             && let Err(e) = app.run(cmd, params)
         {

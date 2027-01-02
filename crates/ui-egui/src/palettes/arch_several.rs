@@ -234,23 +234,31 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, sel: &[Handle], lunit
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::Services;
+    use cadcraft_doc::arch::{arch_handle, opening_handle};
     use cadcraft_engine::Session;
 
-    fn select(app: &mut CadApp, handles: &[String]) {
-        app.run("select", json!({ "handles": handles })).expect("the selection");
+    /// The handle of the arch object `id` names (`w0`, `o1`, ...), as a selection carries it.
+    fn handle_of(id: &str) -> Handle {
+        let n = id.trim_start_matches(['w', 'o', 'r']).parse::<u32>().unwrap_or_default();
+        if id.starts_with('o') {
+            opening_handle(cadcraft_doc::ArchId(n))
+        } else {
+            arch_handle(cadcraft_doc::ArchId(n))
+        }
     }
 
-    /// The selected handles, as the palette takes them.
-    fn handles(app: &CadApp, ids: &[&str]) -> Vec<String> {
-        ids.iter()
-            .map(|id| {
-                cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(u32::from_str_radix(id.trim_start_matches(['w', 'o', 'r']).unwrap())))
-                    .hex()
-            })
-            .collect()
+    /// The handles of `ids`, in the order they are named.
+    fn handles(ids: &[&str]) -> Vec<Handle> {
+        ids.iter().map(|id| handle_of(id)).collect()
+    }
+
+    fn select(app: &mut CadApp, sel: &[Handle]) {
+        let hex: Vec<String> = sel.iter().map(Handle::hex).collect();
+        app.run("select", json!({ "handles": hex })).expect("the selection");
     }
 
     /// Three walls of unlike heights: the merged Height row reads `*VARIES*`, and typing that back
@@ -261,7 +269,7 @@ mod tests {
         for (n, height) in [(0.0, 2.4), (10.0, 2.6), (20.0, 2.8)] {
             app.run("wall", json!({ "points": [[n, 0.0], [n + 4.0, 0.0]], "height": height })).expect("a wall");
         }
-        let sel = handles(&app, &["w0", "w1", "w2"]);
+        let sel = handles(&["w0", "w1", "w2"]);
         select(&mut app, &sel);
         let doc = app.session.doc().expect("a drawing").clone();
         let Some(Several::One(one)) = describe(&doc.arch, &sel) else { panic!("three walls are one kind") };
@@ -278,16 +286,15 @@ mod tests {
     /// A height typed for three doors is one `arch.each` call, one undo step, over all of them.
     #[test]
     fn a_height_typed_for_three_doors_is_one_undo() {
-        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        let mut app = CadApp::new(Session::new(), Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).expect("a wall");
-        let mut doors = Vec::new();
         for offset in [1.0, 3.0, 5.0] {
             app.run("door", json!({ "wall": "w0", "offset": offset, "width": 0.9, "height": 2.1, "style": "hinged" })).expect("a door");
-            doors.push(app.session.doc().expect("a drawing").arch.openings.last().expect("the door").id.hex());
         }
-        select(&mut app, &doors);
+        let ids: Vec<Handle> = app.session.doc().expect("a drawing").arch.openings.iter().map(|o| opening_handle(o.id)).collect();
+        select(&mut app, &ids);
         let doc = app.session.doc().expect("a drawing").clone();
-        let Some(Several::One(one)) = describe(&doc.arch, &sel_of(&doc, &doors)) else { panic!("three doors are one kind") };
+        let Some(Several::One(one)) = describe(&doc.arch, &ids) else { panic!("three doors are one kind") };
         let row = one.rows.iter().find(|r| r.field.key == "height").expect("a Height row");
         let mut bad = None;
         let (command, params) = typed_call(&one.first, row, &one.ids, "2.2", "2.1000", &mut bad).expect("the edit");
@@ -306,11 +313,11 @@ mod tests {
     /// inside one does not, so the merged rows are only those all three walls have.
     #[test]
     fn rows_only_some_have_are_left_out() {
-        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        let mut app = CadApp::new(Session::new(), Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]], "exterior": true })).expect("an outside wall");
         app.run("wall", json!({ "points": [[0.0, 5.0], [10.0, 5.0]], "exterior": false })).expect("an inside wall");
         app.run("wall", json!({ "points": [[0.0, 9.0], [10.0, 9.0]], "exterior": false })).expect("an inside wall");
-        let sel = handles(&app, &["w0", "w1", "w2"]);
+        let sel = handles(&["w0", "w1", "w2"]);
         select(&mut app, &sel);
         let doc = app.session.doc().expect("a drawing").clone();
         let Some(Several::One(one)) = describe(&doc.arch, &sel) else { panic!("three walls are one kind") };
@@ -324,13 +331,11 @@ mod tests {
     /// A wall and a door have no kind in common: the palette says so and offers nothing to edit.
     #[test]
     fn a_wall_and_a_door_have_nothing_in_common() {
-        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        let mut app = CadApp::new(Session::new(), Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).expect("a wall");
         app.run("door", json!({ "wall": "w0", "offset": 3.0, "width": 0.9, "height": 2.1, "style": "hinged" })).expect("a door");
-        let door = cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0));
-        let sel = vec![cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(0)), door];
+        let sel = vec![arch_handle(cadcraft_doc::ArchId(0)), opening_handle(cadcraft_doc::ArchId(0))];
         let doc = app.session.doc().expect("a drawing").clone();
         assert!(matches!(describe(&doc.arch, &sel), Some(Several::Unlike)), "unlike kinds");
     }
 }
-//! (rewritten below)

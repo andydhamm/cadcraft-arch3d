@@ -2054,6 +2054,8 @@ menu	View	视图
 	Delete Light Set	删除灯组
 	List Light Sets	列出灯组
 	Edit Room	编辑房间
+	{n} x {title}	{n} × {title}
+	{n} objects of different kinds	{n} 个不同类型的对象
 	Edit Roof Plane	编辑屋顶面
 	Command Line Width	命令行宽度
 	Raster images (PNG, JPEG, BMP, TIFF)	光栅图像 (PNG, JPEG, BMP, TIFF)
