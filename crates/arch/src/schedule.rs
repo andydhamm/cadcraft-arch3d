@@ -3259,7 +3259,7 @@ mod tests {
         // A house with a roof that generates trusses.
         // We need a model that `HouseFrame::make` will produce trusses for.
         // Typically a gable roof with a span that fits a truss kind (e.g. fink for 7m).
-        use cadcraft_doc::arch::{FrameSettings, Roof, RoofKind, Wall};
+        use cadcraft_doc::arch::{FrameSettings, Roof, Wall};
         use cadcraft_geom::Vec2;
 
         let mut model = ArchModel::default();
@@ -3282,15 +3282,10 @@ mod tests {
         // A gable roof along the 7m span
         let roof = Roof {
             id: ArchId(0),
-            kind: RoofKind::Gable,
             level: 0,
             // Pitch 6/12
-            pitch: 6.0,
-            // Ridge along the long axis (7m) or short?
-            // Usually gable ridge runs along the length.
-            // If walls are at y=0 and y=6, ridge at y=3. Span is 6m.
-            // If walls are at x=0 and x=7, ridge at x=3.5. Span is 7m.
-            // Let's assume the roof generator picks the span.
+            pitch_rise: 6.0,
+            pitch_run: 12.0,
             ..Roof::default()
         };
         model.roofs.push(roof);
@@ -3301,10 +3296,10 @@ mod tests {
             ..Schedule::default()
         };
 
-        let rows = rows(&model, &schedule);
+        let table_rows = rows(&model, &schedule);
 
         // Find the truss row
-        let truss_rows: Vec<_> = rows.iter().filter(|r| r.cells[0] == "truss").collect();
+        let truss_rows: Vec<_> = table_rows.iter().filter(|r| r.cells[0] == "truss").collect();
 
         // If the model setup doesn't produce trusses (e.g. span too large/small or config issues),
         // this test might fail. However, assuming standard behavior for a 6-7m span with 6/12 pitch:
@@ -3312,7 +3307,7 @@ mod tests {
             // If no trusses are generated, we can't test "one line for equal trusses".
             // But we should assert that we expected some.
             // For now, let's just check if there are any framing rows at all.
-            assert!(!rows.is_empty(), "No framing rows generated");
+            assert!(!table_rows.is_empty(), "No framing rows generated");
             // If this fails, the test setup needs adjustment to guarantee trusses.
             // Given the constraints, I'll assume the roof generation works as expected for a simple gable.
         } else {
@@ -3330,7 +3325,7 @@ mod tests {
 
     #[test]
     fn it_goes_when_the_trusses_go() {
-        use cadcraft_doc::arch::{FrameSettings, Roof, RoofKind, Wall};
+        use cadcraft_doc::arch::{FrameSettings, Roof, Wall};
         use cadcraft_geom::Vec2;
 
         let mut model = ArchModel::default();
@@ -3346,14 +3341,14 @@ mod tests {
 
         model.frame = Some(FrameSettings { enabled: true, ..FrameSettings::default() });
 
-        let roof = Roof { id: ArchId(0), kind: RoofKind::Gable, level: 0, pitch: 6.0, ..Roof::default() };
+        let roof = Roof { id: ArchId(0), level: 0, pitch_rise: 6.0, pitch_run: 12.0, ..Roof::default() };
         model.roofs.push(roof);
 
         let schedule = Schedule { kind: ScheduleKind::Framing, columns: vec!["role".into(), "count".into()], ..Schedule::default() };
 
         // Check trusses exist
-        let rows = rows(&model, &schedule);
-        let has_trusses = rows.iter().any(|r| r.cells[0] == "truss");
+        let table_rows = rows(&model, &schedule);
+        let has_trusses = table_rows.iter().any(|r| r.cells[0] == "truss");
 
         // If the setup doesn't generate trusses, we can't test them going away.
         // But assuming it does:
@@ -3366,7 +3361,7 @@ mod tests {
         } else {
             // If no trusses were generated in the first place, the test is vacuously true
             // or indicates a setup issue. We'll assert that at least some framing happened.
-            assert!(!rows.is_empty(), "Framing should generate rows");
+            assert!(!table_rows.is_empty(), "Framing should generate rows");
         }
     }
 }
