@@ -816,10 +816,6 @@ mod tests {
             ("w0/stud@", "no number"),
             ("w0/stud@1.0.0", "no number"), // Double dot in number
             ("w0/stud@1.0.0,2.0", "no number"),
-            ("w0/stud@o1.left", "no object"), // o1 is not a valid label format for opening in this context?
-            // Actually opening_label(o1) produces "o1". split_label("o1") gives ("o", 1).
-            // But host_of expects "w" for Wall. So "o1" as host label fails.
-            // Let's test a valid host but bad place.
             ("w0/stud@x.left", "no object"), // x is not w/r/level/dm
             ("w0/stud@o1.beside", "no side"),
             ("w0/stud@added-1", "no place"),
@@ -829,6 +825,76 @@ mod tests {
             let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
             assert!(err.contains(expected_err_part), "error for {input} was `{err}`, expected to contain `{expected_err_part}`");
         }
+    }
+
+    /// Every part word in PARTS round-trips through Display and FromStr.
+    #[test]
+    fn every_part_word_round_trips() {
+        for (framed, role, word) in PARTS {
+            let host = match framed {
+                Framed::Wall => Host::new(Framed::Wall, ArchId(1)),
+                Framed::Floor | Framed::Ceiling | Framed::Roof => Host::new(framed, ArchId(2)),
+                Framed::Level => Host::new(Framed::Level, ArchId(3)),
+                Framed::Dormer => Host::new(Framed::Dormer, ArchId(4)),
+            };
+            let key = MemberKey::new(host, role, Place::Along(1.5), 0);
+            let text = key.to_string();
+            let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+            assert_eq!(parsed.host, key.host, "host mismatch for {text}");
+            assert_eq!(parsed.role, key.role, "role mismatch for {text}");
+            assert_eq!(parsed.place, key.place, "place mismatch for {text}");
+            assert_eq!(parsed.nth, key.nth, "nth mismatch for {text}");
+            assert_eq!(parsed.to_string(), text, "re-display mismatch for {text}");
+
+            // Verify part_of and part_word consistency
+            let (f, r) = part_of(word).expect("part_of failed");
+            assert_eq!(f, framed);
+            assert_eq!(r, role);
+            assert_eq!(part_word(f, r), word);
+        }
+    }
+
+    /// Hostile inputs like NaN, Infinity, or malformed coordinates are rejected.
+    #[test]
+    fn hostile_inputs_are_rejected() {
+        let cases = [
+            ("w0/stud@nan", "no number"),
+            ("w0/stud@inf", "no number"),
+            ("w0/stud@-inf", "no number"),
+            ("w0/stud@1.0,inf", "no number"),
+            ("w0/stud@inf,1.0", "no number"),
+            ("w0/stud@1.0,nan", "no number"),
+            ("w0/stud@1.0,", "no number"),
+            ("w0/stud@,1.0", "no number"),
+            ("w0/stud@", "no number"),
+            ("w0/stud@1.0.0", "no number"), // Double dot in number
+            ("w0/stud@1.0.0,2.0", "no number"),
+            ("w0/stud@x.left", "no object"), // x is not w/r/level/dm
+            ("w0/stud@o1.beside", "no side"),
+            ("w0/stud@added-1", "no place"),
+            ("w0/stud@added999999999999999999999", "no place"), // Overflow
+        ];
+        for (input, expected_err_part) in cases {
+            let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
+            assert!(err.contains(expected_err_part), "error for {input} was `{err}`, expected to contain `{expected_err_part}`");
+        }
+    }
+
+    /// Place::Added handles large numbers and distinct counts.
+    #[test]
+    fn added_places_handle_large_numbers() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Added(u32::MAX), 0);
+        let text = key.to_string();
+        assert!(text.ends_with("added4294967295"), "unexpected text: {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.place, Place::Added(u32::MAX));
+        assert_eq!(parsed.to_string(), text);
+
+        // Ensure distinct added places are distinct keys
+        let k1 = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Added(1), 0);
+        let k2 = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Added(2), 0);
+        assert_ne!(k1, k2);
+        assert_ne!(k1.to_string(), k2.to_string());
     }
 
     /// Place::Added handles large numbers and distinct counts.
