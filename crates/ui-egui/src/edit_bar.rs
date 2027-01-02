@@ -722,7 +722,7 @@ pub(crate) fn focus_app(app: &mut CadApp) {
         app.edit_bar.release();
         return;
     };
-    let rows = rows_for(app);
+    let rows = rows_in_pane(app, pane);
     match rows.iter().find(|row| row.enabled()).map(|row| row.id.clone()) {
         Some(id) => {
             app.edit_bar.focus = Some((pane.to_string(), id));
