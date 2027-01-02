@@ -1313,6 +1313,14 @@ mod tests {
     }
 
     #[test]
+    fn material_pbr_of_deck_is_the_wood_look() {
+        assert_eq!(material_pbr("deck"), material_pbr("floor-wood"));
+        assert_eq!(material_pbr("deck"), ([1.0; 3], 0.0, 0.5, 1.0));
+        assert_eq!(material_albedo("deck"), material_albedo("floor-wood"));
+        assert_ne!(material_pbr("deck-joist"), material_pbr("floor-wood"));
+    }
+
+    #[test]
     fn opening_parts_take_their_part_material() {
         let names = ["window-glass", "window-frame", "window-grille", "wall"];
         let albedos = names.map(material_albedo);
