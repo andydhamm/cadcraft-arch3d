@@ -77,7 +77,8 @@ impl<'a> Subject<'a> {
             return Self::of(app);
         }
         let model = app.session.doc().ok()?.arch;
-        let name = model.active_camera()?.to_string();
+        let camera = model.active_camera.clone()?;
+        let name = camera.to_string();
         model.camera_by_name(&name)?;
         Some(Self { app, kind: "camera", ids: vec![name], handles: Vec::new() })
     }

@@ -2229,6 +2229,38 @@
 	Look from the right (east)	Вигляд справа (зі сходу)
 	Edit Roof	Редагувати дах
 	Pitch	Похил
+	Overhang	Звис
+	Slope	Схил
+	Dormer Here	Мансардне вікно тут
+	Skylight Here	Люк тут
+	Width	Ширина
+	Framing	Каркас
+	Send to Sheet	Надіслати на аркуш
+	Open	Відкрити
+	Reset	Скинути
+	The pitch of the roof, in 12	Похил даху, у 12
+	How far the roof reaches past its walls	Наскільки дах виступає за стіни
+	The roof no longer follows its walls	Дах більше не слідує за стінами
+	Put a dormer in the roof's slope at the clicked point	Помістити мансардне вікно на схилі даху у вказаній точці
+	Put a skylight in the roof's slope at the clicked point	Помістити люк на схилі даху у вказаній точці
+	The width of the dormer	Ширина мансардного вікна
+	Gutters along the roof's eaves, meeting on the mitre at outside corners	Ринви вздовж карнизів даху, що сходяться на усіченому куті в зовнішніх кутах
+	Take the dormer out of the roof	Вилучити мансардне вікно з даху
+	Show the frame of the house in this view	Показати каркас будинку в цьому вигляді
+	Place this view or camera on a sheet of the drawing	Розмістити цей вигляд або камеру на аркуші креслення
+	Zoom the plan to what this view has drawn	Масштабувати план до того, що намальовано в цьому вигляді
+	Make this the camera the 3D view shows	Зробити цю камеру тією, яку показує 3D-вигляд
+	Put this camera back where it was saved	Повернути цю камеру туди, де її збережено
+	Select one object	Вибрати один об'єкт
+	Select one view	Вибрати один вигляд
+	Select one dormer	Виберіть одне мансардне вікно
+	This roof has no plane	Цей дах не має площини
+	Gutters work on one roof at a time	Ринви працюють з одним дахом за раз
+	The drawing has no sheet	У кресленні немає аркуша
+	This view has nothing drawn	У цьому вигляді нічого не намальовано
+	This roof was changed by hand: use Slope	Цей дах змінено вручну: скористайтеся схилом
+	No drawing is open	Немає відкритого креслення
+	Pitch	Похил
 	Slope	Схил
 	Dormer Here	Мансардне вікно тут
 	Skylight Here	Люк тут

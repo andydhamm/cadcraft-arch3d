@@ -1870,6 +1870,38 @@ menu	View	视图
 	Top	顶
 	Edit Roof	编辑屋顶
 	Pitch	屋面坡度
+	Overhang	悬挑
+	Slope	坡面坡度
+	Dormer Here	此处老虎窗
+	Skylight Here	此处天窗
+	Width	宽度
+	Framing	构架
+	Send to Sheet	发送到图纸
+	Open	打开
+	Reset	重置
+	The pitch of the roof, in 12	屋面坡度（以 12 为基准）
+	How far the roof reaches past its walls	屋面伸出墙外的距离
+	The roof no longer follows its walls	屋面不再跟随墙体
+	Put a dormer in the roof's slope at the clicked point	在点击处于屋面坡面上放置老虎窗
+	Put a skylight in the roof's slope at the clicked point	在点击处于屋面坡面上放置天窗
+	The width of the dormer	老虎窗宽度
+	Gutters along the roof's eaves, meeting on the mitre at outside corners	沿屋檐设置的檐沟，在外角处以斜接缝相接
+	Take the dormer out of the roof	从屋顶中移除老虎窗
+	Show the frame of the house in this view	在此视图中显示房屋构架
+	Place this view or camera on a sheet of the drawing	将此视图或相机放到图纸的图纸页上
+	Zoom the plan to what this view has drawn	将平面缩放到此视图所绘的内容
+	Make this the camera the 3D view shows	将此设为三维视图显示的相机
+	Put this camera back where it was saved	将此相机放回保存时的位置
+	Select one object	选择一个对象
+	Select one view	选择一个视图
+	Select one dormer	选择一个老虎窗
+	This roof has no plane	此屋顶没有坡面
+	Gutters work on one roof at a time	檐沟一次只适用于一个屋顶
+	The drawing has no sheet	此图形没有图纸
+	This view has nothing drawn	此视图没有绘制任何内容
+	This roof was changed by hand: use Slope	此屋面已由手工更改：请使用坡面坡度
+	No drawing is open	没有打开的图形
+	Pitch	屋面坡度
 	Slope	坡面坡度
 	Dormer Here	此处老虎窗
 	Skylight Here	此处天窗

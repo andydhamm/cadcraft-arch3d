@@ -157,13 +157,18 @@ fn by_hand(roof: &cadcraft_doc::arch::Roof) -> bool {
     roof.hand_edited
 }
 
+/// The roof's pitch in 12, from the stored rise and run.
+fn roof_pitch(roof: &cadcraft_doc::arch::Roof) -> f64 {
+    if roof.pitch_run.abs() > f64::EPSILON { roof.pitch_rise / roof.pitch_run * 12.0 } else { roof.pitch_rise }
+}
+
 /// The pitch of this roof, in 12.
 fn pitch(subject: &Subject) -> Does {
     let Some((id, roof)) = roof_of(subject) else { return Does::No("Select one object") };
     if by_hand(roof) {
         return Does::No("This roof was changed by hand: use Slope");
     }
-    Does::Ask { command: "roof.edit", params: json!({ "id": id }), key: "pitch", unit: Unit::Number, value: format!("{}", roof.pitch) }
+    Does::Ask { command: "roof.edit", params: json!({ "id": id }), key: "pitch", unit: Unit::Number, value: format!("{}", roof_pitch(roof)) }
 }
 
 /// How far this roof reaches past its walls.
@@ -176,29 +181,31 @@ fn overhang(subject: &Subject) -> Does {
 }
 
 /// One Ask for the slope of one plane of the roof.
-fn plane_slope(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane) -> Does {
+fn plane_slope(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane, index: usize) -> Does {
     Does::Ask {
         command: "roofplane.edit",
-        params: json!({ "id": plane_id(roof, plane) }),
+        params: json!({ "id": plane_id(roof, plane, index) }),
         key: "pitch",
         unit: Unit::Number,
-        value: format!("{}", plane.pitch),
+        value: format!("{}", plane.slope),
     }
 }
 
 /// How Properties names a plane: its own id, and the wall it lies over.
-fn plane_id(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane) -> String {
-    let _ = roof;
+fn plane_id(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane, index: usize) -> String {
     let _ = plane;
-    String::new()
+    format!("{}p{}", cadcraft_doc::arch::roof_label(roof.id), index)
 }
 
 /// The slope of each plane of the roof, as Properties names them.
 fn slope(subject: &Subject) -> Does {
     let Some((_, roof)) = roof_of(subject) else { return Does::No("Select one object") };
     let mut choices = Vec::new();
-    for plane in roof.planes.iter() {
-        choices.push((format!("Slope {} over {}", plane_label(roof, plane), wall_label(roof, plane)), None, plane_slope(roof, plane)));
+    for (index, plane) in roof.planes.iter().enumerate() {
+        let label = plane_label(roof, plane, index);
+        let wall = wall_label(roof, plane, index);
+        let text = if wall.is_empty() { format!("Slope {label}") } else { format!("Slope {label} over {wall}") };
+        choices.push((text, None, plane_slope(roof, plane, index)));
     }
     if choices.is_empty() {
         return Does::No("This roof has no plane");
@@ -207,14 +214,14 @@ fn slope(subject: &Subject) -> Does {
 }
 
 /// The label of a plane: the roof's label and the plane's place in it, as `r0p0`.
-fn plane_label(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane) -> String {
+fn plane_label(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane, index: usize) -> String {
     let _ = plane;
-    cadcraft_doc::arch::roof_label(roof.id)
+    format!("{}p{}", cadcraft_doc::arch::roof_label(roof.id), index)
 }
 
 /// The wall a plane lies over, as `w0`.
-fn wall_label(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane) -> String {
-    let _ = (roof, plane);
+fn wall_label(roof: &cadcraft_doc::arch::Roof, plane: &cadcraft_doc::arch::RoofPlane, index: usize) -> String {
+    let _ = (roof, plane, index);
     String::new()
 }
 
@@ -255,7 +262,7 @@ fn delete_dormer(subject: &Subject) -> Does {
 }
 
 /// The view a row acts on.
-fn view_of(subject: &Subject) -> Option<(&str, &cadcraft_doc::arch::ArchView)> {
+fn view_of<'a>(subject: &'a Subject<'a>) -> Option<(&'a str, &'a cadcraft_doc::arch::ArchView)> {
     let id = subject.one()?;
     let model = subject.model()?;
     model.views.iter().find(|view| cadcraft_doc::arch::view_label(view.id) == id).map(|view| (id, *view))
@@ -425,7 +432,8 @@ mod tests {
         let does = super::super::actions(&subject).into_iter().find(|(action, _)| action.id == "view.sheet").expect("Send to Sheet").1;
         let Does::Choose { choices, .. } = does else { panic!("Send to Sheet is a menu") };
         let (_, choice, _) = choices.first().expect("the drawing has a sheet");
-        let Does::Run { command, params, .. } = choice else { panic("the choice runs sheet.edit") };
+        let Does::Run { command, params, .. } = choice else { panic!("the choice runs sheet.edit") };
+        let command = *command;
         let params = params.clone();
         app.run(command, params).expect("the view is placed on the sheet");
         assert!(label.ends_with('0'), "the view is named {label}");
@@ -445,11 +453,11 @@ mod tests {
         assert_eq!(subject.kind, "camera");
         assert_eq!(subject.ids, vec!["Front".to_string()]);
 
-        let rows = super::super::rows_in_pane(&app, "view3d");
+        let rows = crate::edit_bar::rows_in_pane(&app, "view3d");
         assert!(rows.iter().any(|row| row.id == "camera.open"), "the 3D pane opens the camera: {:?}", rows.iter().map(|r| &r.id).collect::<Vec<_>>());
         assert!(rows.iter().any(|row| row.id == "camera.reset"), "and resets it");
 
-        let plan = super::super::rows_for(&app);
+        let plan = crate::edit_bar::rows_for_app(&app);
         assert!(plan.iter().all(|row| !row.id.starts_with("camera.")), "the plan's bar has no camera row");
     }
 }
