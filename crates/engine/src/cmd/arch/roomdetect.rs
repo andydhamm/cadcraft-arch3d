@@ -169,6 +169,7 @@ fn run_roomdetect(s: &mut Session, p: &Value) -> Result<Value> {
                     .filter(|o| o.level == r.level)
                     .find(|o| cadcraft_geom::point_in_polygon(&o.polygon, pt) && !o.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, pt)))
             {
+                // `..o.clone()` brings its framing along too, with the changes by hand on it.
                 r = cadcraft_arch::Room { polygon: r.polygon, holes: r.holes, interior_area: r.interior_area, ..o.clone() };
                 kept = d.arch.room(o.id).is_none();
             }
