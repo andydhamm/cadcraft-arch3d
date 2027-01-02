@@ -498,8 +498,12 @@ mod tests {
             assert_eq!(ap[2], "'roof-r0-truss'", "{ap:?}");
             assert_eq!(ap[3], format!("'{NOTICE}'"), "{ap:?}");
             assert_eq!(ap[4], format!("'{}'", TrussKind::Fink.label()), "{ap:?}");
-            assert_eq!(ap[8], ap[8].trim_matches('\''), "tag is text: {:?}", ap[8]);
-            assert!(!ap[8].is_empty() && ap[8] != "$", "{ap:?}");
+            // The tag is the truss's id, as STEP text (a string parameter always carries its quotes).
+            assert!(ap[8].starts_with('\'') && ap[8].ends_with('\''), "tag is text: {:?}", ap[8]);
+            let tag = ap[8].trim_matches('\'');
+            assert!(!tag.is_empty() && tag != "$", "{ap:?}");
+            assert!(tag.starts_with(&format!("r{}", 0)), "the tag names the truss of this roof: {tag}");
+            assert!(tag.contains("truss"), "the tag names a truss: {tag}");
             assert!(ap.iter().any(|s| s == ".FACTORY."), "{ap:?}");
             assert!(ap.iter().any(|s| s == ".TRUSS."), "{ap:?}");
 
