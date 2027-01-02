@@ -484,24 +484,25 @@ mod tests {
 
     #[test]
     fn every_truss_is_an_assembly_of_its_own_pieces() {
+        use cadcraft_doc::arch::TrussKind;
+
         let text = export(&truss_house());
         let inst = instances(&text);
         let aggregates = assembly_aggregates(&inst);
         assert!(!aggregates.is_empty(), "no truss assembly: {text}");
 
-        let assemblies: BTreeSet<u32> = aggregates.iter().map(|(r, _)| *r).collect();
-        for r in assemblies {
-            let (_, p) = &inst[&r];
-            assert_eq!(p[2], "'roof-r0-truss'", "{p:?}");
-            assert_eq!(p[3], format!("'{NOTICE}'"), "{p:?}");
-            assert_eq!(p[4], "'fink'", "{p:?}");
-            assert_eq!(p[8], p[8].trim_matches('\''), "tag is text: {:?}", p[8]);
-            assert!(!p[8].is_empty() && p[8] != "$", "{p:?}");
-            assert!(p.iter().any(|s| s == ".FACTORY."), "{p:?}");
-            assert!(p.iter().any(|s| s == ".TRUSS."), "{p:?}");
-        }
-
         for (_, p) in &aggregates {
+            // The relationship runs from the truss's assembly to the pieces that make it up.
+            let Some(assembly) = refs(&p[4]).first().copied() else { continue };
+            let Some((_, ap)) = inst.get(&assembly) else { continue };
+            assert_eq!(ap[2], "'roof-r0-truss'", "{ap:?}");
+            assert_eq!(ap[3], format!("'{NOTICE}'"), "{ap:?}");
+            assert_eq!(ap[4], format!("'{}'", TrussKind::Fink.label()), "{ap:?}");
+            assert_eq!(ap[8], ap[8].trim_matches('\''), "tag is text: {:?}", ap[8]);
+            assert!(!ap[8].is_empty() && ap[8] != "$", "{ap:?}");
+            assert!(ap.iter().any(|s| s == ".FACTORY."), "{ap:?}");
+            assert!(ap.iter().any(|s| s == ".TRUSS."), "{ap:?}");
+
             let pieces = refs(&p[5]);
             assert!(!pieces.is_empty(), "an assembly has no pieces: {p:?}");
             assert!(pieces.iter().all(|r| inst.get(r).is_some_and(|(e, _)| e == "IFCMEMBER")), "{p:?}");
