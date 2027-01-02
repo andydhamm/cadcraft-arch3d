@@ -52,7 +52,7 @@ pub(super) struct One {
 /// Whether the command that edits a row can be run over several objects at once: its own parameter
 /// table naming `id` (one object per run) or `ids` (the whole selection in one run).
 fn takes(command: &str, name: &str) -> bool {
-    cadcraft_engine::cmd::param_paths(command).iter().any(|entry| entry.0 == name)
+    cadcraft_engine::cmd::param_paths(command).iter().any(|(path, _)| path.rsplit('.').next() == Some(name))
 }
 
 /// Whether a row of `field` is one that can be merged with the same row of other objects.
