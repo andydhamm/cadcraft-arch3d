@@ -135,6 +135,7 @@ pub mod views;
 pub mod wall;
 pub(crate) mod wall_clip;
 pub mod wall_edit;
+pub mod wall_length;
 pub mod wall_split;
 pub mod walltype;
 
@@ -234,6 +235,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(opening_corner::specs());
     v.extend(opening_join::specs());
     v.extend(next::specs());
+    v.extend(wall_length::specs());
     v.extend(lightfixture::specs());
     v.extend(lightset::specs());
     v.extend(connections::specs());

@@ -55,7 +55,8 @@
 //! values; `shape`, `turn` and `risersToLanding`; and the sizes `width`, `treadDepth`, `risers` or `maxRiserHeight`,
 //! `totalRise`, `start` and `direction`. `risers` sets the count outright, `maxRiserHeight` or `totalRise` works it
 //! out again. A shape or a size remakes the well, its hole, its room and its guard, and the side
-//! railings. The levels the stair joins stay.
+//! railings. The levels the stair joins stay. `fit` works the risers out of the rise between the two
+//! levels the stair joins, from its lower level's floor to the upper level's.
 
 use super::level_ref::given_level;
 use std::f64::consts::PI;
@@ -188,11 +189,22 @@ struct ShapeEdit {
     turn: Option<StairTurn>,
     /// `Some(None)` is `half`.
     split: Option<Option<usize>>,
+    /// `fit`: the risers are worked out of the rise between the two levels.
+    fit: bool,
 }
 
 impl ShapeEdit {
     fn any(&self) -> bool {
-        self.shape.is_some() || self.turn.is_some() || self.split.is_some()
+        self.shape.is_some() || self.turn.is_some() || self.split.is_some() || self.fit
+    }
+
+    /// Set `st`'s rise and risers to the `fit` of a rise `run_stair` would take between two levels: as many risers as
+    /// [`plan_stair`] gives for it under [`MAX_RISER`], with the tread depth `st` has.
+    fn fit(&self, rise: f64, st: &mut Stair) -> Result<()> {
+        let plan = plan_stair(rise, st.width, Some(st.tread_depth), MAX_RISER, MIN_TREAD)
+            .ok_or_else(|| bad("stair.edit", "no valid stair plan for the given rise, width and tread"))?;
+        (st.rise, st.risers, st.treads, st.riser_height) = (rise, plan.risers, plan.treads, plan.riser_height);
+        Ok(())
     }
 
     /// Parse the three keys (null = absent); nothing is written.
@@ -215,7 +227,12 @@ impl ShapeEdit {
                 Some(Some(whole.ok_or_else(|| bad(cmd, "`risersToLanding` must be a whole number of risers, or half"))? as usize))
             }
         };
-        Ok(ShapeEdit { shape, turn, split })
+        let fit = match present("fit") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err(bad(cmd, "`fit` must be true or false")),
+        };
+        Ok(ShapeEdit { shape, turn, split, fit })
     }
 
     /// Set the given values on `st`, whose risers and treads are final, and its run to match.
@@ -346,6 +363,24 @@ impl SizeEdit {
 
 const NOT_BOTH: &str = "give `risers` or `maxRiserHeight`, not both";
 
+/// `fit` beside one of the keys that fix the risers themselves.
+const FIT_BOTH: &str = "`fit` works out the risers: leave `risers` out";
+
+/// The rise between the two levels a stair joins, by elevation whichever way they were named: the one `run_stair`
+/// takes. Refused when the stair leads to no other floor.
+fn fit_rise(cmd: &str, s: &Session, st: &Stair) -> Result<f64> {
+    let elevation = |i: u32| s.doc().ok().and_then(|d| d.arch.levels.get(i as usize)).map(|l| l.elevation);
+    let no_floor = || -> Result<f64> { Err(bad(cmd, format!("`fit`: s{} leads to no other floor", st.id.0))) };
+    let (Some(lower), Some(upper)) = (elevation(st.from_level), elevation(st.to_level)) else {
+        return no_floor();
+    };
+    let rise = if upper >= lower { upper - lower } else { lower - upper };
+    if !rise.is_finite() || rise <= 0.0 {
+        return no_floor();
+    }
+    Ok(rise)
+}
+
 /// The number of risers `p` asks for.
 fn risers_param(cmd: &str, p: &Value) -> Result<Option<usize>> {
     let Some(v) = p.get("risers").filter(|v| !v.is_null()) else { return Ok(None) };
@@ -427,6 +462,16 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
              openRisers, stringers, undersideDepth, railLeft, railRight or planCutHeight",
         ));
     }
+    if shape.fit && (size.risers.is_some() || size.rise.is_some() || size.max_riser.is_some()) {
+        return Err(bad("stair.edit", FIT_BOTH));
+    }
+    // `fit` reads the two levels before the drawing is taken for the edit.
+    let fit_rise = match s.doc() {
+        Ok(d) if shape.fit => {
+            Some(fit_rise("stair.edit", s, d.arch.stair(id).ok_or_else(|| bad("stair.edit", format!("unknown stair `s{}`", id.0)))?)?)
+        }
+        _ => None,
+    };
     let d = s.doc_mut()?;
     let unknown = || bad("stair.edit", format!("unknown stair `s{}`", id.0));
     let mut st = d.arch.stair(id).cloned().ok_or_else(unknown)?;
@@ -434,6 +479,9 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
     detail.apply(&mut st);
     if remade {
         size.apply("stair.edit", &mut st)?;
+        if let Some(rise) = fit_rise {
+            shape.fit(rise, &mut st)?;
+        }
         shape.apply("stair.edit", &mut st)?;
     }
     let rails_changed = before != (st.rail_left, st.rail_right) || remade;
@@ -509,8 +557,12 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     let direction = parse_direction("stair", p)?;
     let width = parse_width("stair", p)?.unwrap_or(1.0);
 
-    // --- shape, turn and split: unknown names refused ---
-    let shape = ShapeEdit::parse("stair", p)?;
+    // --- shape, turn and split: unknown names refused. `fit` is a `stair.edit` key alone. ---
+    let mut shape_params = p.clone();
+    if let Some(o) = shape_params.as_object_mut() {
+        o.remove("fit");
+    }
+    let shape = ShapeEdit::parse("stair", &shape_params)?;
 
     // --- phase-17 detail: validated before anything is written ---
     let detail = Detail::parse("stair", p)?;
@@ -1296,6 +1348,42 @@ mod tests {
             assert!(e.contains(says), "{p}: {e}");
         }
         assert_eq!(s.doc().unwrap().arch, before);
+    }
+
+    /// 2.7 m from floor to floor is 16 risers of 0.16875 m, whichever way the stair got there.
+    #[test]
+    fn the_best_fit_reaches_the_floor_above() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        let before = s.doc().unwrap().arch.stairs[0].clone();
+        assert_eq!(before.risers, 16);
+        assert!((before.rise - 2.7).abs() < 1e-9, "{}", before.rise);
+        // A rise of its own, then back to the floor above.
+        s.execute("stair.edit", &json!({"id": "s0", "totalRise": 4.0})).unwrap();
+        let edited = s.doc().unwrap().arch.stairs[0].clone();
+        assert_ne!(edited.risers, before.risers);
+        let r = s.execute("stair.edit", &json!({"id": "s0", "fit": true})).unwrap();
+        assert_eq!(r["risers"], json!(16));
+        let st = s.doc().unwrap().arch.stairs[0].clone();
+        assert!((st.rise - 2.7).abs() < 1e-9, "{}", st.rise);
+        assert!((st.riser_height - 2.7 / 16.0).abs() < 1e-9 && st.treads == 15, "{st:?}");
+        assert_eq!(st.tread_depth, before.tread_depth, "the tread depth is kept");
+        // One undo step takes back the fit, and leaves the rise it was given.
+        assert_eq!(s.undo().unwrap(), Some("Edit Stair".to_string()));
+        assert_eq!(s.doc().unwrap().arch.stairs[0], edited);
+        // It is not beside the keys that fix the risers, and a stair needs another floor.
+        for p in [
+            json!({"id": "s0", "fit": true, "risers": 14}),
+            json!({"id": "s0", "fit": true, "totalRise": 3.0}),
+            json!({"id": "s0", "fit": true, "maxRiserHeight": 0.17}),
+        ] {
+            let e = s.execute("stair.edit", &p).unwrap_err().to_string();
+            assert!(e.contains("leave `risers` out"), "{p}: {e}");
+        }
+        let mut single = new_session();
+        single.execute("stair", &json!({"start": [0, 0], "direction": 0, "totalRise": 0.9})).unwrap();
+        let e = single.execute("stair.edit", &json!({"id": "s0", "fit": true})).unwrap_err().to_string();
+        assert!(e.contains("leads to no other floor"), "{e}");
     }
 
     #[test]

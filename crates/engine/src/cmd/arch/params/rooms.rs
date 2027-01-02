@@ -177,6 +177,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             may("railRight", "auto|on|off", "railing on the right"),
             may("planCutHeight", "m", "above the lower floor"),
             may("maxRiserHeight", "m", "highest riser allowed"),
+            may("fit", "bool", "risers worked out of the rise between the two levels"),
         ]],
         "",
     ),
