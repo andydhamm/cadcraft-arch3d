@@ -41,6 +41,9 @@ pub(crate) fn body(app: &mut crate::CadApp, ui: &mut egui::Ui) {
         }
         ui.ctx().request_repaint();
     }
+    if let Some(click) = &app.pane3d.click {
+        app.edit_bar.note_place([click.point.x, click.point.y]);
+    }
     // A 3D click becomes the 2D selection: take the struck handle and wake the
     // canvas so it repaints with the new selection.
     if pane3d::apply_pick(&mut app.pane3d, &mut app.session).is_some() {

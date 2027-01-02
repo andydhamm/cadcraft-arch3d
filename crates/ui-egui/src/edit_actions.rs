@@ -70,6 +70,18 @@ impl<'a> Subject<'a> {
         Some(&self.app.session.doc().ok()?.arch)
     }
 
+    /// The subject of the 3D pane: the selection when there is one, and otherwise the saved camera the
+    /// pane has loaded, with its name as the id.
+    pub fn in_view3d(app: &'a CadApp) -> Option<Self> {
+        if !app.session.selection().is_empty() {
+            return Self::of(app);
+        }
+        let model = &app.session.doc().ok()?.arch;
+        let name = model.active_camera.clone()?;
+        model.camera_by_name(&name)?;
+        Some(Self { app, kind: "camera", ids: vec![name], handles: Vec::new() })
+    }
+
     /// The single selected object's label, or `None` for several.
     pub fn one(&self) -> Option<&str> {
         match self.ids.len() {
@@ -253,13 +265,25 @@ pub(crate) fn press(app: &mut CadApp, does: &Does) {
             app.session.echo(command.to_string());
             app.start(command);
         }
-        Does::Run { command, params, .. } | Does::Here { command, params, .. } => {
-            let (command, params) = (*command, params.clone());
-            app.session.echo(format!("{command} {params}"));
-            if app.run(&command, params.clone()).is_err() && matches!(does, Does::Here { .. }) {
-                app.start(&command);
+        Does::Here { command, params, .. } => {
+            let Some(at) = app.edit_bar.place() else {
+                app.session.echo(command.to_string());
+                app.start(command);
+                return;
+            };
+            let mut params = params.clone();
+            if let Some(map) = params.as_object_mut() {
+                map.insert("at".to_string(), json!(at));
             }
-            if deletes(&command) {
+            app.session.echo(format!("{command} {params}"));
+            if app.run(command, params).is_err() {
+                app.start(command);
+            }
+        }
+        Does::Run { command, params, .. } => {
+            app.session.echo(format!("{command} {params}"));
+            let _ = app.run(command, params.clone());
+            if deletes(command) {
                 app.session.set_selection(Vec::new());
             }
         }
@@ -334,6 +358,12 @@ mod tests {
                         | Icon::ArchGutter
                         | Icon::ArchDormer
                         | Icon::ArchSkylight
+                        | Icon::Lengthen
+                        | Icon::ArchBeam
+                        | Icon::ArchSheet
+                        | Icon::ZoomFit
+                        | Icon::ArchCamera
+                        | Icon::Restore
                 ),
                 "{}: icon",
                 action.id
@@ -377,7 +407,7 @@ mod tests {
             actions(&Subject::of(app).expect("a subject")).iter().map(|(a, _)| a.id).collect()
         };
         let roof = offered(&mut app, cadcraft_doc::arch::roof_handle(ArchId(0)));
-        for id in ["roofs.gutters", "roofs.dormer", "roofs.skylight"] {
+        for id in ["roofs.gutters", "roof.dormer", "roof.skylight"] {
             assert!(roof.contains(&id), "a roof offers {id}: {roof:?}");
         }
         let dormer = offered(&mut app, cadcraft_doc::arch::dormer_handle(ArchId(0)));
