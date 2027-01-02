@@ -81,7 +81,7 @@ pub(crate) fn lay(id: ArchId, i: &DormerIn, timber: &Timber) -> DormerMade {
         .filter_map(|(k, l)| super::lines::beam(&slopes, (k, l), on.contains(&k), (ridge, timber.standard), (&[], &[])))
         .collect();
     let beams = super::lines::cut(&slopes, beams);
-    let mut lay = Lay { out: Laid::new(crate::frame::Framed::Dormer, id), rests: Vec::new(), ceilings: &[], timber, rakes: Vec::new() };
+    let mut lay = Lay { out: Laid::new(crate::frame::Framed::Dormer, id), rests: Vec::new(), ceilings: &[], timber, rakes: Vec::new(), peaks: false };
     for b in &beams {
         lay.beam(b, &slopes);
     }

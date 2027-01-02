@@ -543,3 +543,53 @@ fn the_size_of_the_joists_of_a_narrow_hall_is_not_in_the_garage() {
         assert_clear(&m, &p, "a hall beside a garage");
     }
 }
+
+/// The roof of a house with trusses, and its labels.
+fn trusses_in_plan(m: &ArchModel) -> (PlanAnnotation, Vec<String>) {
+    let parts = FrameParts { roofs: true, labels: true, ..FrameParts::default() };
+    let plan = framing_plan(m, &HouseFrame::make(m, None), None, parts);
+    let texts = plan.labels.iter().map(|l| l.text.clone()).collect();
+    (plan, texts)
+}
+
+#[test]
+fn a_field_of_trusses_has_one_label_with_its_kind() {
+    use crate::frame::truss_tests::{HOUSE, House, lit};
+    for turn in [0.0, 30.0, 90.0] {
+        let (_, texts) = trusses_in_plan(&House { turn, ..HOUSE }.trussed());
+        let about: Vec<&String> = texts.iter().filter(|t| t.contains("truss")).collect();
+        assert_eq!(about, ["Fink trusses @ 610"], "{turn}: {texts:?}");
+        assert!(texts.iter().any(|t| t == NOTICE));
+        assert!(!texts.iter().any(|t| t.contains("Rafter") || t.contains("Ridge") || t.contains("chord") || t.contains("Web")), "{turn}: {texts:?}");
+    }
+    // Over the truss in the middle: two on each side of the skylight, and the field keeps its label.
+    let (_, texts) = trusses_in_plan(&lit(HOUSE.trussed(), 4.6802, 0.5));
+    for want in ["Fink trusses @ 610", "2 fink trusses"] {
+        assert_eq!(texts.iter().filter(|t| *t == want).count(), 1, "{want}: {texts:?}");
+    }
+}
+
+#[test]
+fn a_truss_is_one_line_over_the_ridge() {
+    use crate::frame::truss_tests::HOUSE;
+    let m = HOUSE.trussed();
+    let (plan, _) = trusses_in_plan(&m);
+    let of = |role: MemberRole| plan.lines.iter().filter(|l| l.kind == PlanLineKind::Member(role)).collect::<Vec<_>>();
+    for role in [MemberRole::BottomChord, MemberRole::Web, MemberRole::Heel, MemberRole::Rafter, MemberRole::Ridge] {
+        assert!(of(role).is_empty(), "{role:?}");
+    }
+    // Sixteen trusses of two chords: their long sides and the ends at the eaves, and nothing across at the ridge.
+    let chords = of(MemberRole::TopChord);
+    assert_eq!(chords.len(), 16 * 2 * 3);
+    let across = |l: &&&super::PlanLine| (l.a.y - l.b.y).abs() < 1e-6;
+    assert!(chords.iter().filter(across).all(|l| (l.a.y - 3.5).abs() > 3.0));
+    assert_eq!(chords.iter().filter(across).count(), 32);
+    // A click on a chord gives the chord, and that names its truss.
+    let house = HouseFrame::make(&m, None);
+    let truss = house.trusses().next().copied().expect("a truss");
+    let crate::frame::Place::At(mid) = truss.key.place else { panic!("a truss stands at a place") };
+    let parts = FrameParts { roofs: true, ..FrameParts::default() };
+    let key = super::framing::piece_at(&m, &house, None, parts, Vec2::new(mid.x, 2.0), 0.01).expect("a piece");
+    assert_eq!(key.role, MemberRole::TopChord);
+    assert_eq!(house.members().find(|p| p.key == key).and_then(|p| p.truss), Some(truss.key));
+}

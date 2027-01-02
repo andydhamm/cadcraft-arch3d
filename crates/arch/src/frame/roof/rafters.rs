@@ -381,7 +381,8 @@ fn rake(lay: &mut Lay, s: &Slope, r: &Rake, (edges, wells, stand): (&[(Vec2, Vec
         (1..=count).map(|k| r.u.1 - step * k as f64).filter(|u| *u > r.u.0 + w).filter_map(|u| Some((u, clear(u)?))).collect();
     // At a jog, where the roof goes on, one at the end holds the rafters that stop there.
     let goes_on = |u: f64| s.holds(s.along * u + n * ((r.v.0 + r.v.1) / 2.0));
-    for (u, on) in [(r.u.0, goes_on(r.u.0 - 0.05)), (r.u.1 - w, goes_on(r.u.1 + 0.05))] {
+    // And at the peak, where trusses have no ridge that carries the roof out there.
+    for (u, on) in [(r.u.0, goes_on(r.u.0 - 0.05)), (r.u.1 - w, lay.peaks || goes_on(r.u.1 + 0.05))] {
         if on && let Some(row) = clear(u) {
             rows.retain(|o| (o.0 - u).abs() > w);
             rows.push((u, row));

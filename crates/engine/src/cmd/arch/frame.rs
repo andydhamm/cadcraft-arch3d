@@ -192,13 +192,29 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
         row.insert("truncated".to_string(), json!(frame.members().count() > MAX_LISTED));
         let asleep = |x: &cadcraft_arch::frame::Sleeping| json!({ "id": x.name, "on": x.on.label(), "change": x.change });
         row.insert("sleeping".to_string(), frame.sleeping().map(asleep).collect());
+        let mut pieces: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for (truss, m) in frame.members().filter_map(|m| Some((m.truss?, m))) {
+            pieces.entry(truss.to_string()).or_default().push(m.key.to_string());
+        }
+        let truss_rows: Vec<Value> = frame
+            .trusses()
+            .map(|t| {
+                let id = t.key.to_string();
+                let at = if let cadcraft_arch::frame::Place::At(p) = t.key.place { [p.x, p.y] } else { [0.0; 2] };
+                json!({
+                    "id": id, "roof": cadcraft_doc::arch::roof_label(t.key.host.id), "kind": t.kind.key(), "span": t.span, "pitch": t.pitch,
+                    "heel": t.heel, "peak": t.peak, "foot": t.foot, "at": at, "pieces": pieces.remove(&id).unwrap_or_default(),
+                })
+            })
+            .collect();
+        row.insert("trusses".to_string(), Value::Array(truss_rows));
     }
     if asked("count") {
         let rows = cadcraft_arch::frame::count(model, &frame);
         let list: Vec<Value> = rows
             .iter()
             .map(|r| {
-                json!({
+                let mut item = json!({
                     "key": r.key,
                     "role": r.role,
                     "size": r.size.to_string(),
@@ -209,7 +225,16 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
                     "tooLong": r.too_long,
                     "level": r.level,
                     "ids": r.ids,
-                })
+                });
+                if let Some(truss) = r.truss.as_ref() {
+                    if let Value::Object(map) = &mut item {
+                        map.insert("kind".to_string(), json!(r.size));
+                        map.insert("span".to_string(), json!(truss.span));
+                        map.insert("pitch".to_string(), json!(truss.pitch));
+                        map.insert("heel".to_string(), json!(truss.heel));
+                    }
+                }
+                item
             })
             .collect();
         row.insert("count".to_string(), Value::Array(list));

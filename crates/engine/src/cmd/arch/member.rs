@@ -38,7 +38,12 @@ pub(super) fn row(model: &ArchModel, m: &Member) -> Value {
         cadcraft_arch::frame::Edited::Changed => "changed",
         cadcraft_arch::frame::Edited::Added => "added",
     });
-    json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length, "at": at, "edited": edited })
+    let mut row =
+        json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length, "at": at, "edited": edited });
+    if let Some(truss) = &m.truss {
+        row["truss"] = json!(truss.to_string());
+    }
+    row
 }
 
 fn no_place(n: usize) -> String {

@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use cadcraft_doc::arch::{ArchId, LumberSize, LumberStandard, PlanePart, Roof, RoofFraming, RoofPlane, Wall};
 use cadcraft_geom::Vec2;
 
-use super::Timber;
 use super::held;
 use super::member::{Framed, Host, Laid, Member, MemberKey, MemberRole, Place, RoofNote};
+use super::truss_plan::TrussPlan;
+use super::{Timber, Truss};
 use crate::boards::{Board, Seat};
 use lines::Beam;
 use slope::{Fold, Meeting, Side, Slope, What};
@@ -24,6 +25,7 @@ mod rafters;
 pub(super) mod seat;
 pub(super) mod slope;
 mod ties;
+mod trusses;
 
 /// What is left over the rafters in the thickness of a roof for the boards on them (m).
 const SHEATHING: f64 = 0.011;
@@ -116,6 +118,10 @@ pub(super) struct RoofIn {
     pub over: Vec<Roof>,
     /// Why it gets no frame, if it gets none.
     pub bare: Option<&'static str>,
+    /// What its trusses are laid out from, when it has some.
+    pub truss: Option<TrussPlan>,
+    /// Why it keeps its rafters though trusses were asked for.
+    pub keeps: Option<String>,
 }
 
 impl RoofIn {
@@ -160,6 +166,7 @@ pub(super) struct RoofMade {
     /// Beside each member the planes it is in or along.
     pub planes: Vec<Vec<usize>>,
     pub notes: Vec<RoofNote>,
+    pub trusses: Vec<Truss>,
 }
 
 /// Whether `p` is a slope one frames.
@@ -291,6 +298,8 @@ struct Lay<'a> {
     timber: &'a Timber,
     /// Where lookouts carry the roof.
     rakes: Vec<Vec<Vec2>>,
+    /// Whether its rafters meet at a ridge without a board.
+    peaks: bool,
 }
 
 impl Lay<'_> {
@@ -549,6 +558,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
         return RoofMade { notes: vec![RoofNote::new(Host::new(Framed::Roof, id), text)], ..Default::default() };
     }
     let (mut slopes, mut notes) = slopes(&i.roof, timber);
+    notes.extend(i.keeps.iter().map(|why| format!("keeps rafters: {why}")));
     // With what goes on from it, always in the same order.
     slopes.extend(i.beside.iter().flat_map(|r| self::slopes(r, timber).0));
     slopes.sort_by_key(|s| (s.roof, s.planes.first().copied()));
@@ -567,14 +577,27 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     let beams: Vec<Beam> =
         lines.iter().enumerate().filter_map(|(k, l)| lines::beam(&slopes, (k, l), on.contains(&k), with, (&i.vaults, &i.ceilings))).collect();
     let beams = lines::cut(&slopes, beams);
-    let beams = lines::cut_at_holes(&beams, &slopes, &i.holes);
+    let mut beams = lines::cut_at_holes(&beams, &slopes, &i.holes);
+    // Trusses carry themselves: no board lies between the two halves, they meet in the middle of the ridge.
+    let meets = |k: usize| i.truss.is_some() && lines.get(k).is_some_and(|l| l.fold == Fold::Ridge);
+    if i.truss.is_some() {
+        beams.retain(|b| b.fold != Fold::Ridge);
+    }
     for s in &mut slopes {
         let half = s.size.width / 2.0;
-        for side in s.sides.iter_mut().flatten().filter(|side| matches!(side.what, What::Line(_)) && side.inset == 0.0) {
+        let held = |what: What| matches!(what, What::Line(k) if !meets(k));
+        for side in s.sides.iter_mut().flatten().filter(|side| held(side.what) && side.inset == 0.0) {
             side.inset = half;
         }
     }
-    let mut lay = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber, rakes: Vec::new() };
+    let mut lay = Lay {
+        out: Laid::new(Framed::Roof, id),
+        rests: i.rests.clone(),
+        ceilings: &i.ceilings,
+        timber,
+        rakes: Vec::new(),
+        peaks: i.truss.is_some() && slopes.len() > 1,
+    };
     let first = |b: &Beam| b.slopes.iter().filter_map(|k| slopes.get(*k)).map(|s| s.roof).min();
     for b in beams.iter().filter(|b| first(b) == Some(id)) {
         lay.beam(b, &slopes);
@@ -585,14 +608,23 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
         }
     }
     // Those of the roofs that go on from it hold its rafters too.
-    let mut others = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber, rakes: Vec::new() };
+    let mut others = Lay {
+        out: Laid::new(Framed::Roof, id),
+        rests: i.rests.clone(),
+        ceilings: &i.ceilings,
+        timber,
+        rakes: Vec::new(),
+        peaks: i.truss.is_some() && slopes.len() > 1,
+    };
     beams.iter().filter(|b| first(b) != Some(id)).for_each(|b| others.beam(b, &slopes));
     let others = others.out.done();
     let on_lines: Vec<MemberKey> = if stepped { lay.out.all().iter().map(|m| m.key).collect() } else { Vec::new() };
     let starts = starts(&slopes, &beams, &i.rests, (lookouts, &i.ceilings, timber.standard));
     let hips: Vec<&Beam> = beams.iter().filter(|b| b.fold == Fold::Hip).collect();
     for (s, start) in slopes.iter().zip(starts).filter(|(s, _)| s.roof == id) {
-        let holes: Vec<&[Vec2]> = i.holes.iter().filter(|(k, _)| s.planes.contains(k)).map(|(_, h)| h.as_slice()).collect();
+        // Trusses go round a hole in their own way.
+        let holes = i.holes.iter().filter(|(k, _)| i.truss.is_none() && s.planes.contains(k));
+        let holes: Vec<&[Vec2]> = holes.map(|(_, h)| h.as_slice()).collect();
         rafters::lay(&mut lay, s, (&holes, &hips), start, lookouts);
     }
     let over: Vec<Slope> = i.over.iter().flat_map(|r| self::slopes(r, timber).0).collect();
@@ -600,7 +632,13 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     if whole.contains(&false) {
         notes.push("parts of its upright ends are left out: other timber stands in their place".to_string());
     }
-    if own.and_then(|f| f.ties).unwrap_or(true) {
+    let mut trusses = Vec::new();
+    if let Some(plan) = &i.truss {
+        let holes: Vec<&[Vec2]> = i.holes.iter().map(|(_, h)| h.as_slice()).collect();
+        let done = trusses::lay(&mut lay, plan, (Host::new(Framed::Roof, id), &slopes), &holes);
+        notes.extend(done.note);
+        trusses = done.trusses;
+    } else if own.and_then(|f| f.ties).unwrap_or(true) {
         let spacing = slopes.iter().map(|s| s.spacing).fold(0.0, f64::max);
         notes.extend(ties::lay(&mut lay, i, spacing));
     }
@@ -621,16 +659,36 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
     if !notes.iter().any(|n| n.contains("left out")) && has_gaps(&slopes, i, (&members, &others)) {
         notes.push("some of its rafters stand further apart than asked for: there is no room for one between them".to_string());
     }
-    let planes = members.iter().map(|m| planes_of(&i.roof, m)).collect();
+    let mut planes: Vec<Vec<usize>> = members.iter().map(|m| planes_of(&i.roof, m)).collect();
+    with_their_truss(&members, &mut planes);
     let of = Host::new(Framed::Roof, id);
-    RoofMade { members, planes, notes: notes.into_iter().map(|text| RoofNote::new(of, text)).collect() }
+    RoofMade { members, planes, trusses, notes: notes.into_iter().map(|text| RoofNote::new(of, text)).collect() }
+}
+
+/// A truss is one piece: what is under its top chords belongs to every plane one of these lies in.
+fn with_their_truss(members: &[Member], planes: &mut [Vec<usize>]) {
+    // The pieces of a truss follow each other.
+    let mut from = 0;
+    while from < members.len() {
+        let truss = members[from].truss;
+        let to = members[from..].iter().position(|m| m.truss != truss).map_or(members.len(), |k| from + k);
+        if truss.is_some() {
+            let chords = (from..to).filter(|k| members[*k].key.role == MemberRole::TopChord);
+            let mut on: Vec<usize> = chords.flat_map(|k| planes[k].clone()).collect();
+            on.sort_unstable();
+            on.dedup();
+            (from..to).filter(|k| members[*k].key.role != MemberRole::TopChord).for_each(|k| planes[k].clone_from(&on));
+        }
+        from = to;
+    }
 }
 
 /// Whether the rafters of the roof `i` stand further apart than asked for somewhere in its `slopes`. `others` are boards of
 /// roofs beside it.
 fn has_gaps(slopes: &[Slope], i: &RoofIn, (members, others): (&[Member], &[Member])) -> bool {
     slopes.iter().filter(|s| s.roof == i.roof.id).any(|s| {
-        let lies = |m: &&Member| !matches!(m.key.role, MemberRole::Stud | MemberRole::Plate | MemberRole::Tie);
+        use MemberRole::{BottomChord, Heel, Plate, Stud, Tie, Web};
+        let lies = |m: &&Member| !matches!(m.key.role, Stud | Plate | Tie | BottomChord | Web | Heel);
         let boards = members.iter().chain(others).filter(lies).map(|m| &m.board);
         // Not in a hole, and not in a wall that goes on up.
         let counts = |p: Vec2| {
