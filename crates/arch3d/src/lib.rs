@@ -12,7 +12,7 @@ pub mod arrivals;
 pub mod at_once;
 pub mod backsplash;
 pub(crate) mod bend;
-pub(crate) mod boards;
+pub mod boards;
 pub mod cabinet_parts;
 pub mod calibrate;
 pub mod camera;

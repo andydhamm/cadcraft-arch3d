@@ -1,44 +1,132 @@
-//! The trim of walls, the panelling of rooms, the beams under ceilings and the framing of walls and
-//! floors.
+//! The trim of walls, the panelling of rooms and the beams under their ceilings, and one `IfcMember` per piece of
+//! the frame: a wall's, a room's floor and ceiling, a level's and a roof's.
+//!
+//! glTF and OBJ hold every piece of a frame merged, as before; only the IFC export takes them apart, one member per
+//! [`Member`], each with its own tag, its size, its length and a shape it shares with the pieces that are the same.
 
-use super::Ctx;
-use crate::step::P;
+use std::collections::BTreeMap;
+
+use super::guid::global_id;
+use super::{Ctx, geometry};
+use crate::step::{P, Ref};
+use cadcraft_arch::frame::{Framed, Member};
 use cadcraft_arch::plan::framing::NOTICE;
+use cadcraft_doc::arch::ArchId;
 
-/// Per mesh of a wall's trim or a room's wainscot one `IfcCovering` (`.CLADDING.`), per mesh of a
-/// room's ceiling beams one `IfcBeam`, per kind of framing member of a wall, a floor, a ceiling or a level one
-/// `IfcMember`, each named as in glTF and placed in its object's storey.
+/// Per mesh of a wall's trim or a room's wainscot one `IfcCovering` (`.CLADDING.`), and per beam under a room's
+/// ceiling one `IfcBeam`, each named as in glTF and placed in its object's storey.
 pub(super) fn emit(ctx: &mut Ctx) {
-    let walls = ctx.model.walls.iter().flat_map(|w| [("walltrim", w.id, w.base_level), ("wallframe", w.id, w.base_level)]);
-    let rooms = ctx.model.rooms.iter().flat_map(|r| ["wainscot", "ceilingbeam", "floorframe", "ceilingframe"].map(|k| (k, r.id, r.level)));
-    let levels = ctx.model.levels.iter().map(|l| ("levelframe", cadcraft_doc::ArchId(l.index), l.index));
-    for (kind, id, level) in walls.chain(rooms).chain(levels) {
+    boards(ctx);
+    frame(ctx);
+}
+
+fn boards(ctx: &mut Ctx) {
+    let walls = ctx.model.walls.iter().map(|w| ("walltrim", w.id, w.base_level));
+    let rooms = ctx.model.rooms.iter().flat_map(|r| ["wainscot", "ceilingbeam"].map(|k| (k, r.id, r.level)));
+    for (kind, id, level) in walls.chain(rooms) {
         for (i, mesh) in ctx.pieces.get(kind, id).to_vec().into_iter().enumerate() {
             let slot = ctx.storey_for(level);
             let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
             let (class, ty) = match kind {
                 "ceilingbeam" => ("IfcBeam", "BEAM"),
-                "wallframe" | "floorframe" | "ceilingframe" | "levelframe" => ("IfcMember", member_type(&mesh.material)),
                 _ => ("IfcCovering", "CLADDING"),
             };
-            let about = if class == "IfcMember" { P::str(NOTICE) } else { P::Null };
-            let text = [P::str(&name), about, P::Null];
+            let text = [P::str(&name), P::Null, P::Null];
             ctx.element_described(class, &format!("{kind}/{}/{i}", id.0), text, slot, &[mesh], vec![P::Null, P::Enum(ty)]);
         }
     }
 }
 
-/// The predefined type of the framing members in `material`.
-pub(super) fn member_type(material: &str) -> &'static str {
-    cadcraft_arch::frame::of_mesh(material).map_or("MEMBER", |(framed, role)| role.ifc_type(framed))
+/// The objects whose frame shows, by the merged mesh of its kind being in the scene, as it was before.
+fn hosts(ctx: &Ctx) -> Vec<(Framed, &'static str, ArchId, u32)> {
+    let mut out = Vec::new();
+    for w in &ctx.model.walls {
+        if !ctx.pieces.get("wallframe", w.id).is_empty() {
+            out.push((Framed::Wall, "wallframe", w.id, w.base_level));
+        }
+    }
+    for r in &ctx.model.rooms {
+        if !ctx.pieces.get("floorframe", r.id).is_empty() {
+            out.push((Framed::Floor, "floorframe", r.id, r.level));
+        }
+        if !ctx.pieces.get("ceilingframe", r.id).is_empty() {
+            out.push((Framed::Ceiling, "ceilingframe", r.id, r.level));
+        }
+    }
+    for l in &ctx.model.levels {
+        if !ctx.pieces.get("levelframe", ArchId(l.index)).is_empty() {
+            out.push((Framed::Level, "levelframe", ArchId(l.index), l.index));
+        }
+    }
+    out
+}
+
+/// One `IfcMember` per piece of the frame that shows.
+fn frame(ctx: &mut Ctx) {
+    for (framed, kind, id, level) in hosts(ctx) {
+        let members = match framed {
+            Framed::Wall => ctx.frame.wall(id),
+            Framed::Floor => ctx.frame.floor(id),
+            Framed::Ceiling => ctx.frame.ceiling(id),
+            Framed::Level => ctx.frame.loose_floor(level),
+            // Those of a roof and of a dormer are parts of it (roofs.rs).
+            Framed::Roof | Framed::Dormer => None,
+        };
+        let Some(members) = members else { continue };
+        let members = members.to_vec();
+        let slot = ctx.storey_for(level);
+        for product in piece_members(ctx, kind, framed, id, slot, &members) {
+            ctx.contain(slot, product);
+        }
+    }
+}
+
+/// One `IfcMember` for each piece of `members`: named as its mesh is named in glTF, tagged with its own key, its
+/// size as its `ObjectType`, its length among the quantities of the pieces that are as long, and its shape held once
+/// for every piece that is the same. Returns the products, in order: the caller says what they are in.
+pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, object: ArchId, slot: usize, members: &[Member]) -> Vec<Ref> {
+    let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
+    let mut out: Vec<Ref> = Vec::with_capacity(members.len());
+    for m in members {
+        let mesh = cadcraft_arch3d::boards::member_mesh(z0, m);
+        if mesh.indices.is_empty() {
+            continue;
+        }
+        let Some(local) = geometry::local(&mesh, z0, cadcraft_arch3d::boards::member_run(m)) else { continue };
+        let Some(body) = ctx.mapped_piece_body(&local) else { continue };
+        let name = crate::glb::board_name(&mesh.material, object).unwrap_or_default();
+        let tag = m.key.to_string();
+        let key = format!("{kind}/{}/{tag}", object.0);
+        let ty = m.key.role.ifc_type(framed);
+        let placement = ctx.placement_in_storey(slot);
+        let product = ctx.w.add(
+            "IfcMember",
+            vec![
+                P::str(global_id(&key)),
+                P::Null,
+                P::str(name),
+                P::str(NOTICE),
+                P::str(m.size.to_string()),
+                P::Ref(placement),
+                P::Ref(body),
+                P::str(tag),
+                P::Enum(ty),
+            ],
+        );
+        ctx.member_lengths.entry(format!("{:.4}", m.length)).or_default().push(product);
+        out.push(product);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::{IfcOptions, write_model};
+    use cadcraft_arch::plan::framing::NOTICE;
     use cadcraft_arch3d::Scene3d;
     use cadcraft_doc::arch::{ArchModel, CeilingBeams, Opening, OpeningTrim, Room, RoomType, Wainscot, Wall, WallTrim};
     use cadcraft_geom::Vec2;
+    use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
     fn boards_are_exported_under_their_own_names_and_an_openings_stay_with_it() {
@@ -66,6 +154,28 @@ mod tests {
         }
         assert!(names.iter().any(|n| n == "door-trim-left-o0"), "{names:?}");
         assert_eq!(text.matches("=IFCDOOR(").count(), 1);
+    }
+
+    /// A dormer's frame is taken apart as the roof's is.
+    #[test]
+    fn every_piece_of_a_dormer_is_a_member_with_its_own_tag() {
+        use cadcraft_doc::arch::{Dormer, DormerKind, FrameSettings, Roof, RoofShape, RoofStyle};
+        let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, whole: true, ..Default::default() }), ..Default::default() };
+        let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+        (0..4).for_each(|i| drop(m.push_wall(Wall { height: 2.7, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) })));
+        let shape = RoofShape { style: RoofStyle::Gable, ..Default::default() };
+        let wish = Roof { shape, pitch_rise: 12.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
+        m.push_roof(cadcraft_arch::roof::build_roof(&m, 0, &wish).unwrap());
+        let size = Dormer { width: 1.6, wall_height: 0.7, pitch: 6.0, window_height: 0.5, ..Dormer::of(DormerKind::Gable) };
+        let id = m.push_dormer(Dormer { at: Vec2::new(4.0, 1.0), ..size });
+        let house = cadcraft_arch::frame::HouseFrame::make(&m, None);
+        let pieces = house.dormer(id).unwrap();
+        assert!(pieces.len() > 4, "{}", pieces.len());
+        let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
+        for p in pieces.iter() {
+            let of: Vec<&str> = text.lines().filter(|l| l.contains("IFCMEMBER(") && l.contains(&format!("'{}'", p.key))).collect();
+            assert!(of.len() == 1 && of[0].contains(NOTICE), "{}: {of:?}", p.key);
+        }
     }
 
     /// The pieces of a roof and of a ceiling under it, by the names glTF gives them.
@@ -104,5 +214,167 @@ mod tests {
         let bare = Scene3d::build(&m);
         assert_eq!((glb(&bare), obj(&bare)), (0, 0));
         assert!(!write_model(&m, &bare, &IfcOptions::default()).contains("Drawing aid"));
+    }
+
+    /// A house of framed walls with no openings, so every stud of a wall is one and the same piece.
+    fn house() -> ArchModel {
+        let mut m = ArchModel::default();
+        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+        (0..4).for_each(|i| drop(m.push_wall(Wall { height: 2.7, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) })));
+        m.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, whole: true, ..Default::default() });
+        m
+    }
+
+    fn export(m: &ArchModel) -> String {
+        write_model(m, &Scene3d::build(m), &IfcOptions { timestamp: 1_793_556_000, file_name: "t.ifc".into(), ..Default::default() })
+    }
+
+    /// A parameter list split at its top-level commas (quotes and parentheses respected).
+    fn split(raw: &str) -> Vec<String> {
+        let (mut out, mut cur, mut depth, mut quoted) = (Vec::new(), String::new(), 0i32, false);
+        for c in raw.chars() {
+            match c {
+                '\'' => quoted = !quoted,
+                '(' if !quoted => depth += 1,
+                ')' if !quoted => depth -= 1,
+                ',' if !quoted && depth == 0 => {
+                    out.push(std::mem::take(&mut cur));
+                    continue;
+                }
+                _ => {}
+            }
+            cur.push(c);
+        }
+        // The last parameter is not followed by a comma.
+        if !cur.trim().is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    /// (entity, parameters) by instance number, from the DATA section. The writer breaks a long entity over more
+    /// than one line, so every line without its `#` belongs to the instance before it.
+    fn instances(text: &str) -> BTreeMap<u32, (String, Vec<String>)> {
+        let mut raw: BTreeMap<u32, (String, String)> = BTreeMap::new();
+        let mut last: Option<u32> = None;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix('#') {
+                let (n, body) = rest.split_once('=').unwrap_or_default();
+                let (name, params) = body.split_once('(').unwrap_or_default();
+                let n = n.parse().unwrap_or(0);
+                raw.insert(n, (name.to_string(), params.to_string()));
+                last = Some(n);
+            } else if let Some((_, tail)) = last.and_then(|n| raw.get_mut(&n)) {
+                tail.push_str(line);
+            }
+        }
+        raw.into_iter()
+            .map(|(n, (name, params))| {
+                let trimmed = params.trim_end();
+                (n, (name, split(trimmed.strip_suffix(");").unwrap_or(trimmed))))
+            })
+            .collect()
+    }
+
+    /// The references in a parameter.
+    fn refs(p: &str) -> Vec<u32> {
+        let b = p.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        let mut quoted = false;
+        while i < b.len() {
+            if b[i] == b'\'' {
+                quoted = !quoted;
+            } else if !quoted && b[i] == b'#' {
+                let start = i + 1;
+                i = start;
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+                out.push(p[start..i].parse().unwrap_or(0));
+                continue;
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// The `IfcMember` products: (instance, parameters).
+    fn members(inst: &BTreeMap<u32, (String, Vec<String>)>) -> Vec<(u32, &Vec<String>)> {
+        inst.iter().filter(|(_, (e, _))| e == "IFCMEMBER").map(|(n, (_, p))| (*n, p)).collect()
+    }
+
+    #[test]
+    fn every_piece_is_a_member_with_its_own_tag() {
+        let text = export(&house());
+        let inst = instances(&text);
+        let pieces = members(&inst);
+        assert!(pieces.len() > 4, "{} pieces: {text}", pieces.len());
+        let tags: BTreeSet<&String> = pieces.iter().map(|(_, p)| &p[7]).collect();
+        assert_eq!(tags.len(), pieces.len(), "every piece has a tag of its own");
+        for (_, p) in &pieces {
+            assert!(p[7].contains('/'), "the tag is the member's key: {}", p[7]);
+            assert_eq!(p[3], format!("'{NOTICE}'"), "every piece says it is a drawing aid: {}", p[3]);
+            assert!(p[4] != "$", "every piece names its size: {}", p[4]);
+            assert!(p[8] != "$", "every piece has a predefined type: {}", p[8]);
+        }
+        // Every tag names the object it belongs to and the role it plays in it.
+        for (_, p) in &pieces {
+            let tag = p[7].trim_matches('\'');
+            let object = tag.split('/').next().unwrap_or_default();
+            let named = object.starts_with('w') || object.starts_with('r') || object.starts_with("level") || object.starts_with("roof");
+            assert!(named, "the tag names its object: {}", tag);
+        }
+    }
+
+    #[test]
+    fn equal_pieces_share_one_shape() {
+        let text = export(&house());
+        let inst = instances(&text);
+        let shape = |inst: &BTreeMap<u32, (String, Vec<String>)>, p: &Vec<String>| {
+            let body = refs(&p[6]).first().copied().expect("a piece has a body");
+            assert_eq!(inst[&body].0, "IFCPRODUCTDEFINITIONSHAPE");
+            let rep = refs(&inst[&body].1[2]).first().copied().expect("a body has a representation");
+            assert_eq!((inst[&rep].0.as_str(), inst[&rep].1[2].as_str()), ("IFCSHAPEREPRESENTATION", "'MappedRepresentation'"));
+            let mapped = refs(&inst[&rep].1[3]).first().copied().expect("a representation has a mapped item");
+            assert_eq!(inst[&mapped].0, "IFCMAPPEDITEM");
+            let map = refs(&inst[&mapped].1[0]).first().copied().expect("a mapped item has a representation map");
+            assert_eq!(inst[&map].0, "IFCREPRESENTATIONMAP");
+            assert!(refs(&inst[&mapped].1[0]).contains(&map), "the mapped item places the map");
+            refs(&inst[&map].1[1]).first().copied().expect("a representation map has a representation")
+        };
+        let studs: Vec<&Vec<String>> = members(&inst).into_iter().filter(|(_, p)| p[2] == "'wall-w0-frame-stud'").map(|(_, p)| p).collect();
+        assert!(studs.len() > 1, "a wall has more than one stud: {studs:?}");
+        let shapes: BTreeSet<u32> = studs.iter().map(|p| shape(&inst, p)).collect();
+        assert_eq!(shapes.len(), 1, "the studs of one length hold one shape between them: {shapes:?}");
+    }
+
+    #[test]
+    fn the_length_is_among_the_quantities() {
+        let text = export(&house());
+        let inst = instances(&text);
+        let quantities: Vec<(u32, &Vec<String>)> =
+            inst.iter().filter(|(_, (e, p))| e == "IFCELEMENTQUANTITY" && p[2] == "'Qto_MemberBaseQuantities'").map(|(n, (_, p))| (*n, p)).collect();
+        assert!(!quantities.is_empty(), "{text}");
+        for (_, p) in &quantities {
+            // `IfcElementQuantity`'s sixth attribute is its list of quantities.
+            let values = refs(&p[5]);
+            assert!(!values.is_empty(), "a quantity set holds its values: {p:?}");
+            for v in values {
+                assert_eq!(inst[&v].0, "IFCQUANTITYLENGTH");
+                assert!(inst[&v].1[3].parse::<f64>().is_ok(), "the length is a number: {}", inst[&v].1[3]);
+            }
+        }
+        // Every set is related to the pieces that are as long, and one length holds more than one piece.
+        let rels: Vec<&Vec<String>> = inst.values().filter(|(e, _)| e == "IFCRELDEFINESBYPROPERTIES").map(|(_, p)| p).collect();
+        let (mut grouped, mut told) = (0, 0);
+        for (set, _) in &quantities {
+            let held = rels.iter().find(|p| refs(&p[5]).contains(set)).map_or_else(Vec::new, |p| refs(&p[4]));
+            assert!(!held.is_empty() && held.iter().all(|h| inst[h].0 == "IFCMEMBER"), "the set {set} is of members: {held:?}");
+            grouped += usize::from(held.len() > 1);
+            told += held.len();
+        }
+        assert_eq!(told, members(&inst).len(), "every piece has its length once");
+        assert!(grouped > 0, "one length holds more than one piece: {quantities:?}");
     }
 }

@@ -135,6 +135,13 @@ pub(crate) struct Ctx<'a> {
     pub(crate) storeys: Vec<Storey>,
     /// Each wall's `IfcWall`, by `ArchId` number: written by `walls`, read by `openings`.
     pub(crate) walls: BTreeMap<u32, Ref>,
+    /// The frame of the model, laid out once for the whole export (one piece per member, not one mesh per host).
+    pub(crate) frame: cadcraft_arch::frame::HouseFrame,
+    /// The representation map of every different piece geometry, by [`geometry::shape_key`]: equal framing pieces
+    /// share one map and place it through `IfcMappedItem`.
+    pub(crate) piece_maps: BTreeMap<String, Ref>,
+    /// Framing-member products by their written length, for one quantity set per distinct length.
+    pub(crate) member_lengths: BTreeMap<String, Vec<Ref>>,
     /// The one `IfcPropertyEnumeration` named `PEnum_ElementStatus`, written at the first
     /// `Status` and reused by every one after it; `None` until a marked drawing asks for it.
     status_enumeration: Option<Ref>,
@@ -270,6 +277,9 @@ impl<'a> Ctx<'a> {
             building,
             storeys,
             walls: BTreeMap::new(),
+            frame: cadcraft_arch::frame::HouseFrame::make(model, None),
+            piece_maps: BTreeMap::new(),
+            member_lengths: BTreeMap::new(),
             status_enumeration: None,
             contained: BTreeMap::new(),
             site_contained: Vec::new(),
@@ -299,6 +309,35 @@ impl<'a> Ctx<'a> {
     pub(crate) fn placement_in_site(&mut self) -> Ref {
         let axes = self.world_axes();
         self.w.add("IfcLocalPlacement", vec![P::Ref(self.site_placement), P::Ref(axes)])
+    }
+
+    /// The transformation that places a piece's locally laid-out geometry back in its storey's coordinates.
+    fn piece_transform(&mut self, local: &geometry::Local) -> Ref {
+        let [a1, a2, a3] = local.axes.map(|a| self.w.add("IfcDirection", vec![P::reals(&a)]));
+        let origin = self.w.add("IfcCartesianPoint", vec![P::reals(&local.origin)]);
+        self.w.add("IfcCartesianTransformationOperator3D", vec![P::Ref(a1), P::Ref(a2), P::Ref(origin), P::Real(1.0), P::Ref(a3)])
+    }
+
+    /// The body of a piece of geometry in its own frame. Equal geometry shares one representation map; each piece
+    /// refers to that map through an `IfcMappedItem` and places it with its own transformation.
+    /// `None` where the mesh holds no triangle.
+    pub(crate) fn mapped_piece_body(&mut self, local: &geometry::Local) -> Option<Ref> {
+        let key = geometry::shape_key(&local.mesh);
+        let map = match self.piece_maps.get(&key) {
+            Some(map) => *map,
+            None => {
+                let rep = geometry::representation(&mut self.w, self.body_context, &[&local.mesh], 0.0)?;
+                let origin = self.world_axes();
+                let map = self.w.add("IfcRepresentationMap", vec![P::Ref(origin), P::Ref(rep)]);
+                self.piece_maps.insert(key, map);
+                map
+            }
+        };
+        let transform = self.piece_transform(local);
+        let item = self.w.add("IfcMappedItem", vec![P::Ref(map), P::Ref(transform)]);
+        let context = P::Ref(self.body_context);
+        let rep = self.w.add("IfcShapeRepresentation", vec![context, P::str("Body"), P::str("MappedRepresentation"), P::refs(&[item])]);
+        Some(self.w.add("IfcProductDefinitionShape", vec![P::Null, P::Null, P::refs(&[rep])]))
     }
 
     fn world_axes(&mut self) -> Ref {
@@ -417,7 +456,20 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Write one `Qto_MemberBaseQuantities` for each distinct framing-member length, related to every product of
+    /// that length.
+    fn write_member_quantities(&mut self) {
+        for (length, members) in std::mem::take(&mut self.member_lengths) {
+            let measure = P::Real(length.parse().unwrap_or(0.0));
+            let value = self.w.add("IfcQuantityLength", vec![P::str("Length"), P::Null, P::Null, measure, P::Null]);
+            let id = P::str(global_id(&format!("qto/Qto_MemberBaseQuantities/{length}")));
+            let set = self.w.add("IfcElementQuantity", vec![id, P::Null, P::str("Qto_MemberBaseQuantities"), P::Null, P::Null, P::refs(&[value])]);
+            self.rel("IfcRelDefinesByProperties", &format!("rel/props/qto-member-length/{length}"), vec![P::refs(&members), P::Ref(set)]);
+        }
+    }
+
     fn finish(mut self, opts: &IfcOptions) -> String {
+        self.write_member_quantities();
         for (slot, spaces) in std::mem::take(&mut self.spaces) {
             if let Some(s) = self.storeys.get(slot) {
                 let (level, storey) = (s.level, s.entity);
