@@ -829,4 +829,19 @@ mod tests {
         assert_eq!(m.validate().len(), 3);
         assert!(m.walls[0].framing.is_none() && m.openings[0].framing.is_none() && m.rooms[0].framing.is_none());
     }
+
+    #[test]
+    fn each_framing_check_refuses_too_many_changes_by_hand() {
+        use super::super::{EditPlace, MAX_MEMBER_EDITS, MemberEdit, PieceRef};
+
+        let many: Vec<MemberEdit> = (0..=MAX_MEMBER_EDITS)
+            .map(|_| MemberEdit::Remove { on: PieceRef { role: "stud".into(), place: EditPlace::Along(1.0), nth: 0 } })
+            .collect();
+        let wall = WallFraming { edits: many.clone(), ..WallFraming::default() };
+        let room = RoomFraming { edits: many.clone(), ..RoomFraming::default() };
+        let roof = RoofFraming { edits: many, ..RoofFraming::default() };
+        assert!(wall.check().is_err());
+        assert!(room.check().is_err());
+        assert!(roof.check().is_err());
+    }
 }

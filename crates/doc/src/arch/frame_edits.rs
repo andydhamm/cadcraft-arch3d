@@ -64,9 +64,10 @@ impl EditPlace {
     }
 
     /// This place with `by` added to its distance along a wall, and left as it is when it has none.
+    /// The sum is stored as it is, so a hostile `by` can make a non-finite distance that `check` refuses.
     pub fn shifted(self, by: f64) -> EditPlace {
         match self {
-            EditPlace::Along(u) if (u + by).is_finite() => EditPlace::Along(u + by),
+            EditPlace::Along(u) => EditPlace::Along(u + by),
             other => other,
         }
     }
@@ -221,9 +222,10 @@ pub fn split(edits: Vec<MemberEdit>, at: f64) -> (Vec<MemberEdit>, Vec<MemberEdi
             MemberEdit::Add { at, .. } => *at,
         };
         // Who the piece IS, not where it stands now: one of an opening keeps its opening when it is moved,
-        // whether it names the opening in `on` or in `at`.
+        // whether it names the opening in `on`, in `to` or in `at`.
         let on_opening = match &edit {
-            MemberEdit::Change { on, .. } | MemberEdit::Remove { on } => matches!(on.place, EditPlace::Opening { .. }),
+            MemberEdit::Change { on, to, .. } => matches!(on.place, EditPlace::Opening { .. }) || matches!(to, Some(EditPlace::Opening { .. })),
+            MemberEdit::Remove { on } => matches!(on.place, EditPlace::Opening { .. }),
             MemberEdit::Add { at, .. } => matches!(at, EditPlace::Opening { .. }),
         };
         let past = now.along().is_some_and(|u| u >= at);
@@ -431,6 +433,49 @@ mod tests {
         let many: Vec<MemberEdit> = (0..=MAX_MEMBER_EDITS).map(|_| moved()).collect();
         assert!(super::edits_checked(&many).is_err());
         assert!(super::edits_checked(&[MemberEdit::Remove { on: stud(EditPlace::At([0.0, 0.0])) }]).is_ok());
+    }
+
+    #[test]
+    fn shift_carries_a_hostile_distance_into_check() {
+        let mut edits = vec![MemberEdit::Remove { on: stud(EditPlace::Along(1e308)) }];
+        shift(&mut edits, 1e308);
+        let places = edits[0].clone().places();
+        assert!(matches!(places[0], EditPlace::Along(u) if !u.is_finite()));
+        assert!(super::edits_checked(&edits).is_err());
+
+        let mut nan = vec![moved()];
+        shift(&mut nan, f64::NAN);
+        assert!(super::edits_checked(&nan).is_err());
+    }
+
+    #[test]
+    fn split_puts_a_piece_moved_onto_an_opening_into_both_halves() {
+        let edits = vec![MemberEdit::Change {
+            on: stud(EditPlace::Along(1.0)),
+            to: Some(EditPlace::Opening { opening: ArchId(4), side: EditSide::Under }),
+            size: None,
+        }];
+        let (before, after) = split(edits, 5.0);
+        assert_eq!(before.len(), 1);
+        assert_eq!(after.len(), 1);
+        assert_eq!(before[0], after[0]);
+        assert!(matches!(before[0], MemberEdit::Change { to: Some(EditPlace::Opening { side: EditSide::Under, .. }), .. }));
+    }
+
+    #[test]
+    fn map_points_visits_every_place_and_can_make_a_hostile_point() {
+        let mut edits = vec![
+            MemberEdit::Change { on: stud(EditPlace::Along(2.0)), to: Some(EditPlace::At([1.0, 2.0])), size: None },
+            MemberEdit::Remove { on: stud(EditPlace::At([3.0, 4.0])) },
+            MemberEdit::Add { id: 7, role: "stud".into(), at: EditPlace::Along(5.0), size: None },
+        ];
+        assert_eq!(edits[0].clone().places(), vec![EditPlace::Along(2.0), EditPlace::At([1.0, 2.0])]);
+        assert_eq!(edits[1].clone().places(), vec![EditPlace::At([3.0, 4.0])]);
+        assert_eq!(edits[2].clone().places(), vec![EditPlace::Along(5.0)]);
+
+        map_points(&mut edits, |v| Vec2::new(v.x, f64::NAN));
+        assert!(super::edits_checked(&edits).is_err());
+        assert_eq!(edits[2], MemberEdit::Add { id: 7, role: "stud".into(), at: EditPlace::Along(5.0), size: None });
     }
 
     impl MemberEdit {
