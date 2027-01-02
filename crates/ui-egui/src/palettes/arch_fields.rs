@@ -170,7 +170,7 @@ fn floor_materials() -> Vec<String> {
 }
 
 /// The wall types `wall.edit` takes: the built-in ones, then the drawing's own.
-fn wall_types(model: &ArchModel) -> Vec<String> {
+pub(crate) fn wall_types(model: &ArchModel) -> Vec<String> {
     let mut names: Vec<String> = ["Exterior", "Interior", "Knee", "Railing", "Retaining", "Glass"].map(String::from).to_vec();
     for t in &model.types {
         if !names.iter().any(|n| n.eq_ignore_ascii_case(&t.name)) {

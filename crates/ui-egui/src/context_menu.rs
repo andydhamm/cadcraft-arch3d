@@ -180,9 +180,7 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
     // A row that asks for a value opens its field in the pane the menu was opened from.
     if let Does::Ask { value, .. } = &does {
         let pane = app.edit_bar.take_menu_pane().unwrap_or("canvas");
-        let rows = crate::edit_bar::rows_for_app(app);
-        let id = rows.iter().find(|row| row.id == id).map(|row| row.id.clone()).unwrap_or_else(|| id.to_string());
-        app.edit_bar.open_action_ask(pane, &id, value);
+        app.edit_bar.open_action_ask(pane, rest, value);
         return;
     }
     edit_actions::press(app, &does);
@@ -517,6 +515,41 @@ pub fn groups_ui(ui: &mut egui::Ui, groups: &[Vec<Entry>], clicked: &mut Option<
     }
 }
 
+/// [`groups_ui`] for a menu that may be taller than the window, as that of a wall with its own rows is: it scrolls then,
+/// so that its last entry can be reached.
+fn tall_groups_ui(ui: &mut egui::Ui, groups: &[Vec<Entry>], clicked: &mut Option<String>) {
+    /// What a menu takes of the window besides its entries: its frame and a little room round it.
+    const ROUND: f32 = 32.0;
+    let room = ui.ctx().content_rect().height() - ROUND;
+    let line = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+    let lines = groups.iter().map(Vec::len).sum::<usize>() as f32;
+    if lines * line + groups.len() as f32 * ui.spacing().item_spacing.y * 2.0 <= room {
+        groups_ui(ui, groups, clicked);
+        return;
+    }
+    egui::ScrollArea::vertical().max_height(room).show(ui, |ui| groups_ui(ui, groups, clicked));
+}
+
+/// Where the open right-click menu of `pane` is, for `ui.inspect`; `None` when it is closed.
+fn note_rect(ctx: &egui::Context, pane: &str, rect: Option<egui::Rect>) {
+    let id = rect_id(pane);
+    ctx.data_mut(|data| match rect {
+        Some(rect) => {
+            data.insert_temp(id, rect);
+        }
+        None => data.remove::<egui::Rect>(id),
+    });
+}
+
+fn rect_id(pane: &str) -> egui::Id {
+    egui::Id::unique(("cadcraft-context-menu-rect", pane))
+}
+
+/// The right-click menu that is open over the plan or the 3D view.
+pub(crate) fn open_rect(ctx: &egui::Context) -> Option<egui::Rect> {
+    ["canvas", "view3d"].iter().find_map(|pane| ctx.data(|data| data.get_temp(rect_id(pane))))
+}
+
 /// A right-click menu of the drawing. Only real clicks open and close it: with the drawing focused, egui makes Enter and
 /// Space clicks of it, and those go to the command line.
 pub(crate) fn popup(drawing: &egui::Response) -> egui::Popup<'static> {
@@ -553,10 +586,11 @@ pub fn show(app: &mut CadApp, resp: &egui::Response) {
             return;
         }
     }
-    popup(resp).show(|ui| {
+    let shown = popup(resp).show(|ui| {
         let groups = if snap { snap_entries(app) } else { entries(app) };
-        groups_ui(ui, &groups, &mut clicked);
+        tall_groups_ui(ui, &groups, &mut clicked);
     });
+    note_rect(&resp.ctx, "canvas", shown.map(|shown| shown.response.rect));
     match clicked {
         Some(id) if snap => choose_snap(app, &id),
         Some(id) => choose(app, &id),
@@ -569,7 +603,8 @@ pub fn show(app: &mut CadApp, resp: &egui::Response) {
 pub fn show_in_3d(app: &mut CadApp, resp: &egui::Response) {
     app.edit_bar.note_menu_pane("view3d");
     let mut clicked = None;
-    popup(resp).show(|ui| groups_ui(ui, &entries(app), &mut clicked));
+    let shown = popup(resp).show(|ui| tall_groups_ui(ui, &entries(app), &mut clicked));
+    note_rect(&resp.ctx, "view3d", shown.map(|shown| shown.response.rect));
     if let Some(id) = clicked {
         choose(app, &id);
     }
@@ -889,7 +924,8 @@ mod arch_tests {
         app.edit_bar.set_ask_text("2, 0");
         let rows = crate::edit_bar::rows_for_app(&app);
         crate::edit_bar::submit(rows.as_slice(), &mut app, "canvas");
-        assert_eq!(app.session.last_command.as_deref(), Some("move"), "move runs with the answer");
+        assert!(app.session.log.iter().any(|line| line.starts_with("move {")), "move runs with the answer");
+        assert!(app.session.current_prompt().is_none(), "and its tool is not started after that");
     }
 
     /// The earlier test name, kept with its new assertions: Rotate starts its tool, while Move asks
@@ -915,7 +951,8 @@ mod arch_tests {
         app.edit_bar.set_ask_text("2, 0");
         let rows = crate::edit_bar::rows_for_app(&app);
         crate::edit_bar::submit(rows.as_slice(), &mut app, "canvas");
-        assert_eq!(app.session.last_command.as_deref(), Some("move"), "move runs with the answer");
+        assert!(app.session.log.iter().any(|line| line.starts_with("move {")), "move runs with the answer");
+        assert!(app.session.current_prompt().is_none(), "and its tool is not started after that");
     }
 
     #[test]
@@ -959,7 +996,11 @@ mod arch_tests {
                 _ => None,
             })
             .collect();
-        assert!(!labels.iter().any(|label| label == "Gable End"), "multiple walls: no Gable End entry: {labels:?}");
+        assert!(labels.iter().any(|label| label == "Gable End"), "one press makes all of them gables: {labels:?}");
+        let item = id_of(&app, "Gable End").expect("Gable End exists");
+        choose(&mut app, &item);
+        let gable = |w: &cadcraft_doc::arch::Wall| w.roof_directive == cadcraft_doc::arch::RoofDirective::Gable;
+        assert!(app.session.doc().is_ok_and(|d| d.arch.walls.iter().all(gable)));
     }
 
     #[test]
@@ -1037,13 +1078,13 @@ mod arch_tests {
             let (row, choice) = rest.split_once(':').unwrap_or((rest, ""));
             assert!(!choice.is_empty() == rest.contains(':'), "a choice number follows its row: {id}");
             assert!(choice.is_empty() || choice.bytes().all(|b| b.is_ascii_digit()), "the choice is numbered: {id}");
-            assert!(row == "all.status" || choice.is_empty(), "only the Status submenu has choices: {id}");
+            assert!(matches!(row, "all.status" | "wall.type") || choice.is_empty(), "only the Status and Wall Type submenus have choices: {id}");
         }
         assert!(
             ids.contains(&format!("{ARCH}all.status:0")) && ids.contains(&format!("{ARCH}all.status:2")),
             "a wall has the three Status choices: {ids:?}"
         );
-        assert!(ids.contains(&format!("{ARCH}walls.gable")), "the wall's gable entry: {ids:?}");
+        assert!(ids.contains(&format!("{ARCH}wall.gable")), "the wall's gable entry: {ids:?}");
         assert!(ids.contains(&format!("{ARCH}all.delete")), "the wall can be deleted: {ids:?}");
         assert!(ids.contains(&format!("{ARCH}all.settings")), "the wall can be edited: {ids:?}");
         // A wall is neither saved as the drawing's default nor placed from the library: an entry
@@ -1091,7 +1132,7 @@ mod arch_tests {
                 })
                 .collect();
             assert_eq!(ids, want, "the mixture gets what every one has: {selection:?}");
-            assert!(!ids.iter().any(|id| id == &format!("{ARCH}walls.gable")), "a row of one kind is not offered: {selection:?}");
+            assert!(!ids.iter().any(|id| id == &format!("{ARCH}wall.gable")), "a row of one kind is not offered: {selection:?}");
             let groups = entries(&app);
             assert!(groups.iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries remain");
         }
@@ -1134,13 +1175,44 @@ mod arch_tests {
             .collect();
         // The base handle is wall w0: the rows the table offers for it, in the table's order.
         let want = [
-            format!("{ARCH}walls.gable"),
+            format!("{ARCH}wall.gable"),
+            format!("{ARCH}wall.split"),
+            format!("{ARCH}wall.follow"),
+            format!("{ARCH}wall.length.end"),
+            format!("{ARCH}wall.length.start"),
             format!("{ARCH}all.settings"),
             format!("{ARCH}all.copy"),
             format!("{ARCH}all.move"),
             format!("{ARCH}all.delete"),
         ];
         assert_eq!(ids, want, "the base handle's entries: {ids:?}");
+    }
+
+    /// In a low window the long menu of a wall scrolls and stays inside it, so nothing of it is out of reach.
+    #[test]
+    fn a_menu_taller_than_the_window_stays_inside_it() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
+        for height in [500.0, 1200.0] {
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, height));
+            let ctx = egui::Context::default();
+            crate::framework::install_headless(&ctx);
+            let at = window.center();
+            let button =
+                |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![], vec![]] {
+                let raw = egui::RawInput { screen_rect: Some(window), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let drawing = ui.interact(window, egui::Id::unique("drawing of the test"), egui::Sense::click());
+                    show(&mut app, &drawing);
+                });
+                out.textures_delta.clear();
+            }
+            let menu = open_rect(&ctx).expect("the menu is open");
+            assert!(window.contains_rect(menu), "{height}: {menu:?} lies in the window");
+            assert!(menu.height() > 300.0, "{height}: the menu has its entries: {menu:?}");
+        }
     }
 
     /// The spec: an entry a kind does not support is left out, never shown disabled. So every item of
@@ -1167,7 +1239,7 @@ mod arch_tests {
                     Entry::Item { label, id, enabled, checked, .. } => {
                         assert!(*enabled, "{kind}: {label} is offered, so it must be enabled");
                         assert!(!label.is_empty(), "{kind}: every entry is labelled");
-                        let ticks = [gable, crate::i18n::t("Counter")].contains(&label.as_str());
+                        let ticks = [gable, crate::i18n::t("Counter"), crate::i18n::t("Follow the Ceiling")].contains(&label.as_str());
                         assert_eq!(checked.is_some(), ticks, "{kind}: {label} takes a tick or not");
                         ids.push(id.clone());
                     }

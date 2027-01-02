@@ -490,6 +490,7 @@ pub fn inspect(app: &CadApp, ctx: &egui::Context) -> Value {
         "toolbarDialog": crate::toolbars::dialog::inspect(app),
         "menuBar": menu_bar,
         "popupRect": popup_rect,
+        "contextMenuRect": crate::context_menu::open_rect(ctx).map(|r| json!([r.left(), r.top(), r.width(), r.height()])),
         "planTabsRect": plan_tabs_rect,
         "theme": if app.shown_theme() == egui::Theme::Light { "light" } else { "dark" },
         "animations": app.shows_animations(),

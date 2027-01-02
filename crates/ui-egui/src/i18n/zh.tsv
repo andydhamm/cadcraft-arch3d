@@ -1632,6 +1632,26 @@ menu	View	视图
 	Edit Soffit	编辑吊顶造型
 	Delete Soffit	删除吊顶造型
 	Edit Stair	编辑楼梯
+	Split	分割
+	Wall Type	墙类型
+	Follow the Ceiling	跟随天花板
+	Length, Move Start	长度，移动起点
+	Best Fit	最佳匹配
+	Quarter turn left	向左四分之一转
+	Quarter turn right	向右四分之一转
+	Landing to the left	平台向左
+	Landing to the right	平台向右
+	Both sides	两侧
+	Cut the wall in two at a place you pick	在选定位置将墙一分为二
+	What the wall is built of, from the wall types of the drawing	墙体的构造，取自图形中的墙类型
+	Make the wall top follow the ceiling or roof over it	墙顶跟随其上方的天花板或屋顶
+	Set the length of the wall; its end moves	设置墙的长度；其终点移动
+	Set the length of the wall; its start moves	设置墙的长度；其起点移动
+	Turn the stair a quarter, or its landing to the other side	将楼梯旋转四分之一圈，或将平台转到另一侧
+	Which sides of the stair have a railing	楼梯哪些侧有栏杆
+	Fit the stair to the floors it connects	将楼梯匹配到它所连接的楼层
+	A curved wall has no straight length	弧形墙没有直线长度
+	This stair leads to no other floor	此楼梯不通向其他楼层
 	Edit Deck	编辑平台
 	Architecture>Edit Stair	建筑>编辑楼梯
 	Architecture>Edit Deck	建筑>编辑平台
@@ -1869,6 +1889,49 @@ menu	View	视图
 	Look from the right (east)	从右侧（东）查看
 	Top	顶
 	Edit Roof	编辑屋顶
+	Only an outside elevation or a section shows the frame	只有外立面或剖面可以显示构架
+	Copy the selected objects	复制所选对象
+	Move the selected objects	移动所选对象
+	Delete the selected objects	删除所选对象
+	Rotate the selection	旋转所选内容
+	Mirror the selection	镜像所选内容
+	Slope {plane} over {wall}	{wall} 上方的坡面 {plane}
+	Slope {plane}	坡面 {plane}
+	This slope is curved: change it in Properties	此坡面为曲面：请在特性中更改
+	The width of the dormer or skylight	老虎窗或天窗的宽度
+	Opening	洞口
+	Selection	选择
+	Furnishing	家具
+	{n} selected	已选择 {n} 个
+	More buttons	更多按钮
+	Pitch	屋面坡度
+	Overhang	悬挑
+	Slope	坡面坡度
+	Dormer Here	此处老虎窗
+	Skylight Here	此处天窗
+	Send to Sheet	发送到图纸
+	Reset	重置
+	The pitch of the roof, in 12	屋面坡度（以 12 为基准）
+	How far the roof reaches past its walls	屋面伸出墙外的距离
+	The roof no longer follows its walls	屋面不再跟随墙体
+	Put a dormer in the roof's slope at the clicked point	在点击处于屋面坡面上放置老虎窗
+	Put a skylight in the roof's slope at the clicked point	在点击处于屋面坡面上放置天窗
+	Gutters along the roof's eaves, meeting on the mitre at outside corners	沿屋檐设置的檐沟，在外角处以斜接缝相接
+	Take the dormer out of the roof	从屋顶中移除老虎窗
+	Show the frame of the house in this view	在此视图中显示房屋构架
+	Place this view or camera on a sheet of the drawing	将此视图或相机放到图纸的图纸页上
+	Zoom the plan to what this view has drawn	将平面缩放到此视图所绘的内容
+	Make this the camera the 3D view shows	将此设为三维视图显示的相机
+	Put this camera back where it was saved	将此相机放回保存时的位置
+	Select one object	选择一个对象
+	Select one view	选择一个视图
+	Select one dormer	选择一个老虎窗
+	This roof has no plane	此屋顶没有坡面
+	Gutters work on one roof at a time	檐沟一次只适用于一个屋顶
+	The drawing has no sheet	此图形没有图纸
+	This view has nothing drawn	此视图没有绘制任何内容
+	This roof was changed by hand: use Slope	此屋面已由手工更改：请使用坡面坡度
+	No drawing is open	没有打开的图形
 	Roof at Wall	墙上屋顶形式
 	Enter roof style	输入屋顶样式
 	Enter parapet height, 0 for none	输入女儿墙高度，0 表示没有
@@ -2267,7 +2330,6 @@ menu	View	视图
 	This door has no hardware	此门没有五金
 	Whether this wall ends in a gable	此墙是否以山墙结尾
 	Gable End works on one wall at a time	山墙一次只作用于一面墙
-	Select one object	选择一个对象
 	Open the Properties of the selection	打开所选内容的特性
 	Save what is selected as the drawing's default of its kind	将所选内容存为该类型图形的默认值
 	Turn the furnishing	旋转家具
@@ -2293,14 +2355,10 @@ menu	View	视图
 	Joined with	与…连接
 	Corner	角落
 	Corner post	角柱
-	Gutters along the roof's eaves, meeting on the mitre at outside corners	沿屋檐设置的檐沟，在外角处以斜接缝相接
 	Join two windows at an outside corner, glass to glass or with a thin post	在外角处连接两个窗户，玻璃相接或带细柱
 	Take a corner window apart into two ordinary windows	将角落窗拆分为两个普通窗户
 	Put a dormer in the roof's slope	在屋顶坡面上放置老虎窗
 	Put a skylight in the roof's slope	在屋顶坡面上放置天窗
-	Take the dormer out of the roof	从屋顶中移除老虎窗
-	Gutters work on one roof at a time	檐沟一次只适用于一个屋顶
-	Select one dormer	选择一个老虎窗
 	This window is not joined at a corner	此窗户未在角落连接
 	A pair of shutters beside the frame, on the outside face	窗框旁的一对百叶窗，位于外侧面
 	A box under the sill, on the outside face	窗台下方的花箱，位于外侧面
@@ -2327,7 +2385,6 @@ menu	View	视图
 	Reset Framing Changes	重置构架更改
 	Order Project Item	排列项目条目
 	Pin Project Item	固定项目条目
-	No drawing is open	没有打开的图形
 	Search the project	搜索项目
 	Floors	楼层
 	Elevations and Sections	立面图和剖面图

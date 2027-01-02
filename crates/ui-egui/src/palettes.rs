@@ -11,6 +11,7 @@ use crate::theme::Tokens;
 
 /// Rows the engine describes (text, mtext, dimensions).
 mod arch_fields;
+pub(crate) use arch_fields::wall_types;
 #[cfg(test)]
 mod arch_fields_tests;
 /// The Properties rows of two or more architectural objects at once.

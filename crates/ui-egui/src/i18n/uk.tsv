@@ -1471,6 +1471,26 @@
 	Room Label...	Мітка кімнати...
 	Stair	Сходи
 	Edit Stair	Редагувати сходи
+	Split	Розділити
+	Wall Type	Тип стіни
+	Follow the Ceiling	За стелею
+	Length, Move Start	Довжина від кінця
+	Best Fit	Найкраще припасування
+	Quarter turn left	Чверть оберту ліворуч
+	Quarter turn right	Чверть оберту праворуч
+	Landing to the left	Площадка ліворуч
+	Landing to the right	Площадка праворуч
+	Both sides	Обидва боки
+	Cut the wall in two at a place you pick	Розділити стіну надвоє у вказаному місці
+	What the wall is built of, from the wall types of the drawing	З чого збудована стіна, за типами стін креслення
+	Make the wall top follow the ceiling or roof over it	Верх стіни йде за стелею або дахом над нею
+	Set the length of the wall; its end moves	Задати довжину стіни; рухається її кінець
+	Set the length of the wall; its start moves	Задати довжину стіни; рухається її початок
+	Turn the stair a quarter, or its landing to the other side	Повернути сходи на чверть оберту або площадку на інший бік
+	Which sides of the stair have a railing	З яких боків сходів є поручні
+	Fit the stair to the floors it connects	Підігнати сходи до поверхів, які вони з'єднують
+	A curved wall has no straight length	Вигнута стіна не має прямої довжини
+	This stair leads to no other floor	Ці сходи не ведуть на інший поверх
 	Deck	Тераса
 	Edit Deck	Редагувати терасу
 	Railing	Огорожа
@@ -2228,6 +2248,34 @@
 	Look from the left (west)	Вигляд зліва (із заходу)
 	Look from the right (east)	Вигляд справа (зі сходу)
 	Edit Roof	Редагувати дах
+	Only an outside elevation or a section shows the frame	Каркас показують лише зовнішній фасад або розріз
+	Slope {plane} over {wall}	Схил {plane} над {wall}
+	Slope {plane}	Схил {plane}
+	This slope is curved: change it in Properties	Цей схил вигнутий: змініть його у властивостях
+	The width of the dormer or skylight	Ширина мансардного вікна або світлового люка
+	Opening	Проріз
+	Pitch	Похил
+	Slope	Схил
+	Dormer Here	Мансардне вікно тут
+	Skylight Here	Люк тут
+	Send to Sheet	Надіслати на аркуш
+	Reset	Скинути
+	The pitch of the roof, in 12	Похил даху, у 12
+	How far the roof reaches past its walls	Наскільки дах виступає за стіни
+	The roof no longer follows its walls	Дах більше не слідує за стінами
+	Put a dormer in the roof's slope at the clicked point	Помістити мансардне вікно на схилі даху у вказаній точці
+	Put a skylight in the roof's slope at the clicked point	Помістити люк на схилі даху у вказаній точці
+	Show the frame of the house in this view	Показати каркас будинку в цьому вигляді
+	Place this view or camera on a sheet of the drawing	Розмістити цей вигляд або камеру на аркуші креслення
+	Zoom the plan to what this view has drawn	Масштабувати план до того, що намальовано в цьому вигляді
+	Make this the camera the 3D view shows	Зробити цю камеру тією, яку показує 3D-вигляд
+	Put this camera back where it was saved	Повернути цю камеру туди, де її збережено
+	Select one view	Вибрати один вигляд
+	This roof has no plane	Цей дах не має площини
+	The drawing has no sheet	У кресленні немає аркуша
+	This view has nothing drawn	У цьому вигляді нічого не намальовано
+	This roof was changed by hand: use Slope	Цей дах змінено вручну: скористайтеся схилом
+	No drawing is open	Немає відкритого креслення
 	Roof at Wall	Дах над стіною
 	Enter roof style	Введіть стиль даху
 	Enter parapet height, 0 for none	Введіть висоту парапету, 0 — без нього
@@ -2729,7 +2777,6 @@
 	RAfters	Крокви
 	Order Project Item	Упорядкувати елемент проєкту
 	Pin Project Item	Закріпити елемент проєкту
-	No drawing is open	Немає відкритого креслення
 	Search the project	Пошук у проєкті
 	Floors	Поверхи
 	Elevations and Sections	Фасади й розрізи
