@@ -366,17 +366,29 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
         return Ok(Place::Added(n));
     }
     // A side of an opening is named by an object's label and a side; `1.625` is a distance, not one.
-    if let Some((id, side)) = text.split_once('.')
-        && let Some((_, id)) = split_label(id)
-    {
-        let side = match side {
-            "left" => Around::Left,
-            "right" => Around::Right,
-            "over" => Around::Over,
-            "under" => Around::Under,
-            _ => return Err(format!("`{whole}` : `{side}` is no side of an opening")),
-        };
-        return Ok(Place::Opening(ArchId(id), side));
+    if let Some((id, side)) = text.split_once('.') {
+        if let Some((_, id)) = split_label(id) {
+            let side = match side {
+                "left" => Around::Left,
+                "right" => Around::Right,
+                "over" => Around::Over,
+                "under" => Around::Under,
+                _ => return Err(format!("`{whole}` : `{side}` is no side of an opening")),
+            };
+            return Ok(Place::Opening(ArchId(id), side));
+        }
+        // If it has a dot but the part before it is not a valid label, it's not an opening reference.
+        // We check if it looks like an opening reference (has a dot) but fails label check.
+        // However, `1.625` is a valid distance. `x.left` is not.
+        // If `split_label` fails, it might be a coordinate `x,y` (handled below) or a distance `1.625` (handled below).
+        // But `x.left` fails `split_label` AND is not a coordinate (no comma) AND is not a number.
+        // The error message expected is "no object".
+        // Let's refine: if it contains a dot, and the left part is not a number, and not a valid label,
+        // it's likely an attempt at an opening reference.
+        if !id.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
+            // Not a number, not a valid label.
+            return Err(format!("`{whole}` : `{id}` is no object"));
+        }
     }
     if let Some((x, y)) = text.split_once(',') {
         return Ok(Place::At(Vec2::new(number(x)?, number(y)?)));
@@ -888,5 +900,45 @@ mod tests {
         let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
         assert_eq!(parsed.place, Place::Added(0));
         assert_eq!(parsed.to_string(), text);
+    }
+
+    /// Negative distances round-trip correctly.
+    #[test]
+    fn negative_distances_round_trip() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(1)), MemberRole::Stud, Place::Along(-1.5), 0);
+        let text = key.to_string();
+        assert!(text.contains("-1.500"), "expected -1.500 in {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.place, Place::Along(-1.5));
+        assert_eq!(parsed.to_string(), text);
+    }
+
+    /// Member keys with nth indices round-trip correctly.
+    #[test]
+    fn nth_indices_round_trip() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(1)), MemberRole::Stud, Place::Along(1.0), 5);
+        let text = key.to_string();
+        assert!(text.ends_with("#5"), "expected #5 in {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.nth, 5);
+        assert_eq!(parsed.place, Place::Along(1.0));
+        assert_eq!(parsed.to_string(), text);
+    }
+
+    /// Opening places with all sides round-trip correctly.
+    #[test]
+    fn opening_sides_round_trip() {
+        let host = Host::new(Framed::Wall, ArchId(1));
+        let role = MemberRole::Trimmer;
+        let opening = ArchId(2);
+
+        for (side, word) in [(Around::Left, "left"), (Around::Right, "right"), (Around::Over, "over"), (Around::Under, "under")] {
+            let key = MemberKey::new(host, role, Place::Opening(opening, side), 0);
+            let text = key.to_string();
+            assert!(text.contains(&format!("o2.{word}")), "expected o2.{word} in {text}");
+            let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+            assert_eq!(parsed.place, Place::Opening(opening, side));
+            assert_eq!(parsed.to_string(), text);
+        }
     }
 }
