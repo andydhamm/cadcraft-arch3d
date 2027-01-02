@@ -29,6 +29,18 @@ pub struct Board {
     pub material: Option<String>,
 }
 
+impl Board {
+    /// The middle of its footprint: of its length and of its width.
+    pub fn middle(&self) -> Vec2 {
+        let d = if self.along == Vec2::ZERO { Vec2::X } else { self.along.normalized() };
+        let middle = |d: Vec2| {
+            let (lo, hi) = crate::panelling::extent(&self.ring, d);
+            if lo <= hi { d * ((lo + hi) / 2.0) } else { Vec2::ZERO }
+        };
+        middle(d) + middle(d.perp())
+    }
+}
+
 /// A notch in the foot of a board: over this stretch of its grain, measured from the drawing's zero, it ends level at `z`
 /// where its foot would be lower.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

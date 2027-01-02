@@ -63,7 +63,7 @@ fn everyday() -> ArchModel {
 }
 
 /// Two gables with a window that follows the roof, a wall inside.
-fn gabled() -> ArchModel {
+pub(super) fn gabled() -> ArchModel {
     let mut m = square();
     for i in [1, 3] {
         m.walls[i].roof_directive = RoofDirective::Gable;
