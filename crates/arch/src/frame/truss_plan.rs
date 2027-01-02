@@ -137,7 +137,7 @@ const WIDER: f64 = 0.05;
 
 /// The stretches along `n` that `holes` take, those as one that would have trusses `w` wide in common.
 pub(super) fn stretches(holes: &[&[Vec2]], n: Vec2, w: f64) -> Vec<(f64, f64)> {
-    let mut all: Vec<(f64, f64)> = holes.iter().map(|h| extent(h, n)).filter(|v| v.1 > v.0).collect();
+    let mut all: Vec<(f64, f64)> = holes.iter().map(|h| extent(h, n)).filter(|v| v.1 > v.0 + 1e-6).collect();
     all.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out: Vec<(f64, f64)> = Vec::new();
     for v in all {
