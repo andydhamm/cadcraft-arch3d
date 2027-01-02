@@ -73,6 +73,7 @@ pub mod material;
 pub mod material_new;
 mod materials_inspect;
 pub mod member;
+pub mod member_tool;
 pub mod modern;
 pub mod moldingline;
 pub mod next;

@@ -16,10 +16,10 @@ use super::framing::number;
 use crate::cmd::{CommandSpec, bad};
 use crate::{Result, Session};
 
-const ADD: &str = "member";
-const EDIT: &str = "member.edit";
-const DELETE: &str = "member.delete";
-const RESET: &str = "framing.reset";
+pub(super) const ADD: &str = "member";
+pub(super) const EDIT: &str = "member.edit";
+pub(super) const DELETE: &str = "member.delete";
+pub(super) const RESET: &str = "framing.reset";
 
 /// The frame of the house, when it has one.
 fn framed(cmd: &str, model: &ArchModel) -> Result<HouseFrame> {
@@ -96,6 +96,22 @@ fn with_edits<T>(model: &mut ArchModel, host: Host, f: impl FnOnce(&mut Vec<Memb
         Framed::Roof => on!(roofs, RoofFraming),
         Framed::Level | Framed::Dormer => None,
     }
+}
+
+/// The changes stored on the object of `host`.
+fn edits_on(model: &ArchModel, host: Host) -> &[MemberEdit] {
+    let edits = match host.framed {
+        Framed::Wall => model.wall(host.id).and_then(|w| w.framing.as_deref()).map(|f| &f.edits),
+        Framed::Roof => model.roof(host.id).and_then(|r| r.framing.as_deref()).map(|f| &f.edits),
+        Framed::Floor | Framed::Ceiling => model.room(host.id).and_then(|r| r.framing.as_deref()).map(|f| &f.edits),
+        Framed::Level | Framed::Dormer => None,
+    };
+    edits.map_or(&[], Vec::as_slice)
+}
+
+/// How many changes by hand are stored on the object of `host`: a room's are those of its floor and its ceiling.
+pub fn changes(model: &ArchModel, host: Host) -> usize {
+    edits_on(model, host).len()
 }
 
 /// Stores what `f` makes of the changes on `host`, as one step.
@@ -283,12 +299,7 @@ fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     let at = place_given(p, model, host)?;
     let new = size_given(ADD, p)?.flatten();
     let mut added = BTreeSet::new();
-    let changes = match host.framed {
-        Framed::Wall => model.wall(host.id).and_then(|w| w.framing.as_deref()).map(|f| &f.edits),
-        Framed::Roof => model.roof(host.id).and_then(|r| r.framing.as_deref()).map(|f| &f.edits),
-        _ => model.rooms.iter().find(|r| r.id == host.id).and_then(|r| r.framing.as_deref()).map(|f| &f.edits),
-    };
-    for edit in changes.into_iter().flatten() {
+    for edit in edits_on(model, host) {
         if let MemberEdit::Add { id, .. } = edit {
             added.insert(*id);
         }
@@ -324,6 +335,16 @@ fn run_reset(s: &mut Session, p: &Value) -> Result<Value> {
         None => false,
         Some(v) => v.as_bool().ok_or_else(|| bad(RESET, "`asleep` must be true or false"))?,
     };
+    // A room and a roof can both be r0.
+    let of: Option<&[Framed]> = match p.get("of").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(match v.as_str() {
+            Some("wall") => &[Framed::Wall],
+            Some("room") => &[Framed::Floor, Framed::Ceiling],
+            Some("roof") => &[Framed::Roof],
+            _ => return Err(bad(RESET, "`of` must be wall, room or roof")),
+        }),
+    };
     let ids = p.get("ids").filter(|v| !v.is_null());
     if ids.is_none() && !asleep {
         return Err(bad(RESET, "`ids` is missing: a list of walls, rooms and roofs such as [\"w0\", \"r0\"], or \"all\""));
@@ -332,6 +353,7 @@ fn run_reset(s: &mut Session, p: &Value) -> Result<Value> {
         let walls = model.walls.iter().map(|w| wall_label(w.id));
         walls.chain(model.rooms.iter().map(|r| room_label(r.id))).chain(model.roofs.iter().map(|r| format!("r{}", r.id.0))).collect::<Vec<_>>()
     };
+    let everything = ids.is_none_or(|v| v.as_str().is_some_and(|t| t.trim().eq_ignore_ascii_case("all")));
     let named: Vec<String> = match ids {
         None => all(),
         Some(Value::String(t)) if t.trim().eq_ignore_ascii_case("all") => all(),
@@ -348,7 +370,11 @@ fn run_reset(s: &mut Session, p: &Value) -> Result<Value> {
         if found.is_empty() {
             return Err(bad(RESET, format!("`ids`: there is no wall, room or roof {label}")));
         }
-        on.extend(found);
+        let wanted: Vec<Host> = found.into_iter().filter(|h| of.is_none_or(|of| of.contains(&h.framed))).collect();
+        if wanted.is_empty() && !everything {
+            return Err(bad(RESET, format!("`of`: {label} is no such part of the house")));
+        }
+        on.extend(wanted);
     }
     let sleeping: Vec<(Host, MemberEdit)> = frame.sleeping().filter(|x| on.contains(&x.on)).map(|x| (x.on, x.edit.clone())).collect();
     let mut arch = model.clone();
@@ -370,11 +396,20 @@ fn run_reset(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
+    use super::member_tool::start;
     vec![
-        CommandSpec::new(ADD, "Add Framing Piece", run_add).menu(&["Architecture", "Walls", "Framing Pieces", "Add Framing Piece"]),
-        CommandSpec::new(EDIT, "Change Framing Piece", run_edit).menu(&["Architecture", "Walls", "Framing Pieces", "Change Framing Piece"]),
-        CommandSpec::new(DELETE, "Delete Framing Piece", run_delete).menu(&["Architecture", "Walls", "Framing Pieces", "Delete Framing Piece"]),
-        CommandSpec::new(RESET, "Reset Framing Changes", run_reset).menu(&["Architecture", "Walls", "Framing Pieces", "Reset Framing Changes"]),
+        CommandSpec::new(ADD, "Add Framing Piece", run_add)
+            .menu(&["Architecture", "Walls", "Framing Pieces", "Add Framing Piece"])
+            .interactive(|s| start(s, ADD)),
+        CommandSpec::new(EDIT, "Change Framing Piece", run_edit)
+            .menu(&["Architecture", "Walls", "Framing Pieces", "Change Framing Piece"])
+            .interactive(|s| start(s, EDIT)),
+        CommandSpec::new(DELETE, "Delete Framing Piece", run_delete)
+            .menu(&["Architecture", "Walls", "Framing Pieces", "Delete Framing Piece"])
+            .interactive(|s| start(s, DELETE)),
+        CommandSpec::new(RESET, "Reset Framing Changes", run_reset)
+            .menu(&["Architecture", "Walls", "Framing Pieces", "Reset Framing Changes"])
+            .interactive(|s| start(s, RESET)),
     ]
 }
 
@@ -490,6 +525,8 @@ mod tests {
             (RESET, json!({ "ids": [] }), "`ids`"),
             (RESET, json!({ "ids": ["w99"] }), "w99"),
             (RESET, json!({ "asleep": "yes" }), "`asleep`"),
+            (RESET, json!({ "ids": "all", "of": "house" }), "`of`"),
+            (RESET, json!({ "ids": ["w0"], "of": "roof" }), "`of`"),
         ] {
             let e = s.execute(cmd, &p).unwrap_err().to_string();
             assert!(e.contains(word), "{cmd} {p}: {e}");

@@ -334,7 +334,11 @@ pub(super) const TABLES: &[ParamTable] = &[
     table("member.delete", &[&[must("id", "\"w0/stud@1.573\"", "a piece of the member list")]], ""),
     table(
         "framing.reset",
-        &[&[may("ids", "all|[ids]", "walls, rooms and roofs"), may("asleep", "bool", "only the changes that have no place any more")]],
+        &[&[
+            may("ids", "all|[ids]", "walls, rooms and roofs"),
+            may("of", "wall|room|roof", "only these: a room and a roof can both be r0"),
+            may("asleep", "bool", "only the changes that have no place any more"),
+        ]],
         "takes back the changes made by hand",
     ),
     table(

@@ -2383,6 +2383,14 @@ menu	View	视图
 	Change Framing Piece	修改构架构件
 	Delete Framing Piece	删除构架构件
 	Reset Framing Changes	重置构架更改
+	Changes by hand	手动更改
+@plural	{n} change has no place any more	{n} 处更改已没有对应位置|{n} 处更改已没有对应位置
+	Drop	丢弃
+	Forget the changes that have no place any more	删除已没有对应位置的更改
+	Pick a piece in a framing plan or in the drawing of a wall's frame	在构架平面图或墙体构架图中选取一个构件
+	Pick a wall, a room or a roof, or press Enter for all	选取墙、房间或屋顶，或按 Enter 选择全部
+	The house has no frame yet: Framing turns it on	房屋还没有构架：用“构架”命令打开
+	Pick the next wall, room or roof	选取下一个墙、房间或屋顶
 	Order Project Item	排列项目条目
 	Pin Project Item	固定项目条目
 	Search the project	搜索项目

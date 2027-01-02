@@ -2769,6 +2769,14 @@
 	Delete Framing Piece	Видалити елемент каркаса
 	Reset Framing Changes	Скинути зміни каркаса
 	Framing Pieces	Елементи каркаса
+	Changes by hand	Зміни вручну
+@plural	{n} change has no place any more	{n} зміна більше не має місця|{n} зміни більше не мають місця|{n} змін більше не мають місця
+	Drop	Відкинути
+	Forget the changes that have no place any more	Забути зміни, які більше не мають місця
+	Pick a piece in a framing plan or in the drawing of a wall's frame	Виберіть елемент на плані каркаса або на кресленні каркаса стіни
+	Pick a wall, a room or a roof, or press Enter for all	Виберіть стіну, кімнату або дах, або натисніть Enter для всіх
+	The house has no frame yet: Framing turns it on	У будинку ще немає каркаса: його вмикає команда «Каркас»
+	Pick the next wall, room or roof	Виберіть наступну стіну, кімнату або дах
 	Architecture>Walls>Framing Pieces>Add Framing Piece	Архітектура>Стіни>Елементи каркаса>Додати елемент каркаса
 	Architecture>Walls>Framing Pieces>Change Framing Piece	Архітектура>Стіни>Елементи каркаса>Змінити елемент каркаса
 	Architecture>Walls>Framing Pieces>Delete Framing Piece	Архітектура>Стіни>Елементи каркаса>Видалити елемент каркаса
