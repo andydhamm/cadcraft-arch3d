@@ -2785,3 +2785,30 @@
 	framing	каркас
 	{n} x {title}	{n} × {title}
 	{n} objects of different kinds	{n} об'єктів різних типів
+	Moldings	Молдинги
+	Moldings round the room: base, chair rail and crown	Молдинги по периметру кімнати: плінтус, настінна рейка та карниз
+	Panelling on the lower part of the room's walls	Панелі на нижній частині стін кімнати
+	Flat	Пласкі
+	Raised	Фільончасті
+	Board and batten	Дошки з рейками
+	Shiplap	Шиплап
+	It has no walls to panel	Тут немає стін для панелей
+	Raise the middle of the ceiling by this much	Підняти середину стелі на цю висоту
+	Save which lights are on and how bright they are	Зберегти, які світильники ввімкнені та наскільки яскраво
+	Room Area	Площа кімнати
+	Which area the label of the room shows	Яку площу показує підпис кімнати
+	Inner area	Внутрішня площа
+	Outer area	Зовнішня площа
+	Fill the Gap	Заповнити проміжок
+	Close the gaps between the run of cabinets and the walls beside it	Закрити проміжки між рядом шаф і сусідніми стінами
+	Only a cabinet at a wall fills a gap	Проміжок заповнює лише шафа біля стіни
+	How the cabinet is built where two runs meet	Як влаштована шафа там, де сходяться два ряди
+	Blind	Глухий кут
+	Diagonal	Діагональний
+	Lazy susan	З поворотними полицями
+	Only a base or a wall cabinet can stand in a corner	У куті може стояти лише нижня або навісна шафа
+	Whether a counter lies on the cabinet	Чи лежить на шафі стільниця
+	Only a base cabinet has a counter	Стільниця є лише в нижньої шафи
+	Face	Фасад
+	What the front of the cabinet has	Що має фасад шафи
+	Drawer over door	Шухляда над дверцятами
