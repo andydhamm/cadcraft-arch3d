@@ -335,7 +335,8 @@ fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let walls = model.walls.clone();
     let doc = s.doc_mut()?;
     doc.arch.walls = walls;
-    let mut made = Roof { covering: roof.covering, ..built };
+    // What the old roof was dressed with, the changes by hand on it among them, goes to the one made again.
+    let mut made = Roof { covering: roof.covering, framing: roof.framing.clone(), ..built };
     let unset = doc.arch.roof(id).map_or(0, |was| cadcraft_arch::frame::follow(was, &mut made));
     replace_roof(doc, made);
     let planes = doc.arch.roof(id).map_or(0, |r| r.planes.len());

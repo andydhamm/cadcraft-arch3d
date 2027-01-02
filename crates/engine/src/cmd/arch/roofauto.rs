@@ -481,6 +481,20 @@ fn unset_text(unset: usize) -> String {
     }
 }
 
+/// How many changes by hand `roof` holds: the ones that go with it when it is gone.
+fn hand_edits(roof: &Roof) -> usize {
+    roof.framing.as_ref().map_or(0, |f| f.edits.len())
+}
+
+/// The clause that says `n` changes by hand went with the roof that is gone.
+fn edits_went(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => " 1 change by hand went with it".to_string(),
+        n => format!(" {n} changes by hand went with it"),
+    }
+}
+
 /// `reply` with what the roof had to give up beside a higher storey among its warnings.
 pub(super) fn with_fit(mut reply: Value, fit: Option<Fit>) -> Value {
     let Some(fit) = fit else { return reply };
@@ -554,7 +568,7 @@ struct Told {
 }
 
 impl Told {
-    fn new(d: &Drawing, roof: &Roof, why: &dyn std::fmt::Display) -> Told {
+    fn new(d: &Drawing, roof: &Roof, why: impl std::fmt::Display) -> Told {
         let level = d.arch.level(roof.level).map(|l| l.name.clone()).unwrap_or_default();
         Told { roof: roof.id, level, why: why.to_string() }
     }
@@ -674,7 +688,9 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
         }
         match fit_roof_or_plain(model, roof.level, roof) {
             Ok((mut new_roof, fit)) => {
+                // The roof's own framing, with the changes by hand on it, is the one it had.
                 new_roof.covering = roof.covering;
+                new_roof.framing.clone_from(&roof.framing);
                 made.push(roof.level);
                 if fit == Some(Fit::Open) && new_roof.planes == roof.planes {
                     done.kept.push(Told::new(d, roof, &Fit::Open));
@@ -696,8 +712,11 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
                 done.kept.push(Told::new(d, roof, &OPEN_WALLS));
                 kept.push(roof.clone());
             }
-            // Dropped rather than left as a partial one.
-            Err(why) => done.removed.push(Told::new(d, roof, &why)),
+            // Dropped rather than left as a partial one, and with the changes by hand on it.
+            Err(why) => {
+                let text = format!("{why}{}", edits_went(hand_edits(roof)));
+                done.removed.push(Told::new(d, roof, text.as_str()));
+            }
         }
     }
     for roof in d.arch.covered_roofs.clone() {
@@ -711,7 +730,7 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
                 done.restored.push(Told::new(d, &roof, &"the storey that stood on all of this level has gone"));
                 done.fitted.extend(fit.map(|fit| Told::new(d, &roof, &fit)));
                 done.rebuilt = done.rebuilt.saturating_add(1);
-                let mut new = Roof { covering: roof.covering, ..new };
+                let mut new = Roof { covering: roof.covering, framing: roof.framing.clone(), ..new };
                 done.lost(d, &roof, cadcraft_arch::frame::follow(&roof, &mut new));
                 kept.push(new);
             }
@@ -1987,6 +2006,67 @@ mod tests {
         assert_eq!(auto.covering, Some(Finish::Shingles));
         assert_eq!(manual.covering, Some(Finish::Wood));
         assert!(manual.manual);
+    }
+
+    /// A rafter moved where it is put by hand stays where it is put: the roof command made again, a rebuild under a
+    /// wall edit, and a change of style all keep it; one undo of the wall edit gives the rebuild back and leaves the
+    /// change on the roof.
+    #[test]
+    fn a_changed_rafter_is_kept_when_the_roof_is_made_again() {
+        use cadcraft_doc::arch::frame_edits::{EditPlace, MemberEdit, PieceRef};
+        let mut s = rect_session();
+        s.execute("roofauto", &json!({"pitch": 6.0, "overhang": 0.4})).unwrap();
+        let edit = MemberEdit::Change {
+            on: PieceRef { role: "rafter".into(), place: EditPlace::At([2.0, 2.0]), nth: 0 },
+            to: Some(EditPlace::At([2.2, 2.0])),
+            size: None,
+        };
+        {
+            let d = s.doc_mut().unwrap();
+            let framing = d.arch.roofs[0].framing.get_or_insert_with(Default::default);
+            framing.edits.push(edit.clone());
+            d.touch_arch();
+        }
+        let edits = |s: &Session| s.doc().unwrap().arch.roofs.iter().find(|r| r.level == 0).and_then(|r| r.framing.as_ref()).map(|f| f.edits.clone());
+        assert_eq!(edits(&s), Some(vec![edit.clone()]), "the change is on the roof before it is made again");
+        s.execute("roofauto", &json!({})).unwrap();
+        assert_eq!(edits(&s), Some(vec![edit.clone()]), "roofauto keeps the change");
+        s.execute("wall", &json!({"points": [[2.0, 2.0], [8.0, 2.0]], "type": "interior"})).unwrap();
+        assert_eq!(edits(&s), Some(vec![edit.clone()]), "a wall edit keeps the change");
+        let before = s.doc().unwrap().arch.clone();
+        s.undo().unwrap();
+        assert_eq!(edits(&s), Some(vec![edit]), "one undo gives back the rebuild and leaves the change");
+        assert_ne!(s.doc().unwrap().arch, before, "the undo changed something");
+    }
+
+    /// A roof that cannot be made again goes, and the reply says what went with it.
+    #[test]
+    fn a_roof_that_cannot_be_made_again_says_what_went_with_it() {
+        use cadcraft_doc::arch::frame_edits::{EditPlace, MemberEdit, PieceRef};
+        let mut s = new_session_with_level();
+        {
+            let d = s.doc_mut().unwrap();
+            let mut roof = Roof { level: 0, pitch_rise: 6.0, pitch_run: 12.0, ..Roof::default() };
+            let framing = roof.framing.get_or_insert_with(Default::default);
+            for at in [[2.0, 2.0], [3.0, 2.0]] {
+                framing.edits.push(MemberEdit::Remove { on: PieceRef { role: "rafter".into(), place: EditPlace::At(at), nth: 0 } });
+            }
+            d.arch.roofs.push(roof);
+            d.touch_arch();
+        }
+        // No exterior wall stands round an outline, so the roof cannot be made.
+        let done = refresh_auto_roofs_on(s.doc_mut().unwrap(), |_| true);
+        let reply = done.in_reply(json!({}));
+        let rows = reply["roofsRemoved"].as_array().cloned().unwrap_or_default();
+        let why = rows.first().and_then(|r| r["why"].as_str()).unwrap_or_default().to_string();
+        assert!(why.contains("2 changes by hand went with it"), "{why}");
+        assert!(s.doc().unwrap().arch.roofs.is_empty(), "the roof is gone");
+        // With no change on it, nothing more is said.
+        let mut s = new_session_with_level();
+        s.doc_mut().unwrap().arch.roofs.push(Roof { level: 0, pitch_rise: 6.0, pitch_run: 12.0, ..Roof::default() });
+        let done = refresh_auto_roofs_on(s.doc_mut().unwrap(), |_| true);
+        let why = done.in_reply(json!({}))["roofsRemoved"][0]["why"].as_str().unwrap_or_default().to_string();
+        assert!(!why.contains("went with it"), "{why}");
     }
 
     #[test]
