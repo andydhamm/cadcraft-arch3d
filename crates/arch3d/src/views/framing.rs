@@ -5,7 +5,7 @@ use super::{Plane, failed, line_order};
 use crate::hlr::{Before, Cap, Line2, OrthoView, merge_collinear, visible_lines, visible_lines_beyond};
 use crate::section::{CutRing, SectionView, section_cut, section_view_behind};
 use crate::{Mesh, Scene3d};
-use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberKey, MemberRole};
+use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberKey, MemberRole, Truss};
 use cadcraft_arch::garage::GarageDoors;
 use cadcraft_arch::plan::framing::{NOTICE, named_sizes};
 use cadcraft_arch::plan::place::{spread, text_width};
@@ -147,8 +147,14 @@ impl Hollow<'_> {
 }
 
 /// The section of the finished `scene` at `plane` with the frame `house` in it: what is cut as outlines, the members cut
-/// across with a cross in them, and those just beyond the cut.
-pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, plane: &Plane, view: &ArchView) -> Option<(Vec<Line2>, Vec<ViewRing>)> {
+/// across with a cross in them, and those just beyond the cut; and what the trusses among them are.
+pub(super) fn section(
+    model: &ArchModel,
+    house: &HouseFrame,
+    scene: &Scene3d,
+    plane: &Plane,
+    view: &ArchView,
+) -> Option<(Vec<Line2>, Vec<ViewRing>, Option<String>)> {
     let up = [0.0, 0.0, 1.0];
     let ov = OrthoView::new(plane.normal(), up)?;
     // The finish closes the wall over a door or a window; here the header shows in its place.
@@ -215,7 +221,36 @@ pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, pl
     }));
     lines.extend(cut.lines);
     lines.extend(beyond);
-    Some((lines, rings))
+    let trusses = named_trusses(house, |t| near.iter().any(|(m, _)| m.truss == Some(t.key)));
+    Some((lines, rings, trusses))
+}
+
+/// What the trusses of `house` that `shown` picks are, each kind and span once: `fink truss, span 7.106 m`.
+fn named_trusses(house: &HouseFrame, shown: impl Fn(&Truss) -> bool) -> Option<String> {
+    let mut told: Vec<String> = Vec::new();
+    for t in house.trusses().filter(|t| shown(t)) {
+        let one = format!("{} truss, span {:.3} m", t.kind.label(), t.span);
+        if !told.contains(&one) {
+            told.push(one);
+        }
+    }
+    (!told.is_empty()).then(|| told.join("; "))
+}
+
+/// The trusses that stand on the wall `w`, the top of whose frame is at `top`: those that run across it and reach it.
+fn trusses_on(house: &HouseFrame, w: &Wall, top: f64) -> Option<String> {
+    let run = w.end - w.start;
+    let (d, long) = (run.normalized(), run.len());
+    let reaches = |p: &Vec2| {
+        let q = *p - w.start;
+        q.dot(d) > 0.0 && q.dot(d) < long && q.dot(d.perp()).abs() < w.thickness / 2.0
+    };
+    let on: Vec<MemberKey> = house
+        .members()
+        .filter(|m| m.key.role == MemberRole::BottomChord && m.board.along.dot(d).abs() < 0.5 && m.board.ring.iter().any(reaches))
+        .filter_map(|m| m.truss)
+        .collect();
+    named_trusses(house, |t| (t.foot - top).abs() < 0.05 && on.contains(&t.key))
 }
 
 /// A member on the sheet of its wall: the box round its outline.
@@ -517,6 +552,7 @@ pub(super) fn wall_drawing(model: &ArchModel, house: &HouseFrame, view: &ArchVie
     let low = sheet.places();
     notes.push("Numbers: from the left end to the middle of a stud, mm".to_string());
     notes.extend(named_sizes(members.iter().map(|m| &m.size)));
+    notes.extend(trusses_on(house, wall, sheet.top()));
     notes.push(NOTICE.to_string());
     sheet.notes(low - sheet.h, notes);
     let (from, to) = sheet.ends();
@@ -551,19 +587,23 @@ fn said(mut g: ViewGeometry, h: f64, wall: ArchId) -> ViewGeometry {
     g
 }
 
-/// Puts under an elevation or a section that shows the frame what every drawing of it says.
-pub(super) fn notice(g: &mut ViewGeometry, view: &ArchView) {
+/// Puts under an elevation or a section that shows the frame what its `trusses` are and what every drawing of it says.
+pub(super) fn notice(g: &mut ViewGeometry, view: &ArchView, trusses: Option<String>) {
     let h = NOTICE_TEXT * if view.scale.is_finite() && view.scale > 0.0 { view.scale } else { 50.0 };
-    let [from, low, to, _] = g.extent;
+    let [from, low, ..] = g.extent;
     if g.lines.is_empty() || !(from.is_finite() && low.is_finite()) {
         return;
     }
-    let width = text_width(NOTICE, h);
     // Clear of the line at the end of the width.
     let from = from + h;
-    let at = [from + width / 2.0, low - 1.5 * h];
-    g.labels.push(ViewLabel { text: NOTICE.to_string(), at, height: h, layer: LAYER_ELEV_TAG.to_string(), ..Default::default() });
-    (g.extent[1], g.extent[2]) = (low - 2.0 * h, to.max(from + width));
+    let mut line = low;
+    for text in trusses.into_iter().chain([NOTICE.to_string()]) {
+        let width = text_width(&text, h);
+        let at = [from + width / 2.0, line - 1.5 * h];
+        g.labels.push(ViewLabel { text, at, height: h, layer: LAYER_ELEV_TAG.to_string(), ..Default::default() });
+        (g.extent[1], g.extent[2]) = (line - 2.0 * h, g.extent[2].max(from + width));
+        line -= 1.5 * h;
+    }
 }
 
 /// The drawing with the box round all of it, so that a sheet leaves room for its words.
