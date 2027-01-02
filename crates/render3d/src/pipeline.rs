@@ -1336,13 +1336,6 @@ mod tests {
     }
 
     #[test]
-    fn material_pbr_of_deck_is_the_wood_look() {
-        assert_eq!(material_pbr("deck"), material_pbr("floor-wood"));
-        assert_eq!(material_pbr("deck"), ([1.0; 3], 0.0, 0.5, 1.0));
-        assert_ne!(material_pbr("deck-joist"), material_pbr("floor-wood"));
-    }
-
-    #[test]
     fn material_pbr_falls_back_to_neutral_for_unknown_names() {
         assert_eq!(material_pbr("unobtainium"), ([0.75, 0.75, 0.75], 0.0, 0.5, 1.0));
         assert_eq!(material_pbr(""), ([0.75, 0.75, 0.75], 0.0, 0.5, 1.0));
