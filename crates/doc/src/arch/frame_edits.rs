@@ -477,11 +477,11 @@ mod tests {
             },
             MemberEdit::Change { on: stud(EditPlace::Opening { opening: ArchId(6), side: EditSide::Over }), to: None, size: None },
         ];
-        let (before, after) = split(edits, 5.0);
+        let (before, after) = split(edits.clone(), 5.0);
         assert_eq!(before, edits, "the first half keeps them as they were");
         assert_eq!(after, edits, "the second half keeps the same edit, unshifted");
         // A hostile split point leaves everything on the first side.
-        let (before, after) = split(edits, f64::NAN);
+        let (before, after) = split(edits.clone(), f64::NAN);
         assert_eq!(before, edits);
         assert!(after.is_empty(), "{after:?}");
     }
