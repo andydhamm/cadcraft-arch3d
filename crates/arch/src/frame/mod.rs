@@ -626,14 +626,18 @@ impl HouseFrame {
         roof.planes.iter().enumerate().filter(|(_, p)| !is_own(&p.ring)).find_map(|(k, _)| self.rafter_in(roof.id, k))
     }
 
-    /// The members of the roof `id` in or along its `planes`.
+    /// The members of the roof `id` in or along its `planes`, and the whole of each truss with a top chord in one of them.
     pub fn roof_in(&self, id: ArchId, planes: &[usize]) -> Members {
         let Some(part) = self.roof_parts(id) else { return Members::default() };
         let within = |on: &Vec<usize>| on.iter().any(|k| planes.contains(k));
         if part.planes().iter().all(within) {
             return part.members().clone();
         }
-        part.members().iter().zip(part.planes()).filter(|(_, on)| within(on)).map(|(m, _)| m.clone()).collect()
+        let chord = |(m, on): (&Member, &Vec<usize>)| m.truss.filter(|_| m.key.role == MemberRole::TopChord && within(on));
+        let mut trusses: Vec<MemberKey> = part.members().iter().zip(part.planes()).filter_map(chord).collect();
+        trusses.dedup();
+        let shown = |(m, on): &(&Member, &Vec<usize>)| m.truss.map_or_else(|| within(on), |t| trusses.contains(&t));
+        part.members().iter().zip(part.planes()).filter(shown).map(|(m, _)| m.clone()).collect()
     }
 
     /// Every member: the walls', the floors', the ceilings', then the roofs' and the dormers', each as changes by hand

@@ -2356,3 +2356,33 @@ menu	View	视图
 	framing	框架
 	{n} x {title}	{n} × {title}
 	{n} objects of different kinds	{n} 个不同类型的对象
+	Moldings	装饰线条
+	Moldings round the room: base, chair rail and crown	环绕房间的线条：踢脚线、护墙腰线和顶角线
+	Panelling on the lower part of the room's walls	房间墙面下部的护墙板
+	Flat	平板
+	Raised	凸板
+	Board and batten	板条拼接
+	Shiplap	企口横板
+	It has no walls to panel	没有可装护墙板的墙
+	Raise the middle of the ceiling by this much	将天花板中部抬高此高度
+	Save which lights are on and how bright they are	保存哪些灯亮着及其亮度
+	Room Area	房间面积
+	Which area the label of the room shows	房间标签显示哪种面积
+	Inner area	内部面积
+	Outer area	外部面积
+	Fill the Gap	填补缝隙
+	Close the gaps between the run of cabinets and the walls beside it	封闭成排橱柜与旁边墙体之间的缝隙
+	Only a cabinet at a wall fills a gap	只有靠墙的橱柜才能填补缝隙
+	How the cabinet is built where two runs meet	两排橱柜相接处的做法
+	Blind	盲角
+	Diagonal	斜角
+	Lazy susan	转盘转角
+	Only a base or a wall cabinet can stand in a corner	只有地柜或吊柜可以位于转角
+	Counter	台面
+	Whether a counter lies on the cabinet	橱柜上是否有台面
+	Only a base cabinet has a counter	只有地柜有台面
+	Face	柜面
+	What the front of the cabinet has	橱柜正面的构成
+	Doors	柜门
+	Drawers	抽屉
+	Drawer over door	上抽屉下柜门
