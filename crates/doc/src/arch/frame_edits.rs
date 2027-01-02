@@ -64,9 +64,10 @@ impl EditPlace {
     }
 
     /// This place with `by` added to its distance along a wall, and left as it is when it has none.
+    /// The sum is stored as it is, so a hostile `by` can make a non-finite distance that `check` refuses.
     pub fn shifted(self, by: f64) -> EditPlace {
         match self {
-            EditPlace::Along(u) if (u + by).is_finite() => EditPlace::Along(u + by),
+            EditPlace::Along(u) => EditPlace::Along(u + by),
             other => other,
         }
     }
@@ -209,7 +210,9 @@ pub fn reverse(edits: &mut Vec<MemberEdit>, len: f64) {
 }
 
 /// Part an edit list at `at`, by where each piece is now (`to`, else `on`). Those of an opening go into both lists,
-/// since a wall keeps the ones whose opening it hosts; the second list is shifted by `-at`.
+/// since a wall keeps the ones whose opening it hosts; the second list is shifted by `-at`. A piece that is now on an
+/// opening keeps every place as it is, in both lists: it is one edit, and a distance along the wall it was laid out
+/// on says nothing about either half of it.
 pub fn split(edits: Vec<MemberEdit>, at: f64) -> (Vec<MemberEdit>, Vec<MemberEdit>) {
     let mut before = Vec::new();
     let mut after = Vec::new();
@@ -221,17 +224,23 @@ pub fn split(edits: Vec<MemberEdit>, at: f64) -> (Vec<MemberEdit>, Vec<MemberEdi
             MemberEdit::Add { at, .. } => *at,
         };
         // Who the piece IS, not where it stands now: one of an opening keeps its opening when it is moved,
-        // whether it names the opening in `on` or in `at`.
+        // whether it names the opening in `on`, in `to` or in `at`.
         let on_opening = match &edit {
-            MemberEdit::Change { on, .. } | MemberEdit::Remove { on } => matches!(on.place, EditPlace::Opening { .. }),
+            MemberEdit::Change { on, to, .. } => matches!(on.place, EditPlace::Opening { .. }) || matches!(to, Some(EditPlace::Opening { .. })),
+            MemberEdit::Remove { on } => matches!(on.place, EditPlace::Opening { .. }),
             MemberEdit::Add { at, .. } => matches!(at, EditPlace::Opening { .. }),
         };
-        let past = now.along().is_some_and(|u| u >= at);
+        // A split point that is no number parts nothing: every edit stays on the first side, and none is
+        // taken away from the walls that host an opening.
+        let finite = at.is_finite();
+        let past = finite && now.along().is_some_and(|u| u >= at);
         if !past || on_opening {
             before.push(edit.clone());
         }
-        if past || on_opening {
-            each_place_mut(&mut edit, |p| *p = p.shifted(-at));
+        if finite && (past || on_opening) {
+            if !matches!(now, EditPlace::Opening { .. }) {
+                each_place_mut(&mut edit, |p| *p = p.shifted(-at));
+            }
             after.push(edit);
         }
     }
@@ -431,6 +440,187 @@ mod tests {
         let many: Vec<MemberEdit> = (0..=MAX_MEMBER_EDITS).map(|_| moved()).collect();
         assert!(super::edits_checked(&many).is_err());
         assert!(super::edits_checked(&[MemberEdit::Remove { on: stud(EditPlace::At([0.0, 0.0])) }]).is_ok());
+    }
+
+    #[test]
+    fn shift_carries_a_hostile_distance_into_check() {
+        let mut edits = vec![MemberEdit::Remove { on: stud(EditPlace::Along(1e308)) }];
+        shift(&mut edits, 1e308);
+        let places = edits[0].clone().places();
+        assert!(matches!(places[0], EditPlace::Along(u) if !u.is_finite()));
+        assert!(super::edits_checked(&edits).is_err());
+
+        let mut nan = vec![moved()];
+        shift(&mut nan, f64::NAN);
+        assert!(super::edits_checked(&nan).is_err());
+    }
+
+    #[test]
+    fn split_puts_a_piece_moved_onto_an_opening_into_both_halves() {
+        let edits = vec![MemberEdit::Change {
+            on: stud(EditPlace::Along(1.0)),
+            to: Some(EditPlace::Opening { opening: ArchId(4), side: EditSide::Under }),
+            size: None,
+        }];
+        let (before, after) = split(edits, 5.0);
+        assert_eq!(before.len(), 1);
+        assert_eq!(after.len(), 1);
+        assert_eq!(before[0], after[0]);
+        assert!(matches!(before[0], MemberEdit::Change { to: Some(EditPlace::Opening { side: EditSide::Under, .. }), .. }));
+    }
+
+    /// A piece that has been moved onto an opening is one edit in both halves, whatever distance it was laid out at.
+    #[test]
+    fn a_split_keeps_a_piece_on_an_opening_whole_wherever_it_was_laid_out() {
+        let edits = vec![
+            MemberEdit::Change {
+                on: stud(EditPlace::Along(1.0)),
+                to: Some(EditPlace::Opening { opening: ArchId(6), side: EditSide::Left }),
+                size: None,
+            },
+            MemberEdit::Change { on: stud(EditPlace::Opening { opening: ArchId(6), side: EditSide::Over }), to: None, size: None },
+        ];
+        let (before, after) = split(edits.clone(), 5.0);
+        assert_eq!(before, edits, "the first half keeps them as they were");
+        assert_eq!(after, edits, "the second half keeps the same edit, unshifted");
+        // A hostile split point leaves everything on the first side.
+        let (before, after) = split(edits.clone(), f64::NAN);
+        assert_eq!(before, edits);
+        assert!(after.is_empty(), "{after:?}");
+    }
+
+    /// Reversing twice is the identity: a distance back along a wall and the ends of an opening.
+    #[test]
+    fn reversing_twice_puts_every_piece_back_where_it_was() {
+        let edits = vec![
+            MemberEdit::Change {
+                on: PieceRef { role: "stud".into(), place: EditPlace::Along(2.0), nth: 0 },
+                to: Some(EditPlace::Opening { opening: ArchId(3), side: EditSide::Right }),
+                size: None,
+            },
+            MemberEdit::Remove { on: PieceRef { role: "roof-trimmer".into(), place: EditPlace::At([1.0, 2.0]), nth: 2 } },
+        ];
+        let mut both = edits.clone();
+        reverse(&mut both, 12.0);
+        assert_ne!(both, edits, "one reversal does move them");
+        reverse(&mut both, 12.0);
+        assert_eq!(both, edits);
+    }
+
+    /// An empty list survives every function that walks it, and splits into two empty lists.
+    #[test]
+    fn an_empty_list_of_edits_is_carried_untouched() {
+        let mut none: Vec<MemberEdit> = Vec::new();
+        shift(&mut none, 1.25);
+        reverse(&mut none, 10.0);
+        map_points(&mut none, |v| Vec2::new(v.x, v.y));
+        assert!(none.is_empty());
+        assert!(super::edits_checked(&none).is_ok());
+        let (before, after) = split(none, 5.0);
+        assert!(before.is_empty() && after.is_empty());
+    }
+
+    /// A split at a place that is no number leaves every edit on the first side and takes none away: the
+    /// halves together still answer for what went in, and `edits_checked` still reads them.
+    #[test]
+    fn a_split_at_a_place_that_is_not_a_number_takes_no_edit_away() {
+        let edits = vec![
+            MemberEdit::Change { on: stud(EditPlace::Along(1.0)), to: Some(EditPlace::Along(4.0)), size: None },
+            MemberEdit::Add { id: 3, role: "stud".into(), at: EditPlace::Opening { opening: ArchId(1), side: EditSide::Right }, size: None },
+        ];
+        for at in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let (before, after) = split(edits.clone(), at);
+            assert_eq!(before, edits, "the first side keeps everything at {at}");
+            assert!(after.is_empty(), "the second side takes nothing at {at}: {after:?}");
+            assert!(super::edits_checked(&before).is_ok());
+        }
+        // A finite point still parts them: the one laid out past it goes on alone.
+        let (before, after) = split(edits, 2.0);
+        assert_eq!((before.len(), after.len()), (1, 2), "{before:?} {after:?}");
+    }
+
+    /// A distance at the top of the range is carried by `shift` and `reverse` as a number, and is refused
+    /// once the sum leaves the range: nothing wraps and nothing is dropped.
+    #[test]
+    fn shift_and_reverse_carry_a_huge_distance_and_refuse_it_afterwards() {
+        let mut edits = vec![MemberEdit::Remove { on: stud(EditPlace::Along(1e6)) }];
+        shift(&mut edits, 0.5);
+        assert_eq!(edits[0].clone().places(), vec![EditPlace::Along(1e6 + 0.5)]);
+        assert!(super::edits_checked(&edits).is_err(), "a distance past a million metres must be refused");
+        reverse(&mut edits, 1e6);
+        assert_eq!(edits[0].clone().places(), vec![EditPlace::Along(1e6 - (1e6 + 0.5))]);
+
+        // A place on an opening carries its side through a reversal, whatever the length, and no distance.
+        let mut on_opening = vec![MemberEdit::Add {
+            id: 2,
+            role: "stud".into(),
+            at: EditPlace::Opening { opening: ArchId(u32::MAX), side: EditSide::Left },
+            size: None,
+        }];
+        reverse(&mut on_opening, f64::NAN);
+        assert_eq!(
+            on_opening,
+            vec![MemberEdit::Add {
+                id: 2,
+                role: "stud".into(),
+                at: EditPlace::Opening { opening: ArchId(u32::MAX), side: EditSide::Right },
+                size: None
+            }]
+        );
+        shift(&mut on_opening, f64::INFINITY);
+        reverse(&mut on_opening, f64::NAN);
+        assert_eq!(on_opening[0].clone().places(), vec![EditPlace::Opening { opening: ArchId(u32::MAX), side: EditSide::Left }]);
+        assert!(super::edits_checked(&on_opening).is_ok());
+    }
+
+    /// An edit holding every kind of place round-trips through JSON with its `do` tag, its `nth` and its
+    /// size, stays usable, and `map_points` reaches an `At` place in `to` as well as in `on`.
+    #[test]
+    fn an_edit_holding_every_kind_of_place_round_trips_and_stays_usable() {
+        let edits = vec![MemberEdit::Change {
+            on: PieceRef { role: "ceiling-joist".into(), place: EditPlace::At([-1e6, 1e6]), nth: 3 },
+            to: Some(EditPlace::Opening { opening: ArchId(1), side: EditSide::Under }),
+            size: Some(LumberSize::new(0.038, 0.235)),
+        }];
+        let wall = WallFraming { edits: edits.clone(), ..WallFraming::default() };
+        let json = serde_json::to_value(&wall).expect("json");
+        assert_eq!(json["edits"][0]["on"]["nth"], 3);
+        let back = serde_json::from_value::<WallFraming>(json).expect("loads");
+        assert_eq!(back.edits, edits);
+        assert!(super::edits_checked(&edits).is_ok());
+
+        let mut moved = edits;
+        super::map_points(&mut moved, |v| Vec2::new(v.x + 1.0, v.y));
+        assert_eq!(
+            moved[0].clone().places(),
+            vec![EditPlace::At([-1e6 + 1.0, 1e6]), EditPlace::Opening { opening: ArchId(1), side: EditSide::Under }]
+        );
+        assert!(super::edits_checked(&moved).is_ok());
+    }
+
+    /// A piece laid out past the split is in the second half alone, measured back from it.
+    #[test]
+    fn a_piece_laid_out_past_the_split_goes_to_the_second_half_only() {
+        let edits = vec![MemberEdit::Add { id: 4, role: "ceiling-joist".into(), at: EditPlace::Along(6.0), size: None }];
+        let (before, after) = split(edits, 5.0);
+        assert!(before.is_empty(), "{before:?}");
+        assert_eq!(after, vec![MemberEdit::Add { id: 4, role: "ceiling-joist".into(), at: EditPlace::Along(1.0), size: None }]);
+    }
+
+    #[test]
+    fn map_points_visits_every_place_and_can_make_a_hostile_point() {
+        let mut edits = vec![
+            MemberEdit::Change { on: stud(EditPlace::Along(2.0)), to: Some(EditPlace::At([1.0, 2.0])), size: None },
+            MemberEdit::Remove { on: stud(EditPlace::At([3.0, 4.0])) },
+            MemberEdit::Add { id: 7, role: "stud".into(), at: EditPlace::Along(5.0), size: None },
+        ];
+        assert_eq!(edits[0].clone().places(), vec![EditPlace::Along(2.0), EditPlace::At([1.0, 2.0])]);
+        assert_eq!(edits[1].clone().places(), vec![EditPlace::At([3.0, 4.0])]);
+        assert_eq!(edits[2].clone().places(), vec![EditPlace::Along(5.0)]);
+
+        map_points(&mut edits, |v| Vec2::new(v.x, f64::NAN));
+        assert!(super::edits_checked(&edits).is_err());
+        assert_eq!(edits[2], MemberEdit::Add { id: 7, role: "stud".into(), at: EditPlace::Along(5.0), size: None });
     }
 
     impl MemberEdit {
