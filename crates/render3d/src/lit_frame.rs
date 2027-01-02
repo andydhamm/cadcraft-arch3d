@@ -48,7 +48,7 @@ pub struct LitState {
     /// done, the least light ([`Offscreen::keep_working_light`]) with the scene, and the clip box.
     seen: Option<((u64, u64, bool, u64, Option<[[f32; 3]; 2]>), Arc<Vec<RoomGrid>>)>,
     /// Those grids on the card, for the rooms of the scene under this key and this clip box.
-    probe_tex: Option<((u64, u64, Option<[[f32; 3]; 2]>, u64), wgpu::TextureView)>,
+    pub(crate) probe_tex: Option<((u64, u64, Option<[[f32; 3]; 2]>, u64), wgpu::TextureView)>,
     /// `probes::scene_key` of the scene last asked about: its key, its revision, how many meshes, whether it was the
     /// whole of a filtered one.
     grids_of: Option<((u64, u64, usize, bool), u64)>,
@@ -180,6 +180,40 @@ impl Offscreen {
         self.lit_state.atlas.as_ref().map_or(0, crate::shadow_atlas::ShadowAtlas::behind)
     }
 
+    /// The longest side a probe texture may have on this device: the card's own
+    /// `max_texture_dimension_2d` (2048 under the downlevel WebGL2 limits).
+    pub(crate) fn probe_max_dim(&self) -> u32 {
+        #[cfg(test)]
+        if let Some(dim) = self.probe_max_dim {
+            return dim;
+        }
+        self.device.limits().max_texture_dimension_2d
+    }
+
+    /// Test hook: whether the probe texture alone is refused.
+    #[cfg(test)]
+    pub(crate) fn probe_hook_refuses(&self) -> bool {
+        self.probe_texture_refused
+    }
+
+    /// The probe texture is refused for this drawing.
+    #[cfg(not(test))]
+    pub(crate) fn probe_hook_refuses(&self) -> bool {
+        false
+    }
+
+    /// The rooms whose own light the last frame drew.
+    #[cfg(test)]
+    pub(crate) fn probe_rooms_shown(&self) -> Vec<crate::types::ArchId> {
+        self.lit_state.seen.as_ref().map_or(Vec::new(), |(_, seen)| seen.iter().map(|g| g.room).collect())
+    }
+
+    /// Whether the last picture that asked for the probe grids was drawn without them:
+    /// the card could not hold the texture, so today's light was used instead.
+    pub fn probe_light_fell_back(&self) -> bool {
+        self.probe_refused.is_some()
+    }
+
     /// Group 2 for drawing `scene` (uploaded under `scene_key`, with the ground quad when
     /// `ground`) seen from `eye`, lit by `lighting` and the scene's fixture lights. `None` when the
     /// lit pipelines are unavailable; the caller then draws without fixture lights.
@@ -202,12 +236,14 @@ impl Offscreen {
         let watch = crate::faults::Watch::on(&self.device);
         let frame = self.make_lit_frame(scene, scene_key, eye, lighting, ground, probe_scene);
         // Shadow maps take a good part of a card's memory: without them there is no frame, and it says so.
+        // A card lost while the frame was made (the probe texture included) draws nothing either:
+        // the caller draws without fixture lights until a card comes again.
         match self.fault(watch, "light") {
             Some(fault) => {
                 self.refuse((scene_key, ground), &fault, scene, Some(std::time::Duration::ZERO));
                 None
             }
-            None => frame,
+            None => frame.filter(|_| crate::faults::lost(&self.device).is_none()),
         }
     }
 
@@ -298,19 +334,21 @@ impl Offscreen {
         // With a metered exposure the passes wait too: the exposure is metered on the grids, so
         // showing them before the exposure moves would show the room in the flat light's
         // exposure. With a fixed exposure the passes show as they come.
-        let grids = if lighting.look.bounce_light {
+        if self.beside.is_none() && self.probe_refused != Some(scene_key) {
+            self.probe_refused = None;
+        }
+        let grids = if lighting.look.bounce_light && self.probe_refused.is_none() {
             if self.beside.is_some() {
-                // Beside the window the job hashes the scene itself; here the provisional
-                // key (scene key, revision, mesh count, light key) is all that is known.
+                // Beside the window the groups and their keys were worked
+                // out once, beside the window; a frame reads the cache.
                 let probe = probe_scene.unwrap_or(scene);
-                let pending = (scene_key, probe.revision, probe.meshes.len(), crate::probes::light_key(lighting));
-                match self.beside_grids(pending) {
-                    Some((shown, done, version)) if done || !crate::frame_look::metered(lighting) => {
-                        Some((pending_id(pending), shown, done, version))
-                    }
+                let identity = (scene_key, probe.revision, probe.meshes.len(), crate::probes::light_key(lighting));
+                let groups = self.beside_group_keys();
+                match self.beside_grids(identity) {
+                    Some((shown, done, version)) if done || !crate::frame_look::metered(lighting) => Some((pending_id(groups), shown, done, version)),
                     // Metered, and the new grids are not done: the previous done
                     // grids (and their exposure) stay until they are.
-                    Some((_, _, version)) => self.beside_previous_grids().map(|shown| (pending_id(pending), shown, true, version)),
+                    Some((_, _, version)) => self.beside_previous_grids().map(|shown| (pending_id(groups), shown, true, version)),
                     None => None,
                 }
             } else {
@@ -323,22 +361,57 @@ impl Offscreen {
         if self.lit_state.rooms.as_ref().is_none_or(|(k, _)| *k != (scene_key, clip)) {
             self.lit_state.rooms = Some(((scene_key, clip), crate::indoors::Indoors::of(scene, clip)));
         }
-        let grids = grids.map(|(key, grids, done, version)| {
+        let mut grids = grids.map(|(key, grids, done, version)| {
             // A window leaves out what nobody could see anything by; and a room looked into from above, its ceiling cut
             // away, is lit by the open sky: its grid is not drawn, and the exposure must not be metered on it.
             let least = if self.working_light { crate::exposure::too_dark_to_see(lighting) } else { 0.0 };
-            let of = (key, version, done, pending_id((least.to_bits(), scene_key)), clip);
+            // Nor the grid of a room with a wall cut away, for who looks into it from outside.
+            let within = probe_scene.map(|_| crate::indoors::eye_room(scene, eye));
+            let of = (key, version, done, pending_id((least.to_bits(), scene_key, within)), clip);
             let seen = match self.lit_state.seen.take().filter(|(k, _)| *k == of) {
                 Some((_, seen)) => seen,
                 None => {
                     let rooms = self.lit_state.rooms.as_ref().map(|(_, rooms)| rooms);
-                    let shows = |g: &&RoomGrid| rooms.is_some_and(|r| r.has(g.room)) && (least == 0.0 || g.middling_light() >= least);
+                    let opened = probe_scene.map(|whole| crate::indoors::opened(scene, whole, eye)).unwrap_or_default();
+                    let shows = |g: &&RoomGrid| {
+                        rooms.is_some_and(|r| r.has(g.room)) && !opened.contains(&g.room) && (least == 0.0 || g.middling_light() >= least)
+                    };
                     if grids.iter().all(|g| shows(&g)) { grids } else { Arc::new(grids.iter().filter(shows).cloned().collect()) }
                 }
             };
             self.lit_state.seen = Some((of, seen.clone()));
-            (pending_id((key, least.to_bits())), seen, done, version)
+            (pending_id((key, least.to_bits(), within)), seen, done, version)
         });
+        // The probe texture, before the sun map is decided: a texture the card cannot hold
+        // (too tall for it, a fault while written, a lost card) is refused, and the frame
+        // is today's light — no grids, no sun map built for them, the house still drawn.
+        let refused = if let Some((key, grids, _, version)) = &grids {
+            let probe_key = (*key, scene_key, clip, *version);
+            if self.lit_state.probe_tex.as_ref().is_none_or(|(k, _)| *k != probe_key) {
+                let rooms = &self.lit_state.rooms.as_ref()?.1;
+                let packed = crate::probes::pack_probe_texture_capped(grids, rooms, self.probe_max_dim());
+                self.probe_hook_refuses()
+                    || crate::faults::lost(&self.device).is_some()
+                    || match packed {
+                        None => true,
+                        Some(packed) => match crate::lit::try_upload_probe_texture(&self.device, &self.queue, &packed) {
+                            Ok(view) => {
+                                self.lit_state.probe_tex = Some((probe_key, view));
+                                false
+                            }
+                            Err(_) => true,
+                        },
+                    }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if refused {
+            self.note_probe_texture_refused(scene_key);
+            grids = None;
+        }
         let grids_on = grids.is_some();
 
         // The sun map, once per scene, direction and clip box. With the probe grids on it is
@@ -399,13 +472,6 @@ impl Offscreen {
             self.lit_state.sky = environment.and_then(|e| crate::lit::SkyMirror::of(&self.device, &self.queue, e));
         }
         let rooms = &self.lit_state.rooms.as_ref()?.1;
-        if let Some((key, grids, _, version)) = &grids {
-            let key = (*key, scene_key, clip, *version);
-            if self.lit_state.probe_tex.as_ref().is_none_or(|(k, _)| *k != key) {
-                let texture = crate::lit::upload_probe_texture(&self.device, &self.queue, &crate::probes::pack_probe_texture(grids, rooms));
-                self.lit_state.probe_tex = Some((key, texture.create_view(&Default::default())));
-            }
-        }
         let probe_view = grids.as_ref().and(self.lit_state.probe_tex.as_ref()).map(|(_, view)| view);
         let sun_map = self.lit_state.sun_map.as_ref();
         let params = crate::lit::LitParams {
@@ -444,8 +510,19 @@ impl Offscreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::{Camera, FullCamera};
+    use crate::offscreen::RenderOptions;
+    use crate::types::ArchId;
     use cadcraft_arch3d::light::{LightKind, SceneLight};
     use cadcraft_geom::{Vec2, Vec3};
+
+    fn skip_without_device() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let device = crate::gputest::shared_device();
+        if device.is_none() {
+            eprintln!("SKIP: no GPU adapter available");
+        }
+        device
+    }
 
     fn floor() -> crate::types::Mesh {
         let mut m = crate::types::Mesh::new("floor", crate::types::ArchId(1));
@@ -856,6 +933,213 @@ mod tests {
         assert!(l.directional_lux() > 0.0, "the default frame has a sun: {}", l.directional_lux());
         let night = Lighting { exposure: f32::INFINITY, sun: None, ..Lighting::default() };
         assert_eq!(night.directional_lux(), 0.0, "no sun, no lux");
+    }
+
+    /// A house with one room and a window in its south wall, as the acceptance checks build it.
+    fn room_house() -> Scene3d {
+        use cadcraft_doc::ArchModel;
+        use cadcraft_doc::arch::{Level, Opening, OpeningKind, Wall};
+        let mut m = ArchModel::default();
+        let corners = [(-0.1, -0.1), (5.1, -0.1), (5.1, 4.1), (-0.1, 4.1)];
+        for k in 0..4 {
+            let mut w = Wall::new(Vec2::new(corners[k].0, corners[k].1), Vec2::new(corners[(k + 1) % 4].0, corners[(k + 1) % 4].1), 0.2);
+            w.height = 2.4;
+            m.push_wall(w);
+        }
+        let mut window = Opening::new(ArchId(0), 2.5, 1.4, 1.3, OpeningKind::Window);
+        window.sill = 0.9;
+        m.push_opening(window);
+        m.levels.push(Level { index: 0, name: "Main".into(), elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        m.rooms = cadcraft_arch::room::detect_rooms(&m);
+        let mut scene = Scene3d::build(&m);
+        scene.lights.push(SceneLight {
+            kind: LightKind::Point,
+            position: Vec3::new(2.5, 2.0, 1.5),
+            direction: Vec3::ZERO,
+            intensity: 3000.0,
+            color: [1.0; 3],
+            cos_inner: -1.0,
+            cos_outer: -2.0,
+            ..Default::default()
+        });
+        scene
+    }
+
+    /// A device asked for `limits` on the software adapter, or `None` when there is none.
+    fn device_with(limits: wgpu::Limits) -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = crate::offscreen::headless_instance();
+        let adapter = futures::executor::block_on(
+            instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, ..Default::default() }),
+        )
+        .ok()?;
+        futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })).ok()
+    }
+
+    /// Draw `scene` under `lighting` on a fresh renderer on `device`, with the probe grids on.
+    fn draw_on(device: wgpu::Device, queue: wgpu::Queue, scene: &Scene3d, lighting: &Lighting) -> Option<Vec<u8>> {
+        let mut off = Offscreen::with_device(device, queue, (96, 72));
+        let eye = [2.5, 2.0, 1.5];
+        let frame = off.lit_frame(scene, 1, eye, lighting, false)?;
+        let camera = Camera::Full(FullCamera::new(Vec3::new(2.5, -3.0, 1.6), Vec3::new(2.5, 3.5, 1.1), 60.0));
+        off.render_with(scene, 1, &camera, &Light::DEFAULT, &RenderOptions { lit: Some(&frame), ..Default::default() });
+        off.read_rgba().ok()
+    }
+
+    /// The picture of a room under the downlevel WebGL2 limits is the picture under the full
+    /// ones, to one step of 255, by day, in the evening with its lamp, and with a fixed
+    /// exposure (the default look meters the exposure on the grids, day and evening alike).
+    #[test]
+    fn room_picture_under_webgl2_limits_matches_full_limits() {
+        let Some(down) = device_with(wgpu::Limits::downlevel_webgl2_defaults()) else { return };
+        let Some(full) = device_with(wgpu::Limits::default()) else { return };
+        if full.0.limits().max_texture_dimension_2d <= down.0.limits().max_texture_dimension_2d {
+            eprintln!("SKIP: the software adapter grants no more than the downlevel limits");
+            return;
+        }
+        let scene = room_house();
+        let day = Lighting::default();
+        let evening = Lighting { sun: None, ..Lighting::default() };
+        let fixed = Lighting { exposure: 0.05, ..Lighting::default() };
+        for (name, lighting) in [("day", &day), ("evening with lamps", &evening), ("fixed exposure", &fixed)] {
+            let below = draw_on(down.0.clone(), down.1.clone(), &scene, lighting).expect("the downlevel picture");
+            let above = draw_on(full.0.clone(), full.1.clone(), &scene, lighting).expect("the full-limits picture");
+            assert_eq!(below.len(), above.len());
+            let worst = below.iter().zip(&above).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+            assert!(worst <= 1, "{name}: downlevel and full limits differ by {worst} steps of 255");
+            assert!(below.iter().any(|&c| c > 40), "{name}: the room is lit, not a clear colour");
+        }
+    }
+
+    /// Draw `scene` on `off` under `lighting`, as `draw_on` does, on the same renderer.
+    fn draw_here(off: &mut Offscreen, scene: &Scene3d, lighting: &Lighting) -> Option<Vec<u8>> {
+        let eye = [2.5, 2.0, 1.5];
+        let frame = off.lit_frame(scene, 1, eye, lighting, false)?;
+        let camera = Camera::Full(FullCamera::new(Vec3::new(2.5, -3.0, 1.6), Vec3::new(2.5, 3.5, 1.1), 60.0));
+        off.render_with(scene, 1, &camera, &Light::DEFAULT, &RenderOptions { lit: Some(&frame), ..Default::default() });
+        off.read_rgba().ok()
+    }
+
+    /// The test hook refuses only the probe texture: the picture is the one without bounced
+    /// light, to the pixel, and the word is said once, not on every frame.
+    #[test]
+    fn a_refused_probe_texture_shows_the_picture_without_bounced_light() {
+        let Some((device, queue)) = skip_without_device() else { return };
+        let scene = room_house();
+        let want = {
+            let mut off = Offscreen::with_device(device.clone(), queue.clone(), (96, 72));
+            let flat = Lighting {
+                look: {
+                    let mut l = cadcraft_doc::arch::Look::default();
+                    l.bounce_light = false;
+                    l
+                },
+                ..Lighting::default()
+            };
+            draw_here(&mut off, &scene, &flat).expect("the picture without bounced light")
+        };
+        let mut off = Offscreen::with_device(device, queue, (96, 72));
+        off.probe_texture_refused = true;
+        let got = draw_here(&mut off, &scene, &Lighting::default()).expect("the refused picture");
+        assert_eq!(got, want, "a refused probe texture is today's light, to the pixel");
+        assert_eq!(off.take_notice().as_deref(), Some(crate::offscreen::PROBE_TEXTURE_NOTICE), "one sentence");
+        assert_eq!(off.take_notice(), None, "asking again gives nothing");
+        let again = draw_here(&mut off, &scene, &Lighting::default()).expect("the next frame");
+        assert_eq!(again, want, "the next frame is still the flat light");
+        assert_eq!(off.take_notice(), None, "an edit in the same drawing does not say it again");
+    }
+
+    /// A probe texture taller than the device is refused, never asked for.
+    #[test]
+    fn an_oversize_probe_texture_is_refused_not_asked_for() {
+        let Some((device, queue)) = skip_without_device() else { return };
+        let scene = room_house();
+        let mut off = Offscreen::with_device(device, queue, (96, 72));
+        off.probe_max_dim = Some(4);
+        let got = draw_here(&mut off, &scene, &Lighting::default()).expect("the oversize picture");
+        assert_eq!(off.take_notice().as_deref(), Some(crate::offscreen::PROBE_TEXTURE_NOTICE));
+        let mut plain = Offscreen::with_device(crate::gputest::shared_device().unwrap().0, crate::gputest::shared_device().unwrap().1, (96, 72));
+        let flat = Lighting {
+            look: {
+                let mut l = cadcraft_doc::arch::Look::default();
+                l.bounce_light = false;
+                l
+            },
+            ..Lighting::default()
+        };
+        assert_eq!(got, draw_here(&mut plain, &scene, &flat).unwrap(), "oversize is the flat light too");
+    }
+
+    /// The next drawing tries the probe texture again: with the hook off it is used, and
+    /// with the hook still on the word is said again, once.
+    #[test]
+    fn the_next_drawing_tries_the_probe_texture_again() {
+        let Some((device, queue)) = skip_without_device() else { return };
+        let scene = room_house();
+        let mut off = Offscreen::with_device(device.clone(), queue.clone(), (96, 72));
+        off.probe_texture_refused = true;
+        draw_here(&mut off, &scene, &Lighting::default()).expect("first drawing");
+        assert_eq!(off.take_notice().as_deref(), Some(crate::offscreen::PROBE_TEXTURE_NOTICE));
+        off.forget_scene();
+        draw_here(&mut off, &scene, &Lighting::default()).expect("next drawing, hook still on");
+        assert_eq!(off.take_notice().as_deref(), Some(crate::offscreen::PROBE_TEXTURE_NOTICE), "a new drawing is told again");
+        assert_eq!(off.take_notice(), None);
+        off.probe_texture_refused = false;
+        off.forget_scene();
+        let got = draw_here(&mut off, &scene, &Lighting::default()).expect("next drawing, hook off");
+        assert_eq!(off.take_notice(), None, "nothing to say when the texture goes up");
+        let mut fresh = Offscreen::with_device(device, queue, (96, 72));
+        assert_eq!(got, draw_here(&mut fresh, &scene, &Lighting::default()).unwrap(), "the texture is used again");
+    }
+
+    /// A renderer of stills is told of no drawing: one refusal must not take the light from every picture after it.
+    #[test]
+    fn another_scene_of_a_renderer_of_stills_is_tried_again() {
+        let Some((device, queue)) = skip_without_device() else { return };
+        let scene = room_house();
+        let mut off = Offscreen::with_device(device, queue, (96, 72));
+        let eye = [2.5, 2.0, 1.5];
+        off.probe_texture_refused = true;
+        off.lit_frame(&scene, 1, eye, &Lighting::default(), false).expect("a frame");
+        assert!(off.probe_light_fell_back());
+        off.probe_texture_refused = false;
+        off.lit_frame(&scene, 1, eye, &Lighting::default(), false).expect("a frame");
+        assert!(off.probe_light_fell_back(), "the same scene is not tried in every frame");
+        off.lit_frame(&scene, 2, eye, &Lighting::default(), false).expect("a frame");
+        assert!(!off.probe_light_fell_back(), "another scene has its own turn");
+    }
+
+    /// With room for the house only, the house is still drawn when the probe texture is refused.
+    #[test]
+    fn the_house_stays_when_the_probe_texture_is_refused() {
+        let Some((device, queue)) = skip_without_device() else { return };
+        let scene = room_house();
+        let mut off = Offscreen::with_device(device, queue, (96, 72));
+        off.probe_texture_refused = true;
+        off.room = Some(1);
+        let frame = off.lit_frame(&scene, 1, [2.5, 2.0, 1.5], &Lighting::default(), false);
+        assert!(frame.is_some(), "the frame is made without the probe texture");
+        let camera = Camera::Full(FullCamera::new(Vec3::new(2.5, -3.0, 1.6), Vec3::new(2.5, 3.5, 1.1), 60.0));
+        off.render_with(&scene, 1, &camera, &Light::DEFAULT, &RenderOptions { lit: frame.as_ref(), ..Default::default() });
+        let rgba = off.read_rgba().expect("the house is drawn");
+        assert!(!crate::offscreen::pixels_are_uniform(&rgba), "something stands in the picture");
+    }
+
+    /// The card is lost while the probe texture is written: no panic, no endless loop, and
+    /// the window draws again on a card that comes after.
+    #[test]
+    fn a_lost_card_while_the_probe_texture_is_written_does_not_end_the_view() {
+        let Some((device, queue)) = device_with(wgpu::Limits::downlevel_webgl2_defaults()) else { return };
+        let scene = room_house();
+        let mut off = Offscreen::with_device(device.clone(), queue, (96, 72));
+        draw_here(&mut off, &scene, &Lighting::default()).expect("the picture before the loss");
+        // As `request_device` does for the devices it makes: remember the loss.
+        crate::faults::watch_loss(&device);
+        device.destroy();
+        assert!(off.lit_frame(&scene, 1, [2.5, 2.0, 1.5], &Lighting::default(), false).is_none(), "a lost card draws nothing, and does not panic");
+        assert!(!off.probe_light_fell_back(), "a card that is gone is not one without room");
+        let Some((device, queue)) = device_with(wgpu::Limits::downlevel_webgl2_defaults()) else { return };
+        let mut fresh = Offscreen::with_device(device, queue, (96, 72));
+        assert!(draw_here(&mut fresh, &scene, &Lighting::default()).is_some(), "a card that comes after draws again");
     }
 
     /// A moon lux that is not positive, not finite or absurd is either no moon or a finite lux.

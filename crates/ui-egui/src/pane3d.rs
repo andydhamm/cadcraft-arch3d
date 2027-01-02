@@ -1573,6 +1573,11 @@ impl Pane3d {
     /// Something to tell the user that the view did by itself.
     pub(crate) fn take_note(&mut self) -> Option<String> {
         let failed = lock_final(&self.finalize).notice.take().map(|why| {
+            // The probe texture's own sentence is translated by its English text, as every
+            // other notice is; the rest stay as the renderer worded them.
+            if why == cadcraft_render3d::offscreen::PROBE_TEXTURE_NOTICE {
+                return crate::tl!("The graphics card has no room for the light that rooms reflect: the 3D view is drawn without it.").to_string();
+            }
             let words = crate::tl!("A part of the 3D view could not be made beside your work. From now on the window may wait for a moment.");
             if why.is_empty() { words.to_string() } else { format!("{words} ({why})") }
         });
@@ -2213,6 +2218,15 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
             if pane.view.look.near_clip != desired {
                 pane.look_cmds.push(look_edit(pane, "nearClip", desired.map_or(serde_json::Value::Null, |v| serde_json::json!(v))));
             }
+        }
+
+        ui.separator();
+        let mut bounce = pane.view.look.bounce_light;
+        let response = ui.checkbox(&mut bounce, crate::i18n::t("Bounce light"));
+        pane.note_control(crate::i18n::t("Bounce light"), &response);
+        if response.changed() {
+            pane.view.look.bounce_light = bounce;
+            pane.look_cmds.push(look_edit(pane, "bounceLight", serde_json::json!(bounce)));
         }
     });
 }
@@ -5165,6 +5179,173 @@ pub(crate) mod tests {
         eprintln!("C3 kitchen longest frame without threads (grids progressing) {:.3}s", worst);
     }
 
+    /// The stock and per-edit numbers for the kitchen and the modern house,
+    /// loaded as the acceptance checks load them (the modern house with
+    /// its day file): `CADCRAFT_C4_MEASURE=1 cargo test --release -p
+    /// cadcraft-ui-egui --lib c4_sample_stock -- --nocapture`. For each
+    /// house: the rooms worked out and the seconds until the light is
+    /// there after moving a chair, painting a wall, switching a lamp and
+    /// another hour of the sun, and the bytes the stock takes.
+    #[test]
+    fn c4_sample_stock() {
+        if std::env::var_os("CADCRAFT_C4_MEASURE").is_none() {
+            return;
+        }
+        let Some((device, queue)) = test_device() else { return };
+        let load = |names: &[String]| -> cadcraft_doc::ArchModel {
+            let mut session = Session::empty();
+            session.new_drawing(true);
+            for name in names {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+                let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for step in steps.as_array().unwrap() {
+                    let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                    if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                        continue;
+                    }
+                    let _ = session.execute(cmd, params);
+                }
+            }
+            session.state().expect("session state").doc.arch.clone()
+        };
+        let until_done = |off: &mut cadcraft_render3d::Offscreen,
+                          scene: &std::sync::Arc<cadcraft_arch3d::Scene3d>,
+                          key: u64,
+                          lighting: &cadcraft_render3d::Lighting| {
+            let start = std::time::Instant::now();
+            loop {
+                let settled = off.settle(
+                    scene,
+                    (key, key),
+                    true,
+                    lighting,
+                    cadcraft_render3d::frame_look::MeterView::of(
+                        &cadcraft_render3d::camera::Camera::Full(cadcraft_render3d::camera::FullCamera::new(
+                            cadcraft_geom::Vec3::new(3.0, -9.0, 5.0),
+                            cadcraft_geom::Vec3::new(3.0, 2.0, 0.8),
+                            55.0,
+                        )),
+                        (96, 72),
+                        lighting,
+                    ),
+                );
+                if settled.whole && !off.grids_pending() {
+                    return start.elapsed().as_secs_f64();
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(120), "the grids never arrive");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        let sun = |dir: [f32; 3]| {
+            let mut lighting = cadcraft_render3d::Lighting::default();
+            lighting.sun = Some(cadcraft_render3d::light::Light::from_sun(
+                &cadcraft_render3d::light::Sun { dir, ..Default::default() },
+                cadcraft_render3d::light::Light::DEFAULT.ambient,
+            ));
+            lighting
+        };
+        for (label, names) in
+            [("kitchen", vec!["kitchen/kitchen".to_string()]), ("modern", vec!["modern/house".to_string(), "modern/day".to_string()])]
+        {
+            let mut m = load(&names);
+            // The bare shells place no furnishings without the model pack:
+            // put a chair of our own in the first room, so moving it is real.
+            {
+                use cadcraft_doc::arch::{Furnishing, ImageRgba, SymbolMesh, SymbolPart};
+                let p = [[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.9]];
+                let faces = [[0usize, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]];
+                let part = SymbolPart {
+                    positions: faces.iter().flatten().map(|i| p[*i]).collect(),
+                    normals: vec![[0.0, -0.6, 0.8]; 12],
+                    uvs: faces.iter().flatten().map(|i| [p[*i][0] + 0.5, p[*i][2]]).collect(),
+                    indices: (0..12).collect(),
+                    base_color: [1.0; 4],
+                    texture: Some(0),
+                    ..Default::default()
+                };
+                let stripes = (0..64u32).flat_map(|i| if i % 8 < 4 { [90u8, 200, 40, 255] } else { [250, 250, 90, 255] }).collect();
+                m.symbols.insert("c4-chair".into(), SymbolMesh::new("c4-chair".into(), vec![part], vec![ImageRgba::new(8, 8, stripes)]));
+                let at = m.rooms.first().and_then(|r| r.polygon.first()).map_or([1.0, 1.0], |p| [p.x, p.y]);
+                m.push_furnishing(Furnishing { symbol: "c4-chair".into(), at, rotation: 0.0, size: [1.0, 1.0, 1.0], ..Default::default() });
+            }
+            let scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(&m));
+            let mut space_rooms: Vec<u32> = scene.spaces.iter().map(|s| s.room.0).collect();
+            space_rooms.sort_unstable();
+            space_rooms.dedup();
+            let lighting = sun([0.0, -0.5, 0.866]);
+            let Some(mut off) = cadcraft_render3d::Offscreen::try_with_device(device.clone(), queue.clone(), (96, 72)) else { return };
+            off.work_beside(std::sync::Arc::new(|| {}), true, cadcraft_render3d::settle::FrameShare::default());
+            let first = until_done(&mut off, &scene, 1, &lighting);
+            let solved = off.rooms_worked_out();
+            let mut key = 2u64;
+            let mut edit =
+                |off: &mut cadcraft_render3d::Offscreen, model: &cadcraft_doc::ArchModel, lighting: &cadcraft_render3d::Lighting| -> (f64, u64) {
+                    let before = off.rooms_worked_out();
+                    let edited_scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(model));
+                    let t = until_done(off, &edited_scene, key, lighting);
+                    key += 1;
+                    (t, off.rooms_worked_out() - before)
+                };
+            // Moving a chair.
+            let mut moved = m.clone();
+            moved.furnishings[0].at[0] += 0.3;
+            let (t, rooms) = edit(&mut off, &moved, &lighting);
+            eprintln!(
+                "C4R {label}: rooms {:?} groups {} first solve {:.3}s rooms worked out {solved} stock {} bytes; chair move {:.3}s rooms worked out {rooms}",
+                space_rooms,
+                cadcraft_render3d::probes::group_keys(&scene, &lighting).len(),
+                first,
+                off.grid_stock_bytes(),
+                t
+            );
+            // Painting a wall: the first wall that takes a paint.
+            let mut painted = None;
+            for idx in 0..m.walls.len() {
+                let mut candidate = m.clone();
+                candidate.paints.insert(
+                    format!("wall/w{idx}/left"),
+                    cadcraft_doc::arch::Paint { material: Some(cadcraft_doc::arch::MaterialRef::Colour([200, 30, 30])), ..Default::default() },
+                );
+                if cadcraft_arch3d::Scene3d::build(&candidate).meshes.iter().any(|mesh| mesh.material.starts_with("paint:")) {
+                    painted = Some(candidate);
+                    break;
+                }
+            }
+            if let Some(painted) = painted {
+                let (t, rooms) = edit(&mut off, &painted, &lighting);
+                eprintln!("C4R {label}: painting a wall {:.3}s rooms worked out {rooms} stock {} bytes", t, off.grid_stock_bytes());
+            } else {
+                eprintln!("C4R {label}: no wall took a paint");
+            }
+            // Switching a lamp off.
+            if let Some(lamp) = m.lights.iter().find(|lamp| lamp.on) {
+                let id = lamp.id;
+                let mut switched = m.clone();
+                if let Some(lamp) = switched.lights.iter_mut().find(|lamp| lamp.id == id) {
+                    lamp.on = false;
+                }
+                let (t, rooms) = edit(&mut off, &switched, &lighting);
+                eprintln!("C4R {label}: switching a lamp {:.3}s rooms worked out {rooms} stock {} bytes", t, off.grid_stock_bytes());
+            } else {
+                eprintln!("C4R {label}: no lamp on to switch");
+            }
+            // Another hour of the sun, same drawing.
+            {
+                let before = off.rooms_worked_out();
+                let later = sun([0.5, -0.4, 0.75]);
+                let t = until_done(&mut off, &scene, key, &later);
+                eprintln!(
+                    "C4R {label}: another hour {:.3}s rooms worked out {} stock {} bytes (limit {})",
+                    t,
+                    off.rooms_worked_out() - before,
+                    off.grid_stock_bytes(),
+                    cadcraft_render3d::settle::GRID_STOCK_LIMIT
+                );
+            }
+            assert!(off.grid_stock_bytes() <= cadcraft_render3d::settle::GRID_STOCK_LIMIT);
+        }
+    }
+
     /// The longest step of a `GridJob` on the kitchen and the modern house, release only:
     /// `CADCRAFT_C3_STEPS=1 cargo test --release -p cadcraft-ui-egui --lib grid_job_steps -- --nocapture`.
     /// No step but a single probe's trace takes over 12 ms.
@@ -5193,13 +5374,15 @@ pub(crate) mod tests {
             [("kitchen", vec!["kitchen/kitchen".to_string()]), ("modern", vec!["modern/house".to_string(), "modern/day".to_string()])]
         {
             let scene = cadcraft_arch3d::Scene3d::build(&load(&names));
+            let lighting = cadcraft_render3d::Lighting::default();
+            let groups = cadcraft_render3d::probes::group_keys(&scene, &lighting);
             let mut job = cadcraft_render3d::probes::GridJob::new(
                 std::sync::Arc::new(scene),
-                std::sync::Arc::new(cadcraft_render3d::Lighting::default()),
+                std::sync::Arc::new(lighting),
                 cadcraft_render3d::probes::ProbeOptions::default(),
                 std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 0,
-                None,
+                groups,
             );
             let mut worst: std::collections::BTreeMap<&'static str, std::time::Duration> = Default::default();
             let mut steps = 0;
@@ -5221,6 +5404,109 @@ pub(crate) mod tests {
             if !cfg!(debug_assertions) {
                 for (phase, d) in &worst {
                     if *phase != "trace" {
+                        assert!(d.as_secs_f64() * 1000.0 <= 12.0, "{name}: {phase} step took {d:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Time of a frame that changes nothing on the modern house, release
+    /// only: `CADCRAFT_C4R_MEASURE=1 cargo test --release -p cadcraft-ui-egui
+    /// --lib frame_that_changes_nothing -- --nocapture`. The pane is loaded
+    /// once, then frames of the same drawing are timed: with the groups
+    /// worked out once beside the window, a frame that changes nothing
+    /// recomputes nothing.
+    #[test]
+    fn frame_that_changes_nothing() {
+        if std::env::var_os("CADCRAFT_C4R_MEASURE").is_none() {
+            return;
+        }
+        let Some((device, queue)) = test_device() else { return };
+        let mut session = Session::empty();
+        session.new_drawing(true);
+        for name in ["modern/house", "modern/day"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+            let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            for step in steps.as_array().unwrap() {
+                let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                    continue;
+                }
+                let _ = session.execute(cmd, params);
+            }
+        }
+        let m = session.state().expect("session state").doc.arch.clone();
+        let mut rig = Rig::new(device.clone(), queue.clone(), SMALL);
+        let mut pane = slow_pane(true);
+        finish(&mut pane, &mut rig, (1, 1), &m);
+        let mut times = Vec::new();
+        for _ in 0..30 {
+            let start = std::time::Instant::now();
+            step(&mut pane, &mut rig, (1, 1), &m);
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        eprintln!(
+            "C4R modern frame that changes nothing: min {:.2} ms, median {:.2} ms, max {:.2} ms",
+            times.first().copied().unwrap_or(0.0),
+            times[times.len() / 2],
+            times.last().copied().unwrap_or(0.0)
+        );
+    }
+
+    /// The longest step of a `GroupsJob` on the kitchen and the modern house,
+    /// release only: `CADCRAFT_C3_STEPS=1 cargo test --release -p cadcraft-ui-egui
+    /// --lib groups_job_steps -- --nocapture`. The groups and their keys are
+    /// worked out beside the window, a piece at a time; no step but a single
+    /// group's key (its own cut) takes over 12 ms.
+    #[test]
+    fn groups_job_steps_under_twelve_ms() {
+        if std::env::var_os("CADCRAFT_C3_STEPS").is_none() {
+            return;
+        }
+        let load = |names: &[String]| {
+            let mut session = Session::empty();
+            session.new_drawing(true);
+            for name in names {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/samples/{name}.json"));
+                let steps: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for step in steps.as_array().unwrap() {
+                    let (cmd, params) = (step["cmd"].as_str().unwrap(), &step["params"]);
+                    if cmd == "camera" || cmd == "furnishing.edit" || params.to_string().contains("arch3d-samples") {
+                        continue;
+                    }
+                    let _ = session.execute(cmd, params);
+                }
+            }
+            session.state().expect("session state").doc.arch.clone()
+        };
+        for (name, names) in
+            [("kitchen", vec!["kitchen/kitchen".to_string()]), ("modern", vec!["modern/house".to_string(), "modern/day".to_string()])]
+        {
+            let scene = std::sync::Arc::new(cadcraft_arch3d::Scene3d::build(&load(&names)));
+            let lighting = std::sync::Arc::new(cadcraft_render3d::Lighting::default());
+            let mut job = cadcraft_render3d::probes::GroupsJob::new(scene, lighting);
+            let mut worst: std::collections::BTreeMap<&'static str, std::time::Duration> = Default::default();
+            let mut steps = 0;
+            loop {
+                let phase = job.phase();
+                let start = std::time::Instant::now();
+                let done = job.step();
+                worst.entry(phase).and_modify(|d| *d = (*d).max(start.elapsed())).or_insert(start.elapsed());
+                steps += 1;
+                assert!(steps < 200_000, "{name}: the groups job never ends");
+                if done.is_some() {
+                    break;
+                }
+            }
+            eprintln!(
+                "C4R {name}: groups job {steps} steps, longest per phase (ms): {:?}",
+                worst.iter().map(|(p, d)| (*p, d.as_secs_f64() * 1000.0)).collect::<Vec<_>>()
+            );
+            if !cfg!(debug_assertions) {
+                for (phase, d) in &worst {
+                    if *phase != "keys" {
                         assert!(d.as_secs_f64() * 1000.0 <= 12.0, "{name}: {phase} step took {d:?}");
                     }
                 }
@@ -5766,6 +6052,42 @@ pub(crate) mod tests {
             }
         }
         Some(lit)
+    }
+
+    /// Toggling `bounceLight` in the look changes the view: the same frame, with and without the grids.
+    #[test]
+    fn bounce_light_switch_changes_the_view() {
+        use cadcraft_doc::arch::{Opening, OpeningKind, Room};
+        let (device, queue) = test_device().expect("device");
+        let mut arch = house();
+        let corners: Vec<cadcraft_geom::Vec2> =
+            [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].into_iter().map(|(x, y)| cadcraft_geom::Vec2::new(x, y)).collect();
+        arch.rooms.push(Room { id: cadcraft_doc::ArchId(0), polygon: corners, ..Default::default() });
+        let mut window = Opening::new(cadcraft_doc::ArchId(0), 5.0, 1.4, 1.3, OpeningKind::Window);
+        window.sill = 0.9;
+        arch.push_opening(window);
+        let mut shots = Vec::new();
+        for bounce in [true, false] {
+            let mut m = arch.clone();
+            m.look.bounce_light = bounce;
+            let mut pane = Pane3d::new();
+            pane.available = true;
+            assert!(pane.sync(1, Some(&m)));
+            pane.full = Some(cadcraft_render3d::camera::FullCamera::new(
+                cadcraft_geom::Vec3::new(5.0, 1.0, 1.4),
+                cadcraft_geom::Vec3::new(5.0, 7.5, 1.2),
+                60.0,
+            ));
+            let size = (96u32, 64u32);
+            let mut rig = Rig::new(device.clone(), queue.clone(), size);
+            let mut cb = callback_for(&pane, size);
+            let l = pane.lighting();
+            eprintln!("bounce {bounce}: lighting.bounce_light={} env={} sun={}", l.look.bounce_light, l.environment.is_some(), l.sun.is_some());
+            cb.lighting = l;
+            rig.frame(&cb);
+            shots.push(rig.pixels());
+        }
+        assert_ne!(shots[0], shots[1], "bounce on and off draw the same picture");
     }
 
     /// While the picture of the sky is missing, a plain sky and the sun the look names light the house, and the exposure
@@ -7770,6 +8092,7 @@ pub(crate) mod tests {
             "Sun angle",
             "Sky",
             "Cutaway",
+            "Bounce light",
             "Clip box",
             "Near clip",
             "Reset camera",
@@ -9176,6 +9499,39 @@ pub(crate) mod tests {
         let (id2, params2) = &h.state().look_cmds[before + 1];
         assert_eq!(*id2, "look");
         assert_eq!(params2["cutaway"].as_bool(), Some(false));
+    }
+
+    /// The Bounce light checkbox in More > Look turns the switch off and on again, and with a
+    /// camera loaded it edits that camera's own look, not the drawing's.
+    #[test]
+    fn more_menu_bounce_light_checkbox_edits_the_loaded_camera() {
+        let mut h = narrow_harness(900.0);
+        h.run();
+        h.get_by_label("More").click();
+        h.run();
+        let before = h.state().look_cmds.len();
+        h.get_by_label("Bounce light").click();
+        h.run();
+        assert_eq!(h.state().look_cmds.len(), before + 1, "Bounce light click queues one command");
+        let (id, params) = &h.state().look_cmds[before];
+        assert_eq!(*id, "look");
+        assert_eq!(params["bounceLight"].as_bool(), Some(false), "bounce light was on by default");
+        h.get_by_label("Bounce light").click();
+        h.run();
+        assert_eq!(h.state().look_cmds.len(), before + 2);
+        assert_eq!(h.state().look_cmds[before + 1].1["bounceLight"].as_bool(), Some(true));
+        // A loaded camera takes the same click through camera.edit.
+        let mut session = house_session();
+        session.execute("camera", &serde_json::json!({"name": "a", "azimuth": 20})).expect("save camera");
+        let cam = session.doc().expect("doc").arch.camera_by_name("a").cloned().expect("saved camera");
+        h.state_mut().loaded_camera = Some(cam);
+        h.run();
+        h.get_by_label("Bounce light").click();
+        h.run();
+        let (id, params) = h.state().look_cmds.last().expect("camera click queues a command");
+        assert_eq!(*id, "camera.edit");
+        assert_eq!(params["name"].as_str(), Some("a"));
+        assert_eq!(params["bounceLight"].as_bool(), Some(false));
     }
 
     /// Clicking the Reset-camera button with no saved camera queues nothing, so a

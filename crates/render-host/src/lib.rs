@@ -456,14 +456,31 @@ pub fn picture(req: &RenderRequest, watch: &mut dyn FnMut(PictureStep) -> bool) 
 }
 
 /// `render` with the light of the `whole` building in its rooms, where it draws only a part of it.
-fn in_light_of(render: FinalRender, off: &mut Offscreen, whole: Option<&Scene3d>, key: u64, lighting: &Lighting) -> FinalRender {
+fn in_light_of(
+    render: FinalRender,
+    off: &mut Offscreen,
+    (drawn, whole): (&Scene3d, Option<&Scene3d>),
+    key: u64,
+    eye: [f64; 3],
+    lighting: &Lighting,
+) -> FinalRender {
     match whole.filter(|_| lighting.look.bounce_light) {
-        Some(whole) => render.with_grids(off.probe_grids(whole, key, true, lighting)),
+        Some(whole) => {
+            let grids = off.probe_grids(whole, key, true, lighting);
+            let opened = cadcraft_render3d::indoors::opened(drawn, whole, eye);
+            if opened.is_empty() {
+                return render.with_grids(grids);
+            }
+            render.with_grids(grids.iter().filter(|g| !opened.contains(&g.room)).cloned().collect::<Vec<_>>().into())
+        }
         None => render,
     }
 }
 
 fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option<Watcher>) -> Result<Value, String> {
+    // Wall time of the whole still (scene work, grids, draw, PNG write), reported as "seconds"
+    // for every mode; a path still keeps its own, from the trace alone.
+    let started = std::time::Instant::now();
     let revision = req.drawing.arch_revision;
     let want_path = req.final_render && req.final_mode == FinalMode::Path;
     let compute = if want_path { compute_of(state, req.path.rt)? } else { None };
@@ -623,7 +640,7 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
     } else if req.final_render {
         final_mode = Some("raster");
         let render = FinalRender::start(off, scene, key, &camera, &lighting, req.ground, req.size).in_style(style, inks);
-        let render = in_light_of(render, off, whole, key, &lighting);
+        let render = in_light_of(render, off, (&*scene, whole), key, [eye.x, eye.y, eye.z], &lighting);
         let size = render.size();
         let png = finish_raster(off, render).map_err(gpu)?;
         let rgba = png_rgba(&png).map_err(gpu)?;
@@ -678,12 +695,9 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
         "pathTraces": *path_traces,
         "filter": { "hidden": filter.hidden.len(), "clip": filter.clip.is_some(), "nearClip": filter.near },
     });
+    still_notes(&mut reply, off, final_mode);
     if let Some(map) = reply.as_object_mut() {
-        if final_mode != Some("path")
-            && let Some(note) = off.texture_note()
-        {
-            map.insert("textureNote".into(), json!(note));
-        }
+        map.entry("seconds").or_insert_with(|| json!(started.elapsed().as_secs_f64()));
         map.extend(path_info);
         map.extend(exposure_info);
         let mut warnings = Vec::new();
@@ -709,6 +723,20 @@ fn still(state: &mut State, req: &RenderRequest, style: Style, mut watch: Option
         }
     }
     Ok(reply)
+}
+
+/// The renderer's own notes on a still: a refused probe texture (which `finish_reply` turns
+/// into `bounceLight: "fallback"` instead of claiming the grids lit it) and the texture note.
+fn still_notes(reply: &mut Value, off: &Offscreen, final_mode: Option<&str>) {
+    let Some(map) = reply.as_object_mut() else { return };
+    if off.probe_light_fell_back() {
+        map.insert("probeLight".into(), json!("fallback"));
+    }
+    if final_mode != Some("path")
+        && let Some(note) = off.texture_note()
+    {
+        map.insert("textureNote".into(), json!(note));
+    }
 }
 
 /// What to say when the sky's picture has a sun of its own beside the sun light, which so gives two shadows.
