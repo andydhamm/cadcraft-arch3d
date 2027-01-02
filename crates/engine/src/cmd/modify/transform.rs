@@ -478,7 +478,9 @@ pub(crate) fn skipped(s: &Session, hs: &[Handle], copy: bool) -> Vec<Handle> {
     let Ok(d) = s.doc() else { return Vec::new() };
     let mut seen = std::collections::HashSet::new();
     let mut out: Vec<Handle> = hs.iter().copied().filter(|h| d.entity(*h).is_some_and(|e| !e.kind.transforms()) && seen.insert(*h)).collect();
-    out.extend(building::Plan::of(s, hs, copy).iter().flat_map(|p| p.left_out().collect::<Vec<_>>()));
+    if let Ok(plan) = building::Plan::of(s, hs, copy) {
+        out.extend(plan.left_out().map(|(h, _)| h));
+    }
     out
 }
 
@@ -487,12 +489,37 @@ pub(crate) fn skipped_json(s: &Session, hs: &[Handle], copy: bool) -> Value {
     json!(skipped(s, hs, copy).iter().map(|h| h.hex()).collect::<Vec<_>>())
 }
 
+/// The `leftOut` answer of a transform command: the arch objects left out with their reasons.
+pub(crate) fn left_out_json(s: &Session, hs: &[Handle], copy: bool) -> Value {
+    let Ok(plan) = building::Plan::of(s, hs, copy) else { return Value::Null };
+    let items: Vec<Value> =
+        plan.left_out().map(|(h, why)| json!({ "id": arch_object(h).map_or_else(|| h.hex(), |o| o.label), "why": why })).collect();
+    if items.is_empty() { Value::Null } else { json!(items) }
+}
+
 /// Tell on the command line how many of `hs` a transform leaves out ([`skipped`]).
 pub(crate) fn say_skipped(s: &mut Session, hs: &[Handle], copy: bool) {
-    match skipped(s, hs, copy).len() {
-        0 => {}
-        1 => s.echo("1 object this command cannot work on was left out."),
-        n => s.echo(format!("{n} objects this command cannot work on were left out.")),
+    let Ok(plan) = building::Plan::of(s, hs, copy) else { return };
+    let left: Vec<(Handle, String)> = plan.left_out().collect();
+    let entity_skipped = hs.iter().filter(|h| s.doc().ok().and_then(|d| d.entity(**h)).is_some_and(|e| !e.kind.transforms())).count();
+    let total = entity_skipped + left.len();
+    if total == 0 {
+        return;
+    }
+    if total <= 3 {
+        for (h, why) in &left {
+            let label = arch_object(*h).map_or(h.hex(), |o| o.label);
+            s.echo(format!("{label} was left out: {why}."));
+        }
+        if entity_skipped > 0 {
+            s.echo(format!(
+                "{entity_skipped} object{} this command cannot work on {} left out.",
+                if entity_skipped == 1 { "" } else { "s" },
+                if entity_skipped == 1 { "was" } else { "were" }
+            ));
+        }
+    } else {
+        s.echo(format!("{total} objects this command cannot work on were left out."));
     }
 }
 
@@ -689,8 +716,13 @@ pub(super) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
     let d = delta_of("move", p)?;
     let skipped = skipped_json(s, &hs, false);
+    let left_out = left_out_json(s, &hs, false);
     let moved = transform_entities(s, &hs, &Mat3::translate(d), false)?;
-    Ok(json!({ "moved": moved.len(), "skipped": skipped }))
+    let mut r = json!({ "moved": moved.len(), "skipped": skipped });
+    if !left_out.is_null() {
+        r["leftOut"] = left_out;
+    }
+    Ok(r)
 }
 
 pub(super) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -701,6 +733,7 @@ pub(super) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
         Some(v) => v.as_u64().filter(|n| (1..=10_000).contains(n)).ok_or_else(|| bad("copy", "`count` must be an integer from 1 to 10000"))?,
     };
     let skipped = skipped_json(s, &hs, true);
+    let left_out = left_out_json(s, &hs, true);
     say_skipped(s, &hs, true);
     let out = all_or_nothing(s, |s| {
         let mut out = Vec::new();
@@ -709,7 +742,11 @@ pub(super) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Ok(out)
     })?;
-    Ok(json!({ "handles": out, "skipped": skipped }))
+    let mut r = json!({ "handles": out, "skipped": skipped });
+    if !left_out.is_null() {
+        r["leftOut"] = left_out;
+    }
+    Ok(r)
 }
 
 pub(super) fn run_rotate(s: &mut Session, p: &Value) -> Result<Value> {
@@ -718,8 +755,13 @@ pub(super) fn run_rotate(s: &mut Session, p: &Value) -> Result<Value> {
     let a = f64_req("rotate", p, "angle")?.to_radians();
     let copy = bool_or(p, "copy", false);
     let skipped = skipped_json(s, &hs, copy);
+    let left_out = left_out_json(s, &hs, copy);
     let r = transform_entities(s, &hs, &Mat3::rotate_about(base, a), copy)?;
-    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped }))
+    let mut v = json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped });
+    if !left_out.is_null() {
+        v["leftOut"] = left_out;
+    }
+    Ok(v)
 }
 
 pub(super) fn run_scale(s: &mut Session, p: &Value) -> Result<Value> {
@@ -749,8 +791,14 @@ pub(super) fn run_scale(s: &mut Session, p: &Value) -> Result<Value> {
         None => at_elevation(s, base),
     };
     let copy = bool_or(p, "copy", false);
+    let skipped = skipped_json(s, &hs, copy);
+    let left_out = left_out_json(s, &hs, copy);
     let r = scale_entities(s, &hs, base, f, copy)?;
-    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped_json(s, &hs, copy) }))
+    let mut v = json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped });
+    if !left_out.is_null() {
+        v["leftOut"] = left_out;
+    }
+    Ok(v)
 }
 
 /// Validate MIRROR parameters and apply the reflection, optionally replacing the source entities.
@@ -763,8 +811,13 @@ pub(super) fn run_mirror(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let erase_src = bool_or(p, "erase", false);
     let skipped = skipped_json(s, &hs, !erase_src);
+    let left_out = left_out_json(s, &hs, !erase_src);
     let r = mirror_entities(s, &hs, &Mat3::mirror(a, b), !erase_src)?;
-    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped }))
+    let mut v = json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped });
+    if !left_out.is_null() {
+        v["leftOut"] = left_out;
+    }
+    Ok(v)
 }
 
 mod building;

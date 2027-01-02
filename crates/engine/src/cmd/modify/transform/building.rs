@@ -29,8 +29,8 @@ pub(super) struct Plan {
     whole: Vec<ObjectId>,
     /// Openings and devices without their wall: they slide along it, or go to another one.
     sliding: Vec<ObjectId>,
-    /// Objects that only follow something else, which is not going with them.
-    left: Vec<ObjectId>,
+    /// Objects that only follow something else, which is not going with them, with the reason.
+    left: Vec<(ObjectId, String)>,
 }
 
 impl Plan {
@@ -50,7 +50,7 @@ impl Plan {
                 Go::Whole => plan.whole.push(*o),
                 Go::Slide => plan.sliding.push(*o),
                 Go::Along => {}
-                Go::Stay => plan.left.push(*o),
+                Go::Stay(reason) => plan.left.push((*o, reason)),
             }
         }
         Ok(plan)
@@ -70,9 +70,9 @@ impl Plan {
         Ok(s.doc()?.arch.furnishings_on(&self.whole))
     }
 
-    /// The handles of the objects left out.
-    pub(super) fn left_out(&self) -> impl Iterator<Item = Handle> + '_ {
-        self.left.iter().filter_map(|(kind, id)| object_handle(kind, *id))
+    /// The handles and reasons of the objects left out.
+    pub(super) fn left_out(&self) -> impl Iterator<Item = (Handle, String)> + '_ {
+        self.left.iter().filter_map(|((kind, id), why)| object_handle(kind, *id).map(|h| (h, why.clone())))
     }
 }
 
@@ -81,19 +81,20 @@ enum Go {
     Slide,
     /// With another object of the selection.
     Along,
-    Stay,
+    Stay(String),
 }
 
 fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) -> Go {
     let has = |kind: &'static str, id: ArchId| objs.contains(&(kind, id));
-    let with = |kind, id| if has(kind, id) { Go::Along } else { Go::Stay };
+    let label = |kind: &'static str, id: ArchId| object_handle(kind, id).and_then(arch_object).map_or_else(|| format!("{kind} {id}"), |o| o.label);
+    let with = |kind, id| if has(kind, id) { Go::Along } else { Go::Stay(format!("it belongs to {}", label(kind, id))) };
     match kind {
         "opening" | "electrical" => {
             let on = if kind == "opening" { m.opening(id).map(|o| o.host) } else { m.electrical.iter().find(|e| e.id == id).map(|e| e.wall) };
             if on.is_some_and(|w| has("wall", w)) { Go::Along } else { Go::Slide }
         }
         "room" => {
-            let Some(room) = m.room(id) else { return Go::Stay };
+            let Some(room) = m.room(id) else { return Go::Stay("it is not in the model".into()) };
             if let Some(stair) = m.stairs.iter().find(|s| s.well_room == Some(id)) {
                 return with("stair", stair.id);
             }
@@ -101,36 +102,46 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
             if copy || room.room_type == RoomType::OpenBelow || !fills_a_face(m, room) {
                 return Go::Whole;
             }
-            if bounding_walls(m, room).iter().all(|w| has("wall", *w)) { Go::Along } else { Go::Stay }
+            if bounding_walls(m, room).iter().all(|w| has("wall", *w)) { Go::Along } else { Go::Stay("its walls carry it: move them".into()) }
         }
         "roof" => {
-            let Some(roof) = m.roofs.iter().find(|r| r.id == id) else { return Go::Stay };
-            // An automatic roof goes with the walls it stands on. A copy of all of them takes one of its own, which
-            // `apply` drops when the roof is remade over both outlines.
+            let Some(roof) = m.roofs.iter().find(|r| r.id == id) else { return Go::Stay("it is not in the model".into()) };
+            // An automatic roof goes with the walls it stands on.
             let outline = if roof.manual || roof.hand_edited { HashSet::new() } else { under_roof(m, roof.level, copy) };
             let going = outline.iter().filter(|w| has("wall", **w)).count();
-            if going == 0 || (copy && going == outline.len()) { Go::Whole } else { Go::Along }
+            if roof.manual || roof.hand_edited {
+                // A manual or hand-edited roof is copied when it or all its walls are selected.
+                if going == 0 || (copy && going == outline.len()) { Go::Whole } else { Go::Along }
+            } else if copy {
+                // An automatic roof is copied only when all its walls go with it.
+                if going == outline.len() { Go::Whole } else { Go::Stay("it follows the walls under it: copy them with it".into()) }
+            } else if going == 0 {
+                Go::Whole
+            } else {
+                Go::Along
+            }
         }
         "railing" => match m.railings.iter().find(|r| r.id == id).and_then(|r| m.railing_host(r)) {
             Some((kind, host)) => with(kind, host),
             None => Go::Whole,
         },
-        "tray" if copy => m.tray(id).map_or(Go::Stay, |t| with("room", t.room)),
+        "tray" if copy => m.tray(id).map_or(Go::Stay("it is not in the model".into()), |t| with("room", t.room)),
         "tray" => match m.tray(id) {
             Some(t) if has("room", t.room) => match place_of(m, objs, ("room", t.room), copy) {
-                Go::Stay => Go::Stay,
+                Go::Stay(why) => Go::Stay(why),
                 _ => Go::Along,
             },
-            Some(t) if t.polygon.is_empty() => Go::Stay,
+            Some(t) if t.polygon.is_empty() => Go::Stay("it has no outline".into()),
+            Some(t) => Go::Stay(format!("it belongs to {}", label("room", t.room))),
             _ => Go::Whole,
         },
         // A soffit without an outline of its own is the space over its cabinets.
         "soffit" => match m.soffits.iter().find(|s| s.id == id) {
-            Some(s) if s.polygon.is_empty() && !s.over.iter().all(|c| has("cabinet", *c)) => Go::Stay,
+            Some(s) if s.polygon.is_empty() && !s.over.iter().all(|c| has("cabinet", *c)) => Go::Stay("it follows the cabinets under it".into()),
             _ => Go::Whole,
         },
-        "backsplash" | "connection" | "foundation" | "terrain" | "terrain.modifier" => Go::Stay,
-        "view" if copy => Go::Stay,
+        "backsplash" | "connection" | "foundation" | "terrain" | "terrain.modifier" => Go::Stay("it follows the walls or the ground".into()),
+        "view" if copy => Go::Stay("a view is drawn once: make another".into()),
         _ => Go::Whole,
     }
 }
@@ -850,5 +861,45 @@ mod tests {
         let e = s.execute("wall.edit", &json!({ "id": "w8", "height": 2.3 })).expect_err("too low").to_string();
         assert!(e.contains("door o0"), "{e}");
         assert_eq!(arch(&s), was);
+    }
+
+    #[test]
+    fn a_roof_copied_alone_says_why_not() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2 }));
+        run(&mut s, "roofauto", json!({}));
+        let was = arch(&s);
+        let r = run(&mut s, "copy", json!({ "handles": [handle("roof", 0)], "delta": [20, 0] }));
+        assert_eq!(r["handles"].as_array().unwrap().len(), 0);
+        assert_eq!(r["leftOut"].as_array().unwrap().len(), 1);
+        assert_eq!(r["leftOut"][0]["id"], arch_object(cadcraft_doc::arch::object_handle("roof", ArchId(0)).unwrap()).unwrap().label);
+        assert!(r["leftOut"][0]["why"].as_str().unwrap().contains("follows the walls"));
+        assert_eq!(arch(&s), was);
+    }
+
+    #[test]
+    fn a_railing_left_out_names_its_stair() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2 }));
+        run(&mut s, "level", json!({ "above": 0 }));
+        run(&mut s, "wall", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "level": 1 }));
+        run(&mut s, "stair", json!({ "start": [1.0, 2.0], "direction": 0.0, "width": 0.9, "fromLevel": 0, "toLevel": 1 }));
+        let was = arch(&s);
+        // The railing is created by the stair, usually r0.
+        let r = run(&mut s, "copy", json!({ "handles": [handle("railing", 0)], "delta": [20, 0] }));
+        assert_eq!(r["handles"].as_array().unwrap().len(), 0);
+        assert_eq!(r["leftOut"].as_array().unwrap().len(), 1);
+        assert_eq!(r["leftOut"][0]["id"], arch_object(cadcraft_doc::arch::object_handle("railing", ArchId(0)).unwrap()).unwrap().label);
+        assert!(r["leftOut"][0]["why"].as_str().unwrap().contains("belongs to s0"));
+        assert_eq!(arch(&s), was);
+    }
+
+    #[test]
+    fn a_whole_house_leaves_nothing_out() {
+        let mut s = house();
+        let was = arch(&s);
+        let r = run(&mut s, "copy", json!({ "handles": all(&was), "delta": [40, 0] }));
+        assert!(r["leftOut"].is_null() || r["leftOut"].as_array().map_or(true, |a| a.is_empty()));
+        assert_eq!(r["skipped"].as_array().unwrap().len(), 0);
     }
 }
