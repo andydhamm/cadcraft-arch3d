@@ -365,21 +365,29 @@ fn place_of_text(text: &str, _framed: Framed, whole: &str) -> Result<Place, Stri
         let n: u32 = n.parse().map_err(|_| format!("`{whole}` : `{text}` is no place"))?;
         return Ok(Place::Added(n));
     }
-    // A side of an opening is named by an object's label and a side; `1.625` is a distance, not one.
-    if let Some((id, side)) = text.split_once('.')
-        && let Some((_, id)) = split_label(id)
-    {
-        let side = match side {
-            "left" => Around::Left,
-            "right" => Around::Right,
-            "over" => Around::Over,
-            "under" => Around::Under,
-            _ => return Err(format!("`{whole}` : `{side}` is no side of an opening")),
-        };
-        return Ok(Place::Opening(ArchId(id), side));
-    }
+    // A coordinate pair is `x,y`. If it has a comma, it is not an opening reference.
     if let Some((x, y)) = text.split_once(',') {
         return Ok(Place::At(Vec2::new(number(x)?, number(y)?)));
+    }
+    // A side of an opening is named by an object's label and a side; `1.625` is a distance, not one.
+    if let Some((id, side)) = text.split_once('.') {
+        if let Some((_, id)) = split_label(id) {
+            let side = match side {
+                "left" => Around::Left,
+                "right" => Around::Right,
+                "over" => Around::Over,
+                "under" => Around::Under,
+                _ => return Err(format!("`{whole}` : `{side}` is no side of an opening")),
+            };
+            return Ok(Place::Opening(ArchId(id), side));
+        }
+        // If it has a dot but the part before it is not a valid label, it's not an opening reference.
+        // If it's not a valid label, and not a coordinate (handled above), check if it looks like a number.
+        // If it's not a number either, it's likely a malformed opening reference or garbage.
+        if !id.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') {
+            // Not a number, not a valid label.
+            return Err(format!("`{whole}` : `{id}` is no object"));
+        }
     }
     Ok(Place::Along(number(text)?))
 }
@@ -772,5 +780,197 @@ mod tests {
         // 3 along and 4 up.
         let (foot, top) = ([4.0 / 3.0, 0.0, 0.0], [4.0 / 3.0, 0.0, 0.2]);
         assert!((length_of(&Board { tilt: Some([foot, top]), ..level }) - 5.0).abs() < 1e-9);
+    }
+
+    /// Every part word in PARTS round-trips through Display and FromStr.
+    #[test]
+    fn every_part_word_round_trips() {
+        for (framed, role, word) in PARTS {
+            let host = match framed {
+                Framed::Wall => Host::new(Framed::Wall, ArchId(1)),
+                Framed::Floor | Framed::Ceiling | Framed::Roof => Host::new(framed, ArchId(2)),
+                Framed::Level => Host::new(Framed::Level, ArchId(3)),
+                Framed::Dormer => Host::new(Framed::Dormer, ArchId(4)),
+            };
+            let key = MemberKey::new(host, role, Place::Along(1.5), 0);
+            let text = key.to_string();
+            let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+            assert_eq!(parsed.host, key.host, "host mismatch for {text}");
+            assert_eq!(parsed.role, key.role, "role mismatch for {text}");
+            assert_eq!(parsed.place, key.place, "place mismatch for {text}");
+            assert_eq!(parsed.nth, key.nth, "nth mismatch for {text}");
+            assert_eq!(parsed.to_string(), text, "re-display mismatch for {text}");
+
+            // Verify part_of and part_word consistency
+            let (f, r) = part_of(word).expect("part_of failed");
+            assert_eq!(f, framed);
+            assert_eq!(r, role);
+            assert_eq!(part_word(f, r), word);
+        }
+    }
+
+    /// Hostile inputs like NaN, Infinity, or malformed coordinates are rejected.
+    #[test]
+    fn hostile_inputs_are_rejected() {
+        let cases = [
+            ("w0/stud@nan", "no number"),
+            ("w0/stud@inf", "no number"),
+            ("w0/stud@-inf", "no number"),
+            ("w0/stud@1.0,inf", "no number"),
+            ("w0/stud@inf,1.0", "no number"),
+            ("w0/stud@1.0,nan", "no number"),
+            ("w0/stud@1.0,", "no number"),
+            ("w0/stud@,1.0", "no number"),
+            ("w0/stud@", "no number"),
+            ("w0/stud@1.0.0", "no number"), // Double dot in number
+            ("w0/stud@1.0.0,2.0", "no number"),
+            ("w0/stud@x.left", "no object"), // x is not w/r/level/dm
+            ("w0/stud@o1.beside", "no side"),
+            ("w0/stud@added-1", "no place"),
+            ("w0/stud@added999999999999999999999", "no place"), // Overflow
+            ("w0/stud@", "no number"),
+            ("w0/stud@ ", "no number"),
+            ("w0/stud@1.0, ", "no number"),
+            ("w0/stud@ ,1.0", "no number"),
+        ];
+        for (input, expected_err_part) in cases {
+            let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
+            assert!(err.contains(expected_err_part), "error for {input} was `{err}`, expected to contain `{expected_err_part}`");
+        }
+    }
+
+    /// Empty or whitespace-only places are rejected.
+    #[test]
+    fn empty_places_are_rejected() {
+        let cases = [
+            ("w0/stud@", "no number"),
+            ("w0/stud@ ", "no number"),
+            ("w0/stud@  ", "no number"),
+            ("w0/stud@,", "no number"),
+            ("w0/stud@ , ", "no number"),
+        ];
+        for (input, expected_err_part) in cases {
+            let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
+            assert!(err.contains(expected_err_part), "error for {input} was `{err}`, expected to contain `{expected_err_part}`");
+        }
+    }
+
+    /// Coordinates with invalid parts are rejected with specific errors.
+    #[test]
+    fn invalid_coordinates_are_rejected() {
+        let cases = [
+            ("w0/stud@1.0,abc", "no number"),
+            ("w0/stud@abc,1.0", "no number"),
+            ("w0/stud@1.0,1.0.0", "no number"),
+            ("w0/stud@1.0.0,1.0", "no number"),
+            ("w0/stud@1.0,1.0,1.0", "no number"), // Too many commas
+        ];
+        for (input, expected_err_part) in cases {
+            let err = input.parse::<MemberKey>().expect_err(&format!("expected error for {input}"));
+            assert!(err.contains(expected_err_part), "error for {input} was `{err}`, expected to contain `{expected_err_part}`");
+        }
+    }
+
+    /// Place::Added handles large numbers and distinct counts.
+    #[test]
+    fn added_places_handle_large_numbers() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Added(u32::MAX), 0);
+        let text = key.to_string();
+        assert!(text.ends_with("added4294967295"), "unexpected text: {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.place, Place::Added(u32::MAX));
+        assert_eq!(parsed.to_string(), text);
+
+        // Ensure distinct added places are distinct keys
+        let k1 = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Added(1), 0);
+        let k2 = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Added(2), 0);
+        assert_ne!(k1, k2);
+        assert_ne!(k1.to_string(), k2.to_string());
+    }
+
+    /// Negative zero reads back as zero, and round-trips.
+    #[test]
+    fn negative_zero_reads_back_as_zero() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Along(-0.0), 0);
+        let text = key.to_string();
+        assert!(text.contains("0.000"), "expected 0.000 in {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.place, Place::Along(0.0));
+        assert_eq!(parsed.to_string(), text);
+
+        let key_at = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::At(Vec2::new(-0.0, -0.0)), 0);
+        let text_at = key_at.to_string();
+        assert!(text_at.contains("0.000,0.000"), "expected 0.000,0.000 in {text_at}");
+        let parsed_at: MemberKey = text_at.parse().unwrap_or_else(|e| panic!("failed to parse {text_at}: {e}"));
+        assert_eq!(parsed_at.place, Place::At(Vec2::new(0.0, 0.0)));
+        assert_eq!(parsed_at.to_string(), text_at);
+    }
+
+    /// Large coordinates round-trip correctly.
+    #[test]
+    fn large_coordinates_round_trip() {
+        let large = 1_000_000.0;
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Along(large), 0);
+        let text = key.to_string();
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.place, Place::Along(large));
+        assert_eq!(parsed.to_string(), text);
+
+        let key_at = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::At(Vec2::new(large, large)), 0);
+        let text_at = key_at.to_string();
+        let parsed_at: MemberKey = text_at.parse().unwrap_or_else(|e| panic!("failed to parse {text_at}: {e}"));
+        assert_eq!(parsed_at.place, Place::At(Vec2::new(large, large)));
+        assert_eq!(parsed_at.to_string(), text_at);
+    }
+
+    /// Place::Added(0) is valid and round-trips.
+    #[test]
+    fn added_place_zero_is_valid() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(0)), MemberRole::Stud, Place::Added(0), 0);
+        let text = key.to_string();
+        assert!(text.ends_with("added0"), "unexpected text: {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.place, Place::Added(0));
+        assert_eq!(parsed.to_string(), text);
+    }
+
+    /// Negative distances round-trip correctly.
+    #[test]
+    fn negative_distances_round_trip() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(1)), MemberRole::Stud, Place::Along(-1.5), 0);
+        let text = key.to_string();
+        assert!(text.contains("-1.500"), "expected -1.500 in {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.place, Place::Along(-1.5));
+        assert_eq!(parsed.to_string(), text);
+    }
+
+    /// Member keys with nth indices round-trip correctly.
+    #[test]
+    fn nth_indices_round_trip() {
+        let key = MemberKey::new(Host::new(Framed::Wall, ArchId(1)), MemberRole::Stud, Place::Along(1.0), 5);
+        let text = key.to_string();
+        assert!(text.ends_with("#5"), "expected #5 in {text}");
+        let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+        assert_eq!(parsed.nth, 5);
+        assert_eq!(parsed.place, Place::Along(1.0));
+        assert_eq!(parsed.to_string(), text);
+    }
+
+    /// Opening places with all sides round-trip correctly.
+    #[test]
+    fn opening_sides_round_trip() {
+        let host = Host::new(Framed::Wall, ArchId(1));
+        let role = MemberRole::Trimmer;
+        let opening = ArchId(2);
+
+        for (side, word) in [(Around::Left, "left"), (Around::Right, "right"), (Around::Over, "over"), (Around::Under, "under")] {
+            let key = MemberKey::new(host, role, Place::Opening(opening, side), 0);
+            let text = key.to_string();
+            assert!(text.contains(&format!("o2.{word}")), "expected o2.{word} in {text}");
+            let parsed: MemberKey = text.parse().unwrap_or_else(|e| panic!("failed to parse {text}: {e}"));
+            assert_eq!(parsed.place, Place::Opening(opening, side));
+            assert_eq!(parsed.to_string(), text);
+        }
     }
 }
