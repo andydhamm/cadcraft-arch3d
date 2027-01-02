@@ -164,6 +164,11 @@ fn label<D: Driver>(d: &mut D, text: &str, index: Option<usize>, in_panel: Optio
     if let Some((_, rect)) = &wanted {
         visible.retain(|(i, _)| rect.contains(node_rects[*i].center()));
     }
+    // The edit toolbar repeats what the right-click menu and Properties offer, in both panes: a step that names such a
+    // button means the one that was opened for it.
+    if visible.len() > 1 && visible.iter().any(|(i, _)| !before.on_edit_bar(node_rects[*i].center())) {
+        visible.retain(|(i, _)| !before.on_edit_bar(node_rects[*i].center()));
+    }
     if visible.is_empty() {
         let docks = before.docks();
         let column = |c: egui::Pos2| match &wanted {
@@ -198,8 +203,10 @@ fn label<D: Driver>(d: &mut D, text: &str, index: Option<usize>, in_panel: Optio
     // The panels are read again after the click, which may have moved them.
     let after = regions(d, size);
     let in_name = after.of(center).unwrap_or_else(|| "drawing".to_string());
-    // Every visible twin is reported, not only those in the named panel.
-    let matches: Vec<String> = all_visible.iter().map(|(i, _)| after.of(node_rects[*i].center()).unwrap_or_else(|| "drawing".to_string())).collect();
+    // Every visible twin is reported, not only those in the named panel; the toolbar's repeat of it is none.
+    let on_bar = |i: usize| before.on_edit_bar(node_rects[i].center());
+    let twins = all_visible.iter().filter(|(i, _)| on_bar(chosen_idx) || !on_bar(*i));
+    let matches: Vec<String> = twins.map(|(i, _)| after.of(node_rects[*i].center()).unwrap_or_else(|| "drawing".to_string())).collect();
     Ok(json!({
         "at": [center.x, center.y],
         "rect": [rect.left(), rect.top(), rect.width(), rect.height()],

@@ -58,6 +58,8 @@ pub struct Regions {
     menu_bar: Option<egui::Rect>,
     popup: Option<egui::Rect>,
     command_line: Option<egui::Rect>,
+    /// The edit toolbars that lie over the plan and the 3D view.
+    edit_bars: Vec<egui::Rect>,
     size: [f32; 2],
 }
 
@@ -83,8 +85,14 @@ impl Regions {
             menu_bar: rect_of(&inspect["menuBar"]),
             popup: rect_of(&inspect["popupRect"]),
             command_line: rect_of(&cmdline["rect"]),
+            edit_bars: inspect["editBar"].as_array().map(|bars| bars.iter().filter_map(|bar| rect_of(&bar["rect"])).collect()).unwrap_or_default(),
             size,
         }
+    }
+
+    /// Whether `at` is on an edit toolbar.
+    pub fn on_edit_bar(&self, at: egui::Pos2) -> bool {
+        self.edit_bars.iter().any(|bar| bar.contains(at))
     }
 
     /// The open dock panels with a drawn rect, by label.
