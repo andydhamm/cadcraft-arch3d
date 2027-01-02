@@ -708,8 +708,9 @@ mod tests {
         g.lines.push(ViewLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() });
         g.extent = [0.0, 0.0, 1.0, 0.0];
         notice(&mut g, &ArchView::default(), Some("one".into()));
-        assert_eq!(g.labels.len(), 1);
+        assert_eq!(g.labels.len(), 2);
         assert_eq!(g.labels[0].text, "one");
+        assert_eq!(g.labels[1].text, NOTICE);
         assert!(g.extent[1] < 0.0);
     }
 }
