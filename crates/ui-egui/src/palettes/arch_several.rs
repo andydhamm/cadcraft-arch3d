@@ -18,6 +18,7 @@ use crate::CadApp;
 const HARDWARE: &[&str] = &["handle", "function", "deadbolt", "hinges", "finish"];
 
 /// One row every selected object has, with the value each of them holds.
+#[derive(Clone)]
 pub(super) struct Row {
     /// The first object's row: its key, its label and its command stand for all of them.
     pub field: ArchField,
@@ -28,6 +29,7 @@ pub(super) struct Row {
 }
 
 /// What the Properties palette shows for two or more architectural objects.
+#[derive(Clone)]
 pub(super) enum Several {
     /// Objects of unlike kinds: nothing in common to show or to edit.
     Unlike,
@@ -36,6 +38,7 @@ pub(super) enum Several {
 }
 
 /// The objects of one kind, their ids and their merged rows.
+#[derive(Clone)]
 pub(super) struct One {
     /// The header's kind, as `arch_fields::describe` titles it.
     pub title: String,
@@ -49,7 +52,7 @@ pub(super) struct One {
 /// Whether the command that edits a row can be run over several objects at once: its own parameter
 /// table naming `id` (one object per run) or `ids` (the whole selection in one run).
 fn takes(command: &str, name: &str) -> bool {
-    cadcraft_engine::cmd::param_paths(command).iter().any(|p| p == name)
+    cadcraft_engine::cmd::param_paths(command).iter().any(|(path, _)| path == name)
 }
 
 /// Whether a row of `field` is one that can be merged with the same row of other objects.
@@ -193,7 +196,7 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, sel: &[Handle], lunit
         Several::One(one) => {
             super::arch_fields::group(ui, &crate::tf!("{n} x {title}", n = one.ids.len(), title = one.title).to_string());
             let mut bad = None;
-            let mut call = None;
+            let mut queued = None;
             for row in &one.rows {
                 let shared = shared_text(row, lunits, luprec);
                 super::arch_fields::named_row(ui, row.field.label, |ui| {
@@ -219,10 +222,10 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, sel: &[Handle], lunit
                             pick_menu(ui, &shown, row.choices.iter().cloned()).map(|picked| call(&one.first, row, &one.ids, json!(picked))).flatten()
                         }
                     };
-                    call = text;
+                    queued = text;
                 });
             }
-            if let Some((command, params)) = call
+            if let Some((command, params)) = queued
                 && let Err(e) = app.run(command, params)
             {
                 app.session.echo(e.to_string());

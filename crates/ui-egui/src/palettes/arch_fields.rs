@@ -731,7 +731,7 @@ pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64
 }
 
 /// A group header, as the palette draws General and Geometry.
-fn group(ui: &mut egui::Ui, title: &str) {
+pub(super) fn group(ui: &mut egui::Ui, title: &str) {
     let t = crate::theme::Tokens::get();
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::hover());
     ui.painter().rect_filled(r.shrink2(egui::vec2(6.0, 1.0)), 2.0, t.chrome_dark);
