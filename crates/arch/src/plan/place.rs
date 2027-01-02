@@ -267,4 +267,44 @@ mod tests {
             assert!((upright(is) - want).abs() < 1e-9, "{is}");
         }
     }
+
+    #[test]
+    fn empty_drawn_is_free_and_unbounded() {
+        let d = Drawn::default();
+        let s = spot(0.0, 0.0, Vec2::X);
+        assert_eq!(d.hits(&s), 0);
+        assert!(d.bounds().is_none());
+        assert!(!d.is_taken(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+        assert_eq!(d.best([s], Vec2::ZERO), Some((s, 0)));
+    }
+
+    #[test]
+    fn spot_within_covers_a_line_inside_it() {
+        let s = Spot::new(Vec2::new(0.5, 0.0), Vec2::X, (4.0, 1.0));
+        assert_eq!(s.within(Vec2::ZERO, Vec2::new(1.0, 0.0)), Some((0.0, 1.0)));
+    }
+
+    #[test]
+    fn spot_within_misses_a_parallel_line() {
+        let s = Spot::new(Vec2::ZERO, Vec2::X, (1.0, 1.0));
+        assert_eq!(s.within(Vec2::new(10.0, 0.0), Vec2::new(20.0, 0.0)), None);
+    }
+
+    #[test]
+    fn text_width_is_linear_in_height() {
+        assert_eq!(text_width("", 2.0), 0.0);
+        let one = text_width("Ab", 1.0);
+        assert!((text_width("Ab", 2.0) - 2.0 * one).abs() < 1e-12);
+    }
+
+    #[test]
+    fn text_height_only_stretches_when_strokes_do() {
+        assert_eq!(text_height("AB", 0.2), 0.2);
+        assert!((text_height("Ag", 0.2) - 0.2 * 5.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn upright_is_non_finite_for_non_finite_rotation() {
+        assert!(upright(f64::NAN).is_nan());
+    }
 }
