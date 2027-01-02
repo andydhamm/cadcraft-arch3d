@@ -1316,7 +1316,11 @@ mod tests {
     fn material_pbr_of_deck_is_the_wood_look() {
         assert_eq!(material_pbr("deck"), material_pbr("floor-wood"));
         assert_eq!(material_pbr("deck"), ([1.0; 3], 0.0, 0.5, 1.0));
-        assert_eq!(material_albedo("deck"), material_albedo("floor-wood"));
+        // A finished material takes its colour from its image, so the deck's own draw is the wood
+        // floor's draw exactly: one white albedo over the Wood layer, tile [1, 1].
+        let scene = Scene3d::default();
+        let layers = SceneLayers::of(&scene);
+        assert_eq!(material_draw(&scene, &layers, "deck"), material_draw(&scene, &layers, "floor-wood"));
         assert_ne!(material_pbr("deck-joist"), material_pbr("floor-wood"));
     }
 

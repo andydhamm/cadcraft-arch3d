@@ -599,6 +599,22 @@ mod tests {
         assert!(super::chords(&sq, 0.0).is_empty());
     }
 
+    /// A ring on one line holds no area, so no chord is cut on it; a line past every point, an empty
+    /// ring and a single point cut nothing at all, however the caller asks.
+    #[test]
+    fn chords_are_empty_for_a_degenerate_ring_and_a_line_that_misses() {
+        let line = [(0.0, 0.0), (4.0, 0.0), (8.0, 0.0)];
+        // Through the ring's own vertices: even-odd leaves no interval.
+        assert!(super::chords(&line, 0.0).is_empty());
+        assert!(super::chords(&line, 2.0).is_empty());
+        assert!(super::chords(&line, -1.0).is_empty());
+        // A square, a line beside it, an empty ring and a lone point.
+        let sq = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)];
+        assert!(super::chords(&sq, -1.0).is_empty());
+        assert!(super::chords(&[], 0.0).is_empty());
+        assert!(super::chords(&[(1.0, 1.0)], 1.0).is_empty());
+    }
+
     #[test]
     fn deck_edges_no_walls_nearby() {
         let m = house();

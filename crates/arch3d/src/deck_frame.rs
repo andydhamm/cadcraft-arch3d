@@ -220,6 +220,24 @@ mod tests {
         }
     }
 
+    /// A direction that is not finite (a stored angle of NaN or infinity) cannot become a basis
+    /// either, so [`board_uvs`] falls back to the x axis and the boards still lay in metres.
+    #[test]
+    fn board_uvs_non_finite_direction_falls_back_to_x() {
+        let mut mesh = Mesh::new("deck", ArchId(5));
+        for p in [[0.0f32, 0.0, 0.0], [1.2, 0.0, 0.0], [1.2, 0.84, 0.0], [0.0, 0.84, 0.0]] {
+            mesh.positions.push(p);
+            mesh.normals.push([0.0, 0.0, 1.0]);
+            mesh.uvs.push([0.0, 0.0]);
+        }
+        mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        let mesh = board_uvs(&mesh, Vec2::new(f64::NAN, f64::INFINITY));
+        for (p, uv) in mesh.positions.iter().zip(mesh.uvs.iter()) {
+            assert!((f64::from(uv[0]) - f64::from(p[0]) / 1.2).abs() < 1e-6, "{uv:?}");
+            assert!((f64::from(uv[1]) - f64::from(p[1]) / 0.84).abs() < 1e-6, "{uv:?}");
+        }
+    }
+
     #[test]
     fn stub_matches_the_legacy_slab() {
         // Without a frame the boards are today's slab: same vertex count, one "deck" mesh; a deck

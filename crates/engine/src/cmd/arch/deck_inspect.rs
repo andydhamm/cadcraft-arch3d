@@ -173,6 +173,23 @@ mod tests {
         assert!(out.is_empty());
     }
 
+    /// A deck the frame cannot build (a hostile polygon) still gets its row: the height and the top
+    /// stay finite, the ledger is null and every list is empty rather than a NaN.
+    #[test]
+    fn decks_row_of_a_deck_the_frame_cannot_build() {
+        let mut m = model(None);
+        m.rooms[0].polygon = vec![Vec2::new(f64::NAN, 0.0); 4];
+        let rows = rows(&m);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["height"], json!(0.9));
+        assert!(rows[0]["topZ"].as_f64().is_some_and(f64::is_finite));
+        assert_eq!(rows[0]["boardDirection"].as_f64(), Some(0.0));
+        assert!(rows[0]["ledger"].is_null());
+        for key in ["joists", "rims", "beams", "posts", "postGrades"] {
+            assert_eq!(rows[0][key], json!([]), "{key}");
+        }
+    }
+
     /// Hostile board directions never leak NaN into a row: infinite falls back to the frame's own
     /// direction and a finite 720-degree turn reports 0; every number stays finite.
     #[test]
