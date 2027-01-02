@@ -3,22 +3,18 @@
 //! program is stored, so someone who changed nothing has no new line in the settings file and sees
 //! what they saw.
 //!
-//! This ground segment holds what the phase's segments build on: the saved bars, the window that
-//! customizes them and what `ui.inspect` reports. Nothing is stored yet.
+//! `bars` says what a bar is and what can be done with one, `program` what the program comes with and how a command
+//! looks, `dialog` is the window that customizes them. Nothing is stored yet.
 
+pub(crate) mod bars;
 pub(crate) mod dialog;
+pub(crate) mod program;
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::CadApp;
+pub(crate) use bars::Bars;
 
-/// The user's toolbars, saved with the interface. Empty here: only what differs from the program's
-/// bars is stored, and a tool a later version adds turns up on a changed program's bar, never on an
-/// own one.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Bars {}
+use crate::CadApp;
 
 /// `ui.toolbars`: the toolbars of the drawing. Nothing is stored yet, so it says so.
 pub fn command(app: &mut CadApp, params: &Value) -> Result<Value, String> {
