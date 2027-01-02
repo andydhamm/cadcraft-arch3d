@@ -160,6 +160,10 @@ fn rows(pieces: Vec<Piece>, trusses: Vec<TrussPiece>, standard: LumberStandard) 
         made.ids.push(p.id);
     }
     for TrussPiece { level, truss, id } in trusses {
+        // A truss is one piece, so every number of its row must be one that can be written.
+        if !usable(&truss) {
+            continue;
+        }
         let group = Group {
             level: level.map_or((1u8, 0u32), |l| (0u8, l)),
             rank: member_rank_of("truss"),
@@ -352,6 +356,11 @@ fn pitch_key(pitch: f64) -> String {
     } else {
         format!("{whole}.{frac:02}")
     }
+}
+
+/// A truss is counted only when its span is a length and every number of its key is finite.
+fn usable(truss: &TrussSize) -> bool {
+    truss.span.is_finite() && truss.span > 0.0 && [truss.pitch, truss.heel].iter().all(|v| v.is_finite())
 }
 
 /// The equal-truss key held by a row.
@@ -626,5 +635,116 @@ mod tests {
         assert!(!rows.iter().any(|r| r.role == "rafter"));
         assert_eq!(rows.iter().filter(|r| r.role == "truss").count(), 1);
         assert_eq!(rows.iter().map(|r| r.count as usize).sum::<usize>(), 3);
+    }
+
+    /// The order the table gives the roles, not the order the pieces arrived in.
+    #[test]
+    fn a_truss_row_stands_after_the_rafters_of_its_level() {
+        let rows = rows(
+            vec![
+                piece("rafter", Some(0), "2x6", 0.038, 7.106, "w0/rafter@0".to_string()).expect("a rafter"),
+                piece("stud", Some(0), "2x4", 0.038, 2.4, "w0/stud@0".to_string()).expect("a stud"),
+            ],
+            vec![truss_piece(Some(0), TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: 6.0, heel: 0.529 }, "w0/truss@0".to_string())],
+            LumberStandard::NorthAmerican,
+        );
+        let roles: Vec<&str> = rows.iter().map(|r| r.role.as_str()).collect();
+        assert_eq!(roles, vec!["stud", "rafter", "truss"], "{roles:?}");
+
+        let truss = rows.iter().find(|r| r.role == "truss").expect("the truss");
+        assert_eq!(truss.key, "truss/fink/7106/6/529");
+        assert_eq!(truss.size, "fink");
+        assert_eq!(truss.count, 1);
+        assert_eq!(truss.ids, vec!["w0/truss@0".to_string()]);
+        assert_eq!(truss.level, Some(0));
+        assert_eq!(truss.stock_length, None, "a truss is not cut from a board");
+        assert!(!truss.too_long);
+        assert_eq!(truss.truss, Some(TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: 6.0, heel: 0.529 }));
+    }
+
+    /// What makes two trusses equal: a millimetre of span or of heel, a tenth of a degree of pitch, and
+    /// the kind, each tell them apart.
+    #[test]
+    fn trusses_that_differ_by_a_millimetre_are_not_one_row() {
+        let size = |span: f64, pitch: f64, kind: TrussKind| TrussSize { kind, span, pitch, heel: 0.529 };
+        let rows = rows(
+            Vec::new(),
+            vec![
+                truss_piece(Some(0), size(7.106, 6.0, TrussKind::Fink), "w0/truss@0".to_string()),
+                truss_piece(Some(0), size(7.107, 6.0, TrussKind::Fink), "w0/truss@1".to_string()),
+                truss_piece(Some(0), size(7.106, 6.004, TrussKind::Fink), "w0/truss@2".to_string()),
+                truss_piece(Some(0), size(7.106, 6.0, TrussKind::KingPost), "w0/truss@3".to_string()),
+            ],
+            LumberStandard::NorthAmerican,
+        );
+        let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(keys, vec!["truss/fink/7106/6/529", "truss/fink/7107/6/529", "truss/kingPost/7106/6/529"], "{keys:?}");
+
+        // The row that took two trusses adds both spans and holds both ids.
+        let first = &rows[0];
+        assert_eq!(first.count, 2);
+        assert!((first.total_length - 14.212).abs() < 1e-9);
+        assert_eq!(first.ids, vec!["w0/truss@0".to_string(), "w0/truss@2".to_string()]);
+        assert_eq!(rows[2].count, 1);
+    }
+
+    /// A truss of no usable length, or a pitch or a heel that is not finite, is left out and never puts
+    /// `NaN` or `inf` in a key.
+    #[test]
+    fn a_truss_with_an_unusable_number_is_not_counted() {
+        let bad = [
+            TrussSize { kind: TrussKind::Fink, span: f64::NAN, pitch: 6.0, heel: 0.529 },
+            TrussSize { kind: TrussKind::Fink, span: 0.0, pitch: 6.0, heel: 0.529 },
+            TrussSize { kind: TrussKind::Fink, span: -1.0, pitch: 6.0, heel: 0.529 },
+            TrussSize { kind: TrussKind::Fink, span: f64::INFINITY, pitch: 6.0, heel: 0.529 },
+            TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: f64::NAN, heel: 0.529 },
+            TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: 6.0, heel: f64::NAN },
+        ];
+        let trusses: Vec<TrussPiece> = bad.iter().enumerate().map(|(i, size)| truss_piece(Some(0), *size, format!("w0/truss@{i}"))).collect();
+        assert!(rows(Vec::new(), trusses, LumberStandard::NorthAmerican).is_empty(), "a unusable truss was counted");
+
+        // A usable one beside lumber counts, and its key is all digits.
+        let rows = rows(
+            vec![piece("stud", Some(0), "2x4", 0.038, 2.4, "w0/stud@0".to_string()).expect("a stud")],
+            vec![truss_piece(Some(0), TrussSize { kind: TrussKind::Howe, span: 12.0, pitch: 4.25, heel: 0.5 }, "w0/truss@9".to_string())],
+            LumberStandard::NorthAmerican,
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].key, "truss/howe/12000/4.25/500");
+        assert!(rows.iter().all(|r| !r.key.contains("NaN") && !r.key.contains("inf")), "{rows:?}");
+    }
+
+    /// The pitch in a key carries no trailing zeros, and is written to two digits where it needs them.
+    #[test]
+    fn the_pitch_of_a_truss_key_has_no_trailing_zeros() {
+        assert_eq!(pitch_key(6.0), "6");
+        assert_eq!(pitch_key(4.5), "4.5");
+        assert_eq!(pitch_key(4.50), "4.5");
+        assert_eq!(pitch_key(4.25), "4.25");
+        assert_eq!(pitch_key(0.0), "0");
+        assert_eq!(pitch_key(0.004), "0");
+        assert_eq!(pitch_key(0.006), "0.01");
+        // A pitch that is nothing at all is floored, not written as a minus sign.
+        assert_eq!(pitch_key(-2.0), "0");
+    }
+
+    /// The level is part of what makes a truss row, and a truss with no level stands last.
+    #[test]
+    fn equal_trusses_on_two_levels_are_two_rows() {
+        let one = || TrussSize { kind: TrussKind::Fink, span: 7.106, pitch: 6.0, heel: 0.529 };
+        let rows = rows(
+            Vec::new(),
+            vec![
+                truss_piece(Some(0), one(), "w0/truss@0".to_string()),
+                truss_piece(None, one(), "r/truss@0".to_string()),
+                truss_piece(Some(1), one(), "w4/truss@0".to_string()),
+            ],
+            LumberStandard::NorthAmerican,
+        );
+        let levels: Vec<Option<u32>> = rows.iter().map(|r| r.level).collect();
+        assert_eq!(levels, vec![Some(0), Some(1), None], "{levels:?}");
+        assert!(rows.iter().all(|r| r.count == 1), "{rows:?}");
+        assert!(rows.iter().all(|r| (r.cut_length - 7.106).abs() < 1e-9), "{rows:?}");
+        assert!(rows.iter().all(|r| r.key == "truss/fink/7106/6/529"), "{rows:?}");
     }
 }
