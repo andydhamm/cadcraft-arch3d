@@ -684,51 +684,54 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     Some((cmd, json!({ "id": obj.id, param: value })))
 }
 
+/// A Properties row whose label is the accessible name of its control, so a screen reader finds the
+/// control by the label. Both the rows of one object and the merged rows of several are drawn
+/// through it, so a label names its field wherever it is.
+pub(super) fn named_row(ui: &mut egui::Ui, label: &'static str, add: impl FnOnce(&mut egui::Ui)) {
+    // The row's label names its control for screen readers.
+    ui.name_inputs(crate::i18n::t(label).to_string(), |ui| prop_row(ui, label, add));
+}
+
 /// Draws `obj`'s rows; returns the command call an edit made.
 pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64, bad: &mut Option<String>) -> Option<(&'static str, Value)> {
     let mut call = None;
     for f in &obj.fields {
         let shown = display(f, lunits, luprec);
         let label = f.label;
-        // The row's label names its control for screen readers.
-        ui.name_inputs(crate::i18n::t(label).to_string(), |ui| {
-            prop_row(ui, label, |ui| {
-                let id = ui.scope_id().with(("arch", &obj.id, f.key));
-                if f.command.is_none() {
-                    read_only(ui, &shown);
-                    return;
+        named_row(ui, label, |ui| {
+            let id = ui.scope_id().with(("arch", &obj.id, f.key));
+            if f.command.is_none() {
+                read_only(ui, &shown);
+                return;
+            }
+            let value = match &f.input {
+                Length if super::framing_fields::can_be_empty(f.key) => {
+                    let text = edit_field(ui, id, shown.clone());
+                    if text.as_ref().is_some_and(|t| t.trim().is_empty()) { Some(Value::Null) } else { number(text, bad).map(|v| json!(v)) }
                 }
-                let value = match &f.input {
-                    Length if super::framing_fields::can_be_empty(f.key) => {
-                        let text = edit_field(ui, id, shown.clone());
-                        if text.as_ref().is_some_and(|t| t.trim().is_empty()) { Some(Value::Null) } else { number(text, bad).map(|v| json!(v)) }
-                    }
-                    Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
-                    Text => edit_field(ui, id, shown.clone()).map(Value::String),
-                    Bool => {
-                        let mut on = match f.key {
-                            "gable" | "roof_directive" => {
-                                matches!(f.value, Value::String(ref s) if s == "gable") || f.value.as_bool().unwrap_or(false)
-                            }
-                            _ => f.value.as_bool().unwrap_or(false),
-                        };
-                        let text = crate::i18n::t(if on { "Yes" } else { "No" });
-                        ui.checkbox(&mut on, text).changed().then(|| json!(on))
-                    }
-                    Choice(options) => pick_menu(ui, &shown, options.iter().map(|o| (*o).to_string())).map(Value::String),
-                    Input::ChoiceDynamic(options) => pick_menu(ui, &shown, options.iter().cloned()).map(Value::String),
-                };
-                if let Some(v) = value {
-                    call = edit_call(obj, f.key, v);
+                Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
+                Text => edit_field(ui, id, shown.clone()).map(Value::String),
+                Bool => {
+                    let mut on = match f.key {
+                        "gable" | "roof_directive" => matches!(f.value, Value::String(ref s) if s == "gable") || f.value.as_bool().unwrap_or(false),
+                        _ => f.value.as_bool().unwrap_or(false),
+                    };
+                    let text = crate::i18n::t(if on { "Yes" } else { "No" });
+                    ui.checkbox(&mut on, text).changed().then(|| json!(on))
                 }
-            });
+                Choice(options) => pick_menu(ui, &shown, options.iter().map(|o| (*o).to_string())).map(Value::String),
+                Input::ChoiceDynamic(options) => pick_menu(ui, &shown, options.iter().cloned()).map(Value::String),
+            };
+            if let Some(v) = value {
+                call = edit_call(obj, f.key, v);
+            }
         });
     }
     call
 }
 
 /// A group header, as the palette draws General and Geometry.
-fn group(ui: &mut egui::Ui, title: &str) {
+pub(super) fn group(ui: &mut egui::Ui, title: &str) {
     let t = crate::theme::Tokens::get();
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::hover());
     ui.painter().rect_filled(r.shrink2(egui::vec2(6.0, 1.0)), 2.0, t.chrome_dark);

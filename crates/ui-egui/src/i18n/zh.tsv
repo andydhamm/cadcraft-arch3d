@@ -2354,3 +2354,5 @@ menu	View	视图
 	material	材料
 	demolition	拆除
 	framing	框架
+	{n} x {title}	{n} × {title}
+	{n} objects of different kinds	{n} 个不同类型的对象

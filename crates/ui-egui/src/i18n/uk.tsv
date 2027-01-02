@@ -2756,3 +2756,5 @@
 	material	матеріали
 	demolition	знесення
 	framing	каркас
+	{n} x {title}	{n} × {title}
+	{n} objects of different kinds	{n} об'єктів різних типів
