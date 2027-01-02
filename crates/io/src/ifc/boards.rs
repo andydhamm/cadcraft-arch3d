@@ -69,7 +69,8 @@ fn frame(ctx: &mut Ctx) {
             Framed::Floor => ctx.frame.floor(id),
             Framed::Ceiling => ctx.frame.ceiling(id),
             Framed::Level => ctx.frame.loose_floor(level),
-            Framed::Roof => None,
+            // Those of a roof and of a dormer are parts of it (roofs.rs).
+            Framed::Roof | Framed::Dormer => None,
         };
         let Some(members) = members else { continue };
         let members = members.to_vec();
@@ -118,12 +119,6 @@ pub(super) fn piece_members(ctx: &mut Ctx, kind: &'static str, framed: Framed, o
     out
 }
 
-/// The predefined type of the framing members in `material`.
-#[cfg(test)]
-pub(super) fn member_type(material: &str) -> &'static str {
-    cadcraft_arch::frame::of_mesh(material).map_or("MEMBER", |(framed, role)| role.ifc_type(framed))
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::{IfcOptions, write_model};
@@ -159,6 +154,28 @@ mod tests {
         }
         assert!(names.iter().any(|n| n == "door-trim-left-o0"), "{names:?}");
         assert_eq!(text.matches("=IFCDOOR(").count(), 1);
+    }
+
+    /// A dormer's frame is taken apart as the roof's is.
+    #[test]
+    fn every_piece_of_a_dormer_is_a_member_with_its_own_tag() {
+        use cadcraft_doc::arch::{Dormer, DormerKind, FrameSettings, Roof, RoofShape, RoofStyle};
+        let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, whole: true, ..Default::default() }), ..Default::default() };
+        let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+        (0..4).for_each(|i| drop(m.push_wall(Wall { height: 2.7, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) })));
+        let shape = RoofShape { style: RoofStyle::Gable, ..Default::default() };
+        let wish = Roof { shape, pitch_rise: 12.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.25, ..Default::default() };
+        m.push_roof(cadcraft_arch::roof::build_roof(&m, 0, &wish).unwrap());
+        let size = Dormer { width: 1.6, wall_height: 0.7, pitch: 6.0, window_height: 0.5, ..Dormer::of(DormerKind::Gable) };
+        let id = m.push_dormer(Dormer { at: Vec2::new(4.0, 1.0), ..size });
+        let house = cadcraft_arch::frame::HouseFrame::make(&m, None);
+        let pieces = house.dormer(id).unwrap();
+        assert!(pieces.len() > 4, "{}", pieces.len());
+        let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
+        for p in pieces.iter() {
+            let of: Vec<&str> = text.lines().filter(|l| l.contains("IFCMEMBER(") && l.contains(&format!("'{}'", p.key))).collect();
+            assert!(of.len() == 1 && of[0].contains(NOTICE), "{}: {of:?}", p.key);
+        }
     }
 
     /// The pieces of a roof and of a ceiling under it, by the names glTF gives them.

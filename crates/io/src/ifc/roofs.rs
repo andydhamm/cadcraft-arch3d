@@ -4,7 +4,6 @@ use super::Ctx;
 use super::guid::global_id;
 use crate::step::{P, Ref};
 use cadcraft_arch::frame::Framed;
-use cadcraft_arch::plan::framing::NOTICE;
 use cadcraft_doc::arch::ArchId;
 
 /// One `IfcRoof` (key `roof/<n>`, no body of its own) per roof, aggregating (`IfcRelAggregates`,
@@ -119,10 +118,8 @@ fn dormers(ctx: &mut Ctx) {
         if !window.is_empty() {
             parts.push(size(ctx, &format!("dormer-dm{n}-window"), &format!("dormerwindow/{n}"), &window, false));
         }
-        for (i, mesh) in frame.into_iter().enumerate() {
-            let name = crate::glb::board_name(&mesh.material, d.id).unwrap_or_default();
-            let ty = super::boards::member_type(&mesh.material);
-            parts.push(part(ctx, "IfcMember", &format!("dormerframe/{n}/{i}"), &name, slot, z0, &[mesh], ty));
+        if let Some(members) = ctx.frame.dormer(d.id).filter(|_| !frame.is_empty()).map(|m| m.to_vec()) {
+            parts.extend(super::boards::piece_members(ctx, "dormerframe", Framed::Dormer, d.id, slot, &members));
         }
         ctx.rel("IfcRelAggregates", &format!("rel/aggregates/dormer/{n}"), vec![P::Ref(whole), P::refs(&parts)]);
     }
@@ -133,8 +130,7 @@ fn dormers(ctx: &mut Ctx) {
 fn part(ctx: &mut Ctx, entity: &str, key: &str, name: &str, slot: usize, z0: f64, meshes: &[&cadcraft_arch3d::Mesh], kind: &'static str) -> Ref {
     let placement = ctx.placement_in_storey(slot);
     let body = ctx.body(meshes, z0).map_or(P::Null, P::Ref);
-    let about = if key.starts_with("roofframe/") || key.starts_with("dormerframe/") { P::str(NOTICE) } else { P::Null };
-    let params = vec![P::str(global_id(key)), P::Null, P::str(name), about, P::Null, P::Ref(placement), body, P::Null, P::Enum(kind)];
+    let params = vec![P::str(global_id(key)), P::Null, P::str(name), P::Null, P::Null, P::Ref(placement), body, P::Null, P::Enum(kind)];
     ctx.w.add(entity, params)
 }
 
