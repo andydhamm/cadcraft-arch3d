@@ -83,4 +83,15 @@ mod tests {
         let inverted = BacksplashSegment { a: Vec2::new(0.0, 0.0), b: Vec2::new(1.0, 0.0), bottom: 1.3, top: 0.9, ..Default::default() };
         assert!(backsplash_meshes(&Backsplash::default(), &[inverted], 0.0).is_empty());
     }
+
+    #[test]
+    fn a_non_finite_backsplash_segment_does_not_drop_valid_ones() {
+        let b = Backsplash { id: ArchId(4), ..Default::default() };
+        let nan = BacksplashSegment { a: Vec2::new(f64::NAN, 0.0), b: Vec2::new(1.0, 0.0), bottom: 0.9, top: 1.3, ..Default::default() };
+        let meshes = backsplash_meshes(&b, &[nan, seg(0.0, 1.0, 1.3)], 0.0);
+        assert_eq!(meshes.len(), 1);
+        assert_eq!(meshes[0].triangle_count(), 12);
+        let bb = meshes[0].bounds();
+        assert!((bb.max[2] - 1.3).abs() < 1e-6);
+    }
 }

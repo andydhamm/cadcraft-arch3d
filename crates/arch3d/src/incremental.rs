@@ -2169,6 +2169,23 @@ mod tests {
         assert_eq!(handles.len(), kinds.len());
     }
 
+    /// Phase-18 owner mapping is case-insensitive and keeps the earlier deck, railing and painted
+    /// cabinet rules.
+    #[test]
+    fn object_kind_of_phase18_materials_ignore_case_and_keep_earlier_owners() {
+        let kind = |material: &str| object_kind_of(&Mesh::new(material, ArchId(3)));
+        assert_eq!(kind("MOLDING-ROOM-CROWN-0"), ObjectKind::Room);
+        assert_eq!(kind("MOLDING-LINE"), ObjectKind::MoldingLine);
+        assert_eq!(kind("COUNTERTOP-WATERFALL"), ObjectKind::Countertop);
+        assert_eq!(kind("BACKSPLASH"), ObjectKind::Backsplash);
+        assert_eq!(kind("COUNTER"), ObjectKind::Cabinet);
+        assert_eq!(kind("paint:countertop/ct0"), ObjectKind::Countertop);
+        assert_eq!(kind("paint:backsplash/bs1"), ObjectKind::Backsplash);
+        assert_eq!(kind("paint:cabinet/cb0/counter"), ObjectKind::Cabinet);
+        assert_eq!(kind("deck-joist"), ObjectKind::Room);
+        assert_eq!(kind("railing-post"), ObjectKind::Railing);
+    }
+
     #[test]
     fn deck_post_and_railing_post_are_different_owners() {
         let deck = object_key(&Mesh::new("deck-post", ArchId(2)));

@@ -816,6 +816,18 @@ mod tests {
         }
     }
 
+    /// The phase-18 material rules match whole names: a near miss keeps the old fallback, while a
+    /// painted countertop or backsplash still names its own part.
+    #[test]
+    fn part_of_phase18_materials_match_whole_names_only() {
+        assert_eq!(part_of(&named("countertopx", 0)), "wall");
+        assert_eq!(part_of(&named("backsplashx", 0)), "wall");
+        assert_eq!(part_of(&named("moldingx", 0)), "wall");
+        assert_eq!(part_of(&named("paint:countertop/ct0", 0)), "counter");
+        assert_eq!(part_of(&named("paint:backsplash/bs1", 0)), "backsplash");
+        assert_eq!(part_of(&named("paint:cabinet/cb0/counter", 0)), "counter");
+    }
+
     #[test]
     fn arch_kind_of_painted_counter() {
         use cadcraft_doc::arch::ArchKind;
