@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2027-01-02 11:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2027-01-02 11:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 33 of 45: Framing: the count, and changes by hand — 16 of 19 segments merged · 10 of 11 acceptance checks**
 
-25,786 workspace tests passing at the last merge · 2271 segments merged in all · 0 of 15 seats working
+25,837 workspace tests passing at the last merge · 2277 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -43,10 +43,10 @@ Updated 2027-01-02 11:30 UTC. This page and the card in the README are regenerat
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
 | 32 | Phase 32 | pending | 4 / 4 | — |
-| 33 | Framing: the count, and changes by hand | building | 10 / 11 | 72.6 h so far · expected done Jan 02 18:02–Jan 06 12:11 UTC |
-| 34 | Trusses for gable and shed roofs | building | 6 / 9 | 72.6 h so far · expected done Jan 02 20:44–Jan 05 18:52 UTC |
-| 35 | The edit toolbar | building | 4 / 11 | 59.4 h so far · expected done Jan 03 00:25–Jan 06 01:07 UTC |
-| 36 | The project browser and your own toolbars | building | 4 / 11 | 55.3 h so far · expected done Jan 03 16:50–Jan 10 08:08 UTC |
+| 33 | Framing: the count, and changes by hand | building | 10 / 11 | 72.9 h so far · expected done Jan 02 18:17–Jan 06 12:26 UTC |
+| 34 | Trusses for gable and shed roofs | building | 6 / 9 | 72.9 h so far · expected done Jan 02 20:59–Jan 05 19:07 UTC |
+| 35 | The edit toolbar | building | 5 / 11 | 59.6 h so far · expected done Jan 02 18:36–Jan 04 18:16 UTC |
+| 36 | The project browser and your own toolbars | building | 4 / 11 | 55.6 h so far · expected done Jan 03 17:05–Jan 10 08:23 UTC |
 | 37 | The materials list, with costs | planned | — | — |
 | 38 | Wall types of your own | done | 13 / 13 | — |
 | 39 | Remodelling: existing, to be demolished, new | done | 7 / 7 | — |
@@ -70,18 +70,18 @@ Updated 2027-01-02 11:30 UTC. This page and the card in the README are regenerat
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Jan 02 11:32 | `harden-p34-truss-views` | merged | 25,837 pass | qwen4-ws5 |
+| Jan 02 11:32 | `harden-p34-truss-plan-drawing` | merged | 25,837 pass | darwin-ws3 |
+| Jan 02 11:32 | `harden-p33-piece-names` | merged | 25,837 pass | darwin-ws3 |
+| Jan 02 11:32 | `harden-p33-edit-data` | merged | 25,837 pass | qwen4-ws5 |
+| Jan 02 11:32 | `p35-rows-walls` | merged | 25,837 pass | qwen4-mac2 |
+| Jan 02 11:32 | `p35-rows-roofs` | merged | 25,837 pass | qwen4-mac2 |
 | Jan 02 08:42 | `harden-p34-truss-count` | merged | 25,786 pass | qwen4-ws5 |
 | Jan 02 08:42 | `p33-roof-edits` | merged | 25,786 pass | qwen4-ws1 |
 | Jan 02 08:42 | `harden-p34-truss-holes` | merged | 25,786 pass | darwin-ws3 |
 | Jan 02 06:10 | `p34-truss-plan-drawing` | merged | 25,776 pass | tturbo-mac |
 | Jan 02 06:10 | `p35-rows-rooms` | merged | 25,776 pass | darwin-ws3 |
 | Jan 02 06:10 | `p34-truss-views` | merged | 25,776 pass | darwin-ws3 |
-| Jan 02 04:08 | `p35-like-objects` | refused | 0 pass | qwen4-ws5 |
-| Jan 02 04:08 | `harden-p35-join-data` | merged | 25,767 pass | qwen4-ws5 |
-| Jan 02 04:08 | `harden-p18-scene-plumbing-2` | merged | 25,767 pass | qwen4-ws5 |
-| Jan 02 04:08 | `harden-p34-truss-shape` | merged | 25,767 pass | darwin-ws3 |
-| Jan 02 04:08 | `harden-p33-room-labels` | merged | 25,767 pass | qwen4-ws5 |
-| Jan 02 04:08 | `p35-left-out` | merged | 25,767 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -96,9 +96,9 @@ Updated 2027-01-02 11:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2329 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2329 |
 | qwen4-mac2 | qwen4 | idle | 22 |
-| qwen4-ws1 | qwen4 | gate | 842 |
+| qwen4-ws1 | qwen4 | agent | 844 |
 | qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | agent | 450 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1872 |
+| qwen4-ws5 | qwen4 | gate | 451 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1872 |
