@@ -2729,3 +2729,30 @@
 	RAfters	Крокви
 	Order Project Item	Упорядкувати елемент проєкту
 	Pin Project Item	Закріпити елемент проєкту
+	No drawing is open	Немає відкритого креслення
+	Search the project	Пошук у проєкті
+	Floors	Поверхи
+	Elevations and Sections	Фасади й розрізи
+	Cameras	Камери
+	Sheets	Аркуші
+	Schedules	Відомості
+	Framing Drawings	Креслення каркаса
+	Saved Views	Збережені вигляди
+	Pinned	Закріплене
+	elevation	фасад
+	section	розріз
+	interior	розгортка стіни
+	orbit	орбітальна
+	full	від очей
+	overview	огляд
+	door	двері
+	window	вікна
+	cabinet	шафи
+	room	кімнати
+	electrical	електрика
+	fixture	сантехніка
+	sheet	аркуші
+	legend	умовні позначення
+	material	матеріали
+	demolition	знесення
+	framing	каркас

@@ -2327,3 +2327,30 @@ menu	View	视图
 	Reset Framing Changes	重置构架更改
 	Order Project Item	排列项目条目
 	Pin Project Item	固定项目条目
+	No drawing is open	没有打开的图形
+	Search the project	搜索项目
+	Floors	楼层
+	Elevations and Sections	立面图和剖面图
+	Cameras	相机
+	Sheets	图纸
+	Schedules	明细表
+	Framing Drawings	框架图
+	Saved Views	已保存的视图
+	Pinned	已固定
+	elevation	立面
+	section	剖面
+	interior	室内立面
+	orbit	环绕
+	full	人视
+	overview	鸟瞰
+	door	门
+	window	窗
+	cabinet	橱柜
+	room	房间
+	electrical	电气
+	fixture	洁具
+	sheet	图纸
+	legend	图例
+	material	材料
+	demolition	拆除
+	framing	框架
