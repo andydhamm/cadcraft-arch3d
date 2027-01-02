@@ -132,15 +132,9 @@ pub(super) fn lay(lay: &mut Lay, plan: &TrussPlan, (of, slopes): (Host, &[Slope]
         let foot = plan.foot.unwrap_or_else(|| seats().fold(f64::NEG_INFINITY, f64::max));
         let under = chords.iter().map(|c| c.lines(d)[0]).collect();
         let (top, rise) = chords[0].lines(d)[1];
-        trusses.push(Truss {
-            key,
-            kind: plan.kind,
-            span: plan.span.1 - plan.span.0,
-            pitch: 12.0 * rise,
-            heel: top + rise * plan.span.0 - foot,
-            peak: top + rise * if mono { plan.span.1 } else { high },
-            foot,
-        });
+        let (span, pitch) = (plan.span.1 - plan.span.0, 12.0 * rise);
+        let (heel, peak) = (top + rise * plan.span.0 - foot, top + rise * if mono { plan.span.1 } else { high });
+        trusses.push(Truss::new((key, plan.kind), (span, pitch), (heel, peak, foot)));
         for m in chords.into_iter().map(|c| c.member) {
             lay.out.add_to(key, MemberRole::TopChord, Place::At(crate::poly::centre(&m.board.ring)), m.size, m.board);
         }

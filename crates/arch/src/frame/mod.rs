@@ -194,6 +194,13 @@ pub struct Truss {
     pub foot: f64,
 }
 
+impl Truss {
+    /// The truss `key` over `span` that rises `pitch` in 12, from `foot` and `heel` to `peak`.
+    pub fn new((key, kind): (MemberKey, TrussKind), (span, pitch): (f64, f64), (heel, peak, foot): (f64, f64, f64)) -> Truss {
+        Truss { key, kind, span, pitch, heel, peak, foot }
+    }
+}
+
 /// The members of one object, as they come out of its layout.
 #[derive(Clone, Debug, Default)]
 struct Made {
