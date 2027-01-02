@@ -699,35 +699,32 @@ pub(super) fn rows(ui: &mut egui::Ui, obj: &ArchObject, lunits: i64, luprec: i64
         let shown = display(f, lunits, luprec);
         let label = f.label;
         named_row(ui, label, |ui| {
-                let id = ui.scope_id().with(("arch", &obj.id, f.key));
-                if f.command.is_none() {
-                    read_only(ui, &shown);
-                    return;
+            let id = ui.scope_id().with(("arch", &obj.id, f.key));
+            if f.command.is_none() {
+                read_only(ui, &shown);
+                return;
+            }
+            let value = match &f.input {
+                Length if super::framing_fields::can_be_empty(f.key) => {
+                    let text = edit_field(ui, id, shown.clone());
+                    if text.as_ref().is_some_and(|t| t.trim().is_empty()) { Some(Value::Null) } else { number(text, bad).map(|v| json!(v)) }
                 }
-                let value = match &f.input {
-                    Length if super::framing_fields::can_be_empty(f.key) => {
-                        let text = edit_field(ui, id, shown.clone());
-                        if text.as_ref().is_some_and(|t| t.trim().is_empty()) { Some(Value::Null) } else { number(text, bad).map(|v| json!(v)) }
-                    }
-                    Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
-                    Text => edit_field(ui, id, shown.clone()).map(Value::String),
-                    Bool => {
-                        let mut on = match f.key {
-                            "gable" | "roof_directive" => {
-                                matches!(f.value, Value::String(ref s) if s == "gable") || f.value.as_bool().unwrap_or(false)
-                            }
-                            _ => f.value.as_bool().unwrap_or(false),
-                        };
-                        let text = crate::i18n::t(if on { "Yes" } else { "No" });
-                        ui.checkbox(&mut on, text).changed().then(|| json!(on))
-                    }
-                    Choice(options) => pick_menu(ui, &shown, options.iter().map(|o| (*o).to_string())).map(Value::String),
-                    Input::ChoiceDynamic(options) => pick_menu(ui, &shown, options.iter().cloned()).map(Value::String),
-                };
-                if let Some(v) = value {
-                    call = edit_call(obj, f.key, v);
+                Length | Number => number(edit_field(ui, id, shown.clone()), bad).map(|v| json!(v)),
+                Text => edit_field(ui, id, shown.clone()).map(Value::String),
+                Bool => {
+                    let mut on = match f.key {
+                        "gable" | "roof_directive" => matches!(f.value, Value::String(ref s) if s == "gable") || f.value.as_bool().unwrap_or(false),
+                        _ => f.value.as_bool().unwrap_or(false),
+                    };
+                    let text = crate::i18n::t(if on { "Yes" } else { "No" });
+                    ui.checkbox(&mut on, text).changed().then(|| json!(on))
                 }
-            });
+                Choice(options) => pick_menu(ui, &shown, options.iter().map(|o| (*o).to_string())).map(Value::String),
+                Input::ChoiceDynamic(options) => pick_menu(ui, &shown, options.iter().cloned()).map(Value::String),
+            };
+            if let Some(v) = value {
+                call = edit_call(obj, f.key, v);
+            }
         });
     }
     call

@@ -244,11 +244,7 @@ mod tests {
     /// The handle of the arch object `id` names (`w0`, `o1`, ...), as a selection carries it.
     fn handle_of(id: &str) -> Handle {
         let n = id.trim_start_matches(['w', 'o', 'r']).parse::<u32>().unwrap_or_default();
-        if id.starts_with('o') {
-            opening_handle(cadcraft_doc::ArchId(n))
-        } else {
-            arch_handle(cadcraft_doc::ArchId(n))
-        }
+        if id.starts_with('o') { opening_handle(cadcraft_doc::ArchId(n)) } else { arch_handle(cadcraft_doc::ArchId(n)) }
     }
 
     /// The handles of `ids`, in the order they are named.
