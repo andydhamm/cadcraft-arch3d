@@ -541,4 +541,126 @@ mod tests {
         let r = s.execute("arch.inspect", &json!({ "count": true })).unwrap();
         assert!(r.get("framing").is_none(), "count without framing must not produce framing object");
     }
+
+    /// Every count row carries the fields of one `CountRow`, and the rows agree with the members the same
+    /// reply lists: the row counts add up to what `members` counted, each row's own count equals the
+    /// number of ids beside it, and reading it leaves the drawing alone.
+    #[test]
+    fn the_count_rows_agree_with_the_members_and_their_ids() {
+        let mut s = house();
+        s.execute("framing", &json!({ "enabled": true })).unwrap();
+        let with = s.execute("arch.inspect", &json!({ "framing": true, "count": true, "members": true })).unwrap()["framing"].clone();
+        let listed = with["memberList"].as_array().expect("memberList must be an array");
+        let counted: u64 = with["members"].as_object().expect("members must be an object").values().filter_map(Value::as_u64).sum();
+        let rows = with["count"].as_array().expect("count must be an array");
+        assert!(!rows.is_empty(), "a framed house counts something: {with}");
+        assert_eq!(counted, listed.len() as u64, "the per-kind count is the member list's own length");
+        let total: u64 = rows.iter().map(|r| r["count"].as_u64().expect("count must be a number")).sum();
+        assert_eq!(total, counted, "the count rows add up to the members");
+        let mut keys: Vec<String> = Vec::new();
+        for row in rows {
+            for key in ["key", "role", "size"] {
+                assert!(row[key].is_string(), "{key} must be a string: {row}");
+            }
+            let count = row["count"].as_u64().expect("count must be a number");
+            assert!(count > 0, "a row of nothing is not a row: {row}");
+            let ids = row["ids"].as_array().unwrap_or_else(|| panic!("ids must be an array: {row}"));
+            assert_eq!(ids.len() as u64, count, "a row's count is its own ids: {row}");
+            assert!(row["tooLong"].is_boolean(), "tooLong must be a boolean: {row}");
+            assert!(row["level"].is_number() || row["level"].is_null(), "level must be a number or null: {row}");
+            for length in ["cutLength", "totalLength", "stockLength"] {
+                assert!(row[length].is_number() || row[length].is_null(), "{length} must be a number or null: {row}");
+            }
+            keys.push(format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                row["key"],
+                row["role"],
+                row["size"],
+                row["level"],
+                row["cutLength"],
+                row["totalLength"],
+                row["stockLength"],
+                row["tooLong"],
+                row["kind"],
+                row["span"],
+                row["pitch"],
+            ));
+        }
+        keys.sort_unstable();
+        let before = keys.clone();
+        keys.dedup();
+        assert_eq!(keys.len(), before.len(), "one row per material group: {before:?}");
+        // Read-only: two calls agree and the revision does not move.
+        let revision = s.doc().expect("doc").arch_revision;
+        let again = s.execute("arch.inspect", &json!({ "framing": true, "count": true })).unwrap();
+        assert_eq!(again["framing"]["count"], with["count"], "the count must be deterministic");
+        assert_eq!(s.doc().expect("doc").arch_revision, revision, "arch.inspect must not bump the revision");
+    }
+
+    /// A house whose frame is off counts nothing, but the count rows are still asked for on the frame's
+    /// own terms: `count` without `framing` does nothing, as `members` does.
+    #[test]
+    fn the_count_of_a_house_without_a_frame_is_the_frame_without_one() {
+        let mut s = house();
+        let bare = s.execute("framing", &json!({ "enabled": false })).unwrap();
+        assert_eq!((&bare["enabled"], &bare["members"]), (&json!(false), &json!({})));
+        let r = s.execute("arch.inspect", &json!({ "framing": true, "count": true })).unwrap();
+        assert_eq!(r["framing"]["count"], json!([]), "a house without a frame counts nothing");
+        assert_eq!(r["framing"]["members"], json!({}), "and has no members of any kind");
+        // `count` on its own never answers, whatever the frame.
+        let alone = s.execute("arch.inspect", &json!({ "count": true })).unwrap();
+        assert!(alone.get("framing").is_none(), "count without framing must not produce framing object");
+        let with_members = s.execute("arch.inspect", &json!({ "members": true })).unwrap();
+        assert!(with_members.get("framing").is_none(), "members without framing must not produce framing object");
+    }
+
+    /// Degenerate and hostile geometry: a wall whose centre line carries a NaN and a wall with
+    /// coincident ends leave the count readable — every row keeps its shape, no coordinate leaks into
+    /// the reply as a non-number where a number is promised, and the revision does not move.
+    #[test]
+    fn the_count_survives_degenerate_and_hostile_geometry() {
+        let mut s = Session::new();
+        if let Ok(d) = s.doc_mut() {
+            d.arch.push_wall(cadcraft_doc::Wall {
+                start: cadcraft_geom::Vec2::new(f64::NAN, 0.0),
+                end: cadcraft_geom::Vec2::new(5.0, 0.0),
+                thickness: 0.2,
+                ..Default::default()
+            });
+            d.arch.push_wall(cadcraft_doc::Wall {
+                start: cadcraft_geom::Vec2::new(0.0, 0.0),
+                end: cadcraft_geom::Vec2::new(0.0, 0.0),
+                thickness: 0.2,
+                ..Default::default()
+            });
+            d.arch.push_wall(cadcraft_doc::Wall {
+                start: cadcraft_geom::Vec2::new(1e9, 1e9),
+                end: cadcraft_geom::Vec2::new(1e9 + 6.0, 1e9),
+                thickness: 0.2,
+                ..Default::default()
+            });
+            d.touch_arch();
+        }
+        s.execute("framing", &json!({ "enabled": true })).unwrap();
+        let r = s.execute("arch.inspect", &json!({ "framing": true, "count": true })).unwrap()["framing"].clone();
+        let rows = r["count"].as_array().expect("count must be an array");
+        for row in rows {
+            for key in ["key", "role", "size"] {
+                assert!(row[key].is_string(), "{key} must be a string: {row}");
+            }
+            assert!(row["count"].as_u64().expect("count must be a number") > 0, "a row of nothing is not a row: {row}");
+            assert!(row["ids"].as_array().expect("ids must be an array").len() as u64 == row["count"].as_u64().expect("count"), "{row}");
+            assert!(row["tooLong"].is_boolean(), "tooLong must be a boolean: {row}");
+            for length in ["cutLength", "totalLength", "stockLength"] {
+                assert!(row[length].is_null() || row[length].as_f64().is_some_and(f64::is_finite), "{length} must be finite or null: {row}");
+            }
+        }
+        // A non-boolean flag is ignored, as every other flag of `arch.inspect` is.
+        let before = s.doc().expect("doc").arch_revision;
+        for count in [json!(null), json!("yes"), json!(1), json!([])] {
+            let plain = s.execute("arch.inspect", &json!({ "framing": true, "count": count })).unwrap();
+            assert!(plain["framing"].get("count").is_none(), "`count` is taken only as true: {count}");
+            assert_eq!(s.doc().expect("doc").arch_revision, before, "arch.inspect must not bump the revision");
+        }
+    }
 }
