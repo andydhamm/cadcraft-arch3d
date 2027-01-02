@@ -945,6 +945,19 @@ pub struct JoinedDoors {
     pub paints: std::collections::BTreeMap<String, paint::Paint>,
 }
 
+impl Default for JoinedDoors {
+    fn default() -> Self {
+        JoinedDoors { doors: [Opening::default(), Opening::default()], paints: Default::default() }
+    }
+}
+
+impl JoinedDoors {
+    /// The two doors of a double door, the one nearer the wall's start first, with no paint of their own.
+    pub fn new(doors: [Opening; 2]) -> Self {
+        Self { doors, ..Default::default() }
+    }
+}
+
 /// An architectural opening (door, window, garage door, or cased opening).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -6395,6 +6408,58 @@ mod tests {
     }
 
     #[test]
+    fn joined_doors_round_trip_and_skip_empty_paints() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let left = Opening::new(wall, 0.0, 0.9, 2.1, OpeningKind::Door);
+        let right = Opening::new(wall, -0.25, 0.9, 2.1, OpeningKind::Door);
+        let joined = JoinedDoors { doors: [left, right], paints: Default::default() };
+        let v = serde_json::to_value(&joined).unwrap();
+        assert!(v.get("paints").is_none(), "empty paints written: {v}");
+        let back: JoinedDoors = serde_json::from_value(v).unwrap();
+        assert_eq!(back, joined);
+        assert!(back.doors.iter().all(|d| d.joined.is_none()));
+    }
+
+    /// A joined door keeps the two doors it was made of, their ids and offsets and all, through a save
+    /// and an open.
+    #[test]
+    fn a_joined_door_keeps_the_ids_of_its_two_doors_through_a_round_trip() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut left = Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door);
+        left.id = ArchId(7);
+        let mut right = Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door);
+        right.id = ArchId(8);
+        let mut top = Opening::new(wall, 1.0, 1.8, 2.1, OpeningKind::Door);
+        top.joined = Some(Box::new(JoinedDoors { doors: [left, right], ..Default::default() }));
+        let id = m.push_opening(top);
+
+        let json = serde_json::to_string(&m).unwrap();
+        let back: ArchModel = serde_json::from_str(&json).unwrap();
+        let o = back.opening(id).expect("the joined door");
+        let j = o.joined.as_ref().expect("its two doors");
+        assert_eq!(j.doors.iter().map(|d| d.id).collect::<Vec<ArchId>>(), vec![ArchId(7), ArchId(8)]);
+        assert_eq!(j.doors.iter().map(|d| d.offset).collect::<Vec<f64>>(), vec![1.0, 2.0]);
+        assert!(j.paints.is_empty(), "a joined door with no paint of its own writes none");
+    }
+
+    /// [`ArchModel::put_opening`] puts an opening at an id past the end of the list and raises the
+    /// counter above it, so a later push never hands that id out again.
+    #[test]
+    fn put_opening_at_a_high_id_raises_the_counter_past_it() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let mut far = Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door);
+        far.id = ArchId(10);
+        assert!(m.put_opening(far));
+        assert_eq!(m.openings.iter().map(|o| o.id).collect::<Vec<ArchId>>(), vec![ArchId(10)]);
+        assert_eq!(m.next_opening_id, 11);
+        assert_eq!(m.push_opening(Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door)), ArchId(11));
+        assert_eq!(m.openings.len(), 2);
+    }
+
+    #[test]
     fn hostile_joined_doors_are_dropped() {
         let mut m = ArchModel::default();
         let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
@@ -6434,6 +6499,62 @@ mod tests {
         let id3 = m.push_opening(bad3);
         m.validate();
         assert!(m.opening(id3).unwrap().joined.is_none());
+    }
+
+    /// A joined door whose second part has an offset that is not a number is taken apart: the offset
+    /// is held to being finite, and the opening keeps itself.
+    #[test]
+    fn a_joined_door_with_a_non_finite_offset_is_taken_apart() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let left = Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door);
+        let mut right = Opening::new(w, 2.0, 0.9, 2.1, OpeningKind::Door);
+        right.offset = f64::NAN;
+        let mut top = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        top.joined = Some(Box::new(JoinedDoors { doors: [left, right], ..Default::default() }));
+        let id = m.push_opening(top);
+
+        let messages = m.validate();
+        assert!(messages.iter().any(|s| s.contains("joined doors")), "the bad offset was not noted: {messages:?}");
+        assert!(m.opening(id).is_some_and(|o| o.joined.is_none()), "the opening must keep itself: {:?}", m.opening(id));
+    }
+
+    /// The offset of a joined door is held only to being a number, so a finite one that lies outside
+    /// the wall (an old drawing, or a door that was drawn past its end) is kept as it was.
+    #[test]
+    fn a_joined_door_with_a_negative_finite_offset_stays() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let left = Opening::new(w, -0.25, 0.9, 2.1, OpeningKind::Door);
+        let right = Opening::new(w, 11.5, 0.9, 2.1, OpeningKind::Door);
+        let mut top = Opening::new(w, 1.0, 1.8, 2.1, OpeningKind::Door);
+        top.joined = Some(Box::new(JoinedDoors { doors: [left, right], ..Default::default() }));
+        let id = m.push_opening(top);
+
+        assert!(m.validate().is_empty(), "a finite offset is not a reason to take a door apart");
+        let kept = m.opening(id).expect("the joined door").joined.as_ref().expect("its two doors");
+        assert_eq!((kept.doors[0].offset, kept.doors[1].offset), (-0.25, 11.5));
+    }
+
+    /// [`ArchModel::put_opening`] refuses an id that is taken and changes nothing at all: the list and
+    /// the counter stay exactly as they were.
+    #[test]
+    fn put_opening_refuses_a_taken_id_and_changes_nothing() {
+        let mut m = ArchModel::default();
+        let w = m.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        m.push_opening(Opening::new(w, 1.0, 0.9, 2.1, OpeningKind::Door));
+        m.push_opening(Opening::new(w, 5.0, 0.9, 2.1, OpeningKind::Door));
+        let before = m.openings.clone();
+
+        let mut at_the_first = Opening::new(w, 9.0, 0.9, 2.1, OpeningKind::Door);
+        at_the_first.id = ArchId(0);
+        assert!(!m.put_opening(at_the_first));
+        let mut at_the_last = Opening::new(w, 9.0, 0.9, 2.1, OpeningKind::Door);
+        at_the_last.id = ArchId(1);
+        assert!(!m.put_opening(at_the_last));
+
+        assert_eq!(m.openings, before, "a refused opening must leave the list as it was");
+        assert_eq!(m.next_opening_id, 2, "a refused opening must not raise the counter");
     }
 
     #[test]

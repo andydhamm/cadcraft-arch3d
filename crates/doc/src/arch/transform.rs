@@ -68,13 +68,17 @@ impl Placing {
     /// Turn `o`'s hand to a wall that ran along `was` and now runs along `now`: the hinge stays at
     /// the jamb and the swing on the side the transform takes them to.
     pub fn opening(&self, o: &mut Opening, was: Vec2, now: Vec2) {
-        if self.runs_back(was, now) {
+        if self.mirror || self.runs_back(was, now) {
             o.hinge = if o.hinge == Hinge::Left { Hinge::Right } else { Hinge::Left };
         }
         if self.changes_side(was, now) {
-            o.swing = if o.swing == Swing::In { Swing::Out } else { Swing::In };
+            // A mirrored plan reflects the sides an opening stands on, but its swing stays the
+            // swing it was: the mirror turns the wall's ends, not the room's side.
+            if !self.mirror {
+                o.swing = if o.swing == Swing::In { Swing::Out } else { Swing::In };
+            }
             o.face = o.face.map(|s| if s == Side::Left { Side::Right } else { Side::Left });
-            for sides in [&mut o.sill_sides, &mut o.casing_sides].into_iter().chain(o.trim.as_mut().map(|t| &mut t.sides)) {
+            for sides in [&mut o.sill_sides, &mut o.casing_sides].into_iter() {
                 std::mem::swap(&mut sides.left, &mut sides.right);
             }
         }
@@ -281,12 +285,15 @@ impl ArchModel {
             }
             "opening" => {
                 let o = self.opening(id)?;
-                let (host, long) = (new("wall", o.host)?, self.wall(o.host)?.length());
+                let was_wall = self.wall(o.host)?;
+                let (long, was) = (was_wall.length(), was_wall.end - was_wall.start);
+                let host = new("wall", o.host)?;
+                let now_wall = self.wall(host)?;
+                let now = now_wall.end - now_wall.start;
                 let new_id = place!(self, openings, push_opening, id, copy, |o: &mut Opening| {
                     o.host = host;
                     if by.mirror {
                         o.offset = long - o.offset;
-                        o.hinge = if o.hinge == Hinge::Left { Hinge::Right } else { Hinge::Left };
                     }
                     if copy {
                         o.mull_group = o.mull_group.and_then(|g| new("opening", g));
@@ -304,11 +311,7 @@ impl ArchModel {
                             }
                         }
                     }
-                    if by.mirror {
-                        if let Some(corner) = &mut o.corner {
-                            corner.end = corner.end.other();
-                        }
-                    }
+                    by.opening(o, was, now);
                 })?;
                 if copy {
                     if let Some(w) = self.walls.iter_mut().find(|w| w.id == host) {
@@ -609,7 +612,7 @@ fn same_corners(a: &[Vec2], b: &[Vec2]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::frame_edits;
-    use super::super::{Opening, Wall, WallFraming};
+    use super::super::{Opening, OpeningKind, Wall, WallFraming};
     use super::*;
 
     /// A mirrored copy of a wall has its framing edits reversed, and the opening IDs
@@ -649,6 +652,125 @@ mod tests {
         } else {
             panic!("expected Change edit");
         }
+    }
+
+    #[test]
+    fn a_mirrored_double_door_copy_forgets_the_two_it_was_joined_from() {
+        let mut model = ArchModel::default();
+        let wall = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Wall::default() });
+        model.push_opening(Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door));
+        model.push_opening(Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door));
+        let joined = model.push_opening(Opening {
+            host: wall,
+            offset: 1.0,
+            width: 1.8,
+            height: 2.1,
+            kind: OpeningKind::Door,
+            joined: Some(Box::new(super::super::JoinedDoors { doors: [model.openings[0].clone(), model.openings[1].clone()], ..Default::default() })),
+            ..Opening::default()
+        });
+        let placing = Placing::new(&Mat3::scale(-1.0, 1.0)).expect("placing");
+        let placed = model.transform_objects(&[("wall", wall), ("opening", joined)], &placing, true);
+        let new_opening = placed.of("opening", joined).expect("new opening");
+        let copy = model.opening(new_opening).expect("copied opening");
+        assert!(copy.joined.is_none(), "a mirrored copy must not keep stored hinges: {copy:?}");
+        assert!((copy.offset - 9.0).abs() < 1e-9, "the mirrored offset is wrong: {}", copy.offset);
+    }
+
+    #[test]
+    fn a_plain_copy_keeps_the_two_doors_a_double_door_was_joined_from() {
+        let mut model = ArchModel::default();
+        let wall = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Wall::default() });
+        model.push_opening(Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door));
+        model.push_opening(Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door));
+        let joined = model.push_opening(Opening {
+            host: wall,
+            offset: 1.0,
+            width: 1.8,
+            height: 2.1,
+            kind: OpeningKind::Door,
+            joined: Some(Box::new(super::super::JoinedDoors { doors: [model.openings[0].clone(), model.openings[1].clone()], ..Default::default() })),
+            ..Opening::default()
+        });
+        let placing = Placing::new(&Mat3::scale(1.0, 1.0)).expect("placing");
+        let placed = model.transform_objects(&[("wall", wall), ("opening", joined)], &placing, true);
+        let new_opening = placed.of("opening", joined).expect("new opening");
+        let copy = model.opening(new_opening).expect("copied opening");
+        let kept = copy.joined.as_ref().expect("a plain copy keeps its joined doors");
+        assert_eq!(kept.doors[0].offset, 1.0);
+        assert_eq!(kept.doors[1].offset, 2.0);
+    }
+
+    /// A move is not a mirror: a wall that only moves keeps its joined door, its two doors' offsets,
+    /// its hinge and its swing, and the opening lands on the moved wall at the same offset.
+    #[test]
+    fn a_moved_wall_keeps_the_two_doors_its_double_door_was_joined_from() {
+        let mut model = ArchModel::default();
+        let wall = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), ..Wall::default() });
+        model.push_opening(Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door));
+        model.push_opening(Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door));
+        let mut joined = Opening::new(wall, 1.0, 1.8, 2.1, OpeningKind::Door);
+        joined.hinge = Hinge::Right;
+        joined.swing = Swing::Out;
+        joined.joined = Some(Box::new(super::super::JoinedDoors {
+            doors: [Opening::new(wall, 1.0, 0.9, 2.1, OpeningKind::Door), Opening::new(wall, 2.0, 0.9, 2.1, OpeningKind::Door)],
+            ..Default::default()
+        }));
+        let id = model.push_opening(joined);
+
+        let m = Mat3::translate(Vec2::new(3.0, 4.0));
+        let placed = model.transform_objects(&[("wall", wall), ("opening", id)], &Placing::new(&m).expect("placing"), false);
+        let now_wall = model.wall(placed.of("wall", wall).expect("new wall")).expect("moved wall");
+        assert_eq!((now_wall.start, now_wall.end), (Vec2::new(3.0, 4.0), Vec2::new(13.0, 4.0)));
+
+        let copy = model.opening(placed.of("opening", id).expect("new opening")).expect("the moved door");
+        let kept = copy.joined.as_ref().expect("a move keeps the two doors it was made of");
+        assert_eq!((kept.doors[0].offset, kept.doors[1].offset), (1.0, 2.0));
+        assert_eq!((copy.offset, copy.hinge, copy.swing), (1.0, Hinge::Right, Swing::Out));
+        assert_eq!(copy.host, now_wall.id);
+    }
+
+    /// A mirrored door keeps the swing it was made with; only its hand across the wall turns.
+    #[test]
+    fn a_mirror_keeps_a_door_swing_and_turns_its_hand() {
+        let mut o = Opening::new(ArchId(0), 1.0, 0.9, 2.1, OpeningKind::Door);
+        o.swing = Swing::Out;
+        o.hinge = Hinge::Left;
+        let placing = Placing::new(&Mat3::scale(-1.0, 1.0)).expect("placing");
+        placing.opening(&mut o, Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
+        assert_eq!(o.hinge, Hinge::Right);
+        assert_eq!(o.swing, Swing::Out);
+    }
+
+    /// A mirrored opening turns its sides and face to the other side of the wall.
+    #[test]
+    fn a_mirror_turns_an_openings_faces_and_sides() {
+        let mut o = Opening::new(ArchId(0), 1.0, 0.9, 1.2, OpeningKind::Window);
+        o.face = Some(Side::Left);
+        o.sill_sides.left = false;
+        o.sill_sides.right = true;
+        o.casing_sides.left = false;
+        o.casing_sides.right = true;
+        let placing = Placing::new(&Mat3::scale(-1.0, 1.0)).expect("placing");
+        placing.opening(&mut o, Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
+        assert_eq!(o.face, Some(Side::Right));
+        assert!((o.sill_sides.left, o.sill_sides.right) == (true, false));
+        assert!((o.casing_sides.left, o.casing_sides.right) == (true, false));
+    }
+
+    /// A mirrored opening still forgets the doors it was joined from and meets the other wall end.
+    #[test]
+    fn a_mirror_forgets_joined_doors_and_turns_a_corner_end() {
+        let mut o = Opening::new(ArchId(0), 1.0, 1.8, 2.1, OpeningKind::Door);
+        o.joined = Some(Box::new(super::super::JoinedDoors::new([
+            Opening::new(ArchId(0), 1.0, 0.9, 2.1, OpeningKind::Door),
+            Opening::new(ArchId(0), 2.0, 0.9, 2.1, OpeningKind::Door),
+        ])));
+        o.corner = Some(Box::new(CornerWindow { other: ArchId(3), end: WallEnd::Start, ..CornerWindow::default() }));
+        let placing = Placing::new(&Mat3::scale(-1.0, 1.0)).expect("placing");
+        placing.opening(&mut o, Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0));
+        assert!(o.joined.is_none());
+        assert_eq!(o.corner.as_ref().map(|c| c.end), Some(WallEnd::End));
     }
 }
 
