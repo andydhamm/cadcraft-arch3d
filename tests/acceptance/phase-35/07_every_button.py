@@ -85,6 +85,8 @@ for kind in WANT:
             steps += [{'key': 'F6'}] + [{'key': 'ArrowRight'}] * sum(1 for y in buttons[:n] if y['enabled']) + [ENTER]
         if x['opens']:
             steps.append(ENTER)
+        if x['id'] == 'roof.slope':
+            steps.append(ENTER)     # the slope chosen asks for its pitch: Enter takes the one shown
         steps.append(STATE)
         ask.append((x, first, len(steps) - 1))
         steps += [ESC, ESC, R('undo', mode='back', confirm=True)]
