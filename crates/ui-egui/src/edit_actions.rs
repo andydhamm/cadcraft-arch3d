@@ -400,7 +400,7 @@ mod tests {
             actions(&Subject::of(app).expect("a subject")).iter().map(|(a, _)| a.id).collect()
         };
         let roof = offered(&mut app, cadcraft_doc::arch::roof_handle(ArchId(0)));
-        for id in ["roofs.gutters", "roofs.dormer", "roofs.skylight"] {
+        for id in ["roofs.gutters", "roof.dormer", "roof.skylight"] {
             assert!(roof.contains(&id), "a roof offers {id}: {roof:?}");
         }
         let dormer = offered(&mut app, cadcraft_doc::arch::dormer_handle(ArchId(0)));

@@ -425,7 +425,10 @@ mod tests {
         app.session.execute("roomdetect", &json!({})).expect("a room");
         let view = app.session.execute("elevation", &json!({ "room": "r0", "side": "south" })).expect("a view");
         let label = view["views"][0].as_str().unwrap_or("v0").to_string();
-        app.session.execute("sheet", &json!({ "name": "A-1", "views": [] })).expect("a sheet");
+        app.session
+            .execute("camera", &json!({ "name": "Front", "kind": "full", "eye": [0.0, 0.0, 1.6], "target": [5.0, 5.0, 1.6] }))
+            .expect("a camera");
+        app.session.execute("sheet", &json!({ "name": "A-1", "views": [{ "camera": "Front" }] })).expect("a sheet");
 
         app.session.set_selection(vec![cadcraft_doc::arch::view_handle(cadcraft_doc::ArchId(0))]);
         let subject = Subject::of(&app).expect("a view is selected");
