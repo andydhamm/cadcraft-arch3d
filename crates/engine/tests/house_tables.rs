@@ -95,6 +95,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("walltype.list", json!({})),
         ("walltype.use", json!({"name": "Mine"})),
         ("arch.wall.stretch", json!({"id": "w4", "end": "end", "to": [5, 4]})),
+        ("wall.length", json!({"id": "w4", "length": 4.2})),
         ("arch.wall.move", json!({"id": "w4", "distance": 0.1})),
         ("arch.wall.move", json!({"id": "w4", "distance": 0.1})),
         ("arch.wall.stretch", json!({"id": "w4", "end": "end", "to": [5, 4]})),
