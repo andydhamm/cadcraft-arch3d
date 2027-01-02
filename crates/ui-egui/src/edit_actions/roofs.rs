@@ -435,7 +435,8 @@ mod tests {
         let Does::Choose { choices, .. } = does else { panic!("Send to Sheet is a menu") };
         let (_, _, choice) = choices.first().expect("the drawing has a sheet");
         let Does::Run { command, params, .. } = choice else { panic!("the choice runs sheet.edit") };
-        assert!(params["scale"].as_f64().is_some_and(|scale| scale.is_finite() && scale > 0.0), "the row carries a scale: {params}");
+        let row = &params["add"][0];
+        assert!(row["scale"].as_f64().is_some_and(|scale| scale.is_finite() && scale > 0.0), "the row carries a scale: {params}");
         let (command, params) = (*command, params.clone());
         app.run(command, params).expect("the view is placed on the sheet");
         assert!(label.ends_with('0'), "the view is named {label}");
