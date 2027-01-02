@@ -112,6 +112,13 @@ pub(super) fn piece_members_with_trusses(
     members: &[Member],
 ) -> (Vec<Ref>, Vec<TrussGroup>) {
     let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
+    // The kind of truss is the roof's own setting: a piece names the truss it is part of, not its kind.
+    let kind_label = ctx
+        .model
+        .roof(object)
+        .and_then(|r| r.framing.as_deref())
+        .and_then(|f| f.truss_kind.as_ref())
+        .map_or_else(|| "truss".to_string(), |k| k.label().to_string());
     let mut plain: Vec<Ref> = Vec::with_capacity(members.len());
     let mut trusses: BTreeMap<String, TrussGroup> = BTreeMap::new();
     for m in members {
@@ -142,9 +149,8 @@ pub(super) fn piece_members_with_trusses(
         );
         ctx.member_lengths.entry(format!("{:.4}", m.length)).or_default().push(product);
         if let Some(truss) = &m.truss {
-            let tag = truss.key.to_string();
-            let group =
-                trusses.entry(tag.clone()).or_insert_with(|| TrussGroup { object_type: truss.kind.label().to_string(), tag, refs: Vec::new() });
+            let tag = truss.to_string();
+            let group = trusses.entry(tag.clone()).or_insert_with(|| TrussGroup { object_type: kind_label.clone(), tag, refs: Vec::new() });
             group.refs.push(product);
         } else {
             plain.push(product);
@@ -159,6 +165,8 @@ pub(super) fn truss_assemblies(ctx: &mut Ctx, object: ArchId, slot: usize, group
     for group in groups {
         let name = format!("roof-r{}-truss", object.0);
         let key = format!("truss/{}/{}", object.0, group.tag);
+        let tag = group.tag.clone();
+        let placement = ctx.placement_in_storey(slot);
         let assembly = ctx.w.add(
             "IfcElementAssembly",
             vec![
@@ -168,14 +176,14 @@ pub(super) fn truss_assemblies(ctx: &mut Ctx, object: ArchId, slot: usize, group
                 P::str(NOTICE),
                 P::str(group.object_type),
                 P::Null,
-                P::Ref(ctx.placement_in_storey(slot)),
+                P::Ref(placement),
                 P::Null,
-                P::str(group.tag),
+                P::str(&tag),
                 P::Enum("FACTORY"),
                 P::Enum("TRUSS"),
             ],
         );
-        let rel = format!("rel/aggregates/truss/{}/{}/pieces", object.0, group.tag);
+        let rel = format!("rel/aggregates/truss/{}/{}/pieces", object.0, tag);
         ctx.rel("IfcRelAggregates", &rel, vec![P::Ref(assembly), P::refs(&group.refs)]);
         out.push(assembly);
     }
@@ -462,14 +470,10 @@ mod tests {
     }
 
     fn assembly_aggregates(inst: &BTreeMap<u32, (String, Vec<String>)>) -> Vec<(u32, &Vec<String>)> {
-        inst.values()
-            .filter(|(e, _)| e == "IFCRELAGGREGATES")
-            .map(|(_, p)| *p)
-            .filter(|p| refs(&p[4]).first().is_some_and(|r| inst.get(r).is_some_and(|(e, _)| e == "IFCELEMENTASSEMBLY")))
-            .map(|p| {
-                let r = refs(&p[4]).first().copied().unwrap_or_default();
-                (r, p)
-            })
+        inst.iter()
+            .filter(|(_, (e, _))| e == "IFCRELAGGREGATES")
+            .filter(|(_, (_, p))| refs(&p[4]).first().is_some_and(|r| inst.get(r).is_some_and(|(e, _)| e == "IFCELEMENTASSEMBLY")))
+            .map(|(n, (_, p))| (*n, p))
             .collect()
     }
 
@@ -482,7 +486,7 @@ mod tests {
 
         let assemblies: BTreeSet<u32> = aggregates.iter().map(|(r, _)| *r).collect();
         for r in assemblies {
-            let (_, p) = inst[&r];
+            let (_, p) = &inst[&r];
             assert_eq!(p[2], "'roof-r0-truss'", "{p:?}");
             assert_eq!(p[3], format!("'{NOTICE}'"), "{p:?}");
             assert_eq!(p[4], "'fink'", "{p:?}");
