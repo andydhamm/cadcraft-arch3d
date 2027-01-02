@@ -1691,12 +1691,17 @@ fn drawing_properties(app: &mut CadApp, ui: &mut egui::Ui, sel: &[cadcraft_engin
         // Several: only what every one of them has in common, the Status row.
         if let [only] = sel[..] {
             arch_fields::section(ui, app, only, lu, lp);
-        } else if !arch_several::section(ui, app, sel, lu, lp)
-            && let Some(targets) = status_fields::targets(&d.arch, sel)
-            && let Some((cmd, params)) = status_fields::draw_many(ui, &d.arch, &targets)
-            && let Err(e) = app.run(cmd, params)
-        {
-            app.session.echo(e.to_string());
+        } else {
+            // Two or more: the rows they hold in common, or one line when their kinds differ.
+            let drawn = arch_several::section(ui, app, sel, lu, lp);
+            let targets = status_fields::targets(&d.arch, sel);
+            if !drawn
+                && let Some(targets) = targets
+                && let Some((cmd, params)) = status_fields::draw_many(ui, &d.arch, &targets)
+                && let Err(e) = app.run(cmd, params)
+            {
+                app.session.echo(e.to_string());
+            }
         }
         if let Some(key) = library_key
             && let Err(e) = crate::library_panel::narrow(app, &key)

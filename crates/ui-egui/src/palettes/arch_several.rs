@@ -52,7 +52,7 @@ pub(super) struct One {
 /// Whether the command that edits a row can be run over several objects at once: its own parameter
 /// table naming `id` (one object per run) or `ids` (the whole selection in one run).
 fn takes(command: &str, name: &str) -> bool {
-    cadcraft_engine::cmd::param_paths(command).iter().any(|(path, _)| path == name)
+    cadcraft_engine::cmd::param_paths(command).iter().any(|entry| entry.0 == name)
 }
 
 /// Whether a row of `field` is one that can be merged with the same row of other objects.
@@ -204,7 +204,7 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, sel: &[Handle], lunit
                     let shown = shared.clone().unwrap_or_else(|| VARIES.to_string());
                     let text = match &row.field.input {
                         super::arch_fields::Input::Length | super::arch_fields::Input::Number => {
-                            super::edit_field(ui, id, shown).and_then(|typed| typed_call(&one.first, row, &one.ids, &typed, &shown, &mut bad))
+                            super::edit_field(ui, id, shown.clone()).and_then(|typed| typed_call(&one.first, row, &one.ids, &typed, &shown, &mut bad))
                         }
                         super::arch_fields::Input::Text => {
                             super::edit_field(ui, id, shown).map(Value::String).and_then(|v| call(&one.first, row, &one.ids, v))
@@ -213,7 +213,7 @@ pub(super) fn section(ui: &mut egui::Ui, app: &mut CadApp, sel: &[Handle], lunit
                             let on = |v: &Value| v.as_bool() == Some(true);
                             let (any_on, all_on) = (row.values.iter().any(on), row.values.iter().all(on));
                             let mut state = all_on;
-                            let box_ = egui::Checkbox::new(&mut state, crate::i18n::t(if state { "Yes" } else { "No" }));
+                            let box_ = egui::Checkbox::new(&mut state, crate::i18n::t(if all_on { "Yes" } else { "No" }));
                             // Unlike values show the mixed state; the first click sets all to on.
                             let box_ = if any_on != all_on { box_.indeterminate(true) } else { box_ };
                             ui.add(box_).changed().then(|| call(&one.first, row, &one.ids, json!(true))).flatten()
@@ -256,7 +256,7 @@ mod tests {
     }
 
     fn select(app: &mut CadApp, sel: &[Handle]) {
-        let hex: Vec<String> = sel.iter().map(Handle::hex).collect();
+        let hex: Vec<String> = sel.iter().map(|h| h.hex()).collect();
         app.run("select", json!({ "handles": hex })).expect("the selection");
     }
 
