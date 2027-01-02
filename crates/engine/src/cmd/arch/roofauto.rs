@@ -568,7 +568,7 @@ struct Told {
 }
 
 impl Told {
-    fn new(d: &Drawing, roof: &Roof, why: &dyn std::fmt::Display) -> Told {
+    fn new(d: &Drawing, roof: &Roof, why: impl std::fmt::Display) -> Told {
         let level = d.arch.level(roof.level).map(|l| l.name.clone()).unwrap_or_default();
         Told { roof: roof.id, level, why: why.to_string() }
     }
