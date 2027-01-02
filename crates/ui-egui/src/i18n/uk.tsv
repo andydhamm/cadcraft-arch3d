@@ -2715,3 +2715,4 @@
 	The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.	Активна камера має власний вигляд, тому Render Look змінює лише вигляд креслення. Змініть вигляд камери командою Edit Camera.
 	Change Each	Змінити поодиноке
 	Wall Length	Довжина стіни
+	Center Opening	Центрувати проріз

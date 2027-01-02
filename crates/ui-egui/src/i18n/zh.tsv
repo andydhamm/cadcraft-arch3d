@@ -2319,3 +2319,4 @@ menu	View	视图
 	The active camera has its own look, so Render Look changes only the drawing's look. Change the camera's with Edit Camera.	当前活动相机有自己的外观，因此 Render Look 只会更改绘图的外观。请使用 Edit Camera 更改相机的外观。
 	Change Each	逐个更改
 	Wall Length	墙长
+	Center Opening	洞口居中
