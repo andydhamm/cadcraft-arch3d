@@ -843,13 +843,13 @@ mod arch_tests {
     fn arch_context_menu_leads_with_edit_default_replace_delete() {
         let mut app = app_with_cabinet();
         app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
-        // The rows of the table, in its own order: a cabinet has no Rotate and no Replace. Move
-        // asks for the way to move, so its menu entry shows the dots a question shows.
-        assert_eq!(labels(&app), ["Edit", "Copy", "Move...", "Delete", "Set as Default"]);
+        // The rows of the table, in its own order: what only a cabinet has, then what every object has; a cabinet has no
+        // Rotate and no Replace. Move asks for the way to move, so its menu entry shows the dots a question shows.
+        assert_eq!(labels(&app), ["Counter", "Edit", "Copy", "Move...", "Delete", "Set as Default"]);
         let groups = entries(&app);
         assert!(groups.len() > 1, "the drafting entries follow after a separator");
-        // Five items plus the Status submenu, which `labels` leaves out.
-        assert_eq!(groups[0].len(), 6, "the arch entries are their own first group");
+        // Six items plus the submenus Corner, Face and Status, which `labels` leaves out.
+        assert_eq!(groups[0].len(), 9, "the arch entries are their own first group");
         assert!(groups[1..].iter().flatten().any(|e| matches!(e, Entry::Item { id, .. } if id == "options")), "today's entries are still there");
     }
 
@@ -1167,7 +1167,8 @@ mod arch_tests {
                     Entry::Item { label, id, enabled, checked, .. } => {
                         assert!(*enabled, "{kind}: {label} is offered, so it must be enabled");
                         assert!(!label.is_empty(), "{kind}: every entry is labelled");
-                        assert_eq!(checked.as_ref().map(|_| label.as_str()), (label == gable).then_some(gable), "{kind}: only {gable} takes a tick");
+                        let ticks = [gable, crate::i18n::t("Counter")].contains(&label.as_str());
+                        assert_eq!(checked.is_some(), ticks, "{kind}: {label} takes a tick or not");
                         ids.push(id.clone());
                     }
                     Entry::Sub { label, children } => {

@@ -314,6 +314,14 @@ mod tests {
                         | Icon::Copy
                         | Icon::Move
                         | Icon::Erase
+                        | Icon::ArchMolding
+                        | Icon::Hatch
+                        | Icon::ArchCeiling
+                        | Icon::ArchLightSet
+                        | Icon::ArchLabel
+                        | Icon::ArchFill
+                        | Icon::ArchCabinet
+                        | Icon::ArchCountertop
                         | Icon::MakeCurrent
                         | Icon::Rotate
                         | Icon::Gear
