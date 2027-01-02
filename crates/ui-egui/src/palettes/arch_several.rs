@@ -88,10 +88,10 @@ pub(super) fn describe(model: &ArchModel, sel: &[Handle]) -> Option<Several> {
     }
     let mut rows: Vec<Row> = Vec::new();
     for field in &first.fields {
-        if !mergeable(field) {
+        // `mergeable` reads the command itself: a row with none is not one.
+        let Some(command) = field.command.filter(|_| mergeable(field)) else {
             continue;
-        }
-        let command = field.command.expect("mergeable() has just said the command is there");
+        };
         let mut values = vec![field.value.clone()];
         let mut choices = options(&field.input);
         let mut same = true;
