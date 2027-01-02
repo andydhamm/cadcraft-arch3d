@@ -6,11 +6,11 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole, RoofNote};
+use cadcraft_arch::frame::{Framed, Host, HouseFrame, Member, MemberRole, RoofNote};
 use cadcraft_arch::plan::framing::FrameParts;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, LumberSize, Opening, Roof, RoofPlane, Room, ViewKind, Wall, dormer_handle,
-    roof_handle, roof_label, room_handle,
+    ArchId, ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, LumberSize, Opening, Roof, RoofPlane, Room, ViewKind, Wall, arch_handle,
+    dormer_handle, roof_handle, roof_label, room_handle,
 };
 use cadcraft_doc::{Drawing, Handle};
 use cadcraft_geom::Vec2;
@@ -297,6 +297,55 @@ pub(crate) fn pick(d: &Drawing, p: Vec2, aperture: f64) -> Option<Handle> {
     })
 }
 
+/// The part of the house the piece of the frame drawn at `p` is in, when its pieces can be changed one by one, and how
+/// many changes by hand that has.
+pub(crate) fn piece_host(d: &Drawing, p: Vec2, reach: f64) -> Option<(Host, usize)> {
+    cadcraft_arch::frame::settings(&d.arch)?;
+    let (key, _) = in_frame(&d.arch, |f| cadcraft_engine::piece_under(d, f, p, reach))?;
+    cadcraft_engine::keeps_changes(key.host).then(|| (key.host, cadcraft_engine::framing_changes(&d.arch, key.host)))
+}
+
+/// What was changed by hand on the frame of one object.
+pub(super) struct ByHand {
+    pub host: Host,
+    /// All changes, those that sleep among them.
+    pub changes: usize,
+    /// Those whose piece the layout has no longer.
+    pub sleeping: usize,
+}
+
+/// The changes by hand of the wall, the room or the roof `h`; `None` when it has none.
+pub(super) fn by_hand(model: &ArchModel, h: Handle) -> Option<ByHand> {
+    cadcraft_arch::frame::settings(model)?;
+    let host = [
+        model.walls.iter().find(|w| arch_handle(w.id) == h).map(|w| Host::new(Framed::Wall, w.id)),
+        model.rooms.iter().find(|r| room_handle(r.id) == h).map(|r| Host::new(Framed::Floor, r.id)),
+        model.roofs.iter().find(|r| roof_handle(r.id) == h).map(|r| Host::new(Framed::Roof, r.id)),
+    ];
+    let host = host.into_iter().flatten().next()?;
+    let changes = cadcraft_engine::framing_changes(model, host);
+    // A room keeps those of its floor and of its ceiling.
+    let here = |on: Host| on == host || (host.framed == Framed::Floor && on == Host::new(Framed::Ceiling, host.id));
+    (changes > 0).then(|| ByHand { host, changes, sleeping: in_frame(model, |f| f.sleeping().filter(|x| here(x.on)).count()) })
+}
+
+/// Draws them; returns the command that Drop runs.
+pub(super) fn by_hand_rows(ui: &mut egui::Ui, hand: &ByHand) -> Option<(&'static str, serde_json::Value)> {
+    super::arch_fields::named_row(ui, "Changes by hand", |ui| super::read_only(ui, &hand.changes.to_string()));
+    if hand.sleeping == 0 {
+        return None;
+    }
+    let text = crate::i18n::count(hand.sleeping as u64, "{n} change has no place any more", "{n} changes have no place any more");
+    let pressed = ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.add(egui::Label::new(egui::RichText::new(text).font(crate::theme::small())));
+        ui.button(crate::tl!("Drop")).on_hover_text(crate::tl!("Forget the changes that have no place any more")).clicked()
+    });
+    let mut params = cadcraft_engine::reset_params(hand.host);
+    params["asleep"] = json!(true);
+    pressed.inner.then_some(("framing.reset", params))
+}
+
 /// An elevation, a section or the drawing of a wall's frame.
 pub(super) fn view_rows(v: &ArchView) -> Vec<ArchField> {
     let mut list = vec![
@@ -580,5 +629,44 @@ mod tests {
         app.run("framing.ceilings", json!({})).unwrap();
         assert_eq!(super::pick(&doc(&app), joist, 0.01), Some(cadcraft_doc::arch::room_handle(ArchId(0))));
         assert_eq!(super::pick(&doc(&app), cadcraft_geom::Vec2::new(90.0, 0.0), 0.01), None);
+    }
+
+    /// Properties count the changes by hand of a wall, and Drop forgets those that have no place any more.
+    #[test]
+    fn properties_say_how_many_changes_sleep() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        let mut app = CadApp::new(Session::default(), Services::default());
+        let corners = json!([[0, 0], [6, 0], [6, 4], [0, 4]]);
+        app.run("wall", json!({ "points": corners, "closed": true, "thickness": 0.2, "exterior": true })).unwrap();
+        app.run("window", json!({ "wall": "w0", "offset": 3.0, "width": 1.2, "height": 1.2, "sill": 0.9 })).unwrap();
+        app.run("roomdetect", json!({})).unwrap();
+        app.run("framing", json!({ "enabled": true })).unwrap();
+        let (wall, room) = (arch_handle(ArchId(0)), cadcraft_doc::arch::room_handle(ArchId(0)));
+        let hand = |app: &CadApp, h| super::by_hand(&app.session.doc().unwrap().arch, h).map(|b| (b.changes, b.sleeping));
+        assert_eq!(hand(&app, wall), None);
+        let list = app.run("arch.inspect", json!({ "framing": true, "members": true })).unwrap()["framing"]["memberList"].clone();
+        let id = |start: &str| list.as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).filter(|i| i.starts_with(start)).nth(1).unwrap();
+        let header = list.as_array().unwrap().iter().find(|m| m["id"].as_str().unwrap().starts_with("w0/header@")).unwrap();
+        app.run("member.edit", json!({ "id": id("w0/stud@"), "offset": 0.1 })).unwrap();
+        app.run("member.delete", json!({ "id": id("w0/stud@") })).unwrap();
+        app.run("member.edit", json!({ "id": header["id"], "size": "2x12" })).unwrap();
+        app.run("member.edit", json!({ "id": id("r0/joist@"), "size": "2x12" })).unwrap();
+        assert_eq!((hand(&app, wall), hand(&app, room)), (Some((2, 0)), Some((1, 0))));
+        // Without the window the change of its header sleeps.
+        app.run("opening.delete", json!({ "id": "o0" })).unwrap();
+        assert_eq!((hand(&app, wall), hand(&app, room)), (Some((2, 1)), Some((1, 0))));
+        let mut h = Harness::builder().with_size(egui::vec2(420.0, 2000.0)).build_ui_state(
+            move |ui, app: &mut CadApp| {
+                super::super::arch_fields::section(ui, app, wall, 2, 3);
+            },
+            app,
+        );
+        h.run();
+        h.get_by_label("1 change has no place any more");
+        h.get_by_label("Drop").click();
+        h.run();
+        assert!(h.query_by_label("Drop").is_none());
+        assert_eq!((hand(h.state(), wall), hand(h.state(), room)), (Some((1, 0)), Some((1, 0))));
     }
 }

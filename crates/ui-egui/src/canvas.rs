@@ -245,6 +245,8 @@ pub struct CanvasState {
     /// The Shift+drag ended as a Zoom Window this frame (taken by [`navigate_canvas`]): the held
     /// Shift press released with it is dropped instead of clicking.
     zoom_drag_stopped: bool,
+    /// Where in the drawing the shortcut menu was opened, for the entries of the piece of the frame there.
+    pub menu_at: Option<Vec2>,
     /// The right-click that opened the shortcut menu held Shift or Ctrl: it is the object snap
     /// menu ([`crate::context_menu`]).
     pub snap_menu: bool,
@@ -1808,6 +1810,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     let idle = !app.session.prompting();
     if inside && pressed_secondary {
         app.canvas.snap_menu = mods.shift || mods.ctrl;
+        app.canvas.menu_at = raw_world;
     }
     let middle_clicked = inside && !app.session.settings.mbuttonpan && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Middle));
     crate::context_menu::middle_snap_menu(app, ui, middle_clicked);
@@ -2014,12 +2017,17 @@ fn press_at(app: &mut CadApp, xf: &Xf, ctx: &egui::Context, pos: Pos2, mods: egu
     !had_window && !resumed && app.session.pending_window.is_some()
 }
 
+/// How near a click must come to an arch object, in drawing units.
+pub(crate) fn pick_reach(app: &CadApp) -> f64 {
+    app.session.pixel_size() * app.session.settings.pickbox.max(1.0) * 1.5
+}
+
 /// An idle click at `raw` on an arch object (a proxy, never found by the entity pick): selects it
 /// as a 3D pick does, with an entity's Shift and PICKADD rules. An entity under the click wins.
 /// A click on nothing drops the arch objects from the selection (the window it opens does the
 /// rest). Returns whether the click was used up.
 fn arch_click(app: &mut CadApp, raw: Vec2, shift: bool) -> bool {
-    let ap = app.session.pixel_size() * app.session.settings.pickbox.max(1.0) * 1.5;
+    let ap = pick_reach(app);
     let Ok(doc) = app.session.doc() else { return false };
     if cadcraft_engine::select::pick_in(doc, &app.session.space(), app.session.viewport_frozen(), raw, ap).is_some() {
         return false;

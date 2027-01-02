@@ -465,6 +465,47 @@ fn face_distance(p: [f64; 2], bounds: [f64; 4]) -> f64 {
 /// The most pieces a pick looks at: one wall cannot hold more, and a pick is on the path of every click.
 const MOST_PIECES: usize = 4096;
 
+/// How the drawing `view` of a wall's frame looks at the wall.
+fn sheet_of(model: &ArchModel, view: &ArchView) -> Option<OrthoView> {
+    let wall = model.wall(view.framed_wall()?)?;
+    let n = (wall.end - wall.start).normalized().perp();
+    let look = if n.dot(Vec2::new(view.look[0], view.look[1])) < 0.0 { -n } else { n };
+    OrthoView::elevation([look.x, look.y])
+}
+
+/// Where the point `p` of the drawing lies on the sheet of `view`: [`ArchView::placed`] undone.
+fn on_sheet(view: &ArchView, p: Vec2) -> Option<Vec2> {
+    let g = view.generated.as_ref()?;
+    Some(Vec2::new(p.x - view.insert[0] + g.extent[0], p.y - view.insert[1] + g.extent[1]))
+}
+
+/// The piece under the point `p` of the drawing where it lies in the drawing of a wall's frame, and that drawing.
+/// `None`: `p` is in no such drawing.
+pub fn piece_drawn(model: &ArchModel, house: &HouseFrame, p: Vec2, reach: f64) -> Option<(ArchId, Option<MemberKey>)> {
+    let holds =
+        |v: &&ArchView| v.framed_wall().is_some() && v.bounds().is_some_and(|[x0, y0, x1, y1]| (x0..=x1).contains(&p.x) && (y0..=y1).contains(&p.y));
+    // The last is drawn over the others.
+    let view = model.views.iter().rev().find(holds)?;
+    Some((view.id, on_sheet(view, p).and_then(|q| piece_in_view(model, house, view, q, reach))))
+}
+
+/// The face of `m` in the drawing `view` of its wall's frame, where that lies in the drawing.
+pub fn face_drawn(model: &ArchModel, view: &ArchView, m: &Member) -> Option<Vec<Vec2>> {
+    let ov = sheet_of(model, view)?;
+    Some(outline(m, &ov).into_iter().map(|q| view.placed(q)).map(|[x, y]| Vec2::new(x, y)).collect())
+}
+
+/// How far along its wall the point `p` lies from the middle of `m` in the drawing `view` of that wall's frame, towards
+/// the wall's end.
+pub fn along_drawn(model: &ArchModel, view: &ArchView, m: &Member, p: Vec2) -> Option<f64> {
+    let wall = model.wall(view.framed_wall()?)?;
+    let right = sheet_of(model, view)?.right();
+    let right = Vec2::new(right[0], right[1]);
+    // The drawing may show the wall from behind, and then its end is on the left.
+    let way = if right.dot(wall.end - wall.start) < 0.0 { -1.0 } else { 1.0 };
+    Some((on_sheet(view, p)?.x - right.dot(m.board.middle())) * way)
+}
+
 /// The frame piece under `p` in the drawing of a wall's frame.
 ///
 /// `p` is in the view's own plan coordinates, after the view's placing has been undone. The pieces are taken from the
@@ -474,15 +515,8 @@ pub fn piece_in_view(model: &ArchModel, house: &HouseFrame, view: &ArchView, p: 
     if !p.is_finite() || !reach.is_finite() || reach < 0.0 {
         return None;
     }
-    let id = view.framed_wall()?;
-    let wall = model.wall(id)?;
-    let members = house.wall(id)?;
-    if members.is_empty() {
-        return None;
-    }
-    let n = (wall.end - wall.start).normalized().perp();
-    let look = if n.dot(Vec2::new(view.look[0], view.look[1])) < 0.0 { -n } else { n };
-    let ov = OrthoView::elevation([look.x, look.y])?;
+    let members = house.wall(view.framed_wall()?)?;
+    let ov = sheet_of(model, view)?;
     let mut best: Option<(u8, f64, f64, MemberKey)> = None;
     for m in members.iter().take(MOST_PIECES) {
         let hull = outline(m, &ov);

@@ -218,7 +218,7 @@ struct RoofsM {
 }
 
 /// The roof over `p` on the shown level, else the highest one there.
-fn under(model: &ArchModel, p: Vec2) -> Option<&Roof> {
+pub(super) fn under(model: &ArchModel, p: Vec2) -> Option<&Roof> {
     let level = model.plan_level.unwrap_or(0);
     let over = |r: &&Roof| r.planes.iter().any(|q| is_slope(q) && point_in_polygon(&q.ring, p));
     let all = || model.roofs.iter().filter(over);

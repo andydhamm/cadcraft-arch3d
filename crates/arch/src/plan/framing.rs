@@ -744,9 +744,6 @@ fn outward<'a>(model: &ArchModel, walls: impl Iterator<Item = &'a Wall>) -> BTre
     out
 }
 
-/// The most pieces a pick looks at: a hostile drawing may hold far more, and a pick is on the path of every click.
-const MOST_PIECES: usize = 4096;
-
 /// The unsigned area of a closed plan outline.
 fn outline_area(ring: &[Vec2]) -> f64 {
     let mut area = 0.0;
@@ -793,7 +790,7 @@ pub fn piece_at(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts
     let shown_roofs: BTreeSet<ArchId> =
         model.roofs.iter().filter(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l)).map(|r| r.id).collect();
     let mut best: Option<(u8, f64, f64, MemberKey)> = None;
-    for m in house.members().take(MOST_PIECES) {
+    for m in house.members() {
         let host = m.key.host;
         if host.framed == Framed::Wall && gone_walls.contains(&host.id) {
             continue;

@@ -67,6 +67,9 @@ pub use cadcraft_render as render;
 pub use cmd::arch::archdetect::propose as archdetect_proposals;
 pub use cmd::arch::level::next_level;
 pub use cmd::arch::look::{effective_look, effective_sun_dir};
+/// The pieces of the frame as the window's menus and Properties name them.
+pub use cmd::arch::member::changes as framing_changes;
+pub use cmd::arch::member_tool::{keeps_changes, piece_under, reset_params};
 pub use cmd::arch::project_seen::{Seen, same_to_see, seen};
 /// The app's 3D renderer behind `render` and `sunstudy` (phase 10): the CLI and the desktop app install it.
 pub use cmd::arch::render::{

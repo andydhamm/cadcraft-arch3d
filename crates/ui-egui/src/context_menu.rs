@@ -97,6 +97,38 @@ fn push(groups: &mut Vec<Vec<Entry>>, group: Vec<Entry>) {
     }
 }
 
+/// Change Framing Piece: starts its tool with the piece under the right-click picked.
+pub const PIECE_CHANGE: &str = "piece:change";
+/// Reset Framing Changes: takes back those of the wall, the room or the roof that piece is in.
+pub const PIECE_RESET: &str = "piece:reset";
+
+/// The entries of the piece of the frame under the right-click, where the plan or the drawing of a wall's frame shows
+/// one: to change it, and to take back what was changed by hand where it is.
+fn piece_entries(app: &CadApp) -> Vec<Entry> {
+    let Some((_, changed)) = piece_at_menu(app) else { return Vec::new() };
+    let entry = |label: &str, id: &str| Entry::Item { label: label.into(), id: id.into(), shortcut: None, enabled: true, checked: None };
+    let mut out = vec![entry("Change Framing Piece", PIECE_CHANGE)];
+    if changed > 0 {
+        out.push(entry("Reset Framing Changes", PIECE_RESET));
+    }
+    out
+}
+
+/// The part of the house the piece under the right-click is in, and how many changes by hand it has.
+fn piece_at_menu(app: &CadApp) -> Option<(cadcraft_arch::frame::Host, usize)> {
+    crate::palettes::framing_fields::piece_host(app.session.doc().ok()?, app.canvas.menu_at?, crate::canvas::pick_reach(app))
+}
+
+fn change_piece(app: &mut CadApp) {
+    let Some(at) = app.canvas.menu_at else { return };
+    app.start("member.edit");
+    if app.session.active_command_id() == Some("member.edit")
+        && let Err(e) = app.session.input(Input::Point(at))
+    {
+        app.session.echo(e.to_string());
+    }
+}
+
 /// The id prefix of the arch object entries: `arch:<op>:<command prefix>:<arch id>`.
 pub const ARCH: &str = "arch:";
 
@@ -190,6 +222,7 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
 /// come first.
 pub fn entries(app: &CadApp) -> Vec<Vec<Entry>> {
     let mut groups = Vec::new();
+    push(&mut groups, piece_entries(app));
     push(&mut groups, arch_entries(app));
     let mut first = Vec::new();
     if let Some(last) = app.session.repeat_routine() {
@@ -429,6 +462,12 @@ pub fn choose(app: &mut CadApp, id: &str) {
         }
     } else if let Some(s) = id.strip_prefix(SNAP) {
         choose_snap(app, s);
+    } else if id == PIECE_CHANGE {
+        change_piece(app);
+    } else if id == PIECE_RESET {
+        if let Some((host, _)) = piece_at_menu(app) {
+            edit_actions::press(app, &Does::Run { command: "framing.reset", params: cadcraft_engine::reset_params(host), checked: None });
+        }
     } else if let Some(rest) = id.strip_prefix(ARCH) {
         choose_arch(app, rest);
     } else if id.starts_with("textedit:") {
@@ -602,6 +641,10 @@ pub fn show(app: &mut CadApp, resp: &egui::Response) {
 /// menu opens with that object's entries first.
 pub fn show_in_3d(app: &mut CadApp, resp: &egui::Response) {
     app.edit_bar.note_menu_pane("view3d");
+    if resp.secondary_clicked() {
+        // What the plan shows under its last right-click is not under this one.
+        app.canvas.menu_at = None;
+    }
     let mut clicked = None;
     let shown = popup(resp).show(|ui| tall_groups_ui(ui, &entries(app), &mut clicked));
     note_rect(&resp.ctx, "view3d", shown.map(|shown| shown.response.rect));
@@ -1189,6 +1232,40 @@ mod arch_tests {
     }
 
     /// In a low window the long menu of a wall scrolls and stays inside it, so nothing of it is out of reach.
+    /// A right-click on a stud in the plan of the frame offers to change it, and the tool has it picked.
+    #[test]
+    fn a_piece_of_the_frame_is_changed_and_reset_from_its_menu() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        let wall = json!({ "points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true, "thickness": 0.2, "exterior": true });
+        for (command, params) in [("wall", wall), ("framing", json!({ "enabled": true }))] {
+            app.run(command, params).unwrap();
+        }
+        let layer = cadcraft_arch::plan::framing::layer_of(cadcraft_arch::frame::Framed::Wall);
+        app.session.doc_mut().unwrap().layers.iter_mut().filter(|l| l.name == layer).for_each(|l| l.on = true);
+        let stud = |app: &CadApp| {
+            let house = cadcraft_arch::frame::HouseFrame::make(&app.session.doc().unwrap().arch, None);
+            house.members().filter(|m| m.key.to_string().starts_with("w0/stud@")).nth(2).cloned().unwrap()
+        };
+        let offered = |app: &CadApp, label: &str| find_entry(&entries(app), label).is_some();
+        let laid = stud(&app);
+        assert!(!offered(&app, "Change Framing Piece"), "no right-click yet");
+        app.canvas.menu_at = Some(cadcraft_geom::Vec2::new(3.0, 2.0));
+        assert!(!offered(&app, "Change Framing Piece"), "nothing of the frame is there");
+        app.canvas.menu_at = Some(laid.board.middle());
+        assert!(offered(&app, "Change Framing Piece"));
+        assert!(!offered(&app, "Reset Framing Changes"), "nothing was changed yet");
+        choose(&mut app, PIECE_CHANGE);
+        let prompt = app.session.current_prompt().unwrap().message;
+        assert!(prompt.contains(&laid.key.to_string()), "{prompt}");
+        app.session.input(Input::Keyword("Size".into())).unwrap();
+        app.session.input(Input::Text("2x10".into())).unwrap();
+        app.session.input(Input::Enter).unwrap();
+        assert_eq!(stud(&app).size.to_string(), "2x10");
+        let id = find_entry(&entries(&app), "Reset Framing Changes").unwrap();
+        choose(&mut app, &id);
+        assert_eq!(stud(&app), laid);
+    }
+
     #[test]
     fn a_menu_taller_than_the_window_stays_inside_it() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
