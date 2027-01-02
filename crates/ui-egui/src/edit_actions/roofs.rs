@@ -431,9 +431,8 @@ mod tests {
         let subject = Subject::of(&app).expect("a view is selected");
         let does = super::super::actions(&subject).into_iter().find(|(action, _)| action.id == "view.sheet").expect("Send to Sheet").1;
         let Does::Choose { choices, .. } = does else { panic!("Send to Sheet is a menu") };
-        let &(_, choice, _) = choices.first().expect("the drawing has a sheet");
+        let &(_, _, choice) = choices.first().expect("the drawing has a sheet");
         let Does::Run { command, params, .. } = choice else { panic!("the choice runs sheet.edit") };
-        let command = *command;
         let params = params.clone();
         app.run(command, params).expect("the view is placed on the sheet");
         assert!(label.ends_with('0'), "the view is named {label}");
