@@ -76,7 +76,7 @@ impl<'a> Subject<'a> {
         if !app.session.selection().is_empty() {
             return Self::of(app);
         }
-        let model = app.session.doc().ok()?.arch;
+        let model = &app.session.doc().ok()?.arch;
         let camera = model.active_camera.clone()?;
         let name = camera.to_string();
         model.camera_by_name(&name)?;

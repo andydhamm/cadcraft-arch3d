@@ -265,7 +265,7 @@ fn delete_dormer(subject: &Subject) -> Does {
 fn view_of<'a>(subject: &'a Subject<'a>) -> Option<(&'a str, &'a cadcraft_doc::arch::ArchView)> {
     let id = subject.one()?;
     let model = subject.model()?;
-    model.views.iter().find(|view| cadcraft_doc::arch::view_label(view.id) == id).map(|view| (id, *view))
+    model.views.iter().find(|view| cadcraft_doc::arch::view_label(view.id) == id).map(|view| (id, view))
 }
 
 /// Show the frame of the house in this view, the other value than it has now.
@@ -385,7 +385,7 @@ mod tests {
         let does = roof_rows(&mut app).into_iter().find(|(action, _)| action.id == "roof.slope").expect("a roof has a Slope row").1;
         match does {
             Does::Choose { choices, .. } => assert!(!choices.is_empty(), "the planes are offered"),
-            other => panic!("Slope is a menu: {other:?}"),
+            _ => panic!("Slope is a menu"),
         }
 
         let doc = app.session.doc_mut().expect("a drawing");
@@ -396,7 +396,7 @@ mod tests {
             let does = super::super::actions(&subject).into_iter().find(|(action, _)| action.id == id).expect(id).1;
             match does {
                 Does::No(why) => assert_eq!(why, "This roof was changed by hand: use Slope"),
-                other => panic!("{id} is greyed for a roof changed by hand: {other:?}"),
+                _ => panic!("{id} is greyed for a roof changed by hand"),
             }
         }
         let slope = super::super::actions(&subject).into_iter().find(|(action, _)| action.id == "roof.slope").expect("a Slope row").1;
@@ -431,7 +431,7 @@ mod tests {
         let subject = Subject::of(&app).expect("a view is selected");
         let does = super::super::actions(&subject).into_iter().find(|(action, _)| action.id == "view.sheet").expect("Send to Sheet").1;
         let Does::Choose { choices, .. } = does else { panic!("Send to Sheet is a menu") };
-        let (_, choice, _) = choices.first().expect("the drawing has a sheet");
+        let &(_, choice, _) = choices.first().expect("the drawing has a sheet");
         let Does::Run { command, params, .. } = choice else { panic!("the choice runs sheet.edit") };
         let command = *command;
         let params = params.clone();
